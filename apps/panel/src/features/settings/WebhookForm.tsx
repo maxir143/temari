@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { Fragment, useState, type FormEvent } from 'react';
 import { Button } from '../../components/ui/button';
 import {
   DialogContent,
@@ -10,8 +10,9 @@ import {
 } from '../../components/ui/dialog';
 import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
+import { Separator } from '../../components/ui/separator';
 import { command } from '../../lib/api';
-import { eventTypes } from './event-types';
+import { eventTypeGroups } from './event-types';
 import { webhookCreateErrorMessage } from './errors';
 import { settingsKeys } from './keys';
 
@@ -78,24 +79,41 @@ export function WebhookForm({ onCreated, onCancel }: {
         </div>
         <fieldset className="space-y-2" aria-describedby={errors.types ? 'webhook-types-error' : undefined}>
           <legend className="text-sm font-medium">Eventos que recibirás</legend>
-          <div className="grid max-h-56 gap-2 overflow-y-auto sm:grid-cols-2">
-            {eventTypes.map((entry, index) => (
-              <div key={entry.value} className="flex items-start gap-2">
-                <input
-                  id={`webhook-event-${index}`}
-                  type="checkbox"
-                  className="mt-1 size-4 shrink-0"
-                  checked={selected.includes(entry.value)}
-                  onChange={() => setSelected((current) => current.includes(entry.value)
-                    ? current.filter((value) => value !== entry.value)
-                    : [...current, entry.value])}
-                />
-                <Label htmlFor={`webhook-event-${index}`} className="flex min-w-0 flex-col items-start gap-0.5 font-normal">
-                  <span className="text-sm">{entry.label}</span>
-                  <code className="break-all text-xs text-muted-foreground">{entry.value}</code>
-                </Label>
-              </div>
-            ))}
+          <div className="max-h-80 space-y-3 overflow-y-auto pr-1">
+            {eventTypeGroups.map((group, groupIndex) => {
+              return (
+                <Fragment key={group.label}>
+                  {groupIndex > 0 && <Separator />}
+                  <div className="space-y-1">
+                    <h3 className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{group.label}</h3>
+                    {group.events.map((entry) => {
+                      const id = `webhook-event-${entry.value.replaceAll('.', '-')}`;
+                      return (
+                        <Label
+                          key={entry.value}
+                          htmlFor={id}
+                          className="flex cursor-pointer items-start gap-2 rounded-md px-1 py-1 font-normal hover:bg-muted/50"
+                        >
+                          <input
+                            id={id}
+                            type="checkbox"
+                            className="mt-0.5 size-4 shrink-0"
+                            checked={selected.includes(entry.value)}
+                            onChange={() => setSelected((current) => current.includes(entry.value)
+                              ? current.filter((value) => value !== entry.value)
+                              : [...current, entry.value])}
+                          />
+                          <span className="flex min-w-0 flex-col items-start gap-0.5">
+                            <span className="text-sm leading-5">{entry.label}</span>
+                            <code className="break-all text-xs text-muted-foreground">{entry.value}</code>
+                          </span>
+                        </Label>
+                      );
+                    })}
+                  </div>
+                </Fragment>
+              );
+            })}
           </div>
           {errors.types && <p id="webhook-types-error" role="alert" className="text-sm text-destructive">{errors.types}</p>}
         </fieldset>

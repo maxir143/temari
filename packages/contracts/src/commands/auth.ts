@@ -4,7 +4,10 @@ import { Country, Email } from '../common.ts';
 export const authOtpRequest = {
   name: 'auth.otp_request',
   input: z.object({ email: Email }),
-  output: z.object({ ok: z.literal(true) }),
+  output: z.object({
+    ok: z.literal(true),
+    waitlisted: z.boolean().optional(),
+  }),
 } as const;
 
 export const authOtpVerify = {

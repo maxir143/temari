@@ -1,16 +1,27 @@
 import { randomInt } from 'node:crypto';
 import { authOtpRequest } from '@temari/contracts';
 import { and, eq, gte } from 'drizzle-orm';
-import { otpCodes } from '../db/schema.ts';
+import { otpCodes, users, waitlistEntries } from '../db/schema.ts';
 import { otpHash } from '../identity.ts';
 import { newId } from '../ids.ts';
 import type { Handler } from '../pipeline.ts';
+import { parseAllowlist } from './auth-otp-verify.ts';
 
 const WINDOW_MS = 10 * 60_000;
 const MAX_CODES = 3;
 
 export const authOtpRequestHandler: Handler = async (tx, input) => {
   const { email } = authOtpRequest.input.parse(input);
+
+  const allowlist = parseAllowlist(process.env.SIGNUP_ALLOWLIST);
+  if (allowlist.size > 0 && !allowlist.has(email)) {
+    const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
+    if (!user) {
+      await tx.insert(waitlistEntries).values({ id: newId(), email })
+        .onConflictDoNothing({ target: waitlistEntries.email });
+      return { output: { ok: true, waitlisted: true }, events: [] };
+    }
+  }
 
   // shortcut: consumed codes count toward the 3 per 10 min send limit, refine if users complain
   const recent = await tx

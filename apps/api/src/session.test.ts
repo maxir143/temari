@@ -55,7 +55,7 @@ describe('panel session cookie', () => {
     session = true,
     accountData = account,
   ): Promise<Response> {
-    await executeCommand(db, 'waitlist.join', { email, country: 'MX' }, systemCtx);
+    await executeCommand(db, 'waitlist.join', { email }, systemCtx);
     await otpRequest(email);
     return post('/v1/commands/auth.otp_verify', {
       email,
@@ -97,7 +97,7 @@ describe('panel session cookie', () => {
 
   it('adds Secure to the session cookie over https', async () => {
     const secureApp = createApp({ db, web: { origins, secureCookie: true } });
-    await executeCommand(db, 'waitlist.join', { email: 'Hertha.Collier@hotmail.com', country: 'MX' }, systemCtx);
+    await executeCommand(db, 'waitlist.join', { email: 'Hertha.Collier@hotmail.com' }, systemCtx);
     await otpRequest('Hertha.Collier@hotmail.com');
     const res = await secureApp.request('/v1/commands/auth.otp_verify', {
       method: 'POST',
@@ -139,10 +139,10 @@ describe('panel session cookie', () => {
   });
 
   it('accepts repeated waitlist joins with one stored entry', async () => {
-    const body = { email: 'join@example.com', country: 'MX' };
+    const body = { email: 'join@example.com' };
     const first = await post('/v1/commands/waitlist.join', body);
     const second = await post('/v1/commands/waitlist.join', {
-      ...body, email: 'JOIN@example.com', name: 'Other',
+      ...body, email: 'JOIN@example.com',
     });
 
     expect(first.status).toBe(200);
@@ -160,8 +160,9 @@ describe('panel session cookie', () => {
 
   it('returns 403 for a new user whose email is not in the allowlist', async () => {
     const email = 'unapproved@example.com';
-    setAllowlist('someone@example.com');
+    setAllowlist(email);
     await otpRequest(email);
+    setAllowlist('someone@example.com');
     const res = await post('/v1/commands/auth.otp_verify', {
       email, code: await otpCode(), account, session: true,
     });
@@ -395,9 +396,11 @@ describe('panel session cookie', () => {
       expect(second.status).toBe(200);
       expect((await second.json() as Login).created).toBe(true);
 
-      setAllowlist('other@example.com');
+      setAllowlist('blocked@example.com');
       await otpRequest('blocked@example.com');
-      const gated = await verify('blocked@example.com', await otpCode());
+      const blockedCode = await otpCode();
+      setAllowlist('other@example.com');
+      const gated = await verify('blocked@example.com', blockedCode);
       expect(gated.status).toBe(403);
       expect(await gated.json()).toEqual({ error: 'signup_not_approved' });
 
@@ -417,9 +420,11 @@ describe('panel session cookie', () => {
     });
 
     it('rejects lookalike and plus-addressing bypasses', async () => {
-      setAllowlist('plus@example.com');
+      setAllowlist('plus+tag@example.com');
       await otpRequest('plus+tag@example.com');
-      const plusDenied = await verify('plus+tag@example.com', await otpCode());
+      const plusCode = await otpCode();
+      setAllowlist('plus@example.com');
+      const plusDenied = await verify('plus+tag@example.com', plusCode);
       expect(plusDenied.status).toBe(403);
       expect(await plusDenied.json()).toEqual({ error: 'signup_not_approved' });
 
@@ -433,9 +438,11 @@ describe('panel session cookie', () => {
       }
       expect((await verify('allowed@example.com', code)).status).toBe(200);
 
-      setAllowlist('other＠example.com');
+      setAllowlist('other@example.com');
       await otpRequest('other@example.com');
-      expect((await verify('other@example.com', await otpCode())).status).toBe(403);
+      const otherCode = await otpCode();
+      setAllowlist('other＠example.com');
+      expect((await verify('other@example.com', otherCode)).status).toBe(403);
       expect((await db.select().from(schema.users)).map((row) => row.email))
         .toEqual(['allowed@example.com']);
     });

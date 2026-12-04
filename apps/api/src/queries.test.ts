@@ -23,7 +23,7 @@ describe('query routes', () => {
     db = await createTestDb();
     app = createApp({ db });
 
-    await executeCommand(db, 'waitlist.join', { email, country: 'MX' }, systemCtx);
+    await executeCommand(db, 'waitlist.join', { email }, systemCtx);
     expect((await app.request('/v1/commands/auth.otp_request', {
       method: 'POST', headers: json, body: JSON.stringify({ email }),
     })).status).toBe(200);
@@ -57,7 +57,7 @@ describe('query routes', () => {
     });
 
   const signup = async (signupEmail: string, name: string): Promise<string> => {
-    await executeCommand(db, 'waitlist.join', { email: signupEmail, country: 'MX' }, systemCtx);
+    await executeCommand(db, 'waitlist.join', { email: signupEmail }, systemCtx);
     expect((await post('/v1/commands/auth.otp_request', { email: signupEmail })).status).toBe(200);
     const events = await db.select().from(outbox);
     const event = events.filter((row) => row.type === 'temari.auth.otp_requested.v1').at(-1);

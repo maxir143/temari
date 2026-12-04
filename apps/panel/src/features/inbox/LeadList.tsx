@@ -3,6 +3,7 @@ import { Link, useMatch } from 'react-router';
 import { Button } from '../../components/ui/button';
 import { LeadFilters } from './LeadFilters';
 import { LeadRow } from './LeadRow';
+import { NewLeadDialog } from './NewLeadDialog';
 import { useLeadList } from './useLeadList';
 import type { ListFilters } from './types';
 
@@ -19,7 +20,10 @@ export function LeadList({
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div className="shrink-0 space-y-3 border-b bg-card p-4">
-        <h1 className="text-lg font-semibold tracking-tight">Bandeja</h1>
+        <div className="flex items-center justify-between gap-2">
+          <h1 className="text-lg font-semibold tracking-tight">Bandeja</h1>
+          <NewLeadDialog />
+        </div>
         <LeadFilters filters={filters} onPatch={onPatch} />
       </div>
 

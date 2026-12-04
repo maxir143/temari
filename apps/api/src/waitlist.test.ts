@@ -47,8 +47,8 @@ describe('waitlist and signup gate over HTTP', () => {
   }
 
   it('answers repeated joins identically without changing or revealing the stored entry', async () => {
-    const first = await join({ email: 'dup@example.com', name: 'First', company: 'One', country: 'MX' });
-    const second = await join({ email: ' DUP@EXAMPLE.COM ', name: 'Second', country: 'MX' });
+    const first = await join({ email: 'dup@example.com' });
+    const second = await join({ email: ' DUP@EXAMPLE.COM ' });
 
     expect(first.status).toBe(200);
     expect(second.status).toBe(200);
@@ -57,17 +57,13 @@ describe('waitlist and signup gate over HTTP', () => {
 
     const entries = await db.select().from(schema.waitlistEntries);
     expect(entries).toHaveLength(1);
-    expect(entries[0]).toMatchObject({
-      email: 'dup@example.com', name: 'First', company: 'One',
-    });
+    expect(entries[0]).toMatchObject({ email: 'dup@example.com' });
   });
 
   it('rejects oversized and invalid join input', async () => {
     const invalid = [
-      { email: 'limits@example.com', country: 'MX', name: 'a'.repeat(201) },
-      { email: 'limits@example.com', country: 'MX', company: 'b'.repeat(201) },
-      { email: 'limits@example.com', country: 'US' },
-      { email: `${'a'.repeat(250)}@example.com`, country: 'MX' },
+      { email: `${'a'.repeat(250)}@example.com` },
+      { email: 'not-an-email' },
     ];
     for (const body of invalid) {
       const res = await join(body);
@@ -76,16 +72,15 @@ describe('waitlist and signup gate over HTTP', () => {
     }
     expect(await db.select().from(schema.waitlistEntries)).toEqual([]);
 
-    const valid = await join({
-      email: 'limits@example.com', country: 'ES', name: 'a'.repeat(200), company: 'b'.repeat(200),
-    });
+    const valid = await join({ email: 'limits@example.com' });
     expect(valid.status).toBe(200);
   });
 
   it('only returns signup_not_approved after a valid code is consumed', async () => {
     const email = 'probe@example.com';
-    process.env.SIGNUP_ALLOWLIST = 'other@example.com';
+    process.env.SIGNUP_ALLOWLIST = email;
     await otpRequest(email);
+    process.env.SIGNUP_ALLOWLIST = 'other@example.com';
     const code = await otpCode();
     const wrong = code === '000000' ? '000001' : '000000';
 
@@ -118,11 +113,13 @@ describe('waitlist and signup gate over HTTP', () => {
     expect(created.status).toBe(200);
     expect((await created.json() as Signup).created).toBe(true);
 
-    process.env.SIGNUP_ALLOWLIST = 'different@example.com';
     const deniedEmail = 'deny@example.com';
+    process.env.SIGNUP_ALLOWLIST = deniedEmail;
     await otpRequest(deniedEmail);
+    const deniedCode = await otpCode();
+    process.env.SIGNUP_ALLOWLIST = 'different@example.com';
     const denied = await post('/v1/commands/auth.otp_verify', {
-      email: deniedEmail, code: await otpCode(), account,
+      email: deniedEmail, code: deniedCode, account,
     });
     expect(denied.status).toBe(403);
     expect(await denied.json()).toEqual({ error: 'signup_not_approved' });
@@ -179,7 +176,7 @@ describe('waitlist and signup gate over HTTP', () => {
     expect(preflight.headers.get('Access-Control-Allow-Origin')).toBe('*');
     expect(preflight.headers.get('Access-Control-Allow-Credentials')).toBeNull();
 
-    const joined = await join({ email: 'landing@example.com', country: 'MX' }, {
+    const joined = await join({ email: 'landing@example.com' }, {
       Origin: landingOrigin,
     });
     expect(joined.status).toBe(200);
@@ -195,9 +192,9 @@ describe('waitlist and signup gate over HTTP', () => {
 
   it('counts public rate limits per command, so joins cannot lock out OTP', async () => {
     for (let i = 0; i < 10; i += 1) {
-      expect((await join({ email: `flood${i}@example.com`, country: 'MX' })).status).toBe(200);
+      expect((await join({ email: `flood${i}@example.com` })).status).toBe(200);
     }
-    const blocked = await join({ email: 'flood-11@example.com', country: 'MX' });
+    const blocked = await join({ email: 'flood-11@example.com' });
     expect(blocked.status).toBe(429);
     expect(await blocked.json()).toEqual({ error: 'rate_limited' });
 
@@ -228,7 +225,7 @@ describe('waitlist and signup gate over HTTP', () => {
     expect(logout.status).toBe(401);
     expect((await post('/v1/queries/account.me', {}, headers)).status).toBe(200);
 
-    const publicJoin = await join({ email: 'ambient@example.com', country: 'MX' }, {
+    const publicJoin = await join({ email: 'ambient@example.com' }, {
       Authorization: 'Bearer not-a-key',
     });
     expect(publicJoin.status).toBe(200);

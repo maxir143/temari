@@ -1,6 +1,14 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { Button } from '../../components/ui/button';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '../../components/ui/dialog';
 import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
 import { command } from '../../lib/api';
@@ -33,6 +41,7 @@ export function TwilioCard({
   onDisconnect: () => void;
 }) {
   const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
   const [form, setForm] = useState<Form>(empty);
   const [errors, setErrors] = useState<FieldErrors>({});
   const [saved, setSaved] = useState(false);
@@ -83,51 +92,66 @@ export function TwilioCard({
   return (
     <ConnectionCard
       title="WhatsApp y SMS (Twilio)"
-      description="Usa tu subcuenta de Twilio para escribir a los leads por WhatsApp o SMS."
       items={items}
       busy={busy}
       onDisconnect={onDisconnect}
-    >
-      <form className="grid gap-3 sm:grid-cols-2" onSubmit={submit}>
-        <Field id="twilio-name" label="Nombre" value={form.name} error={errors.name} onChange={(value) => patch('name', value)} />
-        <Field
-          id="twilio-sid"
-          label="SID de cuenta"
-          value={form.account_sid}
-          error={errors.account_sid}
-          onChange={(value) => patch('account_sid', value)}
-        />
-        <Field
-          id="twilio-token"
-          label="Token de autenticación"
-          type="password"
-          value={form.auth_token}
-          error={errors.auth_token}
-          onChange={(value) => patch('auth_token', value)}
-        />
-        <Field
-          id="twilio-whatsapp"
-          label="Número de WhatsApp"
-          value={form.whatsapp_from}
-          error={errors.whatsapp_from}
-          onChange={(value) => patch('whatsapp_from', value)}
-        />
-        <Field
-          id="twilio-sms"
-          label="Número de SMS"
-          value={form.sms_from}
-          error={errors.sms_from}
-          onChange={(value) => patch('sms_from', value)}
-        />
-        <div className="flex items-end gap-2 sm:col-span-2">
-          <Button type="submit" size="sm" disabled={mutation.isPending}>
-            {mutation.isPending ? 'Conectando…' : 'Conectar Twilio'}
-          </Button>
-          {saved && <span role="status" className="text-sm text-emerald-700">Conexión guardada.</span>}
-        </div>
-      </form>
-      {mutationError && <p role="alert" className="text-sm text-destructive">{mutationError}</p>}
-    </ConnectionCard>
+      action={
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogTrigger asChild>
+            <Button size="sm" disabled={mutation.isPending} aria-label="Configurar Twilio">
+              Configurar
+            </Button>
+          </DialogTrigger>
+          <DialogContent>
+            <DialogHeader>
+              <DialogTitle>Configurar Twilio</DialogTitle>
+              <DialogDescription>
+                Usa tu subcuenta de Twilio para escribir a los leads por WhatsApp o SMS.
+              </DialogDescription>
+            </DialogHeader>
+            <form className="grid gap-3 sm:grid-cols-2" onSubmit={submit}>
+              <Field id="twilio-name" label="Nombre" value={form.name} error={errors.name} onChange={(value) => patch('name', value)} />
+              <Field
+                id="twilio-sid"
+                label="SID de cuenta"
+                value={form.account_sid}
+                error={errors.account_sid}
+                onChange={(value) => patch('account_sid', value)}
+              />
+              <Field
+                id="twilio-token"
+                label="Token de autenticación"
+                type="password"
+                value={form.auth_token}
+                error={errors.auth_token}
+                onChange={(value) => patch('auth_token', value)}
+              />
+              <Field
+                id="twilio-whatsapp"
+                label="Número de WhatsApp"
+                value={form.whatsapp_from}
+                error={errors.whatsapp_from}
+                onChange={(value) => patch('whatsapp_from', value)}
+              />
+              <Field
+                id="twilio-sms"
+                label="Número de SMS"
+                value={form.sms_from}
+                error={errors.sms_from}
+                onChange={(value) => patch('sms_from', value)}
+              />
+              <div className="flex items-end gap-2 sm:col-span-2">
+                <Button type="submit" size="sm" disabled={mutation.isPending}>
+                  {mutation.isPending ? 'Conectando…' : 'Conectar Twilio'}
+                </Button>
+                {saved && <span role="status" className="text-sm text-emerald-700">Conexión guardada.</span>}
+              </div>
+            </form>
+            {mutationError && <p role="alert" className="text-sm text-destructive">{mutationError}</p>}
+          </DialogContent>
+        </Dialog>
+      }
+    />
   );
 }
 

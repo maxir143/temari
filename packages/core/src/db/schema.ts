@@ -35,13 +35,8 @@ export const users = pgTable('users', {
 export const waitlistEntries = pgTable('waitlist_entries', {
   id: uuid('id').primaryKey(),
   email: text('email').notNull().unique(),
-  name: text('name'),
-  company: text('company'),
-  country: text('country').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [
-  check('waitlist_entries_country_check', sql`${t.country} in ('MX', 'ES')`),
-]);
+});
 
 export const memberships = pgTable(
   'memberships',

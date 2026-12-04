@@ -49,7 +49,7 @@ async function verifyOtp(
 }
 
 async function signup(db: Db, email: string): Promise<VerifyOutput> {
-  await executeCommand(db, 'waitlist.join', { email, country: 'MX' }, systemCtx);
+  await executeCommand(db, 'waitlist.join', { email }, systemCtx);
   await requestOtp(db, email);
   const otp = await latestOtp(db);
   return verifyOtp(db, {
@@ -72,7 +72,7 @@ describe('identity', () => {
 
   it('signs up a new user, returns a working key and emits both events', async () => {
     const email = 'kevin60@hotmail.com';
-    await executeCommand(db, 'waitlist.join', { email, country: 'MX' }, systemCtx);
+    await executeCommand(db, 'waitlist.join', { email }, systemCtx);
     await requestOtp(db, email);
     const otp = await latestOtp(db);
     expect(otp.email).toBe(email);
@@ -177,7 +177,7 @@ describe('identity', () => {
 
   it('requires account details when a new user verifies', async () => {
     const email = 'winfield70@gmail.com';
-    await executeCommand(db, 'waitlist.join', { email, country: 'MX' }, systemCtx);
+    await executeCommand(db, 'waitlist.join', { email }, systemCtx);
     await requestOtp(db, email);
     const otp = await latestOtp(db);
 
@@ -317,7 +317,7 @@ describe('identity', () => {
   it('rejects an older code once a newer one exists', async () => {
     const email = 'Eden.Lehner@gmail.com';
     const account = { name: 'Wuckert - Murphy', country: 'MX' as const, timezone: 'America/Mexico_City' };
-    await executeCommand(db, 'waitlist.join', { email, country: 'MX' }, systemCtx);
+    await executeCommand(db, 'waitlist.join', { email }, systemCtx);
     await requestOtp(db, email);
     const older = await latestOtp(db);
     await requestOtp(db, email);
@@ -427,7 +427,7 @@ describe('identity', () => {
   it('rejects expired codes and refuses to reuse a consumed code', async () => {
     const email = 'Eleanor.Labadie@hotmail.com';
     const account = { name: 'Wuckert - Murphy', country: 'MX' as const, timezone: 'America/Mexico_City' };
-    await executeCommand(db, 'waitlist.join', { email, country: 'MX' }, systemCtx);
+    await executeCommand(db, 'waitlist.join', { email }, systemCtx);
     await requestOtp(db, email);
     const otp = await latestOtp(db);
 
@@ -493,7 +493,7 @@ describe('identity', () => {
       vi.spyOn(console, method).mockImplementation(() => {}),
     );
     try {
-      await executeCommand(db, 'waitlist.join', { email, country: 'MX' }, systemCtx);
+      await executeCommand(db, 'waitlist.join', { email }, systemCtx);
       await requestOtp(db, email);
       const otp = await latestOtp(db);
       const verified = await verifyOtp(db, { email, code: otp.code, account });
@@ -526,7 +526,7 @@ describe('identity', () => {
 
   it('issues a 12h panel session key when session=true', async () => {
     const email = 'Leonardo.Kautzer@gmail.com';
-    await executeCommand(db, 'waitlist.join', { email, country: 'MX' }, systemCtx);
+    await executeCommand(db, 'waitlist.join', { email }, systemCtx);
     await requestOtp(db, email);
     const otp = await latestOtp(db);
     const before = Date.now();

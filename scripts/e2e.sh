@@ -34,8 +34,9 @@ if [[ ! -f .env ]]; then cp -n .env.example .env; fi
 source ./.env
 : "${POSTGRES_USER:?POSTGRES_USER is required in .env}"
 : "${POSTGRES_DB:?POSTGRES_DB is required in .env}"
-# New accounts use a unique email per run; the gate must stay open.
-export SIGNUP_ALLOWLIST=
+# W1 needs a non-empty gate. The panel login flows use fixed accounts so they
+# stay allowed; the last address is the allowlisted control in the waitlist walk.
+export SIGNUP_ALLOWLIST=e2e-login@ejemplo.test,e2e-inbox@ejemplo.test,e2e-inbox-channel@ejemplo.test,e2e-settings@ejemplo.test,e2e-allowed@ejemplo.test
 # The dev-only private-URL permission must not leak in from a local .env.
 export WEBHOOK_ALLOW_PRIVATE=
 # Dev mail is printed by the worker; tests read the code from its log.
@@ -45,9 +46,10 @@ export EMAIL_PROVIDER=console
 export PUBLIC_URL=http://localhost:3000
 
 docker compose -p "$P" up --build -d --wait \
-  postgres migrate api worker panel
+  postgres migrate api worker panel landing
 
 wait_http http://localhost:8080
+wait_http http://localhost:8081
 wait_http http://localhost:3000/health
 
 status=0

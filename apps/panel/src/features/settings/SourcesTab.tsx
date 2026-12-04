@@ -1,20 +1,18 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ConnectionSource } from '@temari/contracts';
+import { type ReactNode } from 'react';
 import { Button } from '../../components/ui/button';
+import { Separator } from '../../components/ui/separator';
 import { command } from '../../lib/api';
 import { GoogleAdsCard } from './GoogleAdsCard';
 import { fetchConnections, friendlyError, settingsKeys } from './keys';
 import { OAuthSourceCard } from './OAuthSourceCard';
 import { TwilioCard } from './TwilioCard';
 
-const oauthSources: { kind: 'meta_lead_ads' | 'gmail' | 'outlook'; title: string; description: string }[] = [
-  {
-    kind: 'meta_lead_ads',
-    title: 'Meta Lead Ads',
-    description: 'Conecta las páginas de tu negocio para recibir leads de Facebook e Instagram.',
-  },
-  { kind: 'gmail', title: 'Gmail', description: 'Conecta tu buzón para leer y responder desde Temari.' },
-  { kind: 'outlook', title: 'Outlook', description: 'Conecta tu buzón de Microsoft para leer y responder desde Temari.' },
+const oauthSources: { kind: 'meta_lead_ads' | 'gmail' | 'outlook'; title: string }[] = [
+  { kind: 'meta_lead_ads', title: 'Meta Lead Ads' },
+  { kind: 'gmail', title: 'Gmail' },
+  { kind: 'outlook', title: 'Outlook' },
 ];
 
 export function SourcesTab() {
@@ -49,37 +47,60 @@ export function SourcesTab() {
   const items = data.items;
   const byKind = (kind: ConnectionSource) => items.filter((item) => item.kind === kind);
   const onDisconnect = (kind: ConnectionSource) => () => disconnect.mutate(kind);
+  const oauthCard = ({ kind, title }: (typeof oauthSources)[number]) => (
+    <OAuthSourceCard
+      key={kind}
+      kind={kind === 'meta_lead_ads' ? 'meta' : kind}
+      title={title}
+      items={byKind(kind)}
+      busy={disconnect.isPending}
+      onDisconnect={onDisconnect(kind)}
+    />
+  );
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       {disconnect.error && (
         <p role="alert" className="rounded-lg border border-destructive/30 p-3 text-sm text-destructive">
           {friendlyError(disconnect.error, 'No pudimos desconectar la fuente. Inténtalo de nuevo.')}
         </p>
       )}
-      <div className="grid gap-4 lg:grid-cols-2">
-        {oauthSources.map(({ kind, title, description }) => (
-          <OAuthSourceCard
-            key={kind}
-            kind={kind === 'meta_lead_ads' ? 'meta' : kind}
-            title={title}
-            description={description}
-            items={byKind(kind)}
-            busy={disconnect.isPending}
-            onDisconnect={onDisconnect(kind)}
-          />
-        ))}
+      <SourceGroup title="Anuncios" description="Capta leads desde campañas y formularios de anuncios.">
+        {oauthSources.filter((source) => source.kind === 'meta_lead_ads').map(oauthCard)}
         <GoogleAdsCard
           items={byKind('google_ads')}
           busy={disconnect.isPending}
           onDisconnect={onDisconnect('google_ads')}
         />
+      </SourceGroup>
+      <Separator />
+      <SourceGroup title="Mensajería" description="Escribe a tus leads por WhatsApp y SMS.">
         <TwilioCard
           items={byKind('twilio')}
           busy={disconnect.isPending}
           onDisconnect={onDisconnect('twilio')}
         />
-      </div>
+      </SourceGroup>
+      <Separator />
+      <SourceGroup title="Correo" description="Conecta tus buzones para leer y responder desde Temari.">
+        {oauthSources.slice(1).map(oauthCard)}
+      </SourceGroup>
     </div>
+  );
+}
+
+function SourceGroup({ title, description, children }: {
+  title: string;
+  description: string;
+  children: ReactNode;
+}) {
+  return (
+    <section className="space-y-3">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <h2 className="text-sm font-semibold">{title}</h2>
+        <p className="min-w-0 truncate text-sm text-muted-foreground">{description}</p>
+      </div>
+      <div className="space-y-2">{children}</div>
+    </section>
   );
 }

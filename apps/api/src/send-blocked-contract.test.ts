@@ -85,7 +85,7 @@ describe('send_blocked error contract', () => {
     const db = await createTestDb();
     const app = createApp({ db });
 
-    await executeCommand(db, 'waitlist.join', { email: EMAIL, country: 'MX' }, systemCtx);
+    await executeCommand(db, 'waitlist.join', { email: EMAIL }, systemCtx);
     expect((await postRefused(app)).status).toBe(200);
     const event = (await db.select().from(outbox))
       .find((row) => row.type === 'temari.auth.otp_requested.v1');

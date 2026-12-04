@@ -197,6 +197,13 @@
       "when": 1796363532702,
       "tag": "0027_grey_joystick",
       "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796375789738,
+      "tag": "0028_acoustic_silverclaw",
+      "breakpoints": true
     }
   ]
 }

@@ -89,29 +89,6 @@ const PANEL_URL = import.meta.env.PUBLIC_PANEL_URL ?? 'http://localhost:8080';
                   required
                 />
               </div>
-              <div class="field-row">
-                <div class="field">
-                  <label for="waitlist-name">Nombre</label>
-                  <input id="waitlist-name" name="name" type="text" autocomplete="name" />
-                </div>
-                <div class="field">
-                  <label for="waitlist-company">Empresa</label>
-                  <input
-                    id="waitlist-company"
-                    name="company"
-                    type="text"
-                    autocomplete="organization"
-                  />
-                </div>
-              </div>
-              <div class="field">
-                <label for="waitlist-country">País (obligatorio)</label>
-                <select id="waitlist-country" name="country" required>
-                  <option value="" disabled selected>Selecciona un país</option>
-                  <option value="MX">México</option>
-                  <option value="ES">España</option>
-                </select>
-              </div>
               <button class="button" type="submit">Unirme a la lista de espera</button>
             </form>
             <div class="form-status" aria-live="polite">
@@ -152,21 +129,7 @@ const PANEL_URL = import.meta.env.PUBLIC_PANEL_URL ?? 'http://localhost:8080';
 
         const data = new FormData(form);
         const email = String(data.get('email') ?? '').trim();
-        const name = String(data.get('name') ?? '').trim();
-        const company = String(data.get('company') ?? '').trim();
-        const country = String(data.get('country') ?? '');
-
-        if (country !== 'MX' && country !== 'ES') {
-          errorMessage.textContent = ERROR_MESSAGE;
-          return;
-        }
-
-        const payload: { email: string; country: 'MX' | 'ES'; name?: string; company?: string } = {
-          email,
-          country,
-        };
-        if (name) payload.name = name;
-        if (company) payload.company = company;
+        const payload = { email };
 
         submitButton.disabled = true;
         try {

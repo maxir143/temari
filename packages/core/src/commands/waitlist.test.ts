@@ -45,33 +45,71 @@ describe('waitlist signup gate', () => {
     executeCommand(db, 'auth.otp_verify', input, ctx);
 
   it('joins twice without updating the first entry', async () => {
-    expect(await join({
-      email: 'ana@example.com', name: 'Ana', company: 'First', country: 'MX',
-    })).toEqual({ ok: true });
-    expect(await join({
-      email: 'ana@example.com', name: 'Other', company: 'Second', country: 'ES',
-    })).toEqual({ ok: true });
+    expect(await join({ email: 'ana@example.com' })).toEqual({ ok: true });
+    expect(await join({ email: 'ana@example.com' })).toEqual({ ok: true });
 
     const entries = await db.select().from(waitlistEntries);
     expect(entries).toHaveLength(1);
-    expect(entries[0]).toMatchObject({
-      email: 'ana@example.com', name: 'Ana', company: 'First', country: 'MX',
-    });
+    expect(entries[0]).toMatchObject({ email: 'ana@example.com' });
   });
 
   it('stores one entry for the same email with different casing', async () => {
-    await join({ email: 'Ana@Example.com', country: 'MX' });
-    await join({ email: 'ana@example.com', country: 'ES' });
+    await join({ email: 'Ana@Example.com' });
+    await join({ email: 'ana@example.com' });
 
     const entries = await db.select().from(waitlistEntries);
     expect(entries).toHaveLength(1);
     expect(entries[0]?.email).toBe('ana@example.com');
   });
 
+  it('waitlists a non-allowlisted new email without issuing a code', async () => {
+    process.env.SIGNUP_ALLOWLIST = 'allowed@example.com';
+
+    const result = await executeCommand(db, 'auth.otp_request', {
+      email: 'new@example.com',
+    }, ctx);
+
+    expect(result).toEqual({ ok: true, waitlisted: true });
+    expect((await db.select().from(waitlistEntries)).map((row) => row.email)).toEqual([
+      'new@example.com',
+    ]);
+    expect(await db.select().from(otpCodes)).toEqual([]);
+    expect(await db.select().from(outbox)).toEqual([]);
+  });
+
+  it('sends a code without waitlisting an allowlisted email', async () => {
+    process.env.SIGNUP_ALLOWLIST = ' , ALLOWED@Example.COM , ';
+
+    const result = await executeCommand(db, 'auth.otp_request', {
+      email: 'allowed@example.com',
+    }, ctx);
+
+    expect(result).toEqual({ ok: true });
+    expect(await latestCode()).toMatch(/^[0-9]{6}$/);
+    expect(await db.select().from(waitlistEntries)).toEqual([]);
+  });
+
+  it('sends a code to an existing user who is not allowlisted', async () => {
+    await requestOtp('known@example.com');
+    await verify({
+      email: 'known@example.com', code: await latestCode(), account,
+    });
+    process.env.SIGNUP_ALLOWLIST = 'allowed@example.com';
+
+    const result = await executeCommand(db, 'auth.otp_request', {
+      email: 'known@example.com',
+    }, ctx);
+
+    expect(result).toEqual({ ok: true });
+    expect(await latestCode()).toMatch(/^[0-9]{6}$/);
+    expect(await db.select().from(waitlistEntries)).toEqual([]);
+  });
+
   it('rejects a new signup not in the allowlist after a valid code', async () => {
-    process.env.SIGNUP_ALLOWLIST = 'someone@example.com';
+    process.env.SIGNUP_ALLOWLIST = 'new@example.com';
     await requestOtp('new@example.com');
     const code = await latestCode();
+    process.env.SIGNUP_ALLOWLIST = 'someone@example.com';
 
     const error = await verify({ email: 'new@example.com', code, account }).catch((cause) => cause);
     expect(error).toBeInstanceOf(CommandError);

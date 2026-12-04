@@ -14,7 +14,7 @@ export const Scope = z.enum([
 ]);
 export type Scope = z.infer<typeof Scope>;
 
-export const LeadSource = z.enum(['meta_lead_ads', 'google_ads', 'csv', 'api', 'inbound_message']);
+export const LeadSource = z.enum(['meta_lead_ads', 'google_ads', 'csv', 'api', 'inbound_message', 'manual']);
 
 export const ConnectionSource = z.enum([
   'meta_lead_ads', 'google_ads', 'csv', 'api', 'twilio', 'gmail', 'outlook',
