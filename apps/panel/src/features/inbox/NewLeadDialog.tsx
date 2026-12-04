@@ -39,6 +39,8 @@ export function NewLeadDialog() {
   }
 
   function onOpenChange(next: boolean) {
+    // A pending ingest still owns this dialog: a reopened draft must not inherit its result.
+    if (mutation.isPending) return;
     if (!next) reset();
     setOpen(next);
   }

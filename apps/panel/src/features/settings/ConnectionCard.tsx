@@ -26,7 +26,7 @@ export function ConnectionCard({
   const summary = connectionSummary(items);
 
   return (
-    <div className="grid grid-cols-[19rem_15rem_minmax(0,1fr)] items-center gap-4 rounded-lg border px-4 py-2.5">
+    <div className="grid grid-cols-1 items-center gap-4 rounded-lg border px-4 py-2.5 md:grid-cols-[19rem_15rem_minmax(0,1fr)]">
       <div className="flex min-w-0 items-center gap-2">
         <h3 className="min-w-0 truncate text-sm font-medium" title={title}>{title}</h3>
         <Badge variant={status.variant} className={cn(status.label === 'Conectado' && 'bg-emerald-700')}>
@@ -42,7 +42,7 @@ export function ConnectionCard({
         )}
       </div>
       <p className="min-w-0 truncate text-sm text-muted-foreground" title={summary}>{summary}</p>
-      {children && <div className="col-span-3 min-w-0">{children}</div>}
+      {children && <div className="min-w-0 md:col-span-3">{children}</div>}
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}

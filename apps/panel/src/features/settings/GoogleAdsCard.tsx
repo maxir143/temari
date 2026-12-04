@@ -91,9 +91,9 @@ export function GoogleAdsCard({
             </Button>
           </DialogTrigger>
           <DialogContent
-            showCloseButton={!revealed}
-            onEscapeKeyDown={(event) => revealed && event.preventDefault()}
-            onInteractOutside={(event) => revealed && event.preventDefault()}
+            showCloseButton={!revealed && !mutation.isPending}
+            onEscapeKeyDown={(event) => (revealed || mutation.isPending) && event.preventDefault()}
+            onInteractOutside={(event) => (revealed || mutation.isPending) && event.preventDefault()}
           >
             <DialogHeader>
               <DialogTitle>Configurar Google Ads</DialogTitle>
