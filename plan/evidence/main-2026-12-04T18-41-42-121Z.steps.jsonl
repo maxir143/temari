@@ -1,0 +1,8 @@
+{"runId":"main-2026-12-04T18-41-42-121Z","at":"2026-12-04T18:41:42.122Z","event":"start","mode":"main","base":"http://localhost:8080"}
+{"runId":"main-2026-12-04T18-41-42-121Z","at":"2026-12-04T18:41:42.122Z","step":"port-owner","note":"Check who owns the shared ports after pnpm main","assertion":"staging api/panel/landing are running and no dev watcher PID remains","status":"start"}
+{"runId":"main-2026-12-04T18-41-42-121Z","at":"2026-12-04T18:41:42.315Z","step":"port-owner","status":"pass","ms":193,"detail":["api","landing","panel","postgres","worker"]}
+{"runId":"main-2026-12-04T18-41-42-121Z","at":"2026-12-04T18:41:42.316Z","step":"waitlist-submit","note":"Join the waitlist through the same landing URL","assertion":"the success message appears and the staging database has exactly one row","status":"start"}
+{"runId":"main-2026-12-04T18-41-42-121Z","at":"2026-12-04T18:41:43.457Z","step":"waitlist-submit","status":"pass","ms":1141,"detail":{"email":"prove-main-fb816d18-ac3f-4f7e-b11a-0e84a6a3c665@ejemplo.test","stored":"1"}}
+{"runId":"main-2026-12-04T18-41-42-121Z","at":"2026-12-04T18:41:43.458Z","step":"panel-login-page","note":"Open the panel root after takeover","assertion":"it redirects to /login, shows the email field and links back to landing :8081","status":"start"}
+{"runId":"main-2026-12-04T18-41-42-121Z","at":"2026-12-04T18:41:43.940Z","step":"panel-login-page","status":"fail","ms":482,"error":"Error: No footer link to landing :8081","screenshot":"/home/agent/repos/temari/plan/evidence/main-2026-12-04T18-41-42-121Z-panel-login-page-fail.png"}
+{"runId":"main-2026-12-04T18-41-42-121Z","at":"2026-12-04T18:41:43.941Z","event":"end","outcome":"fail","tape":"/home/agent/repos/temari/plan/evidence/main-2026-12-04T18-41-42-121Z.steps.jsonl"}

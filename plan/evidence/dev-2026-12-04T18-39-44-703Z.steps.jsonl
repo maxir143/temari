@@ -1,0 +1,8 @@
+{"runId":"dev-2026-12-04T18-39-44-703Z","at":"2026-12-04T18:39:44.704Z","event":"start","mode":"dev","base":"http://localhost:8080"}
+{"runId":"dev-2026-12-04T18-39-44-703Z","at":"2026-12-04T18:39:44.704Z","step":"landing-form","note":"Open the landing page and inspect the waitlist form","assertion":"the only field is an email input","status":"start"}
+{"runId":"dev-2026-12-04T18-39-44-703Z","at":"2026-12-04T18:39:44.991Z","step":"landing-form","status":"pass","ms":287,"detail":[{"name":"email","type":"email"}]}
+{"runId":"dev-2026-12-04T18-39-44-703Z","at":"2026-12-04T18:39:44.991Z","step":"invalid-email","note":"Try to submit an invalid email","assertion":"native validation blocks it and the success message stays hidden","status":"start"}
+{"runId":"dev-2026-12-04T18-39-44-703Z","at":"2026-12-04T18:39:45.713Z","step":"invalid-email","status":"pass","ms":722,"detail":{"valid":false,"typeMismatch":true,"successHidden":true}}
+{"runId":"dev-2026-12-04T18-39-44-703Z","at":"2026-12-04T18:39:45.715Z","step":"waitlist-submit","note":"Join the waitlist with a fresh dev email","assertion":"the success message appears and the dev database has exactly one row","status":"start"}
+{"runId":"dev-2026-12-04T18-39-44-703Z","at":"2026-12-04T18:39:46.200Z","step":"waitlist-submit","status":"fail","ms":484,"error":"Error: Expected 1 dev waitlist row, got 0","screenshot":"/home/agent/repos/temari/plan/evidence/dev-2026-12-04T18-39-44-703Z-waitlist-submit-fail.png"}
+{"runId":"dev-2026-12-04T18-39-44-703Z","at":"2026-12-04T18:39:46.200Z","event":"end","outcome":"fail","tape":"/home/agent/repos/temari/plan/evidence/dev-2026-12-04T18-39-44-703Z.steps.jsonl"}

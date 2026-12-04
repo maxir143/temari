@@ -1,0 +1,12 @@
+{"runId":"dev-2026-12-04T18-40-36-443Z","at":"2026-12-04T18:40:36.447Z","event":"start","mode":"dev","base":"http://localhost:8080"}
+{"runId":"dev-2026-12-04T18-40-36-443Z","at":"2026-12-04T18:40:36.448Z","step":"landing-form","note":"Open the landing page and inspect the waitlist form","assertion":"the only field is an email input","status":"start"}
+{"runId":"dev-2026-12-04T18-40-36-443Z","at":"2026-12-04T18:40:36.769Z","step":"landing-form","status":"pass","ms":321,"detail":[{"name":"email","type":"email"}]}
+{"runId":"dev-2026-12-04T18-40-36-443Z","at":"2026-12-04T18:40:36.769Z","step":"invalid-email","note":"Try to submit an invalid email","assertion":"native validation blocks it and the success message stays hidden","status":"start"}
+{"runId":"dev-2026-12-04T18-40-36-443Z","at":"2026-12-04T18:40:37.391Z","step":"invalid-email","status":"pass","ms":622,"detail":{"valid":false,"typeMismatch":true,"successHidden":true}}
+{"runId":"dev-2026-12-04T18-40-36-443Z","at":"2026-12-04T18:40:37.392Z","step":"waitlist-submit","note":"Join the waitlist with a fresh dev email","assertion":"the success message appears and the dev database has exactly one row","status":"start"}
+{"runId":"dev-2026-12-04T18-40-36-443Z","at":"2026-12-04T18:40:37.956Z","step":"waitlist-submit","status":"pass","ms":564,"detail":{"email":"prove-dev-35781b07-f5d6-44c4-969c-637e2c4854d7@ejemplo.test","stored":"1"}}
+{"runId":"dev-2026-12-04T18-40-36-443Z","at":"2026-12-04T18:40:37.957Z","step":"panel-login","note":"Log into the panel from the same browser","assertion":"the inbox region is visible at / after login and after reload","status":"start"}
+{"runId":"dev-2026-12-04T18-40-36-443Z","at":"2026-12-04T18:40:41.299Z","step":"panel-login","status":"pass","ms":3342,"detail":{"email":"prove-dev-5afb1753-2119-4fb8-9833-e823ecb59e73@ejemplo.test","createdAccount":true}}
+{"runId":"dev-2026-12-04T18-40-36-443Z","at":"2026-12-04T18:40:41.299Z","step":"narrow-viewport","note":"Shrink the browser to a phone viewport","assertion":"no horizontal overflow at 390px","status":"start"}
+{"runId":"dev-2026-12-04T18-40-36-443Z","at":"2026-12-04T18:40:41.369Z","step":"narrow-viewport","status":"pass","ms":70,"detail":{"scroll":375,"inner":390}}
+{"runId":"dev-2026-12-04T18-40-36-443Z","at":"2026-12-04T18:40:41.369Z","event":"end","outcome":"pass","tape":"/home/agent/repos/temari/plan/evidence/dev-2026-12-04T18-40-36-443Z.steps.jsonl"}

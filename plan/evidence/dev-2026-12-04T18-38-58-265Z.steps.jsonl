@@ -1,0 +1,6 @@
+{"runId":"dev-2026-12-04T18-38-58-265Z","at":"2026-12-04T18:38:58.285Z","event":"start","mode":"dev","base":"http://localhost:8080"}
+{"runId":"dev-2026-12-04T18-38-58-265Z","at":"2026-12-04T18:38:58.302Z","step":"landing-form","note":"Open the landing page and inspect the waitlist form","assertion":"the only field is an email input","status":"start"}
+{"runId":"dev-2026-12-04T18-38-58-265Z","at":"2026-12-04T18:39:00.537Z","step":"landing-form","status":"pass","ms":2234,"detail":[{"name":"email","type":"email"}]}
+{"runId":"dev-2026-12-04T18-38-58-265Z","at":"2026-12-04T18:39:00.537Z","step":"invalid-email","note":"Try to submit an invalid email","assertion":"native validation blocks it and the success message stays hidden","status":"start"}
+{"runId":"dev-2026-12-04T18-38-58-265Z","at":"2026-12-04T18:39:30.930Z","step":"invalid-email","status":"fail","ms":30392,"error":"Error: timeout waiting for '[data-e2e=\"e2e-1\"]' to be actionable","screenshot":"/home/agent/repos/temari/plan/evidence/dev-2026-12-04T18-38-58-265Z-invalid-email-fail.png"}
+{"runId":"dev-2026-12-04T18-38-58-265Z","at":"2026-12-04T18:39:30.932Z","event":"end","outcome":"fail","tape":"/home/agent/repos/temari/plan/evidence/dev-2026-12-04T18-38-58-265Z.steps.jsonl"}
