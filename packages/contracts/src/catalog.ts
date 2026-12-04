@@ -1,5 +1,10 @@
 import { appointmentBook, appointmentCancel, availabilitySet } from './commands/activity.ts';
 import {
+  assistantKeyRemove,
+  assistantKeyRotate,
+  assistantKeySet,
+} from './commands/assistant-key.ts';
+import {
   leadAssistantClaim,
   leadAssistantRelease,
   leadAssistantResume,
@@ -33,6 +38,7 @@ import {
   messageStatus,
 } from './commands/message.ts';
 import { accountMe } from './queries/account-me.ts';
+import { assistantKeyGet } from './queries/assistant-key.ts';
 import { availabilityList } from './queries/availability.ts';
 import { connectionList } from './queries/connection.ts';
 import { leadGet } from './queries/lead-get.ts';
@@ -62,6 +68,9 @@ import {
 } from './events/message.ts';
 
 export const commands = {
+  [assistantKeySet.name]: assistantKeySet,
+  [assistantKeyRotate.name]: assistantKeyRotate,
+  [assistantKeyRemove.name]: assistantKeyRemove,
   [availabilitySet.name]: availabilitySet,
   [appointmentBook.name]: appointmentBook,
   [appointmentCancel.name]: appointmentCancel,
@@ -103,6 +112,7 @@ export const commands = {
 };
 export const queries = {
   [accountMe.name]: accountMe,
+  [assistantKeyGet.name]: assistantKeyGet,
   [availabilityList.name]: availabilityList,
   [connectionList.name]: connectionList,
   [leadList.name]: leadList,

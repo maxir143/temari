@@ -58,8 +58,9 @@ source ./.env
 : "${POSTGRES_DB:?POSTGRES_DB is required in .env}"
 # Dev mail provider: OTP codes are read from the worker log.
 export EMAIL_PROVIDER=console
-# Assistant calls the real OpenAI endpoint from .env when both values are set.
-export ASSISTANT_MODEL OPENAI_API_KEY OPENAI_BASE_URL
+# Assistant needs a model id and a test BYOK key supplied by the caller.
+# No hosted key exists in .env: smoke stores this one with assistant_key.set.
+export ASSISTANT_MODEL OPENAI_BASE_URL
 # Smoke signs up with the gate open, whatever the local .env says.
 export SIGNUP_ALLOWLIST=
 # Webhook endpoints live on the compose network; only this smoke run allows them.
@@ -107,6 +108,15 @@ response=$(curl -sf -X POST http://localhost:3000/v1/commands/auth.otp_verify \
   -d "{\"email\":\"${EMAIL}\",\"code\":\"${code}\",\"account\":{\"name\":\"Smoke Test\",\"country\":\"MX\",\"timezone\":\"America/Mexico_City\"}}")
 account_id=$(jq -er '.account_id' <<<"$response")
 api_key=$(jq -er '.api_key' <<<"$response")
+
+if [[ -n "${ASSISTANT_BYOK_KEY:-}" ]]; then
+  STEP="assistant_key.set"
+  jq -n --arg key "${ASSISTANT_BYOK_KEY}" '{api_key: $key}' > "$SMOKE_TMP/byok.json"
+  curl -sf -X POST http://localhost:3000/v1/commands/assistant_key.set \
+    -H 'Content-Type: application/json' \
+    -H "Authorization: Bearer ${api_key}" \
+    --data-binary @"$SMOKE_TMP/byok.json" >/dev/null
+fi
 
 # Superuser queries: RLS is checked separately, as temari_app.
 sql_value() {
@@ -262,6 +272,12 @@ visible=$(docker compose -p "$P" exec -T -e PGPASSWORD="$APP_DB_PASSWORD" postgr
   | tr -d '[:space:]' || true)
 if [[ "$visible" != 0 ]]; then
   fail "leads visible without app.account_id: ${visible:-<none>}"
+fi
+visible=$(docker compose -p "$P" exec -T -e PGPASSWORD="$APP_DB_PASSWORD" postgres \
+  psql -U temari_app -d "$POSTGRES_DB" -tAc 'select count(*) from assistant_keys' 2>/dev/null \
+  | tr -d '[:space:]' || true)
+if [[ "$visible" != 0 ]]; then
+  fail "BYOK keys visible without app.account_id: ${visible:-<none>}"
 fi
 visible=$(printf "set app.account_id = :'account_id';\nselect count(*) from leads;\n" \
   | docker compose -p "$P" exec -T -e PGPASSWORD="$APP_DB_PASSWORD" postgres \
@@ -522,7 +538,7 @@ wait_sql "M2 outbox" "select count(*) > 0 and bool_and(status = 'done') from out
 
 # The assistant uses the real OpenAI endpoint when a model and key are configured.
 # Without them the worker skips assistant jobs, so those steps are not asserted.
-if [[ -n "${ASSISTANT_MODEL:-}" && -n "${OPENAI_API_KEY:-}" ]]; then
+if [[ -n "${ASSISTANT_MODEL:-}" && -n "${ASSISTANT_BYOK_KEY:-}" ]]; then
 
 STEP="assistant inbound"
 # Create the lead first and let first contact settle: its failed welcome template is
@@ -616,7 +632,7 @@ after_calls=$(sql_value "select count(*) from model_calls
 if [[ "$after_calls" != 0 ]]; then fail "handoff lead got ${after_calls:-<none>} model calls"; fi
 
 else
-  echo "smoke: assistant steps skipped (set ASSISTANT_MODEL and OPENAI_API_KEY to test the live model)"
+  echo "smoke: assistant steps skipped (set ASSISTANT_MODEL and ASSISTANT_BYOK_KEY to test the live model)"
 fi
 
 STEP="panel waitlist"

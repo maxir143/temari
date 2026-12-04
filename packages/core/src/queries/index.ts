@@ -1,5 +1,6 @@
 import type { QueryName } from '@temari/contracts';
 import { accountMeHandler } from './account-me.ts';
+import { assistantKeyGetHandler } from './assistant-key.ts';
 import { availabilityListHandler } from './availability-list.ts';
 import { connectionListHandler } from './connection-list.ts';
 import { leadGetHandler } from './lead-get.ts';
@@ -10,6 +11,7 @@ import type { QueryHandler } from './pipeline.ts';
 
 export const defaultQueryHandlers = {
   'account.me': accountMeHandler,
+  'assistant_key.get': assistantKeyGetHandler,
   'availability.list': availabilityListHandler,
   'connection.list': connectionListHandler,
   'lead.list': leadListHandler,

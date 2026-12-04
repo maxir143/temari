@@ -1,5 +1,8 @@
 import type { CommandName } from '@temari/contracts';
 import type { Handler } from '../pipeline.ts';
+import { assistantKeyRemoveHandler } from './assistant-key-remove.ts';
+import { assistantKeyRotateHandler } from './assistant-key-rotate.ts';
+import { assistantKeySetHandler } from './assistant-key-set.ts';
 import { apikeyIssueHandler } from './apikey-issue.ts';
 import { appointmentBookHandler } from './appointment-book.ts';
 import { appointmentCancelHandler } from './appointment-cancel.ts';
@@ -40,6 +43,9 @@ import { webhookDeleteHandler } from './webhook-delete.ts';
 import { webhookFanoutHandler } from './webhook-fanout.ts';
 
 export const defaultHandlers = {
+  'assistant_key.set': assistantKeySetHandler,
+  'assistant_key.rotate': assistantKeyRotateHandler,
+  'assistant_key.remove': assistantKeyRemoveHandler,
   'auth.otp_request': authOtpRequestHandler,
   'auth.otp_verify': authOtpVerifyHandler,
   'auth.logout': authLogoutHandler,

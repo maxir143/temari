@@ -33,7 +33,7 @@ Live mode uses the same cases and assertions with a real model (scripted steps a
 ignored). It runs only when all three are set:
 
 ```
-EVAL_LIVE=1 ASSISTANT_MODEL=<model id> OPENAI_API_KEY=<key> \
+EVAL_LIVE=1 ASSISTANT_MODEL=<model id> EVAL_BYOK_API_KEY=<operator key> \
   pnpm --filter @temari/worker exec vitest run src/assistant/evals
 ```
 

@@ -62,7 +62,7 @@ export function createSubscribers({
   publicUrl?: string;
   templates?: TwilioTemplates;
   fetchImpl?: typeof fetch;
-  assistant?: Pick<AssistantSubscriberDeps, 'model' | 'modelId'>;
+  assistant?: Omit<AssistantSubscriberDeps, 'db'>;
   webhook?: WebhookSubscriberConfig;
 }): Partial<Record<EventType, Subscriber[]>> {
   const subscribers: Partial<Record<EventType, Subscriber[]>> = {
@@ -160,7 +160,7 @@ export function createSubscribers({
   }
 
   if (assistant) {
-    const extra = createAssistantSubscribers({ db, ...assistant, templates });
+    const extra = createAssistantSubscribers({ ...assistant, db, templates });
     for (const [type, handlers] of Object.entries(extra)) {
       const key = type as EventType;
       subscribers[key] = [...(subscribers[key] ?? []), ...handlers];

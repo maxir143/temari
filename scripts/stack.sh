@@ -6,6 +6,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BASE="${TEMARI_STAGING:-$HOME/temari-staging}"
 STATE="$BASE/state"
 ENV_FILE="$ROOT/.env"
+DEV_OVERRIDES="$ROOT/.env.dev"
+DEV_LOG="$STATE/dev.log"
 PIDFILE="$STATE/dev.pid"
 MODEFILE="$STATE/active-mode"
 DEV_PROJECT="temari-dev"
@@ -14,6 +16,8 @@ STATUS_TARGET="${STATUS_FILE:-/home/agent/staging/status.json}"
 
 cd "$ROOT"
 mkdir -p "$STATE"
+touch "$DEV_LOG"
+chmod 600 "$DEV_LOG"
 
 mode() { cat "$MODEFILE" 2>/dev/null || echo none; }
 set_mode() { printf '%s\n' "$1" > "$MODEFILE"; }
@@ -26,6 +30,12 @@ load_env() {
   set -a
   # shellcheck disable=SC1090
   . "$ENV_FILE"
+  # Only the dev watchers read these overrides. Deploy reads .env alone, so a
+  # fake provider or relaxed local webhook guard can never leak into staging.
+  if [[ -f "$DEV_OVERRIDES" ]]; then
+    # shellcheck disable=SC1090
+    . "$DEV_OVERRIDES"
+  fi
   set +a
   : "${POSTGRES_USER:?POSTGRES_USER is required in .env}"
   : "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in .env}"
@@ -101,9 +111,11 @@ start_dev() {
   export ASTRO_DEV_BACKGROUND=0
 
   # shellcheck disable=SC2086
+  # Keep a log so the proof driver can read console OTP codes without a tty.
   pnpm -r --parallel \
     --filter @temari/api --filter @temari/worker \
-    --filter @temari/panel --filter @temari/landing dev &
+    --filter @temari/panel --filter @temari/landing dev \
+    > >(tee -a "$DEV_LOG") 2>&1 &
   local pid=$!
   printf '%s\n' "$pid" > "$PIDFILE"
   set_mode dev

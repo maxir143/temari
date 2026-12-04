@@ -264,7 +264,8 @@ describe('golden conversations (mock)', () => {
 });
 
 const liveModelId = process.env.EVAL_LIVE === '1' ? process.env.ASSISTANT_MODEL : undefined;
-const liveApiKey = process.env.OPENAI_API_KEY;
+// Eval-only key: the runtime has no hosted key, so live evals take one from the operator.
+const liveApiKey = process.env.EVAL_BYOK_API_KEY;
 const liveReady = Boolean(liveModelId && liveApiKey);
 const liveModel = liveReady ? createOpenAI({ apiKey: liveApiKey! })(liveModelId!) : undefined;
 const liveDescribe = liveReady ? describe : describe.skip;

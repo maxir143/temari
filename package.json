@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "bash scripts/dev.sh",
     "dev:stop": "bash scripts/stack.sh dev:stop",
+    "proof": "bash scripts/proof.sh",
     "main": "bash scripts/deploy.sh takeover",
     "stack": "bash scripts/stack.sh",
     "typecheck": "pnpm -r --if-present typecheck",

@@ -199,6 +199,20 @@ export const modelCalls = pgTable('model_calls', {
   index('model_calls_account_id_created_at_idx').on(t.accountId, t.createdAt),
 ]);
 
+/** One BYOK OpenAI key per Account. Only the ciphertext and a last4 hint are kept. */
+export const assistantKeys = pgTable('assistant_keys', {
+  accountId: uuid('account_id').primaryKey().references(() => accounts.id),
+  keyCiphertext: text('key_ciphertext').notNull(),
+  last4: text('last4').notNull(),
+  version: integer('version').notNull(),
+  createdBy: text('created_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  rotatedAt: timestamp('rotated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check('assistant_keys_last4_check', sql`length(${t.last4}) = 4`),
+  check('assistant_keys_version_check', sql`${t.version} > 0`),
+]);
+
 export const leadContacts = pgTable(
   'lead_contacts',
   {

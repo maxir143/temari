@@ -1,6 +1,7 @@
 export * from './actor.ts';
 export * from './catalog.ts';
 export * from './commands/activity.ts';
+export * from './commands/assistant-key.ts';
 export * from './commands/assistant.ts';
 export * from './commands/apikey.ts';
 export * from './commands/auth.ts';
@@ -23,6 +24,7 @@ export * from './events/lead.ts';
 export * from './events/message.ts';
 export * from './events/webhook.ts';
 export * from './queries/account-me.ts';
+export * from './queries/assistant-key.ts';
 export * from './queries/availability.ts';
 export * from './queries/connection.ts';
 export * from './queries/lead-get.ts';

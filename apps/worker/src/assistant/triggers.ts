@@ -1,3 +1,4 @@
+import type { LanguageModel } from 'ai';
 import {
   type Actor,
   type EventEnvelope,
@@ -16,8 +17,14 @@ import { runAssistant, type AssistantRunDeps, type AssistantRunResult } from './
 
 type Subscriber = (envelope: EventEnvelope) => Promise<void>;
 
-export type AssistantSubscriberDeps = Pick<AssistantRunDeps, 'model' | 'modelId'> & {
+export type AssistantModelSource = Pick<AssistantRunDeps, 'model' | 'modelId'>;
+
+/** Tests pass a model directly; the worker resolves one per account from its BYOK key. */
+export type AssistantSubscriberDeps = {
   db: Db;
+  model?: LanguageModel;
+  modelId?: string;
+  modelFor?: (accountId: string) => Promise<AssistantModelSource | null>;
 };
 
 const systemActor: Actor = { type: 'system', id: 'worker' };
@@ -41,7 +48,13 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
   db,
   model,
   modelId,
+  modelFor,
 }: T): Partial<Record<EventType, Subscriber[]>> {
+  async function accountModel(accountId: string): Promise<AssistantModelSource | null> {
+    if (modelFor) return modelFor(accountId);
+    return model && modelId ? { model, modelId } : null;
+  }
+
   async function firstContact(envelope: EventEnvelope): Promise<void> {
     const { lead_id } = leadIngestedV1.data.parse(envelope.data);
     const accountId = accountFromSource(envelope.source);
@@ -103,7 +116,9 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
       ? available.channels.find((channel) => channel.source === 'gmail' || channel.source === 'outlook')
       : undefined;
     if (email && mailbox) {
-      const result = await runAssistant({ db, model, modelId, locale }, {
+      const resolved = await accountModel(accountId);
+      if (!resolved) return;
+      const result = await runAssistant({ db, ...resolved, locale }, {
         accountId,
         leadId: lead_id,
         purpose: 'first_contact',
@@ -134,7 +149,9 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     if (!available) return;
     const locale = available.country === 'ES' ? 'es-ES' : 'es-MX';
 
-    const result = await runAssistant({ db, model, modelId, locale }, {
+    const resolved = await accountModel(accountId);
+    if (!resolved) return;
+    const result = await runAssistant({ db, ...resolved, locale }, {
       accountId,
       leadId: lead_id,
       purpose: 'reply',

@@ -4,6 +4,7 @@ export const settingsKeys = {
   account: ['account', 'me'] as const,
   connections: ['settings', 'connections'] as const,
   availability: (userId?: string) => ['settings', 'availability', userId ?? 'none'] as const,
+  assistantKey: ['settings', 'assistant-key'] as const,
   webhooks: ['settings', 'webhooks'] as const,
 };
 

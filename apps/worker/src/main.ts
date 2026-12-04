@@ -1,5 +1,5 @@
-import { createOpenAI } from '@ai-sdk/openai';
 import { createDb, decodeSecretsKey } from '@temari/core';
+import { createAssistantModelResolver } from './assistant/model.ts';
 import { createEmailOutbound } from './channels.ts';
 import { drainOnce } from './drain.ts';
 import { createMailer } from './email.ts';
@@ -78,21 +78,22 @@ async function main(): Promise<void> {
     return fetch(input, init);
   };
 
+  // No platform key exists: each account supplies its own through assistant_key.set.
+  // The model id and base URL are platform config; only the key is per account.
   const assistantModelId = process.env.ASSISTANT_MODEL;
-  const openAiKey = process.env.OPENAI_API_KEY;
-  const openAiBaseUrl = process.env.OPENAI_BASE_URL;
-  const assistant = assistantModelId && openAiKey
+  const db = createDb(url);
+  const assistant = assistantModelId
     ? {
-      model: createOpenAI({
-        apiKey: openAiKey,
-        ...(openAiBaseUrl ? { baseURL: openAiBaseUrl } : {}),
-      })(assistantModelId),
-      modelId: assistantModelId,
+      modelFor: createAssistantModelResolver({
+        db,
+        modelId: assistantModelId,
+        baseUrl: process.env.OPENAI_BASE_URL,
+        secretsKey,
+      }),
     }
     : undefined;
   if (!assistant) console.log(JSON.stringify({ event: 'assistant.disabled' }));
 
-  const db = createDb(url);
   const subs = createSubscribers({
     db,
     mailer: createMailer({ provider, from: mailFrom, resendApiKey }),

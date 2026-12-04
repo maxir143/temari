@@ -23,6 +23,9 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **Prompt instruction, not a code guard: `opt_out` runs only on a clear confirmation** — the code limits tools when an intent is open but cannot judge clarity; an ambiguous `BAJA` must hand off.
 - **No prompt, conversation history or reply text goes to logs or `model_calls`** — leads' words and model output are private; the log keeps the model, tokens, latency, prompt version and status only.
 - **The model id comes from config, never from code** — providers and models can be swapped per purpose without a release.
+- **There is no hosted model key** — each account stores its own key; a run without one is skipped rather than billed to another tenant.
+- **BYOK keys are encrypted with `SECRETS_KEY` and only `last4`, version and rotation time are readable** — a query or an event must never expose ciphertext or the key.
+- **Rotation replaces one ciphertext with a fresh IV and takes effect on the next run** — the worker resolves the key per run, so no restart is needed; a run already in flight keeps the key it started with.
 - **CI evals use a mock model; a live run needs `EVAL_LIVE=1`** — prompt or model changes must be reproducible in CI and never spend money or call a vendor by accident.
 
 ## Decisions
@@ -51,11 +54,17 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **Choice:** version prompts in the worker, log the version with every call, and assert the command trail with a mock model in CI; live evals are opt-in.
 - **Keep aligned:** [prompts](../../apps/worker/src/assistant/prompts.ts), [evals](../../apps/worker/src/assistant/evals/), [model call contract](../../packages/contracts/src/commands/assistant.ts).
 
-### Known limit: no backfill when the model is unset
+### BYOK instead of a platform key
 
-- **Problem:** the worker skips assistant jobs when `ASSISTANT_MODEL` or `OPENAI_API_KEY` is unset, and the outbox marks those events done.
-- **Choice:** configure the model before enabling the assistant path; adding a key later does not replay skipped events. Smoke asserts the assistant only with both values set and calls the real `OPENAI_BASE_URL` endpoint; CI covers the path with mock-model unit tests.
-- **Keep aligned:** [worker config](../../apps/worker/src/main.ts), [subscribers](../../apps/worker/src/subscribers.ts), [smoke](../../scripts/smoke.sh).
+- **Problem:** a shared platform key would bill one tenant's leads to another and make the provider relationship Temari's, not the broker's.
+- **Choice:** one `assistant_keys` row per account, AES-256-GCM ciphertext under `SECRETS_KEY`; `assistant_key.set`, `assistant_key.rotate` and `assistant_key.remove` are the only writes; the worker decrypts inside the run and creates a fresh OpenAI provider per account.
+- **Keep aligned:** [contracts](../../packages/contracts/src/commands/assistant-key.ts), [loader](../../packages/core/src/assistant/keys.ts), [resolver](../../apps/worker/src/assistant/model.ts), [worker config](../../apps/worker/src/main.ts), [smoke](../../scripts/smoke.sh).
+
+### Known limit: no backfill when the key is missing
+
+- **Problem:** skipped assistant events are marked done, so adding a key later does not replay turns that were skipped while the account had none.
+- **Choice:** configure the key before expecting assistant replies; CI covers runs with a mock model, and smoke/proof exercise the live path only with a caller-supplied test key.
+- **Keep aligned:** [triggers](../../apps/worker/src/assistant/triggers.ts), [smoke](../../scripts/smoke.sh), [proof](../../scripts/PROOF.md).
 
 ### Known limit: auto-reply mail
 
