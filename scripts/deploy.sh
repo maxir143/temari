@@ -216,8 +216,8 @@ check() {
 case "${1:-deploy}" in
   check) check; exit 0 ;;
   deploy|"") ;;
-  force) FORCE=1 ;;
-  *) printf 'usage: %s [deploy|force|check]\n' "$0" >&2; exit 2 ;;
+  force|takeover) FORCE=1 ;;
+  *) printf 'usage: %s [deploy|takeover|force|check]\n' "$0" >&2; exit 2 ;;
 esac
 
 exec 9>"$STATE/deploy.lock"

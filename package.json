@@ -9,7 +9,7 @@
   "scripts": {
     "dev": "bash scripts/dev.sh",
     "dev:stop": "bash scripts/stack.sh dev:stop",
-    "main": "bash scripts/deploy.sh deploy",
+    "main": "bash scripts/deploy.sh takeover",
     "stack": "bash scripts/stack.sh",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --workspace-concurrency=1 --if-present test",
