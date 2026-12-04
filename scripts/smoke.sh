@@ -58,10 +58,8 @@ source ./.env
 : "${POSTGRES_DB:?POSTGRES_DB is required in .env}"
 # Dev mail provider: OTP codes are read from the worker log.
 export EMAIL_PROVIDER=console
-# The worker gets an OpenAI-compatible model for the M3 step below.
-export ASSISTANT_MODEL=smoke-model
-export OPENAI_API_KEY=smoke-key
-export OPENAI_BASE_URL=http://fake-openai:3000/v1
+# Assistant calls the real OpenAI endpoint from .env when both values are set.
+export ASSISTANT_MODEL OPENAI_API_KEY OPENAI_BASE_URL
 # Smoke signs up with the gate open, whatever the local .env says.
 export SIGNUP_ALLOWLIST=
 # Webhook endpoints live on the compose network; only this smoke run allows them.
@@ -114,7 +112,8 @@ api_key=$(jq -er '.api_key' <<<"$response")
 sql_value() {
   printf '%s;\n' "$1" | docker compose -p "$P" exec -T postgres \
     psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
-    -v account_id="$account_id" -v record_id="${2:-}" -tA -f - 2>/dev/null \
+    -v account_id="$account_id" -v record_id="${2:-}" \
+    -v model="${ASSISTANT_MODEL:-}" -tA -f - 2>/dev/null \
     | tr -d '[:space:]' || true
 }
 
@@ -343,8 +342,7 @@ wait_fake_count() {
   fail "$label fake requests=${count:-<none>}"
 }
 
-# The assistant is enabled in this smoke run, so a human send shares fake-twilio
-# with any assistant reply triggered by the inbound messages above.
+# When the assistant is enabled, its replies share fake-twilio with human sends.
 wait_fake_count_at_least() {
   local label="$1" minimum="$2" count=""
   local deadline=$((SECONDS + 30))
@@ -354,10 +352,6 @@ wait_fake_count_at_least() {
     sleep 0.2
   done
   fail "$label fake requests=${count:-<none>} (expected at least $minimum)"
-}
-
-openai_count() {
-  curl -sf http://localhost:8027/count 2>/dev/null || true
 }
 
 STEP="fake-twilio"
@@ -526,13 +520,9 @@ fi
 STEP="M2 outbox all done"
 wait_sql "M2 outbox" "select count(*) > 0 and bool_and(status = 'done') from outbox" 60
 
-STEP="fake-openai"
-deadline=$((SECONDS + 30))
-while (( SECONDS < deadline )); do
-  if [[ "$(openai_count)" =~ ^[0-9]+$ ]]; then break; fi
-  sleep 1
-done
-if [[ ! "$(openai_count)" =~ ^[0-9]+$ ]]; then fail "fake-openai not ready"; fi
+# The assistant uses the real OpenAI endpoint when a model and key are configured.
+# Without them the worker skips assistant jobs, so those steps are not asserted.
+if [[ -n "${ASSISTANT_MODEL:-}" && -n "${OPENAI_API_KEY:-}" ]]; then
 
 STEP="assistant inbound"
 # Create the lead first and let first contact settle: its failed welcome template is
@@ -554,8 +544,6 @@ assistant_sid="SM$(printf '%032d' 14)"
 assistant_sig=$(twilio_signature "${public_url}${inbound_path}" \
   AccountSid "$twilio_sid" Body 'Hola, busco un piso' \
   From "whatsapp:${assistant_phone}" MessageSid "$assistant_sid")
-model_count_before=$(openai_count)
-if [[ ! "$model_count_before" =~ ^[0-9]+$ ]]; then fail "fake-openai count=${model_count_before:-<none>}"; fi
 status=$(twilio_form_post "$inbound_path" "$assistant_sig" \
   --data-urlencode "AccountSid=${twilio_sid}" \
   --data-urlencode 'Body=Hola, busco un piso' \
@@ -567,12 +555,7 @@ STEP="assistant model call"
 wait_sql "assistant model call" "
   select count(*) > 0 from model_calls
    where account_id = :'account_id' and lead_id = :'record_id'
-     and model = 'smoke-model' and outcome = 'ok'" 60 "$assistant_lead_id"
-model_count_after=$(openai_count)
-if [[ ! "$model_count_after" =~ ^[0-9]+$ ]] \
-  || (( model_count_after <= model_count_before )); then
-  fail "fake-openai count=${model_count_after:-<none>} (baseline ${model_count_before:-<none>})"
-fi
+     and model = :'model' and outcome = 'ok'" 120 "$assistant_lead_id"
 
 STEP="assistant reply"
 wait_sql "assistant reply" "
@@ -581,10 +564,10 @@ wait_sql "assistant reply" "
                  where m.account_id = :'account_id' and c.lead_id = :'record_id'
                    and m.direction = 'outbound'
                    and m.sent_by->>'type' = 'assistant'
-                   and m.status = 'sent')" 60 "$assistant_lead_id"
+                   and m.status = 'sent')" 120 "$assistant_lead_id"
 requests=$(curl -sf "$fake_url/requests")
-assistant_text='Hola, soy el asistente virtual de la inmobiliaria. ¿Qué zona buscas?'
-if [[ "$(jq -r --arg text "$assistant_text" 'any(.[]; .body.Body == $text)' <<<"$requests")" != true ]]; then
+if [[ "$(jq -r --arg to "whatsapp:${assistant_phone}" \
+  'any(.[]; .body.To == $to and (.body.Body // "") != "")' <<<"$requests")" != true ]]; then
   fail "fake-twilio never got the assistant reply"
 fi
 
@@ -631,6 +614,10 @@ wait_sql "handoff inbound drained" "
 after_calls=$(sql_value "select count(*) from model_calls
   where account_id = :'account_id' and lead_id = :'record_id'" "$handoff_lead_id")
 if [[ "$after_calls" != 0 ]]; then fail "handoff lead got ${after_calls:-<none>} model calls"; fi
+
+else
+  echo "smoke: assistant steps skipped (set ASSISTANT_MODEL and OPENAI_API_KEY to test the live model)"
+fi
 
 STEP="panel waitlist"
 panel_email="panel-smoke@ejemplo.test"

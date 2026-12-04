@@ -144,6 +144,7 @@ Goal: every new lead gets a first message within minutes, is qualified by the as
 - **M3-b Model:** Vercel AI SDK with the OpenAI provider. The model id is config (`ASSISTANT_MODEL`, key `OPENAI_API_KEY`), never hard-coded. The user named the model "luna".
   - Assumption: "luna" is the user's name for an OpenAI model, and its exact API id is unverified. Confirm the id with the user before the first live call. Tests and CI use `MockLanguageModelV4` from `ai/test` and make no network calls.
   - The worker skips assistant jobs (logs once) when `ASSISTANT_MODEL` or `OPENAI_API_KEY` is unset, so dev and smoke run without a key.
+  - Smoke calls the real `OPENAI_BASE_URL` endpoint when both are set; assistant steps are skipped otherwise (no fake OpenAI service).
 - **M3-c Booking:** a Temari `appointment` activity plus weekly agent availability (per user, weekday, local start/end, IANA timezone). No calendar sync in M3.
 - **M3-d Knowledge:** qualify only: budget, zone, timing, property type. No property facts. A property question gets "an agent will confirm" and stays in the flow.
 - Assumption: the agent executes `lead.opt_out` only when the lead's message clearly confirms the opt-out; anything unclear becomes a handoff.
@@ -159,7 +160,7 @@ Goal: every new lead gets a first message within minutes, is qualified by the as
 - [x] ITER-24 assistant runtime in the worker: deps `ai` + `@ai-sdk/openai`; versioned prompts (`assistant/prompts.ts`, version string per prompt); `generateText` with tools mapping 1:1 to commands (`send_reply`, `qualify`, `find_slots`, `book_appointment`, `handoff`, `opt_out`); stop on `send_reply` or `handoff`, step cap 6; one `model_call.record` per run. Tests with `MockLanguageModelV4`.
 - [x] ITER-25 triggers: `temari.lead.ingested.v1` (first contact: WhatsApp uses the `welcome` template with no model call; email/SMS uses the model) and `temari.message.received.v1` (reply) subscribers; claim the lease or throw so the outbox retries; config read once in `main.ts`; `.env.example`.
 - [x] ITER-26 golden-conversation evals: scripted lead turns + mock model, assert the command trail (never sends to opted out or handed-off leads, property question gets no facts, booking lands in a free slot). Runs in `pnpm test`. A live variant runs only with `EVAL_LIVE=1`.
-- [x] ITER-27 smoke (assistant path with a fake OpenAI-compatible server) + `docs/domains/assistant.md` and `docs/domains/activities.md`.
+- [x] ITER-27 smoke (assistant path; the fake OpenAI server was later removed in favour of the real `OPENAI_BASE_URL` endpoint) + `docs/domains/assistant.md` and `docs/domains/activities.md`.
 - [x] ITER-28 runtime hardening (+ ITER-28b lead_data escape) (branch review): tool errors no longer swallowed, 60s model timeout + outbox-owned retries, reply dedupe by `reply_to_message_id` under the lease, opt-out intent gets only opt_out/handoff tools, non-retryable model errors hand off, 8 replies/24h budget, lead data out of the system prompt, failed outbound out of history, 2h min notice.
 - [x] ITER-29 core review fixes (+ ITER-29b handoff lock): one future appointment per lead, 60 min min notice, assistant booking only while active, lead row lock in message.send, activities index, model_call.record cleanup.
 - [x] ITER-30 smoke assertions (count after the action, positive first-contact condition, scoped drain check) + docs match code (assistant.md, activities.md, conversations.md wording).
@@ -255,7 +256,7 @@ Goal: clean repo, then an agent-runnable e2e suite on Bun.WebView that also driv
 
 ## Staging auto-deploy (2026-12-04, Stage: done)
 
-- **Assumption (default, user may override):** "main has changes" means the local `main` tip (there is no remote); staging is loopback-only on 3100/8180/8181/8125, keeps its database across redeploys, and runs without assistant vendor keys.
+- **Assumption (default, user may override):** "main has changes" means the local `main` tip; staging is loopback-only on 3100/8180/8181, keeps its database across redeploys, and uses the assistant keys in `~/temari-staging/staging.env` (`OPENAI_BASE_URL` defaults to `https://api.openai.com/v1`).
 - **Problem:** the documented staging (local compose) only exists while someone starts it by hand, and an old build can be left running after a failed deploy.
 - **Solution:** a cron-called script outside the repo watches `main` and promotes a fresh, health-checked stack only when the SHA changes; an unchanged SHA leaves the running stack alone but repairs it if unhealthy.
 - **User stories:**
@@ -267,7 +268,7 @@ Goal: clean repo, then an agent-runnable e2e suite on Bun.WebView that also driv
   6. As a developer, I want to see in one command what SHA is deployed and whether the stack is healthy.
 - **Decisions:** script, env, state, backups and SHA-snapshots live outside the repo (`~/temari-staging`); snapshots use `git archive` (committed code only); one Compose project `temari-staging` with an overlay for ports/build args and SHA-tagged images; the one-shot migrate service runs before api/worker on each stack start; forward-only migrations mean rollback restores the previous image but not the old schema.
 - **Test seams:** `bash -n`, `docker compose config`, `check` dry run, HTTP health endpoints on staging ports.
-- **Operator surface:** an atomic heartbeat at `~/staging/status.json` (`sha`, `at` unix seconds, `result` ok|failed|building, `stage`, `subject`) is written on deploy ticks for the Mac ports mod. Staging binds loopback on 3100/8180/8181/8125; dev compose ports 3000/8080/8081/8025 (+5432) are currently stopped.
+- **Operator surface:** an atomic heartbeat at `~/staging/status.json` (`sha`, `at` unix seconds, `result` ok|failed|building, `stage`, `subject`) is written on deploy ticks for the Mac ports mod. Staging binds loopback on 3100/8180/8181; dev compose ports 3000/8080/8081 (+5432) are currently stopped. Dev OTP codes come from `docker compose logs worker`.
 - No new test framework for an external shell script.
 - **Out of scope:** cloud/CD, seed data, HTTPS, real vendor keys, automatic schema rollback, UI work.
 

@@ -54,8 +54,8 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 ### Known limit: no backfill when the model is unset
 
 - **Problem:** the worker skips assistant jobs when `ASSISTANT_MODEL` or `OPENAI_API_KEY` is unset, and the outbox marks those events done.
-- **Choice:** configure the model before enabling the assistant path; adding a key later does not replay skipped events.
-- **Keep aligned:** [worker config](../../apps/worker/src/main.ts), [subscribers](../../apps/worker/src/subscribers.ts).
+- **Choice:** configure the model before enabling the assistant path; adding a key later does not replay skipped events. Smoke asserts the assistant only with both values set and calls the real `OPENAI_BASE_URL` endpoint; CI covers the path with mock-model unit tests.
+- **Keep aligned:** [worker config](../../apps/worker/src/main.ts), [subscribers](../../apps/worker/src/subscribers.ts), [smoke](../../scripts/smoke.sh).
 
 ### Known limit: auto-reply mail
 

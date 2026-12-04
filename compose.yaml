@@ -90,17 +90,6 @@ services:
       - "8026:3000"
 
   # Only scripts/smoke.sh starts this with --profile smoke.
-  fake-openai:
-    image: node:24-alpine
-    profiles:
-      - smoke
-    command: ["node", "/app/fake-openai.mjs"]
-    volumes:
-      - ./scripts/fake-openai.mjs:/app/fake-openai.mjs:ro
-    ports:
-      - "8027:3000"
-
-  # Only scripts/smoke.sh starts this with --profile smoke.
   fake-webhook:
     image: node:24-alpine
     profiles:
