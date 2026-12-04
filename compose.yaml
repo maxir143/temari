@@ -58,8 +58,9 @@ services:
       target: worker
     environment:
       DATABASE_URL: postgres://temari_app:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      SMTP_URL: ${SMTP_URL}
-      MAIL_FROM: ${MAIL_FROM}
+      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-console}
+      RESEND_API_KEY: ${RESEND_API_KEY:-}
+      MAIL_FROM: ${MAIL_FROM:-}
       SECRETS_KEY: ${SECRETS_KEY:-}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
       GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
@@ -76,13 +77,6 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-      mailpit:
-        condition: service_started
-
-  mailpit:
-    image: axllent/mailpit:v1.34.1
-    ports:
-      - "8025:8025"
 
   # Only scripts/smoke.sh starts this with --profile smoke.
   fake-twilio:

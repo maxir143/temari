@@ -137,6 +137,7 @@ describe('createSubscribers', () => {
       to: 'kevin60@hotmail.com',
       subject: 'Tu código de Temari / Your Temari code',
       text: expect.stringContaining('123456'),
+      idempotencyKey: 'evt_otp_test',
     });
     expect(send.mock.calls[0]?.[0].text).toContain(expiresAt);
   });

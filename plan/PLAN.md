@@ -24,6 +24,7 @@ M0 skeleton done 2026-12-03 (merged to `main`, history in git). **Next: M1 Leads
 | 4 | WhatsApp | Twilio as BSP behind the channel adapter | User chose a BSP. Twilio was my pick because it also covers SMS (one vendor). 360dialog can replace it through the adapter. |
 | 5 | LLM | Vercel AI SDK (`ai`) + OpenAI provider (`@ai-sdk/openai`); model id from config, per purpose; cost log | User chose it 2026-12-03 (M3-b). The SDK keeps providers swappable. |
 | 6 | Monorepo tooling | pnpm workspaces, no Turborepo | Default, unconfirmed. |
+| 7 | Email sender | Resend in staging/production, console log in dev | User chose Resend 2026-12-04; supersedes the SMTP/Mailpit detail in M1-a and ITER-3. |
 
 Consequences of #3: no cloud-specific services. Object storage uses the S3 API; the local service is chosen when a milestone first stores files (MinIO community images were discontinued, so not MinIO by default). Email goes through an adapter (SMTP/Resend). Postgres is the only stateful dependency.
 
@@ -231,7 +232,7 @@ Goal: clean repo, then an agent-runnable e2e suite on Bun.WebView that also driv
 
 ### Decisions (defaults, user may override)
 
-- P1-a: e2e lives in `apps/panel/e2e/`, `bun test` + `Bun.WebView`, runs against the compose stack (real Postgres, Mailpit for OTP codes). No Playwright/Puppeteer dependency.
+- P1-a: e2e lives in `apps/panel/e2e/`, `bun test` + `Bun.WebView`, runs against the compose stack (real Postgres, dev console mailer for OTP codes). No Playwright/Puppeteer dependency.
 - P1-b: selectors use accessible role + name only (no CSS classes/test ids). A flow that cannot find its control is an a11y bug, fixed in the panel.
 - P1-c: screenshots and failure dumps go to `apps/panel/e2e/artifacts/`, git-ignored.
 - P1-d: automated a11y check per page with `axe-core` (panel dev dep, injected via `evaluate`). Confirmed by user 2026-12-04.

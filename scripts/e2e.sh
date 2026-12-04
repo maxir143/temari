@@ -38,12 +38,14 @@ source ./.env
 export SIGNUP_ALLOWLIST=
 # The dev-only private-URL permission must not leak in from a local .env.
 export WEBHOOK_ALLOW_PRIVATE=
+# Dev mail is printed by the worker; tests read the code from its log.
+export EMAIL_PROVIDER=console
 # The signed Twilio inbound in inbox.e2e.test.ts signs localhost:3000; a user
 # .env override (e.g. a tunnel) would make its signature mismatch and 403.
 export PUBLIC_URL=http://localhost:3000
 
 docker compose -p "$P" up --build -d --wait \
-  postgres migrate api worker mailpit panel
+  postgres migrate api worker panel
 
 wait_http http://localhost:8080
 wait_http http://localhost:3000/health

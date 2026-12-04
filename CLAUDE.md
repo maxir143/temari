@@ -17,7 +17,8 @@ pnpm 12 via corepack (`corepack enable`). Node 24.
 - `SIGNUP_ALLOWLIST` — comma-separated emails allowed to create an account (trimmed, case-insensitive). Empty = open signup.
 - `CORS_ORIGINS` — comma-separated origins allowed to use the session cookie; panel and API must be same-site for `SameSite=Strict`.
 - `WEBHOOK_ALLOW_PRIVATE` — `1` only for local tests/smoke: allows http and private webhook URLs at save and fetch time.
-- `cp .env.example .env && docker compose up --build` — full stack: api `:3000` (`/openapi.json`), panel `:8080`, landing `:8081`, Postgres `:5432`, Mailpit `:8025`.
+- `EMAIL_PROVIDER` — `console` (default, dev) prints OTP mail to the worker log; `resend` (staging/production) sends it and requires `RESEND_API_KEY` and a verified `MAIL_FROM`.
+- `cp .env.example .env && docker compose up --build` — full stack: api `:3000` (`/openapi.json`), panel `:8080`, landing `:8081`, Postgres `:5432`. Dev OTP codes are in `docker compose logs worker`.
 - `bash scripts/smoke.sh` — end-to-end proof on real Postgres (API → outbox → worker). CI runs it too.
 
 ## Layout

@@ -29,6 +29,24 @@ cleanup() {
   docker compose -p "$P" --profile smoke down -v || true
 }
 
+# Dev worker prints `MAIL> {json}`; take the newest code for one address.
+console_code() {
+  local email="$1" line="" value="" deadline=$((SECONDS + 30))
+  while (( SECONDS < deadline )); do
+    line=$(docker compose -p "$P" logs worker 2>/dev/null \
+      | grep -F 'MAIL> ' \
+      | grep -F "\"to\":\"${email}\"" \
+      | tail -1 || true)
+    if [[ -n "$line" ]]; then break; fi
+    sleep 1
+  done
+  if [[ -z "$line" ]]; then fail "OTP mail for ${email} not found in worker log"; fi
+  value=$(printf '%s' "$line" | grep -o 'MAIL> .*' | cut -c7- \
+    | jq -er '.text | match("[0-9]{6}").string' 2>/dev/null || true)
+  if [[ ! "$value" =~ ^[0-9]{6}$ ]]; then fail "OTP code for ${email} not found in worker log"; fi
+  printf '%s' "$value"
+}
+
 trap fail ERR
 trap cleanup EXIT
 
@@ -38,6 +56,8 @@ if [[ ! -f .env ]]; then cp -n .env.example .env; fi
 source ./.env
 : "${POSTGRES_USER:?POSTGRES_USER is required in .env}"
 : "${POSTGRES_DB:?POSTGRES_DB is required in .env}"
+# Dev mail provider: OTP codes are read from the worker log.
+export EMAIL_PROVIDER=console
 # The worker gets an OpenAI-compatible model for the M3 step below.
 export ASSISTANT_MODEL=smoke-model
 export OPENAI_API_KEY=smoke-key
@@ -80,21 +100,8 @@ curl -sf -X POST http://localhost:3000/v1/commands/auth.otp_request \
   -H 'Content-Type: application/json' \
   -d "{\"email\":\"${EMAIL}\"}" >/dev/null
 
-STEP="mailpit otp"
-message_id=""
-deadline=$((SECONDS + 30))
-while (( SECONDS < deadline )); do
-  message_id=$(curl -sf "http://localhost:8025/api/v1/search?query=to:${EMAIL}" 2>/dev/null \
-    | jq -er '.messages[0].ID // empty' 2>/dev/null || true)
-  if [[ -n "$message_id" ]]; then break; fi
-  sleep 1
-done
-if [[ -z "$message_id" ]]; then fail "OTP message not found in Mailpit"; fi
-
-message_text=$(curl -sf "http://localhost:8025/api/v1/message/${message_id}" \
-  | jq -er '.Text // .HTML // empty')
-code=$(grep -oE '[0-9]{6}' <<<"$message_text" | head -1 || true)
-if [[ ! "$code" =~ ^[0-9]{6}$ ]]; then fail "OTP code not found in message"; fi
+STEP="console otp"
+code=$(console_code "$EMAIL")
 
 STEP="auth.otp_verify"
 response=$(curl -sf -X POST http://localhost:3000/v1/commands/auth.otp_verify \
@@ -631,29 +638,11 @@ curl -sf -X POST http://localhost:3000/v1/commands/waitlist.join \
   -H 'Content-Type: application/json' \
   -d "{\"email\":\"${panel_email}\",\"country\":\"MX\"}" >/dev/null
 
-# Reads the newest code for one address; Mailpit search is scoped by that address.
-mailpit_code() {
-  local email="$1" id="" text="" value=""
-  local deadline=$((SECONDS + 30))
-  while (( SECONDS < deadline )); do
-    id=$(curl -sf "http://localhost:8025/api/v1/search?query=to:${email}" 2>/dev/null \
-      | jq -er '.messages[0].ID // empty' 2>/dev/null || true)
-    if [[ -n "$id" ]]; then break; fi
-    sleep 1
-  done
-  if [[ -z "$id" ]]; then fail "OTP message for ${email} not found in Mailpit"; fi
-  text=$(curl -sf "http://localhost:8025/api/v1/message/${id}" \
-    | jq -er '.Text // .HTML // empty')
-  value=$(grep -oE '[0-9]{6}' <<<"$text" | head -1 || true)
-  if [[ ! "$value" =~ ^[0-9]{6}$ ]]; then fail "OTP code for ${email} not found"; fi
-  printf '%s' "$value"
-}
-
 STEP="panel otp request"
 curl -sf -X POST http://localhost:3000/v1/commands/auth.otp_request \
   -H 'Content-Type: application/json' \
   -d "{\"email\":\"${panel_email}\"}" >/dev/null
-panel_code=$(mailpit_code "$panel_email")
+panel_code=$(console_code "$panel_email")
 
 STEP="panel session"
 status=$(curl -s -o "$SMOKE_TMP/panel-session.json" -D "$SMOKE_TMP/panel-session.headers" \

@@ -22,7 +22,8 @@ Turn an email into a scoped [API key](../glossary.md) for one [Account](../gloss
 - **Every tenant Command runs as the app DB role with `app.account_id` set in that transaction** — one DB role can serve many Accounts only if the scope is explicit and local.
 - **RLS fails closed when `app.account_id` is unset** — a missing scope must hide rows, not expose them.
 - **An idempotency key belongs to one Account and one Command** — retries must replay the same result, never a different write.
-- **Never log codes, keys or payloads** — logs are the easiest place to leak a credential.
+- **Never log codes, keys or payloads outside the dev console mailer** — logs are the easiest place to leak a credential; `EMAIL_PROVIDER=console` prints OTP mail only in local development, never in staging or production.
+- **OTP mail carries the outbox event id as its idempotency key** — an at-least-once retry must not deliver a second code.
 
 ## Decisions
 
@@ -43,6 +44,12 @@ Turn an email into a scoped [API key](../glossary.md) for one [Account](../gloss
 - **Problem:** API, worker and assistant share one DB role; a forgotten filter would cross tenants.
 - **Choice:** set `app.account_id` with a local setting inside the command transaction and enforce it with RLS on the app role.
 - **Keep aligned:** [scope helper](../../packages/core/src/db/scope.ts), [schema](../../packages/core/src/db/schema.ts), [RLS migration](../../packages/core/drizzle/0002_app_role_rls.sql), [command pipeline](../../packages/core/src/pipeline.ts).
+
+### Resend for staging/production, console for dev
+
+- **Problem:** the worker had no production email provider, and a real sender would leak OTP codes into the local workflow.
+- **Choice:** `EMAIL_PROVIDER=resend` sends through Resend with `RESEND_API_KEY` and a verified `MAIL_FROM`; the default `console` provider prints the whole mail to the worker log for local development.
+- **Keep aligned:** [resend adapter](../../packages/adapters/src/resend/email.ts), [worker mailer](../../apps/worker/src/email.ts), [worker env](../../.env.example).
 
 ### Idempotency in the command context
 

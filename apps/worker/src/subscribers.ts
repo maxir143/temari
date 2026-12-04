@@ -100,6 +100,7 @@ export function createSubscribers({
           to: email,
           subject: 'Tu código de Temari / Your Temari code',
           text: `Tu código de Temari / Your Temari code: ${code}\nVence / Expires at: ${expires_at}`,
+          idempotencyKey: envelope.id,
         });
       },
     ],

@@ -1,6 +1,6 @@
 # Panel e2e
 
-Agent-run flows against the real compose stack (Postgres, API, worker, Mailpit, panel).
+Agent-run flows against the real compose stack (Postgres, API, worker, panel).
 No Playwright/Puppeteer dependency (Chrome still required): `Bun.WebView` drives Chrome over CDP.
 CI runs it; the runner's Chrome is found by Bun via PATH.
 
@@ -13,8 +13,9 @@ E2E_KEEP=1 pnpm e2e         # leave the stack up for debugging
 E2E_BASE_URL=http://localhost:8080 pnpm e2e  # use an existing stack; no compose
 ```
 
-With `E2E_BASE_URL` set, the API and Mailpit are still expected on ports 3000 and 8025.
-The exit code of `pnpm e2e` is the exit code of `bun test`.
+With `E2E_BASE_URL` set, the API is still expected on port 3000, and the worker must run
+with `EMAIL_PROVIDER=console` in a compose project named `temari-e2e` (override with
+`E2E_COMPOSE_PROJECT`). The exit code of `pnpm e2e` is the exit code of `bun test`.
 
 ## Selector rule
 

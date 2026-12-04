@@ -52,7 +52,7 @@ export async function expectAccessible(
 
 export const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:8080';
 export const API = 'http://localhost:3000';
-export const MAILPIT = 'http://localhost:8025';
+const COMPOSE_PROJECT = process.env.E2E_COMPOSE_PROJECT ?? 'temari-e2e';
 
 const artifacts = `${import.meta.dir}/artifacts`;
 const defaultTimeout = 10_000;
@@ -238,27 +238,30 @@ export async function waitForUrl(view: Bun.WebView, url: string, timeoutMs = def
   }
 }
 
+/** Dev worker prints `MAIL> {json}`; read the newest code for this address. */
 export async function otpCode(email: string): Promise<string> {
   const deadline = Date.now() + 30_000;
-  let id = '';
   while (Date.now() < deadline) {
-    const response = await fetch(`${MAILPIT}/api/v1/search?query=to:${encodeURIComponent(email)}`)
-      .catch(() => null);
-    if (response?.ok) {
-      const result = await response.json() as { messages?: { ID?: string }[] };
-      id = result.messages?.[0]?.ID ?? '';
+    const proc = Bun.spawn(
+      ['docker', 'compose', '-p', COMPOSE_PROJECT, 'logs', 'worker'],
+      { stdout: 'pipe', stderr: 'ignore' },
+    );
+    const logs = await new Response(proc.stdout).text();
+    const lines = logs.split('\n').filter((line) => line.includes('MAIL> ')).reverse();
+    for (const line of lines) {
+      let mail: { to?: unknown; text?: unknown };
+      try {
+        mail = JSON.parse(line.slice(line.indexOf('MAIL> ') + 6)) as typeof mail;
+      } catch {
+        continue;
+      }
+      if (mail.to !== email || typeof mail.text !== 'string') continue;
+      const code = mail.text.match(/[0-9]{6}/)?.[0];
+      if (code) return code;
     }
-    if (id) break;
     await Bun.sleep(1_000);
   }
-  if (!id) throw new Error(`OTP message for ${email} not found in Mailpit`);
-
-  const response = await fetch(`${MAILPIT}/api/v1/message/${encodeURIComponent(id)}`);
-  if (!response.ok) throw new Error(`Mailpit message ${id} returned ${response.status}`);
-  const message = await response.json() as { Text?: string; HTML?: string };
-  const code = (message.Text ?? message.HTML ?? '').match(/[0-9]{6}/)?.[0];
-  if (!code) throw new Error(`OTP code for ${email} not found in Mailpit message`);
-  return code;
+  throw new Error(`OTP mail for ${email} not found in ${COMPOSE_PROJECT} worker logs`);
 }
 
 export async function step<T>(view: Bun.WebView, name: string, fn: () => Promise<T>): Promise<T> {

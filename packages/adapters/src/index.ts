@@ -10,6 +10,7 @@ export * from './meta-lead-ads/oauth.ts';
 export * from './meta-lead-ads/mapper.ts';
 export * from './outlook/api.ts';
 export * from './outlook/oauth.ts';
+export * from './resend/email.ts';
 export * from './twilio/signature.ts';
 export * from './twilio/send.ts';
 export * from './twilio/webhook.ts';

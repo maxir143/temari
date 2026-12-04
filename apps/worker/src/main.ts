@@ -20,17 +20,19 @@ async function main(): Promise<void> {
 
   const secretsKey = decodeSecretsKey(process.env.SECRETS_KEY);
 
-  const smtpUrl = process.env.SMTP_URL;
-  if (!smtpUrl) {
-    console.error('SMTP_URL is required');
+  // Dev prints mail to the worker log; staging/production must opt into Resend.
+  const provider = process.env.EMAIL_PROVIDER ?? 'console';
+  if (provider !== 'resend' && provider !== 'console') {
+    console.error(`EMAIL_PROVIDER must be resend or console, received ${JSON.stringify(provider)}`);
     process.exit(1);
   }
-
+  const resendApiKey = process.env.RESEND_API_KEY;
   const mailFrom = process.env.MAIL_FROM;
-  if (!mailFrom) {
-    console.error('MAIL_FROM is required');
+  if (provider === 'resend' && (!resendApiKey || !mailFrom)) {
+    console.error('RESEND_API_KEY and MAIL_FROM are required when EMAIL_PROVIDER=resend');
     process.exit(1);
   }
+  console.log(JSON.stringify({ event: 'mailer.configured', provider }));
 
   const configured = process.env.POLL_MS;
   const pollMs = configured === undefined ? 1000 : Number(configured);
@@ -93,7 +95,7 @@ async function main(): Promise<void> {
   const db = createDb(url);
   const subs = createSubscribers({
     db,
-    mailer: createMailer(smtpUrl, mailFrom),
+    mailer: createMailer({ provider, from: mailFrom, resendApiKey }),
     mappers: createMappers({ db, secretsKey, fetchImpl: fetch }),
     secretsKey,
     publicUrl: process.env.PUBLIC_URL,
