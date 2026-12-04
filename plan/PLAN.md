@@ -332,8 +332,8 @@ Start page: `http://localhost:8081/`.
    `temari-staging` database. False if staging kept old build-time URLs.
 2. Open `http://localhost:8080/`, enter an email outside
    `STAGING_SIGNUP_ALLOWLIST` and send the code. Assert it redirects to `/login`,
-   the waitlist status appears, and its landing link points at `:8081`. False
-   if the built panel still points at the old ports.
+   the waitlist status appears, and the served JS bundle still targets API
+   `:3000` and landing `:8081`. False if the built panel kept the old ports.
 3. Assert the `temari-staging` compose project owns api/panel/landing and the dev
    watcher PID file is gone. False if dev still holds the ports.
 4. Resize to 390×844 and assert no horizontal overflow.
