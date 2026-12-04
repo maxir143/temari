@@ -266,7 +266,7 @@ Goal: clean repo, then an agent-runnable e2e suite on Bun.WebView that also driv
   4. As a developer, I want a failed build or health check to leave the previous build running.
   5. As a developer, I want staging data to survive redeploys, with a dump before migration.
   6. As a developer, I want one command to see the active mode, SHA and health.
-- **Decisions:** `scripts/dev.sh`, `scripts/deploy.sh`, `scripts/stack.sh` and `compose.staging.yaml` live in the repo; state, backups, releases, logs, PID and the active-mode marker stay in `~/temari-staging`. Root `.env` is the only env file; scripts own the two mode differences (`EMAIL_PROVIDER`, `SIGNUP_ALLOWLIST`) and derive `DATABASE_URL`. The existing staging DB names are kept, so no role/data migration was needed. Build-time URLs are declared in `Dockerfile`, not patched per release.
+- **Decisions:** `scripts/dev.sh`, `scripts/deploy.sh`, `scripts/stack.sh` and `compose.staging.yaml` live in the repo; state, backups, releases, logs, PID and the active-mode marker stay in `~/temari-staging`. Root `.env` is the only env file; scripts own the two mode differences (`EMAIL_PROVIDER`, `SIGNUP_ALLOWLIST`) and derive `DATABASE_URL`. Deploy sets `EMAIL_PROVIDER=resend` and `SIGNUP_ALLOWLIST` from `STAGING_SIGNUP_ALLOWLIST`; `health_ok` asserts both in the running containers. The existing staging DB names are kept, so no role/data migration was needed. Build-time URLs are declared in `Dockerfile`, not patched per release.
 - **Test seams:** `bash -n`, `docker compose config`, `bash scripts/deploy.sh check`, HTTP health on the shared ports, and `pnpm dev` reaching `/health`.
 - **Operator surface:** `pnpm dev`, `pnpm main`, `pnpm stack status`, `pnpm dev:stop`. The heartbeat at `~/staging/status.json` now includes `mode`; the Mac ports mod can ignore its extra field. Staging binds loopback on `3000/8080/8081`; dev also exposes Postgres on `:5432`. Dev OTP codes print in the worker output.
 - No new test framework for shell scripts.
@@ -294,3 +294,46 @@ Goal: clean repo, then an agent-runnable e2e suite on Bun.WebView that also driv
 ## Later phases
 
 See `docs/vision.md` §Phases. Do not start phase 1 work before the M5 metric is read.
+
+## Prove (2026-12-04)
+
+Driver: `Bun.WebView` (no `scripts/agent-browser/` in this repo). One script per
+walk, report-only. Tape: `plan/evidence/<runId>.steps.jsonl`; screenshots beside
+it. Pi walks, Claude judges. No source fixes inside a walk; max 3 rounds.
+
+### Walk 1 — dev mode is usable with hot reload
+
+Actor: solo developer with `pnpm dev` running.
+Start page: `http://localhost:8081/`.
+
+1. Open the landing page and wait for the waitlist form. Assert it asks only for
+   email (`name=email`, `type=email`). Screenshot the form.
+2. Type `not-an-email` and submit. Assert the success message stays hidden and
+   the input reports `validity.typeMismatch` — false if validation silently
+   accepted junk.
+3. Replace it with a fresh `prove-dev-*` email and submit. Assert
+   `¡Listo! Te escribiremos cuando haya lugar.` appears, then assert exactly one
+   row in `waitlist_entries` of the `temari-dev` database. False if the landing
+   build args point at the wrong API or the dev DB is not migrated.
+4. Open `http://localhost:8080/`, log in with a fresh `prove-dev-*` email using
+   the OTP printed by the `temari-dev` worker, create the account if asked.
+   Assert the inbox region is visible at `/` and still visible after reload —
+   false if the API URL or session cookie origin drifted.
+5. Resize to 390×844. Assert `scrollWidth <= innerWidth + 1` — false if the dev
+   CSS has a desktop-only overflow.
+
+### Walk 2 — main takeover owns the same URLs
+
+Actor: solo developer after `pnpm main`.
+Start page: `http://localhost:8081/`.
+
+1. Submit a fresh `prove-main-*` email through the landing form. Assert the same
+   success message and exactly one row in `waitlist_entries` of the
+   `temari-staging` database. False if staging kept old build-time URLs.
+2. Open `http://localhost:8080/`, enter an email outside
+   `STAGING_SIGNUP_ALLOWLIST` and send the code. Assert it redirects to `/login`,
+   the waitlist status appears, and its landing link points at `:8081`. False
+   if the built panel still points at the old ports.
+3. Assert the `temari-staging` compose project owns api/panel/landing and the dev
+   watcher PID file is gone. False if dev still holds the ports.
+4. Resize to 390×844 and assert no horizontal overflow.
