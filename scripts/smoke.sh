@@ -91,7 +91,7 @@ fi
 STEP="waitlist.join"
 curl -sf -X POST http://localhost:3000/v1/commands/waitlist.join \
   -H 'Content-Type: application/json' \
-  -d "{\"email\":\"${EMAIL}\",\"country\":\"MX\"}" >/dev/null
+  -d "{\"email\":\"${EMAIL}\"}" >/dev/null
 
 STEP="auth.otp_request"
 curl -sf -X POST http://localhost:3000/v1/commands/auth.otp_request \
@@ -623,7 +623,7 @@ STEP="panel waitlist"
 panel_email="panel-smoke@ejemplo.test"
 curl -sf -X POST http://localhost:3000/v1/commands/waitlist.join \
   -H 'Content-Type: application/json' \
-  -d "{\"email\":\"${panel_email}\",\"country\":\"MX\"}" >/dev/null
+  -d "{\"email\":\"${panel_email}\"}" >/dev/null
 
 STEP="panel otp request"
 curl -sf -X POST http://localhost:3000/v1/commands/auth.otp_request \

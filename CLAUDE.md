@@ -14,7 +14,7 @@ pnpm 12 via corepack (`corepack enable`). Node 24.
 - `pnpm typecheck` / `pnpm test` / `pnpm check:docs` — the same checks CI runs. Tests run one package at a time: parallel PGlite suites time out.
 - `pnpm --filter @temari/core test` — one package. `pnpm --filter @temari/core exec vitest run src/outbox.test.ts -t "claims"` — one file or test.
 - `pnpm --filter @temari/core db:generate` — create a migration after changing `packages/core/src/db/schema.ts`. Never hand-edit the generated SQL.
-- `SIGNUP_ALLOWLIST` — comma-separated emails allowed to create an account (trimmed, case-insensitive). Empty = open signup.
+- `SIGNUP_ALLOWLIST` — comma-separated emails allowed to create an account (trimmed, case-insensitive). Empty = open signup. New emails outside it join the waitlist and get no code; existing users can still request one.
 - `CORS_ORIGINS` — comma-separated origins allowed to use the session cookie; panel and API must be same-site for `SameSite=Strict`.
 - `WEBHOOK_ALLOW_PRIVATE` — `1` only for local tests/smoke: allows http and private webhook URLs at save and fetch time.
 - `EMAIL_PROVIDER` — `console` (default, dev) prints OTP mail to the worker log; `resend` (staging/production) sends it and requires `RESEND_API_KEY` and a verified `MAIL_FROM`.

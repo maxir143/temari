@@ -482,7 +482,7 @@ describe('executeCommand', () => {
         actor: { type: 'system', id: 'test_runner' },
         correlationId: ctx.correlationId,
       };
-      await executeCommand(db, 'waitlist.join', { email: probeEmail, country: 'MX' }, systemCtx);
+      await executeCommand(db, 'waitlist.join', { email: probeEmail }, systemCtx);
       await executeCommand(db, 'auth.otp_request', { email: probeEmail }, systemCtx);
 
       const [otpEvent] = await db.select().from(outbox)

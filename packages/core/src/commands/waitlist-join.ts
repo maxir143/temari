@@ -10,9 +10,6 @@ export const waitlistJoinHandler: Handler = async (tx, input) => {
   await tx.insert(waitlistEntries).values({
     id: newId(),
     email: parsed.email,
-    name: parsed.name,
-    company: parsed.company,
-    country: parsed.country,
   }).onConflictDoNothing({ target: waitlistEntries.email });
 
   return { output: { ok: true }, events: [] };

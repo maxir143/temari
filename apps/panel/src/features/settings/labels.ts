@@ -23,6 +23,15 @@ export function formatMinute(minute: number): string {
   return `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 }
 
+export function connectionSummary(items: ConnectionItem[]): string {
+  if (items.length === 0) return 'Sin conexiones';
+  return items
+    .map((item) => item.external_ref_display
+      ? `${item.label} · ${item.external_ref_display}`
+      : item.label)
+    .join(' · ');
+}
+
 export function connectionStatus(items: ConnectionItem[]): {
   label: string;
   variant: 'default' | 'secondary' | 'destructive';

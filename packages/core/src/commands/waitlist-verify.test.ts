@@ -33,7 +33,7 @@ describe('waitlist gate: no enumeration and no bypass', () => {
   afterEach(() => setAllowlist(originalAllowlist));
 
   const join = (email: string, extra: Record<string, unknown> = {}) =>
-    executeCommand(db, 'waitlist.join', { email, country: 'MX', ...extra }, ctx);
+    executeCommand(db, 'waitlist.join', { email, ...extra }, ctx);
   const verify = (email: string, code: string, withAccount = true) =>
     executeCommand(db, 'auth.otp_verify', {
       email,
@@ -53,8 +53,9 @@ describe('waitlist gate: no enumeration and no bypass', () => {
 
   it('returns invalid_code, never signup_not_approved, before a valid code', async () => {
     const email = 'probe@example.com';
-    setAllowlist(otherEmail);
+    setAllowlist(email);
     await requestOtp(email);
+    setAllowlist(otherEmail);
     const valid = await latestCode();
     const wrong = valid === '000000' ? '000001' : '000000';
 
@@ -81,8 +82,11 @@ describe('waitlist gate: no enumeration and no bypass', () => {
     expect(await db.select().from(users)).toHaveLength(1);
 
     // A different email must not open the gate.
+    setAllowlist(otherEmail);
     await requestOtp(otherEmail);
-    await expect(verify(otherEmail, await latestCode())).rejects.toMatchObject({
+    const otherCode = await latestCode();
+    setAllowlist('mixed@example.com');
+    await expect(verify(otherEmail, otherCode)).rejects.toMatchObject({
       code: 'signup_not_approved',
     });
     expect(await db.select().from(users)).toHaveLength(1);
@@ -124,8 +128,9 @@ describe('waitlist gate: no enumeration and no bypass', () => {
 
   it('consumes one code once under concurrent verifies (unapproved)', async () => {
     const email = 'race-unapproved@example.com';
-    process.env.SIGNUP_ALLOWLIST = otherEmail;
+    setAllowlist(email);
     await requestOtp(email);
+    setAllowlist(otherEmail);
     const code = await latestCode();
 
     const results = await Promise.allSettled([
@@ -163,10 +168,8 @@ describe('waitlist gate: no enumeration and no bypass', () => {
 
   it('enforces input limits on the public join contract', async () => {
     const invalid = [
-      { name: 'a'.repeat(201), country: 'MX' },
-      { company: 'b'.repeat(201), country: 'MX' },
-      { country: 'US' },
-      { name: 'ok', country: 'MX', email: `${'a'.repeat(250)}@example.com` },
+      { email: `${'a'.repeat(250)}@example.com` },
+      { email: 'not-an-email' },
     ];
     for (const extra of invalid) {
       await expect(join('limits@example.com', extra)).rejects.toMatchObject({
@@ -175,16 +178,16 @@ describe('waitlist gate: no enumeration and no bypass', () => {
     }
     expect(await db.select().from(waitlistEntries)).toEqual([]);
 
-    expect(await join('limits@example.com', {
-      name: 'a'.repeat(200), company: 'b'.repeat(200), country: 'ES',
-    })).toEqual({ ok: true });
+    expect(await join('limits@example.com')).toEqual({ ok: true });
     expect(await db.select().from(waitlistEntries)).toHaveLength(1);
   });
 
   it('keeps plus addressing exact in the allowlist', async () => {
-    setAllowlist('plus@example.com');
+    setAllowlist('plus+tag@example.com');
     await requestOtp('plus+tag@example.com');
-    await expect(verify('plus+tag@example.com', await latestCode())).rejects.toMatchObject({
+    const code = await latestCode();
+    setAllowlist('plus@example.com');
+    await expect(verify('plus+tag@example.com', code)).rejects.toMatchObject({
       code: 'signup_not_approved',
     });
 
@@ -205,15 +208,19 @@ describe('waitlist gate: no enumeration and no bypass', () => {
     }
     await expect(verify('allowed@example.com', code)).resolves.toMatchObject({ created: true });
 
-    setAllowlist('other＠example.com');
+    setAllowlist('other@example.com');
     await requestOtp('other@example.com');
-    await expect(verify('other@example.com', await latestCode())).rejects.toMatchObject({
+    const otherCode = await latestCode();
+    setAllowlist('other＠example.com');
+    await expect(verify('other@example.com', otherCode)).rejects.toMatchObject({
       code: 'signup_not_approved',
     });
 
-    setAllowlist('later@example.com.');
+    setAllowlist('later@example.com');
     await requestOtp('later@example.com');
-    await expect(verify('later@example.com', await latestCode())).rejects.toMatchObject({
+    const laterCode = await latestCode();
+    setAllowlist('later@example.com.');
+    await expect(verify('later@example.com', laterCode)).rejects.toMatchObject({
       code: 'signup_not_approved',
     });
     expect((await db.select().from(users)).map((row) => row.email)).toEqual(['allowed@example.com']);
@@ -230,9 +237,10 @@ describe('waitlist gate: no enumeration and no bypass', () => {
     await requestOtp('open@example.com');
     await expect(verify('open@example.com', await latestCode())).resolves.toMatchObject({ created: true });
 
-    setAllowlist('nobody@example.com');
     await requestOtp('late@example.com');
-    await expect(verify('late@example.com', await latestCode())).rejects.toMatchObject({
+    const lateCode = await latestCode();
+    setAllowlist('nobody@example.com');
+    await expect(verify('late@example.com', lateCode)).rejects.toMatchObject({
       code: 'signup_not_approved',
     });
 
@@ -257,11 +265,12 @@ describe('waitlist gate: no enumeration and no bypass', () => {
     await db.insert(waitlistEntries).values({
       id: newId(),
       email: 'approved@example.com',
-      country: 'MX',
     });
-    setAllowlist(otherEmail);
+    setAllowlist('approved@example.com');
     await requestOtp('approved@example.com');
-    await expect(verify('approved@example.com', await latestCode())).rejects.toMatchObject({
+    const code = await latestCode();
+    setAllowlist(otherEmail);
+    await expect(verify('approved@example.com', code)).rejects.toMatchObject({
       code: 'signup_not_approved',
     });
 

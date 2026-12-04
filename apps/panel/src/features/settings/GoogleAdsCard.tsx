@@ -1,12 +1,22 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { Button } from '../../components/ui/button';
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '../../components/ui/dialog';
 import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
 import { API_URL } from '../../config';
 import { command, query } from '../../lib/api';
-import { CopyButton } from './CopyButton';
 import { ConnectionCard } from './ConnectionCard';
+import { CopyButton } from './CopyButton';
 import { saveErrorMessage } from './errors';
 import { settingsKeys } from './keys';
 import type { ConnectionItem } from './labels';
@@ -23,6 +33,7 @@ export function GoogleAdsCard({
   onDisconnect: () => void;
 }) {
   const queryClient = useQueryClient();
+  const [open, setOpen] = useState(false);
   const [name, setName] = useState('Formulario de Google Ads');
   const [nameError, setNameError] = useState<string | null>(null);
   const [revealed, setRevealed] = useState<Revealed | null>(null);
@@ -46,6 +57,13 @@ export function GoogleAdsCard({
     },
   });
 
+  function changeOpen(next: boolean) {
+    setOpen(next);
+    setRevealed(null);
+    setNameError(null);
+    mutation.reset();
+  }
+
   function create(event: FormEvent) {
     event.preventDefault();
     const trimmed = name.trim();
@@ -62,54 +80,77 @@ export function GoogleAdsCard({
   return (
     <ConnectionCard
       title="Google Ads"
-      description="Recibe los leads de tus formularios en Temari con una clave por formulario."
       items={items}
       busy={busy}
       onDisconnect={onDisconnect}
-    >
-      <form className="space-y-2" onSubmit={create}>
-        <Label htmlFor="google-ads-name">Nombre de la conexión</Label>
-        <Input
-          id="google-ads-name"
-          value={name}
-          maxLength={80}
-          onChange={(event) => setName(event.target.value)}
-          aria-invalid={Boolean(nameError)}
-          aria-describedby={nameError ? 'google-ads-name-error' : undefined}
-        />
-        {nameError && (
-          <p id="google-ads-name-error" role="alert" className="text-sm text-destructive">{nameError}</p>
-        )}
-        <Button type="submit" size="sm" disabled={mutation.isPending}>
-          {mutation.isPending ? 'Creando…' : 'Crear conexión'}
-        </Button>
-      </form>
-      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      action={
+        <Dialog open={open} onOpenChange={changeOpen}>
+          <DialogTrigger asChild>
+            <Button size="sm" disabled={mutation.isPending} aria-label="Configurar Google Ads">
+              Configurar
+            </Button>
+          </DialogTrigger>
+          <DialogContent
+            showCloseButton={!revealed && !mutation.isPending}
+            onEscapeKeyDown={(event) => (revealed || mutation.isPending) && event.preventDefault()}
+            onInteractOutside={(event) => (revealed || mutation.isPending) && event.preventDefault()}
+          >
+            <DialogHeader>
+              <DialogTitle>Configurar Google Ads</DialogTitle>
+              <DialogDescription>
+                Recibe los leads de tus formularios en Temari con una clave por formulario.
+              </DialogDescription>
+            </DialogHeader>
+            <form className="space-y-2" onSubmit={create}>
+              <Label htmlFor="google-ads-name">Nombre de la conexión</Label>
+              <Input
+                id="google-ads-name"
+                value={name}
+                maxLength={80}
+                onChange={(event) => setName(event.target.value)}
+                aria-invalid={Boolean(nameError)}
+                aria-describedby={nameError ? 'google-ads-name-error' : undefined}
+              />
+              {nameError && (
+                <p id="google-ads-name-error" role="alert" className="text-sm text-destructive">{nameError}</p>
+              )}
+              <Button type="submit" size="sm" disabled={mutation.isPending}>
+                {mutation.isPending ? 'Creando…' : 'Crear conexión'}
+              </Button>
+            </form>
+            {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
-      {revealed && (
-        <div role="status" className="space-y-3 rounded-lg border bg-muted/30 p-3">
-          <p className="font-medium">Guarda esta clave: no la volverás a ver.</p>
-          <SecretLine
-            id="google-ads-webhook"
-            label="URL del webhook"
-            value={revealed.webhookUrl}
-            missing="No pudimos obtener la URL del webhook. Vuelve a crear la conexión."
-          />
-          <SecretLine
-            id="google-ads-secret"
-            label="Clave"
-            value={revealed.secret}
-            missing="La respuesta no incluyó la clave. Crea otra conexión para obtenerla."
-          />
-          <ol className="list-inside list-decimal space-y-1 text-muted-foreground">
-            <li>Abre el formulario de leads en Google Ads y ve a la configuración del webhook.</li>
-            <li>Pega la URL del webhook en el campo correspondiente.</li>
-            <li>Pega la clave y guarda el formulario.</li>
-          </ol>
-          <Button variant="outline" size="sm" onClick={() => { setRevealed(null); mutation.reset(); }}>Listo</Button>
-        </div>
-      )}
-    </ConnectionCard>
+            {revealed && (
+              <div role="status" className="space-y-3 rounded-lg border bg-muted/30 p-3">
+                <p className="font-medium">Guarda esta clave: no la volverás a ver.</p>
+                <SecretLine
+                  id="google-ads-webhook"
+                  label="URL del webhook"
+                  value={revealed.webhookUrl}
+                  missing="No pudimos obtener la URL del webhook. Vuelve a crear la conexión."
+                />
+                <SecretLine
+                  id="google-ads-secret"
+                  label="Clave"
+                  value={revealed.secret}
+                  missing="La respuesta no incluyó la clave. Crea otra conexión para obtenerla."
+                />
+                <ol className="list-inside list-decimal space-y-1 text-muted-foreground">
+                  <li>Abre el formulario de leads en Google Ads y ve a la configuración del webhook.</li>
+                  <li>Pega la URL del webhook en el campo correspondiente.</li>
+                  <li>Pega la clave y guarda el formulario.</li>
+                </ol>
+                <DialogFooter>
+                  <DialogClose asChild>
+                    <Button variant="outline" size="sm">Listo</Button>
+                  </DialogClose>
+                </DialogFooter>
+              </div>
+            )}
+          </DialogContent>
+        </Dialog>
+      }
+    />
   );
 }
 

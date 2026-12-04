@@ -8,14 +8,12 @@ import type { ConnectionItem } from './labels';
 export function OAuthSourceCard({
   kind,
   title,
-  description,
   items,
   busy,
   onDisconnect,
 }: {
   kind: ConnectKind;
   title: string;
-  description: string;
   items: ConnectionItem[];
   busy: boolean;
   onDisconnect: () => void;
@@ -29,20 +27,21 @@ export function OAuthSourceCard({
   return (
     <ConnectionCard
       title={title}
-      description={description}
       items={items}
       busy={busy}
       onDisconnect={onDisconnect}
+      action={
+        <Button
+          size="sm"
+          disabled={mutation.isPending}
+          aria-label={mutation.isPending ? `Conectando ${title}…` : `Conectar ${title}`}
+          aria-describedby={error ? `connect-error-${kind}` : undefined}
+          onClick={() => mutation.mutate()}
+        >
+          {mutation.isPending ? 'Conectando…' : 'Conectar'}
+        </Button>
+      }
     >
-      <Button
-        size="sm"
-        disabled={mutation.isPending}
-        aria-label={mutation.isPending ? `Conectando ${title}…` : `Conectar ${title}`}
-        aria-describedby={error ? `connect-error-${kind}` : undefined}
-        onClick={() => mutation.mutate()}
-      >
-        {mutation.isPending ? 'Conectando…' : 'Conectar'}
-      </Button>
       {error && (
         <p id={`connect-error-${kind}`} role="alert" className="text-sm text-destructive">
           {error}

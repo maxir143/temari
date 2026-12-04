@@ -8,7 +8,7 @@ This file is the only place where terms are defined. Other docs link here and do
 - **User** — a person who logs into an account. One user can belong to several accounts through a membership with a role (`owner | admin | agent`).
 - **API key** — a credential scoped to one account. Its rights are its grants intersected with the creator's current rights.
 - **Session** — a short-lived API key for the panel, held in the `tmr_session` httpOnly cookie and trusted only with an allowlisted Origin.
-- **Waitlist entry** — a landing signup email that records interest; it has no effect on who can create a User.
+- **Waitlist entry** — an email that records interest, from the landing form or from a login attempt that the signup allowlist refuses; it has no effect on who can create a User.
 - **Actor** — whoever issued a command: `user | assistant | api_key | system | integration`. It is stamped on every event.
 
 ## CRM

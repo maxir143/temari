@@ -7,14 +7,15 @@ import {
   fill,
   login,
   openView,
+  saveScreenshot,
   statusTexts,
   step,
   waitForRoleCount,
   waitForUrl,
 } from './lib';
 
-// One account per file: OTP verify is limited to ten per minute per client IP.
-const email = `e2e-settings-${crypto.randomUUID()}@ejemplo.test`;
+// Fixed account allowlisted in scripts/e2e.sh; OTP verify is IP-rate-limited.
+const email = 'e2e-settings@ejemplo.test';
 // Reserved .invalid TLD: no real outbound traffic can reach this host.
 const webhookUrl = 'https://temari-e2e.invalid/hook';
 let view!: Bun.WebView;
@@ -52,7 +53,8 @@ async function bodyText(): Promise<string> {
 
 async function isChecked(selector: string): Promise<boolean> {
   return view.evaluate(
-    `document.querySelector(${JSON.stringify(selector)})?.getAttribute('aria-checked') === 'true'`,
+    `(() => { const node = document.querySelector(${JSON.stringify(selector)});
+      return node?.getAttribute('aria-checked') === 'true' || node?.checked === true; })()`,
   ) as Promise<boolean>;
 }
 
@@ -63,12 +65,13 @@ async function isEnabled(selector: string): Promise<boolean> {
 }
 
 /** bun's click needs the element inside the viewport; long settings forms scroll. */
-async function clickVisible(role: string, name: string, options: { exact?: boolean } = {}): Promise<void> {
+async function clickVisible(role: string, name: string, options: { exact?: boolean } = {}): Promise<string> {
   const selector = await byRole(view, role, name, options);
   await view.evaluate(
     `document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: 'center' })`,
   );
   await view.click(selector);
+  return selector;
 }
 
 test('settings tabs are reachable by name and change the URL', async () => {
@@ -110,6 +113,7 @@ test('source cards name their controls and Google Ads reveals its webhook URL an
   });
 
   await step(view, 'sources-twilio', async () => {
+    await clickVisible('button', 'Configurar Twilio');
     for (const label of [
       'Nombre',
       'SID de cuenta',
@@ -120,9 +124,11 @@ test('source cards name their controls and Google Ads reveals its webhook URL an
       await byRole(view, 'textbox', label);
     }
     expect(await isEnabled(await byRole(view, 'button', 'Conectar Twilio'))).toBe(true);
+    await clickVisible('button', 'Cerrar');
   });
 
   await step(view, 'sources-google-ads', async () => {
+    await clickVisible('button', 'Configurar Google Ads');
     await fill(view, 'Nombre de la conexión', `E2E ${crypto.randomUUID()}`);
     await clickVisible('button', 'Crear conexión');
     await expectStatus('Guarda esta clave');
@@ -152,6 +158,108 @@ test('availability changes survive a reload', async () => {
     await view.reload();
     await waitForUrl(view, `${BASE}/ajustes/disponibilidad`);
     expect(await isChecked(await byRole(view, 'switch', 'Activar Lunes'))).toBe(savedState);
+  });
+});
+
+test('W3 sources rows align at 1440x900 and the Google Ads secret survives Escape', async () => {
+  view.resize(1440, 900);
+  await step(view, 'w3-sources-open', async () => {
+    await view.navigate(`${BASE}/ajustes/fuentes`);
+    await waitForUrl(view, `${BASE}/ajustes/fuentes`);
+    await byRole(view, 'navigation', 'Secciones de ajustes');
+    await byRole(view, 'heading', 'Anuncios');
+    await saveScreenshot(view, 'w3-sources-full', true);
+  });
+
+  await step(view, 'w3-groups-and-rows', async () => {
+    for (const heading of ['Anuncios', 'Mensajería', 'Correo']) {
+      await byRole(view, 'heading', heading);
+    }
+    const rows = await view.evaluate('document.querySelectorAll("h3[title]").length') as number;
+    expect(rows).toBe(5);
+    await expectAccessible(view, 'w3 sources rows');
+  });
+
+  await step(view, 'w3-action-alignment', async () => {
+    const buttons = [
+      'Conectar Meta Lead Ads',
+      'Configurar Google Ads',
+      'Configurar Twilio',
+      'Conectar Gmail',
+      'Conectar Outlook',
+    ];
+    const xs: number[] = [];
+    for (const name of buttons) {
+      const selector = await byRole(view, 'button', name);
+      xs.push(await view.evaluate(
+        `document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect().x`,
+      ) as number);
+    }
+    for (const x of xs) expect(Math.abs(x - xs[0]!)).toBeLessThanOrEqual(2);
+  });
+
+  await step(view, 'w3-google-ads-dialog', async () => {
+    await clickVisible('button', 'Configurar Google Ads');
+    await byRole(view, 'dialog', 'Configurar Google Ads');
+    await expectAccessible(view, 'w3 google ads dialog');
+    await fill(view, 'Nombre de la conexión', `E2E ${crypto.randomUUID()}`);
+    await clickVisible('button', 'Crear conexión');
+    await expectStatus('Guarda esta clave');
+    const shown = (await statusTexts(view)).join(' ');
+    expect(shown).toContain('URL del webhook');
+    expect(shown).toMatch(/tmrs_[A-Za-z0-9_-]{43}/);
+    await expectAccessible(view, 'w3 google ads secret');
+    await view.press('Escape');
+    await byRole(view, 'dialog', 'Configurar Google Ads');
+    await clickVisible('button', 'Listo');
+    await waitForRoleCount(view, 'dialog', 'Configurar Google Ads', 0);
+  });
+});
+
+test('W4 webhook events are grouped and two checked events can be created', async () => {
+  await openSettings('/ajustes/webhooks', 'w4-webhooks');
+  const url = `https://temari-e2e-w4-${crypto.randomUUID()}.invalid/hook`;
+
+  await step(view, 'w4-event-groups', async () => {
+    await clickVisible('button', 'Nuevo webhook');
+    await byRole(view, 'dialog', 'Nuevo webhook');
+    // Chrome exposes these CSS-uppercased headings with uppercase accessible names.
+    for (const heading of ['Leads', 'Citas', 'Mensajes', 'Bajas', 'Sistema']) {
+      await byRole(view, 'heading', heading, { ignoreCase: true });
+    }
+    await expectAccessible(view, 'w4 new webhook dialog');
+  });
+
+  await step(view, 'w4-no-events', async () => {
+    await clickVisible('button', 'Crear webhook');
+    await expectStatus('Elige al menos un evento.');
+    await expectAccessible(view, 'w4 no events error');
+  });
+
+  await step(view, 'w4-two-events', async () => {
+    const first = await clickVisible('checkbox', 'Lead recibido', { exact: false });
+    const second = await clickVisible('checkbox', 'Cita agendada', { exact: false });
+    expect(await isChecked(first)).toBe(true);
+    expect(await isChecked(second)).toBe(true);
+    await expectAccessible(view, 'w4 events checked');
+  });
+
+  await step(view, 'w4-create', async () => {
+    await fill(view, 'URL del webhook', url);
+    await clickVisible('button', 'Crear webhook');
+    await byRole(view, 'heading', 'Tu webhook está listo');
+    await expectAccessible(view, 'w4 webhook created');
+    await saveScreenshot(view, 'w4-webhooks-dialog');
+    await clickVisible('button', 'Listo');
+    await waitForRoleCount(view, 'heading', 'Tu webhook está listo', 0);
+  });
+
+  await step(view, 'w4-cleanup', async () => {
+    await byRole(view, 'heading', url);
+    await clickVisible('button', 'Eliminar');
+    await byRole(view, 'dialog', 'Eliminar webhook');
+    await clickVisible('button', 'Eliminar');
+    await waitForRoleCount(view, 'heading', url, 0);
   });
 });
 

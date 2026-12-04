@@ -53,7 +53,7 @@ describe('api app', () => {
   }
 
   async function signup(email: string = EMAIL): Promise<Signup> {
-    await executeCommand(db, 'waitlist.join', { email, country: 'MX' }, systemCtx);
+    await executeCommand(db, 'waitlist.join', { email }, systemCtx);
     expect((await otpRequest(email)).status).toBe(200);
     const code = await otpCode();
     const res = await otpVerify({ email, code, account });
@@ -69,7 +69,7 @@ describe('api app', () => {
   });
 
   it('signs up through public OTP commands and returns a fresh api key', async () => {
-    await executeCommand(db, 'waitlist.join', { email: EMAIL, country: 'MX' }, systemCtx);
+    await executeCommand(db, 'waitlist.join', { email: EMAIL }, systemCtx);
     expect((await otpRequest(EMAIL, { 'x-request-id': 'req_123' })).status).toBe(200);
     const code = await otpCode();
     expect(code).toMatch(/^[0-9]{6}$/);
@@ -230,7 +230,7 @@ describe('api app', () => {
   });
 
   it('returns 422 when a new user verifies without an account', async () => {
-    await executeCommand(db, 'waitlist.join', { email: EMAIL, country: 'MX' }, systemCtx);
+    await executeCommand(db, 'waitlist.join', { email: EMAIL }, systemCtx);
     expect((await otpRequest()).status).toBe(200);
     const code = await otpCode();
 

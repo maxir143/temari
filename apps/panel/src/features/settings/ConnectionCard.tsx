@@ -1,72 +1,48 @@
 import { useState, type ReactNode } from 'react';
+import { ConfirmDialog } from '../../components/confirm-dialog';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
-import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from '../../components/ui/card';
 import { cn } from '../../lib/utils';
-import { ConfirmDialog } from '../../components/confirm-dialog';
-import { connectionStatus, type ConnectionItem } from './labels';
+import { connectionStatus, connectionSummary, type ConnectionItem } from './labels';
 
 export function ConnectionCard({
   title,
-  description,
   items,
   busy = false,
   onDisconnect,
+  action,
   children,
 }: {
   title: string;
-  description: string;
   items: ConnectionItem[];
   busy?: boolean;
   onDisconnect?: () => void;
+  action: ReactNode;
   children?: ReactNode;
 }) {
   const [confirmOpen, setConfirmOpen] = useState(false);
   const status = connectionStatus(items);
   const active = items.filter((item) => item.status === 'active');
+  const summary = connectionSummary(items);
 
   return (
-    <Card className="gap-4">
-      <CardHeader>
-        <div className="flex items-start justify-between gap-3">
-          <CardTitle className="text-base">{title}</CardTitle>
-          <Badge variant={status.variant} className={cn(status.label === 'Conectado' && 'bg-emerald-600')}>
-            {status.label}
-          </Badge>
-        </div>
-        <CardDescription>{description}</CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3 text-sm">
-        {items.length > 0 ? (
-          <ul className="space-y-1">
-            {items.map((item) => (
-              <li key={item.id} className="flex min-w-0 gap-2">
-                <span className="min-w-0 truncate font-medium" title={item.label}>{item.label}</span>
-                {item.external_ref_display && (
-                  <span className="min-w-0 truncate text-muted-foreground" title={item.external_ref_display}>
-                    · {item.external_ref_display}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p className="text-muted-foreground">Aún no hay conexiones de este tipo.</p>
-        )}
-        {children}
-      </CardContent>
-      {onDisconnect && active.length > 0 && (
-        <CardFooter className="justify-end border-t pt-4">
-          <Button
-            variant="outline"
-            size="sm"
-            disabled={busy}
-            onClick={() => setConfirmOpen(true)}
-          >
+    <div className="grid grid-cols-1 items-center gap-4 rounded-lg border px-4 py-2.5 md:grid-cols-[19rem_15rem_minmax(0,1fr)]">
+      <div className="flex min-w-0 items-center gap-2">
+        <h3 className="min-w-0 truncate text-sm font-medium" title={title}>{title}</h3>
+        <Badge variant={status.variant} className={cn(status.label === 'Conectado' && 'bg-emerald-700')}>
+          {status.label}
+        </Badge>
+      </div>
+      <div className="flex gap-2">
+        {action}
+        {onDisconnect && active.length > 0 && (
+          <Button variant="outline" size="sm" disabled={busy} onClick={() => setConfirmOpen(true)}>
             Desconectar
           </Button>
-        </CardFooter>
-      )}
+        )}
+      </div>
+      <p className="min-w-0 truncate text-sm text-muted-foreground" title={summary}>{summary}</p>
+      {children && <div className="min-w-0 md:col-span-3">{children}</div>}
       <ConfirmDialog
         open={confirmOpen}
         onOpenChange={setConfirmOpen}
@@ -78,6 +54,6 @@ export function ConnectionCard({
         destructive
         onConfirm={onDisconnect ?? (() => {})}
       />
-    </Card>
+    </div>
   );
 }

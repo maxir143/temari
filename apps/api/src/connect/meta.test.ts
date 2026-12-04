@@ -69,7 +69,7 @@ describe('Meta connect', () => {
       },
     });
 
-    await executeCommand(db, 'waitlist.join', { email: EMAIL, country: 'MX' }, systemCtx);
+    await executeCommand(db, 'waitlist.join', { email: EMAIL }, systemCtx);
     expect((await app.request('/v1/commands/auth.otp_request', {
       method: 'POST', headers: json, body: JSON.stringify({ email: EMAIL }),
     })).status).toBe(200);

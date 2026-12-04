@@ -58,6 +58,42 @@ const artifacts = `${import.meta.dir}/artifacts`;
 const defaultTimeout = 10_000;
 let marker = 0;
 
+/** Runs SQL as the compose Postgres superuser; returns stripped stdout. */
+export async function dbScalar(sql: string): Promise<string> {
+  const proc = Bun.spawn([
+    'docker', 'compose', '-p', COMPOSE_PROJECT, 'exec', '-T', 'postgres', 'sh', '-c',
+    'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Atqc "$1"', 'sh', sql,
+  ], { stdout: 'pipe', stderr: 'pipe' });
+  const [out, err] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+  ]);
+  if (await proc.exited !== 0) throw new Error(`SQL failed (${sql}): ${err.trim()}`);
+  return out.trim();
+}
+
+/** Success screenshots are explicit; `step` only writes artifacts on failure. */
+export async function saveScreenshot(
+  view: Bun.WebView,
+  name: string,
+  fullPage = false,
+): Promise<string> {
+  mkdirSync(artifacts, { recursive: true });
+  const path = `${artifacts}/${name}.png`;
+  if (!fullPage) {
+    await Bun.write(path, await view.screenshot());
+    return path;
+  }
+  const size = await view.evaluate(`({ width: document.documentElement.scrollWidth, height: document.documentElement.scrollHeight })`) as { width: number; height: number };
+  const { data } = await view.cdp('Page.captureScreenshot', {
+    format: 'png',
+    captureBeyondViewport: true,
+    clip: { x: 0, y: 0, width: size.width, height: size.height, scale: 1 },
+  });
+  await Bun.write(path, Buffer.from(data, 'base64'));
+  return path;
+}
+
 export function openView(): Bun.WebView {
   return new Bun.WebView({ width: 1280, height: 800 });
 }
@@ -81,7 +117,7 @@ export async function api(
   return view.evaluate(expression) as Promise<{ status: number; body: unknown }>;
 }
 
-type RoleOptions = { exact?: boolean };
+type RoleOptions = { exact?: boolean; ignoreCase?: boolean };
 
 function normalizeText(text: string): string {
   return text.replace(/\s+/g, ' ').trim();
@@ -99,14 +135,14 @@ async function accessibleNodes(
     backendNodeId: root.backendNodeId,
     role,
   };
-  if (options.exact !== false) query.accessibleName = name;
+  if (options.exact !== false && !options.ignoreCase) query.accessibleName = name;
   const { nodes } = await view.cdp('Accessibility.queryAXTree', query);
-  const needle = normalizeText(name);
+  const needle = normalizeText(name).toLowerCase();
   return (nodes ?? []).filter((node) => {
     if (!node.backendDOMNodeId || node.ignored) return false;
-    if (options.exact !== false) return true;
-    const actual = typeof node.name?.value === 'string' ? node.name.value : '';
-    return normalizeText(actual).includes(needle);
+    if (options.exact !== false && !options.ignoreCase) return true;
+    const actual = normalizeText(typeof node.name?.value === 'string' ? node.name.value : '').toLowerCase();
+    return options.exact === false ? actual.includes(needle) : actual === needle;
   });
 }
 

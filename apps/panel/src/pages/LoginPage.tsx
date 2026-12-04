@@ -48,14 +48,20 @@ export function LoginPage() {
   const [timezone, setTimezone] = useState(defaultTimezone.MX);
   const [error, setError] = useState<string | null>(null);
   const [showWaitlist, setShowWaitlist] = useState(false);
+  const [waitlisted, setWaitlisted] = useState(false);
   const [busy, setBusy] = useState(false);
 
   async function sendCode() {
     setBusy(true);
     setError(null);
     setShowWaitlist(false);
+    setWaitlisted(false);
     try {
-      await command('auth.otp_request', { email });
+      const result = await command('auth.otp_request', { email });
+      if (result.waitlisted) {
+        setWaitlisted(true);
+        return;
+      }
       setStep('code');
     } catch (cause) {
       setError(cause instanceof ApiError ? (errorMessages[cause.code] ?? 'No pudimos enviar el código. Intenta de nuevo.') : 'No pudimos enviar el código. Intenta de nuevo.');
@@ -223,6 +229,12 @@ export function LoginPage() {
                   Volver
                 </Button>
               </form>
+            )}
+
+            {waitlisted && (
+              <p role="status" className="mt-4 text-sm text-muted-foreground">
+                Tu correo aún no tiene acceso. Te agregamos a la lista de espera y te avisaremos.
+              </p>
             )}
 
             {error && (

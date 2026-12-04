@@ -5,10 +5,13 @@ import {
   BASE,
   byRole,
   click,
+  currentUrl,
+  dbScalar,
   expectAccessible,
   fill,
   login,
   openView,
+  saveScreenshot,
   statusTexts,
   step,
   waitForRoleCount,
@@ -17,7 +20,8 @@ import {
 
 type Fixture = { name: string; phone: string };
 
-// Names and phones generated with faker (es_MX, seeds 540 and 5402).
+// Names and phones generated with faker (es_MX, seeds 540, 5402 and 9071).
+const manualLead: Fixture = { name: 'Germán Uribe Rascón', phone: '5321-377-223' };
 const uno: Fixture = { name: 'Joaquín Pulido Sauceda', phone: '+52 55 97741647' };
 const dos: Fixture = { name: 'Rocio Sevilla Valenzuela', phone: '+52 55 53844760' };
 const tres: Fixture = { name: 'Olivia Olivera Ontiveros', phone: '+52 55 41486057' };
@@ -28,9 +32,9 @@ const baja: Fixture = { name: 'Cristobal Ballesteros Cavazos', phone: '+52 55 45
 // Twilio SIDs are globally unique in connections, and the compose DB volume survives runs.
 const accountSid = `AC${crypto.randomUUID().replaceAll('-', '')}`;
 
-// One account per describe: OTP verify is limited to ten per minute per client IP.
-const inboxEmail = `e2e-inbox-${crypto.randomUUID()}@ejemplo.test`;
-const channelEmail = `e2e-inbox-channel-${crypto.randomUUID()}@ejemplo.test`;
+// Fixed accounts allowlisted in scripts/e2e.sh; OTP verify is IP-rate-limited.
+const inboxEmail = 'e2e-inbox@ejemplo.test';
+const channelEmail = 'e2e-inbox-channel@ejemplo.test';
 
 async function expectStatus(view: Bun.WebView, text: string): Promise<void> {
   const deadline = Date.now() + 10_000;
@@ -104,6 +108,16 @@ async function requestBaja(view: Bun.WebView, connectionId: string): Promise<voi
   await view.navigate(`${BASE}/`);
 }
 
+async function waitForLeadUrl(view: Bun.WebView): Promise<string> {
+  const deadline = Date.now() + 10_000;
+  while (true) {
+    const url = await currentUrl(view);
+    if (/\/leads\/[0-9a-f-]{36}$/.test(url)) return url;
+    if (Date.now() >= deadline) throw new Error(`No lead detail URL appeared, got ${url}`);
+    await Bun.sleep(100);
+  }
+}
+
 async function reloadList(view: Bun.WebView, stage: string, leads: Fixture[]): Promise<void> {
   await step(view, `${stage}-load`, async () => {
     await view.navigate(`${BASE}/`);
@@ -174,6 +188,51 @@ describe('inbox without a channel', () => {
       await view.evaluate('history.back()');
       await waitForUrl(view, `${BASE}/`);
       await byRole(view, 'region', 'Lista de leads');
+    });
+  });
+
+  test('W2 manual lead from the inbox lands in the list with a manual inquiry', async () => {
+    await step(view, 'w2-inbox', async () => {
+      await view.navigate(`${BASE}/`);
+      await view.reload();
+      await byRole(view, 'region', 'Lista de leads');
+      await expectAccessible(view, 'w2 inbox');
+    });
+
+    await step(view, 'w2-empty-submit', async () => {
+      await click(view, 'button', 'Nuevo lead');
+      await byRole(view, 'dialog', 'Nuevo lead');
+      await expectAccessible(view, 'w2 new lead dialog');
+      await click(view, 'button', 'Crear lead');
+      await expectStatus(view, 'Escribe un teléfono o un correo.');
+      await expectAccessible(view, 'w2 new lead error');
+      await saveScreenshot(view, 'w2-manual-lead-error');
+    });
+
+    const detailUrl = await step(view, 'w2-create', async () => {
+      await fill(view, 'Nombre (opcional)', manualLead.name);
+      await fill(view, 'Teléfono', manualLead.phone);
+      await click(view, 'button', 'Crear lead');
+      const url = await waitForLeadUrl(view);
+      await byRole(view, 'heading', manualLead.name);
+      await expectAccessible(view, 'w2 lead detail');
+      await saveScreenshot(view, 'w2-manual-lead-detail');
+      return url;
+    });
+
+    const leadId = detailUrl.split('/').pop();
+    if (!leadId) throw new Error(`No lead id in ${detailUrl}`);
+    await step(view, 'w2-db', async () => {
+      const inquiries = await dbScalar(
+        `select count(*) from lead_inquiries where lead_id = '${leadId}' and source = 'manual'`,
+      );
+      expect(inquiries).toBe('1');
+    });
+
+    await step(view, 'w2-list-row', async () => {
+      await view.navigate(`${BASE}/`);
+      await byRole(view, 'link', manualLead.name, { exact: false });
+      await expectAccessible(view, 'w2 inbox with manual lead');
     });
   });
 

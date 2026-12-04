@@ -8,8 +8,8 @@ Turn an email into a scoped [API key](../glossary.md) for one [Account](../gloss
 
 ## Rules
 
-- **An OTP request never reveals whether an email belongs to a User** — account enumeration is a privacy leak and a targeting list.
-- **A new User's email must be in `SIGNUP_ALLOWLIST` (comma-separated, case-insensitive; empty = open), checked only after a valid code** — the pilot stays at the chosen size without a DB approval step, and unverified callers cannot probe signup state.
+- **An OTP request never reveals whether an email belongs to a User, except that a non-empty `SIGNUP_ALLOWLIST` answers `waitlisted: true` for a non-allowlisted email with no User** — account enumeration is a privacy leak and a targeting list; the allowlist exception is the accepted cost of waitlisting in one step.
+- **`SIGNUP_ALLOWLIST` (comma-separated, case-insensitive; empty = open) is checked at `auth.otp_request`, not only after a valid code** — a new email outside a non-empty allowlist becomes a [Waitlist entry](../glossary.md), gets no code and receives `waitlisted: true` in the response, so people who cannot sign up get no OTP mail and join the waitlist in one step; `auth.otp_verify` keeps the check as a backstop. Accepted cost: the response reveals that a non-allowlisted email has no User.
 - **Codes are short-lived, hashed at rest and capped on attempts and requests** — a numeric code is guessable and the inbox is a free resource unless both paths are capped.
 - **Compare codes in constant time and consume one only on success** — timing and early consumption turn a capped check into an oracle.
 - **Verification creates the User, owner Account and membership in one transaction** — a partially onboarded tenant cannot use any Command.
