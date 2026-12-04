@@ -38,7 +38,13 @@ stop_staging_public() {
   docker compose -p "$STAGING_PROJECT" stop api panel landing >/dev/null 2>&1 || true
 }
 
+# Astro dev daemonizes itself, so pnpm cannot stop it with the watcher group.
+stop_astro() {
+  pnpm --filter @temari/landing exec astro dev stop >/dev/null 2>&1 || true
+}
+
 stop_dev() {
+  stop_astro
   if [[ -f "$PIDFILE" ]]; then
     local pid
     pid="$(cat "$PIDFILE")"
@@ -67,7 +73,21 @@ start_dev() {
   load_env
   stop_staging_public
 
+  stop_astro
   docker compose -p "$DEV_PROJECT" up -d postgres
+  local i ready=1
+  for i in $(seq 1 30); do
+    if docker compose -p "$DEV_PROJECT" exec -T postgres \
+        pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null 2>&1; then
+      ready=0
+      break
+    fi
+    sleep 1
+  done
+  if (( ready != 0 )); then
+    echo "stack: dev postgres did not become ready" >&2
+    exit 1
+  fi
   local migrate_url="postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@localhost:5432/${POSTGRES_DB}"
   DATABASE_URL="$migrate_url" pnpm --filter @temari/core db:migrate
 
@@ -76,6 +96,7 @@ start_dev() {
   export SIGNUP_ALLOWLIST=
   trap 'stop_dev' EXIT INT TERM
 
+  # shellcheck disable=SC2086
   pnpm -r --parallel \
     --filter @temari/api --filter @temari/worker \
     --filter @temari/panel --filter @temari/landing dev &
