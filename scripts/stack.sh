@@ -71,6 +71,9 @@ dev_health_ok() {
 
 start_dev() {
   load_env
+  # Claim the ports before stopping staging so a cron tick cannot race us.
+  set_mode dev
+  trap 'stop_dev' EXIT INT TERM
   stop_staging_public
 
   stop_astro
@@ -96,7 +99,6 @@ start_dev() {
   export SIGNUP_ALLOWLIST=
   # Astro auto-backgrounds dev when it detects an agent; keep it in the watcher group.
   export ASTRO_DEV_BACKGROUND=0
-  trap 'stop_dev' EXIT INT TERM
 
   # shellcheck disable=SC2086
   pnpm -r --parallel \

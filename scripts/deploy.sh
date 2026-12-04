@@ -173,6 +173,7 @@ deploy() {
   else
     if wait_health; then
       printf '%s\n' "$sha" > "$LAST"
+      printf '%s\n' main > "$MODEFILE"
       write_status ok deployed "$sha" "$SUBJECT" main
       log "deployed $sha; health ok"
       prune
@@ -246,6 +247,7 @@ if [[ "$current" == "$deployed" && "${FORCE:-0}" != 1 ]]; then
   [[ -d "$release" ]] || release="$(snapshot "$current")"
   compose "$release" "$current" up -d --no-build --remove-orphans || true
   if wait_health; then
+    printf '%s\n' main > "$MODEFILE"
     write_status ok recovered "$current" "$SUBJECT" main
     log "restart healthy"
   else
