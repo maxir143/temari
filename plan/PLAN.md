@@ -254,36 +254,36 @@ Goal: clean repo, then an agent-runnable e2e suite on Bun.WebView that also driv
 - [x] ITER-59/59b branch-review fixes: webhook.create reasons `url_blocked`/`webhook_limit`/`event_type_invalid` (whitelisted like send_blocked), `--hookTimeout 60000` in PGlite test scripts, e2e hermetic (`.invalid` host, pinned env, `down -v`, 429 retry), CI timeout. Done 83f5efa, d5ee651.
 - [x] ITER-53b/c: bun discovers `*.e2e.test.ts`; root-caused a worker crash on a fresh `.env.example` (`@ai-sdk/openai` throws at import on `OPENAI_BASE_URL=""`), fixed with a compose default. Done 0d184fa, 62fab96.
 
-## Staging auto-deploy (2026-12-04, Stage: done)
+## One dev environment and main takeover (2026-12-04, Stage: done)
 
-- **Assumption (default, user may override):** "main has changes" means the local `main` tip; staging is loopback-only on 3100/8180/8181, keeps its database across redeploys, and uses the assistant keys in `~/temari-staging/staging.env` (`OPENAI_BASE_URL` defaults to `https://api.openai.com/v1`).
-- **Problem:** the documented staging (local compose) only exists while someone starts it by hand, and an old build can be left running after a failed deploy.
-- **Solution:** a cron-called script outside the repo watches `main` and promotes a fresh, health-checked stack only when the SHA changes; an unchanged SHA leaves the running stack alone but repairs it if unhealthy.
+- **Assumption (default, user may override):** "main has changes" means the local `main` tip; dev and main take turns on the same loopback URLs (`3000/8080/8081`), and one env file serves both.
+- **Problem:** dev had no one-command hot reload, staging used different ports, and the deploy script lived outside the repo.
+- **Solution:** `pnpm dev` starts Postgres + migrations + four watchers. `scripts/deploy.sh` promotes `main` to the same ports. Cron calls it every minute through an external launcher that archives committed `main`, so an uncommitted worktree cannot change what deploys.
 - **User stories:**
-  1. As a developer, I want every new `main` commit built and deployed automatically so a testing environment is always current.
-  2. As a developer, I want the dev checkout and its uncommitted work untouched so staging never disturbs my work.
-  3. As a developer, I want a failed build or health check to leave the previous build running so the environment stays usable.
-  4. As a developer, I want staging data to survive redeploys (and a dump taken before migration) so I can reproduce bugs across builds.
-  5. As a developer, I want one log and a lock so overlapping cron/manual runs cannot interleave.
-  6. As a developer, I want to see in one command what SHA is deployed and whether the stack is healthy.
-- **Decisions:** script, env, state, backups and SHA-snapshots live outside the repo (`~/temari-staging`); snapshots use `git archive` (committed code only); one Compose project `temari-staging` with an overlay for ports/build args and SHA-tagged images; the one-shot migrate service runs before api/worker on each stack start; forward-only migrations mean rollback restores the previous image but not the old schema.
-- **Test seams:** `bash -n`, `docker compose config`, `check` dry run, HTTP health endpoints on staging ports.
-- **Operator surface:** an atomic heartbeat at `~/staging/status.json` (`sha`, `at` unix seconds, `result` ok|failed|building, `stage`, `subject`) is written on deploy ticks for the Mac ports mod. Staging binds loopback on 3100/8180/8181; dev compose ports 3000/8080/8081 (+5432) are currently stopped. Dev OTP codes come from `docker compose logs worker`.
-- No new test framework for an external shell script.
-- **Out of scope:** cloud/CD, seed data, HTTPS, real vendor keys, automatic schema rollback, UI work.
+  1. As a developer, I want one command to see my changes with hot reload.
+  2. As a developer, I want a merge to make `main` take over the same URLs without me choosing a port.
+  3. As a developer, I want my checkout and uncommitted work untouched.
+  4. As a developer, I want a failed build or health check to leave the previous build running.
+  5. As a developer, I want staging data to survive redeploys, with a dump before migration.
+  6. As a developer, I want one command to see the active mode, SHA and health.
+- **Decisions:** `scripts/dev.sh`, `scripts/deploy.sh`, `scripts/stack.sh` and `compose.staging.yaml` live in the repo; state, backups, releases, logs, PID and the active-mode marker stay in `~/temari-staging`. Root `.env` is the only env file; scripts own the two mode differences (`EMAIL_PROVIDER`, `SIGNUP_ALLOWLIST`) and derive `DATABASE_URL`. The existing staging DB names are kept, so no role/data migration was needed. Build-time URLs are declared in `Dockerfile`, not patched per release.
+- **Test seams:** `bash -n`, `docker compose config`, `bash scripts/deploy.sh check`, HTTP health on the shared ports, and `pnpm dev` reaching `/health`.
+- **Operator surface:** `pnpm dev`, `pnpm main`, `pnpm stack status`, `pnpm dev:stop`. The heartbeat at `~/staging/status.json` now includes `mode`; the Mac ports mod can ignore its extra field. Staging binds loopback on `3000/8080/8081`; dev also exposes Postgres on `:5432`. Dev OTP codes print in the worker output.
+- No new test framework for shell scripts.
+- **Out of scope:** cloud/CD, HTTPS, automatic schema rollback, one literal port for all three apps, smoke/e2e sharing the active stack (they still own the ports).
 
 ### Backlog
 
-- [x] ITER-60 external layout, staging env, compose overlay: ports, URLs, SHA tags (verify: `docker compose config`).
-- [x] ITER-61 deploy script: lock, SHA check/snapshot, build, dump, migrate, swap, health, prune, log + `--check` (verify: `bash -n`, dry run).
-- [x] ITER-62 first live deploy of current `main`, health and rollback path (verify: staging URLs, repo untouched).
-- [x] ITER-63 install cron, re-trigger by rewinding state, prove 1-min cron tick, restore `*/15` (verify: `crontab -l`, cron.log).
+- [x] ITER-64 single env contract: root `.env`, URL defaults in `Dockerfile`, mode defaults in scripts (verify: `docker compose config`).
+- [x] ITER-65 dev command: `scripts/dev.sh` + `scripts/stack.sh`, pinned panel/landing ports, migrations before watchers (verify: HTTP health on shared ports).
+- [x] ITER-66 repo-owned deploy: move script and overlay into the repo, external `git archive main` launcher, 1-minute cron (verify: `bash -n`, `crontab -l`).
+- [x] ITER-67 mode-aware takeover: active-mode marker, no-op when dev is active and SHA is unchanged, stop dev only after build/dump succeed (verify: `check`, force deploy).
 
 ### Polish
 
-- No screen/component is touched (external shell + Compose only); `impeccable` critique is not applicable and is not installed on this host.
-- [x] P0 doc drift: this section now names the `check` subcommand and the migrate timing as implemented (one-shot service during stack start).
-- Risks left as-is, not polish changes: build output is appended verbatim to `deploy.log` (rotate if it grows); `check` reports `health: DOWN` without a cause (inspect `docker compose ps` and logs); rollback restores the previous image but not the old schema.
+- No screen/component is touched except pinned dev-server ports; `impeccable` critique is not applicable and is not installed on this host.
+- [x] P0 doc drift: `CLAUDE.md` and this section name the new commands and ports.
+- Risks left as-is: build output is appended verbatim to `deploy.log` (rotate if it grows); `check` reports `DOWN` without a cause (inspect `docker compose ps`); rollback restores the previous image but not the old schema; Astro picks the next port if `8081` is busy, so stop the other mode first.
 
 ## Long-lead items (start now; M1-f and M2 depend on them)
 

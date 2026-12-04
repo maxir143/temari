@@ -7,6 +7,7 @@ const uiVendor = /[\\/]node_modules[\\/](?:radix-ui|@tanstack[\\/]react-query|lu
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  server: { port: 8080, strictPort: true },
   build: {
     rollupOptions: {
       output: {

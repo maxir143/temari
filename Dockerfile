@@ -14,7 +14,13 @@ COPY packages/core/package.json packages/core/
 RUN pnpm install --frozen-lockfile
 COPY . .
 ARG VITE_API_URL=http://localhost:3000
-ENV VITE_API_URL=$VITE_API_URL
+ARG VITE_LANDING_URL=http://localhost:8081
+ARG PUBLIC_API_URL=http://localhost:3000
+ARG PUBLIC_PANEL_URL=http://localhost:8080
+ENV VITE_API_URL=$VITE_API_URL \
+    VITE_LANDING_URL=$VITE_LANDING_URL \
+    PUBLIC_API_URL=$PUBLIC_API_URL \
+    PUBLIC_PANEL_URL=$PUBLIC_PANEL_URL
 RUN pnpm --filter @temari/api build \
  && pnpm --filter @temari/worker build \
  && pnpm --filter @temari/panel build \

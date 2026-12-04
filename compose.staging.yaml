@@ -1,0 +1,35 @@
+# Overlay for the permanent local `main` stack. Applied on top of compose.yaml.
+# It uses the same host ports as dev; only one mode owns them at a time.
+services:
+  postgres:
+    # Staging DB stays private: reachable only on the compose network.
+    ports: !reset []
+
+  migrate:
+    image: temari-staging-migrate:${DEPLOY_TAG}
+
+  api:
+    image: temari-staging-api:${DEPLOY_TAG}
+    ports: !override
+      - "127.0.0.1:3000:3000"
+
+  worker:
+    image: temari-staging-worker:${DEPLOY_TAG}
+
+  panel:
+    image: temari-staging-panel:${DEPLOY_TAG}
+    build:
+      args:
+        VITE_API_URL: ${VITE_API_URL}
+        VITE_LANDING_URL: ${VITE_LANDING_URL}
+    ports: !override
+      - "127.0.0.1:8080:80"
+
+  landing:
+    image: temari-staging-landing:${DEPLOY_TAG}
+    build:
+      args:
+        PUBLIC_API_URL: ${PUBLIC_API_URL}
+        PUBLIC_PANEL_URL: ${PUBLIC_PANEL_URL}
+    ports: !override
+      - "127.0.0.1:8081:80"

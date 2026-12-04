@@ -7,6 +7,10 @@
     "node": ">=24"
   },
   "scripts": {
+    "dev": "bash scripts/dev.sh",
+    "dev:stop": "bash scripts/stack.sh dev:stop",
+    "main": "bash scripts/deploy.sh deploy",
+    "stack": "bash scripts/stack.sh",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --workspace-concurrency=1 --if-present test",
     "check:docs": "node scripts/check-doc-lines.mjs",
