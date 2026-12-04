@@ -1,0 +1,17 @@
+{
+  "id": "gmail-message-2",
+  "threadId": "gmail-thread-1",
+  "internalDate": "1764800010000",
+  "payload": {
+    "headers": [
+      { "name": "From", "value": "unknown@example.com" },
+      { "name": "Subject", "value": "HTML only" }
+    ],
+    "parts": [
+      {
+        "mimeType": "text/html",
+        "body": { "data": "PHA-SG9sYSA8Yj5tdW5kbzwvYj48L3A-" }
+      }
+    ]
+  }
+}

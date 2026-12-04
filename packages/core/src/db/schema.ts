@@ -1,0 +1,402 @@
+import type { Actor, EventEnvelope, MessageMeta } from '@temari/contracts';
+import { sql } from 'drizzle-orm';
+import {
+  boolean,
+  check,
+  index,
+  integer,
+  jsonb,
+  pgTable,
+  primaryKey,
+  smallint,
+  text,
+  timestamp,
+  unique,
+  uuid,
+} from 'drizzle-orm/pg-core';
+
+export const accounts = pgTable('accounts', {
+  id: uuid('id').primaryKey(),
+  name: text('name').notNull(),
+  country: text('country').notNull(),
+  timezone: text('timezone').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check('accounts_country_check', sql`${t.country} in ('MX', 'ES')`),
+]);
+
+export const users = pgTable('users', {
+  id: uuid('id').primaryKey(),
+  email: text('email').notNull().unique(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const waitlistEntries = pgTable('waitlist_entries', {
+  id: uuid('id').primaryKey(),
+  email: text('email').notNull().unique(),
+  name: text('name'),
+  company: text('company'),
+  country: text('country').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check('waitlist_entries_country_check', sql`${t.country} in ('MX', 'ES')`),
+]);
+
+export const memberships = pgTable(
+  'memberships',
+  {
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    role: text('role').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.accountId, t.userId] }),
+    check('memberships_role_check', sql`${t.role} in ('owner', 'admin', 'agent')`),
+  ],
+);
+
+export const agentAvailability = pgTable('agent_availability', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id')
+    .notNull()
+    .references(() => accounts.id),
+  userId: uuid('user_id')
+    .notNull()
+    .references(() => users.id),
+  weekday: smallint('weekday').notNull(),
+  startMinute: integer('start_minute').notNull(),
+  endMinute: integer('end_minute').notNull(),
+  timezone: text('timezone').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check('agent_availability_weekday_check', sql`${t.weekday} between 0 and 6`),
+  check('agent_availability_start_minute_check', sql`${t.startMinute} between 0 and 1440`),
+  check('agent_availability_end_minute_check', sql`${t.endMinute} between 0 and 1440`),
+  check('agent_availability_range_check', sql`${t.startMinute} < ${t.endMinute}`),
+  unique('agent_availability_account_user_weekday_start_key').on(
+    t.accountId, t.userId, t.weekday, t.startMinute,
+  ),
+]);
+
+export const apiKeys = pgTable('api_keys', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id')
+    .notNull()
+    .references(() => accounts.id),
+  createdByUserId: uuid('created_by_user_id')
+    .notNull()
+    .references(() => users.id),
+  name: text('name').notNull(),
+  prefix: text('prefix').notNull(),
+  keyHash: text('key_hash').notNull().unique(),
+  scopes: text('scopes').array().notNull(),
+  lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
+  revokedAt: timestamp('revoked_at', { withTimezone: true }),
+  expiresAt: timestamp('expires_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const otpCodes = pgTable(
+  'otp_codes',
+  {
+    id: uuid('id').primaryKey(),
+    email: text('email').notNull(),
+    codeHash: text('code_hash').notNull(),
+    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+    attempts: integer('attempts').notNull().default(0),
+    consumedAt: timestamp('consumed_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('otp_codes_email_created_at_idx').on(t.email, t.createdAt)],
+);
+
+export const oauthNonces = pgTable('oauth_nonces', {
+  nonce: text('nonce').primaryKey(),
+  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const idempotencyKeys = pgTable(
+  'idempotency_keys',
+  {
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    key: text('key').notNull(),
+    command: text('command').notNull(),
+    result: jsonb('result').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.accountId, t.key] })],
+);
+
+export const leads = pgTable('leads', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id')
+    .notNull()
+    .references(() => accounts.id),
+  name: text('name'),
+  stage: text('stage').notNull().default('new'),
+  assistantState: text('assistant_state').notNull().default('active'),
+  assistantRunId: uuid('assistant_run_id'),
+  assistantRunUntil: timestamp('assistant_run_until', { withTimezone: true }),
+  consent: jsonb('consent').notNull().default({}),
+  attributes: jsonb('attributes').notNull().default({}),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check('leads_stage_check', sql`${t.stage} in ('new', 'contacted', 'appointment', 'trash')`),
+  check(
+    'leads_assistant_state_check',
+    sql`${t.assistantState} in ('active', 'paused', 'handoff', 'opted_out')`,
+  ),
+]);
+
+export const activities = pgTable('activities', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id')
+    .notNull()
+    .references(() => accounts.id),
+  leadId: uuid('lead_id')
+    .notNull()
+    .references(() => leads.id),
+  userId: uuid('user_id').references(() => users.id),
+  kind: text('kind').notNull(),
+  status: text('status').notNull(),
+  startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
+  endsAt: timestamp('ends_at', { withTimezone: true }),
+  note: text('note'),
+  createdBy: jsonb('created_by').$type<Actor>().notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check('activities_kind_check', sql`${t.kind} in ('call', 'appointment', 'notification')`),
+  check('activities_status_check', sql`${t.status} in ('scheduled', 'done', 'cancelled')`),
+  check('activities_ends_at_check', sql`${t.endsAt} is null or ${t.endsAt} > ${t.startsAt}`),
+  index('activities_account_user_starts_at_idx').on(t.accountId, t.userId, t.startsAt),
+]);
+
+export const modelCalls = pgTable('model_calls', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id')
+    .notNull()
+    .references(() => accounts.id),
+  leadId: uuid('lead_id').references(() => leads.id),
+  purpose: text('purpose').notNull(),
+  model: text('model').notNull(),
+  promptVersion: text('prompt_version').notNull(),
+  inputTokens: integer('input_tokens').notNull(),
+  outputTokens: integer('output_tokens').notNull(),
+  latencyMs: integer('latency_ms').notNull(),
+  outcome: text('outcome').notNull(),
+  // Status or code only: prompts and replies are never stored.
+  error: text('error'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check('model_calls_outcome_check', sql`${t.outcome} in ('ok', 'error')`),
+  check('model_calls_error_check', sql`${t.error} is null or length(${t.error}) <= 500`),
+  index('model_calls_account_id_created_at_idx').on(t.accountId, t.createdAt),
+]);
+
+export const leadContacts = pgTable(
+  'lead_contacts',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    leadId: uuid('lead_id')
+      .notNull()
+      .references(() => leads.id),
+    kind: text('kind').notNull(),
+    value: text('value').notNull(),
+    label: text('label'),
+    isPrimary: boolean('is_primary').notNull().default(false),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('lead_contacts_kind_check', sql`${t.kind} in ('phone', 'email')`),
+    unique('lead_contacts_account_kind_value_key').on(t.accountId, t.kind, t.value),
+  ],
+);
+
+export const leadInquiries = pgTable(
+  'lead_inquiries',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    leadId: uuid('lead_id')
+      .notNull()
+      .references(() => leads.id),
+    source: text('source').notNull(),
+    sourceRef: text('source_ref'),
+    inboundRecordId: uuid('inbound_record_id'),
+    attributes: jsonb('attributes').notNull().default({}),
+    conflictLeadIds: uuid('conflict_lead_ids').array().notNull().default([]),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index('lead_inquiries_lead_id_created_at_idx').on(t.leadId, t.createdAt)],
+);
+
+export const connections = pgTable(
+  'connections',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    source: text('source').notNull(),
+    name: text('name').notNull(),
+    secretHash: text('secret_hash'),
+    credentials: text('credentials'),
+    externalRef: text('external_ref'),
+    // Gmail history id, or a Microsoft deltaLink / first-sync date. Null means "fetch a starting cursor".
+    cursor: text('cursor'),
+    // One poller owns a mailbox until leased_until; set_cursor is fenced by both.
+    leasedUntil: timestamp('leased_until', { withTimezone: true }),
+    leaseOwner: text('lease_owner'),
+    status: text('status').notNull().default('active'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('connections_source_check', sql`${t.source} in ('meta_lead_ads', 'google_ads', 'csv', 'api', 'twilio', 'gmail', 'outlook')`),
+    check('connections_status_check', sql`${t.status} in ('active', 'disabled')`),
+    unique('connections_source_external_ref_key').on(t.source, t.externalRef),
+  ],
+);
+
+export const conversations = pgTable(
+  'conversations',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    leadId: uuid('lead_id')
+      .notNull()
+      .references(() => leads.id),
+    channel: text('channel').notNull(),
+    connectionId: uuid('connection_id')
+      .notNull()
+      .references(() => connections.id),
+    leadAddress: text('lead_address').notNull(),
+    lastInboundAt: timestamp('last_inbound_at', { withTimezone: true }),
+    optOutRequestedAt: timestamp('opt_out_requested_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('conversations_channel_check', sql`${t.channel} in ('whatsapp', 'sms', 'email')`),
+    unique('conversations_account_channel_address_connection_key').on(
+      t.accountId,
+      t.channel,
+      t.leadAddress,
+      t.connectionId,
+    ),
+  ],
+);
+
+export const messages = pgTable(
+  'messages',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    conversationId: uuid('conversation_id')
+      .notNull()
+      .references(() => conversations.id),
+    direction: text('direction').notNull(),
+    body: text('body').notNull(),
+    templateKey: text('template_key'),
+    meta: jsonb('meta').$type<MessageMeta>().notNull().default({}),
+    status: text('status').notNull(),
+    providerMessageId: text('provider_message_id'),
+    error: text('error'),
+    sentBy: jsonb('sent_by').$type<Actor>().notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('messages_direction_check', sql`${t.direction} in ('inbound', 'outbound')`),
+    check(
+      'messages_status_check',
+      sql`${t.status} in ('queued', 'sending', 'sent', 'delivered', 'read', 'failed', 'received')`,
+    ),
+    unique('messages_conversation_provider_message_id_key').on(t.conversationId, t.providerMessageId),
+  ],
+);
+
+export const inboundRecords = pgTable(
+  'inbound_records',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    connectionId: uuid('connection_id')
+      .notNull()
+      .references(() => connections.id),
+    source: text('source').notNull(),
+    dedupKey: text('dedup_key').notNull(),
+    payload: jsonb('payload').notNull(),
+    status: text('status').notNull().default('received'),
+    reason: text('reason'),
+    leadId: uuid('lead_id').references(() => leads.id),
+    attempts: integer('attempts').notNull().default(0),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('inbound_records_source_check', sql`${t.source} in ('meta_lead_ads', 'google_ads', 'csv', 'api')`),
+    check('inbound_records_status_check', sql`${t.status} in ('received', 'mapped', 'blocked')`),
+    unique('inbound_records_connection_dedup_key_key').on(t.connectionId, t.dedupKey),
+  ],
+);
+
+export const webhookSubscriptions = pgTable(
+  'webhook_subscriptions',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    url: text('url').notNull(),
+    eventTypes: text('event_types').array().notNull(),
+    secretCiphertext: text('secret_ciphertext').notNull(),
+    status: text('status').notNull().default('active'),
+    createdBy: text('created_by').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
+  },
+  (t) => [
+    check('webhook_subscriptions_status_check', sql`${t.status} in ('active', 'disabled')`),
+    index('webhook_subscriptions_account_id_idx').on(t.accountId).where(sql`${t.deletedAt} is null`),
+  ],
+);
+
+export const outbox = pgTable('outbox', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id').references(() => accounts.id, { onDelete: 'restrict' }),
+  type: text('type').notNull(),
+  subject: text('subject').notNull(),
+  envelope: jsonb('envelope').$type<EventEnvelope>().notNull(),
+  status: text('status').notNull().default('queued'),
+  attempts: integer('attempts').notNull().default(0),
+  availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
+  lockedAt: timestamp('locked_at', { withTimezone: true }),
+  lastError: text('last_error'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  processedAt: timestamp('processed_at', { withTimezone: true }),
+}, (t) => [
+  check('outbox_status_check', sql`${t.status} in ('queued', 'processing', 'done', 'failed')`),
+  index('outbox_status_available_at_idx').on(t.status, t.availableAt),
+]);

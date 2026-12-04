@@ -1,0 +1,48 @@
+import { lazy, Suspense, type ReactNode } from 'react';
+import { Navigate, Route, Routes } from 'react-router';
+import { ProtectedRoute } from './components/protected-route';
+
+const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
+const InboxPage = lazy(() => import('./pages/InboxPage').then((m) => ({ default: m.InboxPage })));
+const LeadPage = lazy(() => import('./pages/LeadPage').then((m) => ({ default: m.LeadPage })));
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+);
+const SourcesTab = lazy(() =>
+  import('./features/settings/SourcesTab').then((m) => ({ default: m.SourcesTab })),
+);
+const AvailabilityTab = lazy(() =>
+  import('./features/settings/AvailabilityTab').then((m) => ({ default: m.AvailabilityTab })),
+);
+const WebhooksTab = lazy(() =>
+  import('./features/settings/WebhooksTab').then((m) => ({ default: m.WebhooksTab })),
+);
+
+function withLoading(element: ReactNode) {
+  return (
+    <Suspense fallback={<p className="p-6 text-sm text-muted-foreground">Cargando…</p>}>
+      {element}
+    </Suspense>
+  );
+}
+
+export function App() {
+  return (
+    <Routes>
+      <Route path="/login" element={withLoading(<LoginPage />)} />
+      <Route element={<ProtectedRoute />}>
+        <Route path="/" element={withLoading(<InboxPage />)}>
+          <Route path="leads/:leadId" element={withLoading(<LeadPage />)} />
+        </Route>
+        <Route path="/ajustes" element={withLoading(<SettingsPage />)}>
+          <Route index element={<Navigate to="/ajustes/fuentes" replace />} />
+          <Route path="fuentes" element={withLoading(<SourcesTab />)} />
+          <Route path="disponibilidad" element={withLoading(<AvailabilityTab />)} />
+          <Route path="webhooks" element={withLoading(<WebhooksTab />)} />
+          <Route path="*" element={<Navigate to="/ajustes/fuentes" replace />} />
+        </Route>
+      </Route>
+      <Route path="*" element={<Navigate to="/" replace />} />
+    </Routes>
+  );
+}

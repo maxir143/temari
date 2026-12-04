@@ -1,0 +1,23 @@
+{
+  "@odata.context": "https://graph.microsoft.com/v1.0/$metadata#Collection(message)",
+  "@odata.nextLink": "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$skiptoken=page2",
+  "value": [
+    {
+      "id": "AAMkAGV4YW1wbGUtbWVzc2FnZS0x",
+      "from": {
+        "emailAddress": {
+          "name": "Sigurd Stehr",
+          "address": "Alexander.Rippin11@hotmail.com"
+        }
+      },
+      "subject": "Re: Casa en Polanco",
+      "body": {
+        "contentType": "text",
+        "content": "Hola, ¿qué tal?"
+      },
+      "internetMessageId": "<alexander-1@hotmail.com>",
+      "conversationId": "conversation-1",
+      "receivedDateTime": "2026-12-03T01:31:27.701Z"
+    }
+  ]
+}

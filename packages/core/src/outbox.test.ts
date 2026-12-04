@@ -1,0 +1,148 @@
+import { EventEnvelope } from '@temari/contracts';
+import { eq } from 'drizzle-orm';
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { Db } from './db/client.ts';
+import { accounts, outbox } from './db/schema.ts';
+import { claimBatch, markDone, markFailed } from './outbox.ts';
+import { createTestDb } from './testing.ts';
+
+const accountId = '018f0000-0000-7000-8000-000000000000';
+const eventId = '018f0000-0000-7000-8000-000000000001';
+const envelope = EventEnvelope.parse({
+  specversion: '1.0',
+  id: eventId,
+  type: 'temari.account.created.v1',
+  source: `temari/accounts/${accountId}`,
+  subject: `account/${accountId}`,
+  time: '2026-12-03T18:00:00Z',
+  data: { account_id: accountId, name: 'Test', country: 'MX' },
+  temariactor: { type: 'system', id: 'test_runner' },
+  temaricorrelation: 'cmd_test_correlation',
+});
+
+async function insertEvent(db: Db) {
+  await db.insert(accounts).values({
+    id: accountId,
+    name: 'Test',
+    country: 'MX',
+    timezone: 'America/Mexico_City',
+  });
+  await db.insert(outbox).values({
+    id: eventId,
+    accountId,
+    type: envelope.type,
+    subject: envelope.subject,
+    envelope,
+  });
+}
+
+async function eventRow(db: Db) {
+  const [row] = await db.select().from(outbox).where(eq(outbox.id, eventId));
+  return row;
+}
+
+describe('outbox', () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await createTestDb();
+    await insertEvent(db);
+  });
+
+  it('claims a queued row once', async () => {
+    const claimed = await claimBatch(db, 10);
+    expect(claimed).toHaveLength(1);
+    expect(claimed[0]).toMatchObject({ id: eventId, status: 'processing', attempts: 1 });
+    expect(await claimBatch(db, 10)).toEqual([]);
+  });
+
+  it('returns the full row when the driver exposes raw results as an array', async () => {
+    const execute = db.execute.bind(db);
+    db.execute = (async (...args: Parameters<Db['execute']>) => {
+      const result = (await execute(...args)) as unknown as { rows: unknown[] };
+      return result.rows;
+    }) as Db['execute'];
+
+    const claimed = await claimBatch(db, 10);
+    expect(claimed).toHaveLength(1);
+    expect(claimed[0]).toMatchObject({ id: eventId, status: 'processing', attempts: 1, envelope });
+  });
+
+  it('reclaims a stale processing row', async () => {
+    await db
+      .update(outbox)
+      .set({ status: 'processing', lockedAt: new Date(Date.now() - 10 * 60_000), attempts: 1 })
+      .where(eq(outbox.id, eventId));
+    const claimed = await claimBatch(db, 10);
+    expect(claimed).toHaveLength(1);
+    expect(claimed[0]).toMatchObject({ id: eventId, status: 'processing', attempts: 2 });
+  });
+
+  it('requeues a failed row in the future and keeps the error', async () => {
+    await claimBatch(db, 10);
+    await markFailed(db, eventId, 'delivery exploded');
+
+    const row = await eventRow(db);
+    expect(row?.status).toBe('queued');
+    expect(row?.attempts).toBe(1);
+    expect(row?.lastError).toBe('delivery exploded');
+    expect(row?.lockedAt).toBeNull();
+    expect(row?.availableAt.getTime()).toBeGreaterThan(Date.now());
+  });
+
+  it('backs off exponentially up to an hour with at most 20% jitter', async () => {
+    const firstClaimAt = Date.now();
+    await claimBatch(db, 10);
+    await markFailed(db, eventId, 'delivery exploded');
+    const firstRow = await eventRow(db);
+    const firstDelay = firstRow!.availableAt.getTime() - firstClaimAt;
+    expect(firstDelay).toBeGreaterThanOrEqual(1900);
+    expect(firstDelay).toBeLessThanOrEqual(2600);
+
+    await db
+      .update(outbox)
+      .set({ attempts: 12, status: 'processing', lockedAt: new Date() })
+      .where(eq(outbox.id, eventId));
+    const laterClaimAt = Date.now();
+    await markFailed(db, eventId, 'delivery exploded', 13);
+    const laterRow = await eventRow(db);
+    const laterDelay = laterRow!.availableAt.getTime() - laterClaimAt;
+    expect(laterDelay).toBeGreaterThanOrEqual(3590_000);
+    expect(laterDelay).toBeLessThanOrEqual(4340_000);
+  });
+
+  it('terminalizes a row once the attempt limit is reached', async () => {
+    await claimBatch(db, 10);
+    await markFailed(db, eventId, 'delivery exploded', 1);
+
+    const row = await eventRow(db);
+    expect(row?.status).toBe('failed');
+    expect(row?.lastError).toBe('delivery exploded');
+    expect(row?.lockedAt).toBeNull();
+  });
+
+  it('retries 20 times before terminalizing by default', async () => {
+    await claimBatch(db, 10);
+    await markFailed(db, eventId, 'delivery exploded');
+    expect((await eventRow(db))?.status).toBe('queued');
+
+    for (const attempts of [8, 19, 20]) {
+      await db
+        .update(outbox)
+        .set({ attempts, status: 'processing', lockedAt: new Date() })
+        .where(eq(outbox.id, eventId));
+      await markFailed(db, eventId, 'delivery exploded');
+      expect((await eventRow(db))?.status).toBe(attempts === 20 ? 'failed' : 'queued');
+    }
+  });
+
+  it('marks a claimed row done', async () => {
+    await claimBatch(db, 10);
+    await markDone(db, eventId);
+
+    const row = await eventRow(db);
+    expect(row?.status).toBe('done');
+    expect(row?.processedAt).toBeInstanceOf(Date);
+    expect(row?.lockedAt).toBeNull();
+  });
+});

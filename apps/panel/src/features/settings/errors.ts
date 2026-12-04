@@ -1,0 +1,39 @@
+import { ApiError } from '../../lib/api';
+
+export function connectErrorMessage(error: unknown): string {
+  if (error instanceof ApiError) {
+    if (error.status === 503 && error.code.endsWith('_not_configured')) {
+      return 'Esta integración aún no está disponible.';
+    }
+    if (error.code === 'forbidden') {
+      return 'No tienes permiso para conectar esta fuente.';
+    }
+  }
+  return 'No pudimos iniciar la conexión. Inténtalo de nuevo.';
+}
+
+export const WEBHOOK_FORBIDDEN = 'Solo el dueño o un admin puede gestionar webhooks.';
+
+export function webhookCreateErrorMessage(error: unknown): string {
+  if (error instanceof ApiError && error.code === 'invalid_input') {
+    if (error.reason === 'url_blocked' || error.issues?.some((issue) => issue.path?.[0] === 'url')) {
+      return 'La URL debe ser https y apuntar a un servidor público.';
+    }
+    if (error.reason === 'webhook_limit') {
+      return 'Llegaste al máximo de 10 webhooks activos.';
+    }
+  }
+  return webhookErrorMessage(error, 'No pudimos crear el webhook. Inténtalo de nuevo.');
+}
+
+export function webhookErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof ApiError && error.code === 'forbidden') return WEBHOOK_FORBIDDEN;
+  return fallback;
+}
+
+export function saveErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof ApiError && error.code === 'forbidden') {
+    return 'No tienes permiso para guardar estos ajustes.';
+  }
+  return fallback;
+}

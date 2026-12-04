@@ -1,0 +1,28 @@
+{
+  "name": "@temari/worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "build": "esbuild src/main.ts --bundle --platform=node --target=node24 --format=esm --outfile=dist/main.js --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\"",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --testTimeout 20000 --hookTimeout 60000"
+  },
+  "dependencies": {
+    "@ai-sdk/openai": "4.0.127",
+    "@temari/adapters": "workspace:*",
+    "@temari/contracts": "workspace:*",
+    "@temari/core": "workspace:*",
+    "ai": "7.0.187",
+    "nodemailer": "10.6.2",
+    "undici": "8.14.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/nodemailer": "^8.0.2",
+    "esbuild": "^0.28.2",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

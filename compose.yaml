@@ -1,0 +1,135 @@
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD}
+    volumes:
+      - postgres-data:/var/lib/postgresql
+      - ./docker/postgres-init/01-app-role.sh:/docker-entrypoint-initdb.d/01-app-role.sh:ro
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  migrate:
+    build:
+      context: .
+      target: migrate
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+
+  api:
+    build:
+      context: .
+      target: api
+    environment:
+      DATABASE_URL: postgres://temari_app:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      SECRETS_KEY: ${SECRETS_KEY:-}
+      META_APP_ID: ${META_APP_ID:-}
+      META_APP_SECRET: ${META_APP_SECRET:-}
+      META_VERIFY_TOKEN: ${META_VERIFY_TOKEN:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
+      MICROSOFT_CLIENT_SECRET: ${MICROSOFT_CLIENT_SECRET:-}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+      SIGNUP_ALLOWLIST: ${SIGNUP_ALLOWLIST:-}
+      WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "3000:3000"
+
+  worker:
+    build:
+      context: .
+      target: worker
+    environment:
+      DATABASE_URL: postgres://temari_app:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      SMTP_URL: ${SMTP_URL}
+      MAIL_FROM: ${MAIL_FROM}
+      SECRETS_KEY: ${SECRETS_KEY:-}
+      PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
+      MICROSOFT_CLIENT_SECRET: ${MICROSOFT_CLIENT_SECRET:-}
+      MAIL_POLL_MS: ${MAIL_POLL_MS:-60000}
+      TWILIO_TEMPLATES: ${TWILIO_TEMPLATES:-}
+      TWILIO_API_BASE: ${TWILIO_API_BASE:-https://api.twilio.com}
+      WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE:-}
+      ASSISTANT_MODEL: ${ASSISTANT_MODEL:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+
+  mailpit:
+    image: axllent/mailpit:v1.34.1
+    ports:
+      - "8025:8025"
+
+  # Only scripts/smoke.sh starts this with --profile smoke.
+  fake-twilio:
+    image: node:24-alpine
+    profiles:
+      - smoke
+    command: ["node", "/app/fake-twilio.mjs"]
+    volumes:
+      - ./scripts/fake-twilio.mjs:/app/fake-twilio.mjs:ro
+    ports:
+      - "8026:3000"
+
+  # Only scripts/smoke.sh starts this with --profile smoke.
+  fake-openai:
+    image: node:24-alpine
+    profiles:
+      - smoke
+    command: ["node", "/app/fake-openai.mjs"]
+    volumes:
+      - ./scripts/fake-openai.mjs:/app/fake-openai.mjs:ro
+    ports:
+      - "8027:3000"
+
+  # Only scripts/smoke.sh starts this with --profile smoke.
+  fake-webhook:
+    image: node:24-alpine
+    profiles:
+      - smoke
+    command: ["node", "/app/fake-webhook-receiver.mjs"]
+    volumes:
+      - ./scripts/fake-webhook-receiver.mjs:/app/fake-webhook-receiver.mjs:ro
+    ports:
+      - "8028:3000"
+
+  panel:
+    build:
+      context: .
+      target: panel
+    ports:
+      - "8080:80"
+
+  landing:
+    build:
+      context: .
+      target: landing
+    ports:
+      - "8081:80"
+
+volumes:
+  postgres-data:

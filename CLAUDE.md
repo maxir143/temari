@@ -1,0 +1,61 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Status
+
+Temari is a headless real-estate CRM for Mexico and Spain. Its core is an autonomous AI lead assistant. M0 skeleton is done; see `plan/PLAN.md` for the current milestone.
+
+## Commands
+
+pnpm 12 via corepack (`corepack enable`). Node 24.
+
+- `pnpm install --frozen-lockfile` — install. pnpm blocks packages younger than its minimum release age: pin the previous version, never add `minimumReleaseAgeExclude`. Build scripts need an `allowBuilds` entry in `pnpm-workspace.yaml`.
+- `pnpm typecheck` / `pnpm test` / `pnpm check:docs` — the same checks CI runs. Tests run one package at a time: parallel PGlite suites time out.
+- `pnpm --filter @temari/core test` — one package. `pnpm --filter @temari/core exec vitest run src/outbox.test.ts -t "claims"` — one file or test.
+- `pnpm --filter @temari/core db:generate` — create a migration after changing `packages/core/src/db/schema.ts`. Never hand-edit the generated SQL.
+- `SIGNUP_ALLOWLIST` — comma-separated emails allowed to create an account (trimmed, case-insensitive). Empty = open signup.
+- `CORS_ORIGINS` — comma-separated origins allowed to use the session cookie; panel and API must be same-site for `SameSite=Strict`.
+- `WEBHOOK_ALLOW_PRIVATE` — `1` only for local tests/smoke: allows http and private webhook URLs at save and fetch time.
+- `cp .env.example .env && docker compose up --build` — full stack: api `:3000` (`/openapi.json`), panel `:8080`, landing `:8081`, Postgres `:5432`, Mailpit `:8025`.
+- `bash scripts/smoke.sh` — end-to-end proof on real Postgres (API → outbox → worker). CI runs it too.
+
+## Layout
+
+- `packages/contracts` — zod schemas for commands and events. This is the public API.
+- `packages/core` — Drizzle schema, migrations, `executeCommand`, outbox claim/done/fail. `@temari/core/testing` gives a PGlite db.
+- `packages/adapters` — vendor-specific webhooks and mappers (Google Ads, Meta Lead Ads, CSV, Twilio, Gmail, Outlook).
+- `apps/api` — Hono. Generates one `POST /v1/commands/<name>` route per contract command.
+- `apps/worker` — drains the outbox into `subscribers.ts` and polls leased mailboxes.
+- `apps/panel` — Vite React SPA, Spanish UI, session-cookie login.
+- `apps/landing` — Astro waitlist page.
+- A new command needs: a contract in `contracts` plus a catalog entry, and a handler in `core/src/commands`. The typecheck fails if the handler is missing. The API route appears automatically.
+
+## Read before working
+
+- `plan/PLAN.md` — current milestone, assumptions, open decisions. This is task memory: update it as work moves.
+- `docs/vision.md` — product, market, phases, legal ground rules.
+- `docs/architecture.md` — system shape, module interfaces, command pipeline, event envelope, decisions D1–D6.
+- `docs/heuristics.md` — rules for recurring problems, each with its why.
+- `docs/glossary.md` — the only place terms are defined. Use these words in code, UI and docs.
+- `docs/recon/` — frozen recon (2026-12-03) of nolab-marketplace, nolab-lambdas and axia-v2. It is evidence for reusing patterns, not rules. Clones live in `~/repos/_recon/`.
+
+## Non-negotiables
+
+- Every write is a `core` command. UI, API, MCP and assistant share one path (D1).
+- Side effects go to the outbox in the command's transaction. The worker runs them (D2).
+- Vendor code stays in adapters. Core sees neutral shapes only (D3).
+- Lead stage and assistant state are separate fields (D4).
+- Public schemas (commands, events, MCP tools) live in `packages/contracts`. Docs for them are generated, never hand-written (D5).
+- "Event" means an outbox/outbound event. Calls, appointments and notifications are **activities**.
+- Every tenant row has `account_id`, and access goes through the scoped helper.
+- Never add a feature without naming the phase metric it moves.
+
+## Docs system
+
+- `docs/` holds rules, decisions and vocabulary. It holds no versions, counts or status. Max 200 lines per file.
+- Rule format: `rule — why`. Decision format: problem, choice, what to keep aligned.
+- Add `docs/domains/<entity>.md` when an entity is built, not before.
+- Contract docs (a handler's envelope, an adapter's quirks) go in a README next to that code.
+- Mark known shortcuts in code as `shortcut: <limit>, <when to upgrade>`. Grep for them to list the debt.
+- If code and docs disagree, fix one of them in the same change.

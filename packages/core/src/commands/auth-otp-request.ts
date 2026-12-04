@@ -1,0 +1,47 @@
+import { randomInt } from 'node:crypto';
+import { authOtpRequest } from '@temari/contracts';
+import { and, eq, gte } from 'drizzle-orm';
+import { otpCodes } from '../db/schema.ts';
+import { otpHash } from '../identity.ts';
+import { newId } from '../ids.ts';
+import type { Handler } from '../pipeline.ts';
+
+const WINDOW_MS = 10 * 60_000;
+const MAX_CODES = 3;
+
+export const authOtpRequestHandler: Handler = async (tx, input) => {
+  const { email } = authOtpRequest.input.parse(input);
+
+  // shortcut: consumed codes count toward the 3 per 10 min send limit, refine if users complain
+  const recent = await tx
+    .select({ id: otpCodes.id })
+    .from(otpCodes)
+    .where(and(eq(otpCodes.email, email), gte(otpCodes.createdAt, new Date(Date.now() - WINDOW_MS))))
+    .limit(MAX_CODES);
+  if (recent.length >= MAX_CODES) {
+    return { output: { ok: true }, events: [] };
+  }
+
+  const id = newId();
+  const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+  const expiresAt = new Date(Date.now() + WINDOW_MS);
+
+  await tx.insert(otpCodes).values({
+    id,
+    email,
+    codeHash: otpHash(id, code),
+    expiresAt,
+  });
+
+  return {
+    output: { ok: true },
+    events: [
+      {
+        type: 'temari.auth.otp_requested.v1',
+        accountId: null,
+        subject: `otp/${id}`,
+        data: { email, code, expires_at: expiresAt.toISOString() },
+      },
+    ],
+  };
+};

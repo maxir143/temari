@@ -1,0 +1,392 @@
+import { eq, sql } from 'drizzle-orm';
+import { beforeEach, describe, expect, it } from 'vitest';
+import { inboundAcceptHandler } from '../commands/inbound-accept.ts';
+import { verifyConnectionSecret } from '../commands/connection-create.ts';
+import { authorize } from '../identity.ts';
+import { newId } from '../ids.ts';
+import { executeCommand, type CommandContext, type Handler } from '../pipeline.ts';
+import { accounts, connections, inboundRecords, leadInquiries, leads, outbox } from '../db/schema.ts';
+import { withAccount, withSystem, type Tx } from '../db/scope.ts';
+import { createTestDb } from '../testing.ts';
+import type { Db } from '../db/client.ts';
+
+const accountA = '018f0000-0000-7000-8000-00000000000a';
+const accountB = '018f0000-0000-7000-8000-00000000000b';
+
+function apiContext(accountId: string): CommandContext {
+  return {
+    accountId,
+    actor: { type: 'api_key', id: 'test_key' },
+    correlationId: 'cmd_test',
+    scopes: ['connections:write', 'leads:write'],
+  };
+}
+
+function systemContext(accountId: string): CommandContext {
+  return {
+    accountId,
+    actor: { type: 'system', id: 'worker' },
+    correlationId: 'evt_test',
+  };
+}
+
+function rows<T>(result: unknown): T[] {
+  if (Array.isArray(result)) return result as T[];
+  return (result as { rows?: T[] }).rows ?? [];
+}
+
+type Connection = { connection_id: string; secret: string };
+type Accepted = { inbound_record_id: string; duplicate: boolean };
+
+async function createConnection(db: Db, accountId: string): Promise<Connection> {
+  return executeCommand(db, 'connection.create', { source: 'api', name: 'Test API' }, apiContext(accountId)) as Promise<Connection>;
+}
+
+async function accept(
+  db: Db,
+  accountId: string,
+  connectionId: string,
+  payload: unknown,
+  dedupKey?: string,
+): Promise<Accepted> {
+  return executeCommand(
+    db,
+    'inbound.accept',
+    { connection_id: connectionId, payload, dedup_key: dedupKey },
+    systemContext(accountId),
+  ) as Promise<Accepted>;
+}
+
+describe('ingestion', () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await createTestDb();
+    await db.insert(accounts).values([accountA, accountB].map((id) => ({
+      id,
+      name: 'Test broker',
+      country: 'MX',
+      timezone: 'America/Mexico_City',
+    })));
+  });
+
+  it('accepts the same payload once and marks retries as duplicates', async () => {
+    const { connection_id: connectionId } = await createConnection(db, accountA);
+    const payload = { lead: { phone: '55 1234 5678' } };
+
+    const first = await accept(db, accountA, connectionId, payload);
+    const second = await accept(db, accountA, connectionId, payload);
+
+    expect(first.duplicate).toBe(false);
+    expect(second).toEqual({ inbound_record_id: first.inbound_record_id, duplicate: true });
+    expect(await db.select().from(inboundRecords)).toHaveLength(1);
+    const events = await db.select().from(outbox);
+    expect(events.filter((row) => row.type === 'temari.inbound.received.v1')).toHaveLength(1);
+  });
+
+  it('maps a received record with a lead and links the inquiry', async () => {
+    const { connection_id: connectionId } = await createConnection(db, accountA);
+    const { inbound_record_id: inboundRecordId } = await accept(db, accountA, connectionId, {
+      phone: '55 1234 5678',
+    });
+
+    const result = await executeCommand(db, 'inbound.map', {
+      inbound_record_id: inboundRecordId,
+      lead: {
+        name: 'Ana',
+        contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+        source: 'api',
+      },
+    }, systemContext(accountA));
+
+    expect(result).toEqual({ status: 'mapped', lead_id: expect.any(String) });
+    const [record] = await db.select().from(inboundRecords);
+    expect(record).toMatchObject({ status: 'mapped', leadId: (result as { lead_id: string }).lead_id, reason: null });
+    expect(await db.select().from(leads)).toHaveLength(1);
+    const inquiries = await db.select().from(leadInquiries);
+    expect(inquiries).toHaveLength(1);
+    expect(inquiries[0]?.inboundRecordId).toBe(inboundRecordId);
+    const events = await db.select().from(outbox);
+    expect(events.map((row) => row.type)).toContain('temari.lead.ingested.v1');
+  });
+
+  it('blocks a record with a reason and emits a public blocked event', async () => {
+    const { connection_id: connectionId } = await createConnection(db, accountA);
+    const { inbound_record_id: inboundRecordId } = await accept(db, accountA, connectionId, {});
+
+    const result = await executeCommand(db, 'inbound.map', {
+      inbound_record_id: inboundRecordId,
+      error: 'unsupported payload',
+    }, systemContext(accountA));
+
+    expect(result).toEqual({ status: 'blocked' });
+    const [record] = await db.select().from(inboundRecords);
+    expect(record).toMatchObject({ status: 'blocked', reason: 'unsupported payload' });
+    const events = await db.select().from(outbox);
+    const blocked = events.filter((row) => row.type === 'temari.inbound.blocked.v1');
+    expect(blocked).toHaveLength(1);
+    expect(blocked[0]?.envelope.data).toMatchObject({
+      inbound_record_id: inboundRecordId,
+      connection_id: connectionId,
+      source: 'api',
+      reason: 'unsupported payload',
+    });
+  });
+
+  it('replays a blocked record with a fresh received event', async () => {
+    const { connection_id: connectionId } = await createConnection(db, accountA);
+    const { inbound_record_id: inboundRecordId } = await accept(db, accountA, connectionId, {});
+    await executeCommand(db, 'inbound.map', {
+      inbound_record_id: inboundRecordId,
+      error: 'no mapper',
+    }, systemContext(accountA));
+
+    const result = await executeCommand(
+      db,
+      'inbound.replay',
+      { inbound_record_id: inboundRecordId },
+      apiContext(accountA),
+    );
+
+    expect(result).toEqual({ status: 'received' });
+    const [record] = await db.select().from(inboundRecords);
+    expect(record).toMatchObject({ status: 'received', reason: null });
+    const events = await db.select().from(outbox);
+    expect(events.filter((row) => row.type === 'temari.inbound.received.v1')).toHaveLength(2);
+  });
+
+  it('replays a received record with a fresh event and no state change', async () => {
+    const { connection_id: connectionId } = await createConnection(db, accountA);
+    const { inbound_record_id: inboundRecordId } = await accept(db, accountA, connectionId, {
+      phone: '55 1234 5678',
+    });
+    const before = new Date('2026-01-01T00:00:00Z');
+    await db.update(inboundRecords).set({ updatedAt: before });
+
+    const result = await executeCommand(
+      db,
+      'inbound.replay',
+      { inbound_record_id: inboundRecordId },
+      apiContext(accountA),
+    );
+
+    expect(result).toEqual({ status: 'received' });
+    const [record] = await db.select().from(inboundRecords);
+    expect(record).toMatchObject({
+      id: inboundRecordId,
+      status: 'received',
+      reason: null,
+      payload: { phone: '55 1234 5678' },
+    });
+    expect(record?.updatedAt.getTime()).toBeGreaterThan(before.getTime());
+    const events = await db.select().from(outbox);
+    expect(events.filter((row) => row.type === 'temari.inbound.received.v1')).toHaveLength(2);
+  });
+
+  it('refuses to replay a mapped record', async () => {
+    const { connection_id: connectionId } = await createConnection(db, accountA);
+    const { inbound_record_id: inboundRecordId } = await accept(db, accountA, connectionId, {});
+    await executeCommand(db, 'inbound.map', {
+      inbound_record_id: inboundRecordId,
+      lead: {
+        name: 'Ana',
+        contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+        source: 'api',
+      },
+    }, systemContext(accountA));
+
+    await expect(executeCommand(
+      db,
+      'inbound.replay',
+      { inbound_record_id: inboundRecordId },
+      apiContext(accountA),
+    )).rejects.toMatchObject({ code: 'invalid_input' });
+
+    const [record] = await db.select().from(inboundRecords);
+    expect(record?.status).toBe('mapped');
+    const events = await db.select().from(outbox);
+    expect(events.filter((row) => row.type === 'temari.inbound.received.v1')).toHaveLength(1);
+  });
+
+  it('rejects an accept into another account\'s connection', async () => {
+    const { connection_id: connectionId } = await createConnection(db, accountA);
+
+    await expect(accept(db, accountB, connectionId, {})).rejects.toMatchObject({
+      code: 'forbidden',
+    });
+    expect(await db.select().from(inboundRecords)).toEqual([]);
+  });
+
+  it('enables forced RLS with a tenant policy on inbound_records', async () => {
+    const [flag] = rows<{ rowSecurity: boolean; forceRowSecurity: boolean }>(await db.execute(sql`
+      select relrowsecurity as "rowSecurity", relforcerowsecurity as "forceRowSecurity"
+      from pg_class where oid = 'inbound_records'::regclass
+    `));
+    expect(flag).toMatchObject({ rowSecurity: true, forceRowSecurity: true });
+
+    const policies = rows<{ policyName: string }>(await db.execute(sql`
+      select policyname as "policyName" from pg_policies
+      where schemaname = 'public' and tablename = 'inbound_records'
+    `));
+    expect(policies.map((policy) => policy.policyName)).toContain('tenant_isolation');
+  });
+
+  it('fails closed across accounts and without a scope on inbound_records', async () => {
+    const { connection_id: connectionId } = await createConnection(db, accountA);
+    const { inbound_record_id: inboundRecordId } = await accept(db, accountA, connectionId, {
+      secret: 'tenant A',
+    });
+
+    let visible: unknown[] = [];
+    await expect(withAccount(db, accountB, async (tx) => {
+      visible = await tx.select().from(inboundRecords)
+        .where(eq(inboundRecords.id, inboundRecordId));
+      await tx.insert(inboundRecords).values({
+        id: newId(),
+        accountId: accountA,
+        connectionId,
+        source: 'api',
+        dedupKey: 'b-write',
+        payload: { secret: 'tenant B' },
+        status: 'received',
+      });
+    })).rejects.toThrow();
+    expect(visible).toEqual([]);
+    await withSystem(db, async (tx) => {
+      expect(await tx.select().from(inboundRecords)).toEqual([]);
+    });
+  });
+
+  it('rejects api_key, user and unscoped actors on internal commands', async () => {
+    const { connection_id: connectionId } = await createConnection(db, accountA);
+    for (const actor of [
+      { type: 'api_key' as const, id: 'test_key' },
+      { type: 'user' as const, id: 'test_user' },
+      { type: 'assistant' as const, id: 'test_assistant' },
+    ]) {
+      await expect(executeCommand(
+        db,
+        'inbound.accept',
+        { connection_id: connectionId, payload: {}, dedup_key: `denied-${actor.type}` },
+        { ...apiContext(accountA), actor },
+      )).rejects.toMatchObject({ code: 'forbidden' });
+    }
+    await expect(executeCommand(
+      db,
+      'inbound.accept',
+      { connection_id: connectionId, payload: {} },
+      { ...systemContext(accountA), accountId: null },
+    )).rejects.toMatchObject({ code: 'forbidden' });
+    expect(() => authorize(
+      { ...apiContext(accountA), actor: { type: 'api_key', id: 'test_key' } },
+      'inbound.map',
+    )).toThrow();
+
+    const allowed = await executeCommand(
+      db,
+      'inbound.accept',
+      { connection_id: connectionId, payload: {}, dedup_key: 'integration' },
+      { ...systemContext(accountA), actor: { type: 'integration', id: 'adapter' } },
+    );
+    expect(allowed).toMatchObject({ duplicate: false });
+  });
+
+  it('refuses to map a blocked or already mapped record', async () => {
+    const { connection_id: connectionId } = await createConnection(db, accountA);
+    const blocked = await accept(db, accountA, connectionId, {}, 'blocked');
+    const mapped = await accept(db, accountA, connectionId, {}, 'mapped');
+    const lead = {
+      name: 'Ana',
+      contacts: [{ kind: 'phone' as const, value: '55 1234 5678' }],
+      source: 'api' as const,
+    };
+
+    await executeCommand(db, 'inbound.map', {
+      inbound_record_id: blocked.inbound_record_id, error: 'nope',
+    }, systemContext(accountA));
+    await executeCommand(db, 'inbound.map', {
+      inbound_record_id: mapped.inbound_record_id, lead,
+    }, systemContext(accountA));
+
+    for (const id of [blocked.inbound_record_id, mapped.inbound_record_id]) {
+      await expect(executeCommand(db, 'inbound.map', {
+        inbound_record_id: id, error: 'again',
+      }, systemContext(accountA))).rejects.toMatchObject({ code: 'invalid_input' });
+      await expect(executeCommand(db, 'inbound.map', {
+        inbound_record_id: id, lead,
+      }, systemContext(accountA))).rejects.toMatchObject({ code: 'invalid_input' });
+    }
+    expect(await db.select().from(leads)).toHaveLength(1);
+  });
+
+  it('stays idempotent when the unique index wins after the lookup', async () => {
+    const { connection_id: connectionId } = await createConnection(db, accountA);
+    const dedupKey = 'race-key';
+    const seen = await db.select().from(inboundRecords);
+    expect(seen).toEqual([]);
+
+    // Force the interleaving the DB allows: a competing writer commits the same
+    // (connection_id, dedup_key) just before accept's INSERT.
+    const racing: Handler = async (tx, input, ctx) => {
+      let injected = false;
+      const proxy = new Proxy(tx, {
+        get(target, prop, receiver) {
+          const value = Reflect.get(target, prop, receiver);
+          if (prop === 'insert' && !injected) {
+            injected = true;
+            return (table: typeof inboundRecords) => ({
+              values: (row: typeof inboundRecords.$inferInsert) => ({
+                onConflictDoNothing: () => ({
+                  returning: async (fields: Record<string, unknown>) => {
+                    await target.insert(inboundRecords).values({
+                      id: newId(),
+                      accountId: ctx.accountId!,
+                      connectionId,
+                      source: 'api',
+                      dedupKey,
+                      payload: { from: 'competing writer' },
+                      status: 'received',
+                    });
+                    return target.insert(table).values(row)
+                      .onConflictDoNothing({
+                        target: [inboundRecords.connectionId, inboundRecords.dedupKey],
+                      })
+                      .returning(fields as never);
+                  },
+                }),
+              }),
+            });
+          }
+          return typeof value === 'function' ? value.bind(target) : value;
+        },
+      });
+      return inboundAcceptHandler(proxy as Tx, input, ctx);
+    };
+
+    const result = await executeCommand(
+      db,
+      'inbound.accept',
+      { connection_id: connectionId, payload: { from: 'this writer' }, dedup_key: dedupKey },
+      systemContext(accountA),
+      { 'inbound.accept': racing },
+    );
+    expect(result).toMatchObject({ duplicate: true });
+    expect(await db.select().from(inboundRecords)).toHaveLength(1);
+  });
+
+  it('verifies secrets in constant time and only for active connections', async () => {
+    const connection = await createConnection(db, accountA);
+
+    expect(await verifyConnectionSecret(db, connection.connection_id, 'wrong')).toBeNull();
+    expect(await verifyConnectionSecret(db, connection.connection_id, connection.secret)).toEqual({
+      accountId: accountA,
+      source: 'api',
+    });
+
+    await db
+      .update(connections)
+      .set({ status: 'disabled' })
+      .where(eq(connections.id, connection.connection_id));
+    expect(await verifyConnectionSecret(db, connection.connection_id, connection.secret)).toBeNull();
+  });
+});

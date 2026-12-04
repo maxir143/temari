@@ -1,0 +1,217 @@
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { Scope, type CommandName, type QueryName } from '@temari/contracts';
+import { and, eq, gt, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
+import type { Db } from './db/client.ts';
+import { apiKeys, memberships, oauthNonces } from './db/schema.ts';
+import { CommandError } from './errors.ts';
+import { newId } from './ids.ts';
+import type { CommandContext, Tx } from './pipeline.ts';
+
+export type { Scope };
+export type Role = 'owner' | 'admin' | 'agent';
+
+const ALL_SCOPES: Scope[] = [...Scope.options];
+
+export const ROLE_SCOPES: Record<Role, Scope[]> = {
+  owner: [...ALL_SCOPES],
+  admin: [...ALL_SCOPES],
+  agent: ['leads:read', 'leads:write'],
+};
+
+export type CommandAccess = Scope | 'public' | 'system' | 'internal';
+
+export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
+  'auth.otp_request': 'public',
+  'auth.otp_verify': 'public',
+  'auth.logout': 'leads:read',
+  'apikey.issue': 'apikeys:write',
+  'apikey.revoke': 'apikeys:write',
+  'availability.set': 'leads:write',
+  'appointment.book': 'leads:write',
+  'appointment.cancel': 'leads:write',
+  'lead.ingest': 'leads:write',
+  'lead.import_csv': 'leads:write',
+  'lead.opt_out': 'leads:write',
+  'lead.opt_out_resolve': 'leads:write',
+  'lead.qualify': 'leads:write',
+  'lead.assistant_claim': 'internal',
+  'lead.assistant_release': 'internal',
+  'lead.handoff': 'leads:write',
+  'lead.assistant_resume': 'leads:write',
+  'model_call.record': 'internal',
+  'message.send': 'leads:write',
+  'message.dispatch': 'internal',
+  'message.receive': 'internal',
+  'message.requeue': 'internal',
+  'message.status': 'internal',
+  'connection.create': 'connections:write',
+  'connection.connect_twilio': 'connections:write',
+  'connection.link_meta_page': 'internal',
+  'connection.link_email': 'internal',
+  'connection.lease_mailbox': 'internal',
+  'connection.set_cursor': 'internal',
+  'connection.release_lease': 'internal',
+  'connection.disable': 'connections:write',
+  'inbound.accept': 'internal',
+  'inbound.map': 'internal',
+  'inbound.replay': 'connections:write',
+  'waitlist.join': 'public',
+  'webhook.create': 'webhooks:write',
+  'webhook.delete': 'webhooks:write',
+  'webhook.fanout': 'internal',
+};
+
+export const QUERY_ACCESS: Record<QueryName, Scope> = {
+  'account.me': 'leads:read',
+  'availability.list': 'leads:read',
+  'connection.list': 'leads:read',
+  'lead.list': 'leads:read',
+  'lead.get': 'leads:read',
+  'lead.messages': 'leads:read',
+  'webhook.list': 'webhooks:write',
+};
+
+export function authorize(ctx: CommandContext, name: CommandName): void {
+  const access = COMMAND_ACCESS[name];
+  if (access === 'public') return;
+  if (access === 'system') {
+    if (ctx.actor.type === 'system') return;
+  } else if (access === 'internal') {
+    // Cross-account system jobs (mailbox leasing) have no tenant to scope to.
+    if (ctx.actor.type === 'system') return;
+    if (ctx.accountId && ctx.actor.type === 'integration') return;
+  } else if (
+    name === 'connection.disable' && ctx.accountId && ctx.actor.type === 'integration'
+  ) {
+    // The worker disables a mailbox on an invalid grant with an integration actor.
+    return;
+  } else if (ctx.accountId && ctx.scopes?.includes(access)) {
+    return;
+  }
+  throw new CommandError('forbidden', `Forbidden: ${name}`);
+}
+
+export type AuthenticatedApiKey = {
+  accountId: string;
+  actor: { type: 'api_key'; id: string };
+  scopes: Scope[];
+};
+
+type ActiveApiKey = {
+  id: string;
+  accountId: string;
+  scopes: Scope[];
+};
+
+/** One lookup for both raw-key authentication and a known key id. */
+async function findActiveApiKey(db: Db, where: SQL): Promise<ActiveApiKey | null> {
+  const [row] = await db
+    .select({ key: apiKeys, role: memberships.role })
+    .from(apiKeys)
+    .innerJoin(
+      memberships,
+      and(
+        eq(memberships.accountId, apiKeys.accountId),
+        eq(memberships.userId, apiKeys.createdByUserId),
+      ),
+    )
+    .where(
+      and(
+        where,
+        or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, sql`now()`)),
+      ),
+    )
+    .limit(1);
+  if (!row || row.key.revokedAt !== null) return null;
+  if (!Object.hasOwn(ROLE_SCOPES, row.role)) return null;
+
+  const allowed = ROLE_SCOPES[row.role as Role];
+  return {
+    id: row.key.id,
+    accountId: row.key.accountId,
+    scopes: row.key.scopes.filter((scope): scope is Scope => allowed.includes(scope as Scope)),
+  };
+}
+
+export async function authenticateApiKey(
+  db: Db,
+  rawKey: string,
+): Promise<AuthenticatedApiKey | null> {
+  // shortcut: last_used_at not tracked, add when the panel shows key usage
+  const key = await findActiveApiKey(db, eq(apiKeys.keyHash, sha256Hex(rawKey)));
+  if (!key) return null;
+  return {
+    accountId: key.accountId,
+    actor: { type: 'api_key', id: key.id },
+    scopes: key.scopes,
+  };
+}
+
+export async function apiKeyCanConnect(
+  db: Db,
+  apiKeyId: string,
+  accountId: string,
+): Promise<boolean> {
+  const key = await findActiveApiKey(
+    db,
+    sql`${eq(apiKeys.id, apiKeyId)} and ${eq(apiKeys.accountId, accountId)}`,
+  );
+  return key?.scopes.includes('connections:write') ?? false;
+}
+
+/** Inserts a nonce once; expired nonces are pruned in the same transaction. */
+export async function consumeOAuthNonce(
+  db: Db,
+  nonce: string,
+  expiresAt: number,
+): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const inserted = await tx
+      .insert(oauthNonces)
+      .values({ nonce, expiresAt: new Date(expiresAt) })
+      .onConflictDoNothing()
+      .returning({ nonce: oauthNonces.nonce });
+    await tx.delete(oauthNonces).where(lt(oauthNonces.expiresAt, sql`now()`));
+    return inserted.length === 1;
+  });
+}
+
+export function sha256Hex(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+export function otpHash(id: string, code: string): string {
+  return sha256Hex(`${id}:${code}`);
+}
+
+/** Constant-time comparison of two hex digests of the same length. */
+export function hashesMatch(left: string, right: string): boolean {
+  const a = Buffer.from(left, 'hex');
+  const b = Buffer.from(right, 'hex');
+  return a.length === b.length && a.length > 0 && timingSafeEqual(a, b);
+}
+
+export async function insertApiKey(
+  tx: Tx,
+  input: {
+    accountId: string;
+    userId: string;
+    name: string;
+    scopes: Scope[];
+    expiresAt?: Date;
+  },
+): Promise<{ api_key_id: string; api_key: string; prefix: string }> {
+  const apiKey = `tmr_${randomBytes(32).toString('base64url')}`;
+  const id = newId();
+  await tx.insert(apiKeys).values({
+    id,
+    accountId: input.accountId,
+    createdByUserId: input.userId,
+    name: input.name,
+    prefix: apiKey.slice(0, 12),
+    keyHash: sha256Hex(apiKey),
+    scopes: input.scopes,
+    expiresAt: input.expiresAt,
+  });
+  return { api_key_id: id, api_key: apiKey, prefix: apiKey.slice(0, 12) };
+}

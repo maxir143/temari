@@ -1,0 +1,133 @@
+import { appointmentBook } from '@temari/contracts';
+import { and, eq, gt, isNull, lt, or } from 'drizzle-orm';
+import { localTime } from '../assistant/slots.ts';
+import { activities, agentAvailability, leads, memberships } from '../db/schema.ts';
+import { CommandError } from '../errors.ts';
+import { newId } from '../ids.ts';
+import type { Handler } from '../pipeline.ts';
+
+export const appointmentBookHandler: Handler = async (tx, input, ctx) => {
+  const parsed = appointmentBook.input.parse(input);
+  if (!ctx.accountId) throw new CommandError('forbidden');
+  const accountId = ctx.accountId;
+
+  const startsAt = new Date(parsed.starts_at);
+  const endsAt = new Date(startsAt.getTime() + parsed.duration_minutes * 60_000);
+  const now = new Date();
+  if (startsAt.getTime() < now.getTime() + 60 * 60_000) {
+    throw new CommandError('invalid_input', 'too soon');
+  }
+
+  // Serializes bookings for this agent: every booking waits on the same membership row.
+  const locked = await tx
+    .select({ userId: memberships.userId })
+    .from(memberships)
+    .where(and(
+      eq(memberships.accountId, accountId),
+      eq(memberships.userId, parsed.user_id),
+    ))
+    .for('update');
+  if (locked.length === 0) throw new CommandError('invalid_input', 'user not a member');
+
+  // Lock the lead so a handoff cannot slip between the actor check and the booking.
+  const [lead] = await tx
+    .select({ id: leads.id, stage: leads.stage, assistantState: leads.assistantState })
+    .from(leads)
+    .where(and(eq(leads.id, parsed.lead_id), eq(leads.accountId, accountId)))
+    .limit(1)
+    .for('update');
+  if (!lead) throw new CommandError('invalid_input', 'lead not found');
+  if (ctx.actor.type === 'assistant' && lead.assistantState !== 'active') {
+    throw new CommandError('forbidden', 'assistant_paused');
+  }
+
+  const [booked] = await tx
+    .select({ id: activities.id })
+    .from(activities)
+    .where(and(
+      eq(activities.accountId, accountId),
+      eq(activities.leadId, lead.id),
+      eq(activities.kind, 'appointment'),
+      eq(activities.status, 'scheduled'),
+      gt(activities.startsAt, now),
+    ))
+    .limit(1);
+  if (booked) throw new CommandError('invalid_input', 'lead already has an appointment');
+
+  const slots = await tx
+    .select()
+    .from(agentAvailability)
+    .where(and(
+      eq(agentAvailability.accountId, accountId),
+      eq(agentAvailability.userId, parsed.user_id),
+    ));
+  const insideSlot = slots.some((slot) => {
+    const start = localTime(startsAt, slot.timezone);
+    const end = localTime(endsAt, slot.timezone);
+    // A slot ending at 1440 is a local midnight: the end belongs to the next day.
+    const endsAtMidnight = slot.endMinute === 1440
+      && end.weekday === (slot.weekday + 1) % 7
+      && end.minute === 0;
+    return start.weekday === slot.weekday
+      && start.minute >= slot.startMinute
+      && (end.weekday === slot.weekday
+        ? end.minute <= slot.endMinute
+        : endsAtMidnight);
+  });
+  if (!insideSlot) throw new CommandError('invalid_input', 'outside availability');
+
+  const overlapping = await tx
+    .select({ id: activities.id })
+    .from(activities)
+    .where(and(
+      eq(activities.accountId, accountId),
+      eq(activities.userId, parsed.user_id),
+      eq(activities.kind, 'appointment'),
+      eq(activities.status, 'scheduled'),
+      lt(activities.startsAt, endsAt),
+      or(isNull(activities.endsAt), gt(activities.endsAt, startsAt)),
+    ))
+    .limit(1);
+  if (overlapping.length > 0) throw new CommandError('invalid_input', 'slot taken');
+
+  const activityId = newId();
+  await tx.insert(activities).values({
+    id: activityId,
+    accountId,
+    leadId: lead.id,
+    userId: parsed.user_id,
+    kind: 'appointment',
+    status: 'scheduled',
+    startsAt,
+    endsAt,
+    note: parsed.note ?? null,
+    createdBy: ctx.actor,
+    createdAt: now,
+    updatedAt: now,
+  });
+  if (lead.stage !== 'trash') {
+    await tx.update(leads)
+      .set({ stage: 'appointment', updatedAt: now })
+      .where(eq(leads.id, lead.id));
+  }
+
+  return {
+    output: {
+      activity_id: activityId,
+      starts_at: startsAt.toISOString(),
+      ends_at: endsAt.toISOString(),
+    },
+    events: [{
+      type: 'temari.appointment.booked.v1',
+      accountId,
+      subject: `activity/${activityId}`,
+      data: {
+        activity_id: activityId,
+        lead_id: lead.id,
+        user_id: parsed.user_id,
+        starts_at: startsAt.toISOString(),
+        ends_at: endsAt.toISOString(),
+      },
+    }],
+  };
+};

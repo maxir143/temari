@@ -1,0 +1,50 @@
+# Heuristics
+
+These rules are for problems that kept recurring in nolab-marketplace, nolab-lambdas and axia-v2 (evidence in `docs/recon/`). Each rule has the form: rule — why.
+
+## Data and domain
+
+- **Model canonical entities before mapping vendors** — nolab-lambdas spent 5 successive commits on location aliases because canonical location IDs were never modeled.
+- **One source of truth per state machine: one config, one transition function** — axia's `profiled` was terminal in one module and not in the other, and the transition logic was copied 4 times.
+- **Derived writes never bump `updated_at` or business status** — marketplace sweeps silently reactivated paused properties (`fix/sweep-preserve-paused-closed-status`).
+- **Snapshots for history, joins for current state** — activity logs that join live rows rewrite the past.
+- **Phone numbers are stored in E.164, normalized once at ingestion, MX `+521` legacy included** — dedup and WhatsApp delivery both depend on it.
+- **One currency per account; convert at read** — marketplace paid for `*_mxn` plus display-currency pairs on every money column.
+- **Don't add schema for a feature that does not exist yet** — axia dropped tables 18 days after creating them. Its 408 migrations came from speculative schema.
+
+## Async and integrations
+
+- **The side effect goes to the outbox in the same transaction, never "after" inline** — axia needed `reconcile-messages`, `find_orphan_conversations` and zombie-flow cleaners to repair lost or duplicated work.
+- **Store raw first, then map; failures are `blocked` and replayable** — a mapping bug must never lose a lead.
+- **Each inbound provider ID is an idempotency key** — Meta and WhatsApp retry webhooks, and duplicates were a constant fix in axia.
+- **Pulls with a time window need a cursor and an overlap** — an outage longer than the marketplace's Idealista window lost inquiries.
+- **A per-lead lease before the assistant replies** — two inbound messages within seconds caused double answers (axia `ai_processing_lock`).
+- **Fail loudly: a partial failure is a failure** — lambdas token rotation returned 200 after failed writes in some regions.
+- **No secrets, URLs or JWTs in migrations or code** — axia embedded a project URL and an anon JWT in a cron migration.
+- **SSRF check on every caller-supplied URL, at save time and at fetch time** — webhooks, imports and media fetches are all attacker-controlled.
+
+## Assistant
+
+- **Guardrails are code, not prompt text** — prompts drift. A deterministic policy layer does not.
+- **Narrow the tool schema, not the prompt** — closed vocabularies in schemas stopped invented values in the marketplace agent.
+- **Eval before you ship any prompt or model change** — axia's model and prompt churn (`TEMP DIAGNOSTIC`, prompt-v11 hardcoded) needed evals and baseline snapshots to stop regressions.
+- **Log every model call with tokens, cost and the prompt version** — when costs or quality move, this is the only way to know why.
+- **Handoff beats hallucination** — a lead who gets a wrong price is worse than a lead who waits 10 minutes for a human.
+- **Opt-out wins over everything** — it is legal exposure in both markets and a WhatsApp number-quality risk.
+
+## Scope and code
+
+- **Wedge first: the assistant must convert leads before the CRM grows features** — axia built flows, voice, RAG and billing around an unproven core.
+- **A new feature must name the phase metric it moves** (`docs/vision.md`) — otherwise it waits.
+- **One queue primitive** — axia had 4 queues (`message_queue`, `step_executions`, `bulk_send_jobs`, `notifications`).
+- **A file over about 400 lines is a design smell** — axia's `whatsapp-webhook` (1,862 lines) and orchestrator (2,010) hid all their bugs.
+- **PGlite unit tests do not prove driver behavior; the compose smoke test does** — in M0, `claimBatch` passed every PGlite test but returned no rows on postgres-js, because the result shapes differ. Prefer the query builder over raw `execute`.
+- **Tests run in CI or they do not exist** — axia's ~62 Deno tests were outside the test glob, so they never ran.
+
+## Docs and memory
+
+- **Docs hold rules and decisions; code holds facts** — versions, counts and paths in prose went stale in all 3 repos.
+- **Generated over written** — API reference, event catalog and MCP tools come from `contracts`.
+- **Contract docs live next to the code they govern; concept docs live in `docs/`** — lambdas READMEs stayed useful because they sat beside their handlers.
+- **200-line cap per doc, checked by a script** — the marketplace rule held only where nothing violated it, and four docs exceeded it.
+- **A `shortcut:` comment is debt with a trigger, indexed by grep** — 85 unindexed `ponytail:` notes in the marketplace had no owner.

@@ -1,0 +1,61 @@
+import { events, isInternalEvent, type EventType } from '@temari/contracts';
+import { and, eq, inArray, lt, lte, or, sql } from 'drizzle-orm';
+import type { Db } from './db/client.ts';
+import { outbox } from './db/schema.ts';
+
+export type ClaimedEvent = typeof outbox.$inferSelect;
+
+const internalEventTypes = (Object.keys(events) as EventType[]).filter(isInternalEvent);
+
+export async function claimBatch(db: Db, limit: number): Promise<ClaimedEvent[]> {
+  const candidates = db
+    .select({ id: outbox.id })
+    .from(outbox)
+    .where(
+      or(
+        and(eq(outbox.status, 'queued'), lte(outbox.availableAt, sql`now()`)),
+        and(
+          eq(outbox.status, 'processing'),
+          lt(outbox.lockedAt, sql`now() - interval '5 minutes'`),
+        ),
+      ),
+    )
+    .orderBy(outbox.availableAt)
+    .limit(limit)
+    .for('update', { skipLocked: true });
+
+  return db
+    .update(outbox)
+    .set({
+      status: 'processing',
+      lockedAt: sql`now()`,
+      attempts: sql`attempts + 1`,
+    })
+    .where(inArray(outbox.id, candidates))
+    .returning();
+}
+
+export async function markDone(db: Db, id: string): Promise<void> {
+  await db.execute(sql`
+    UPDATE outbox SET
+      status = 'done', processed_at = now(), locked_at = NULL,
+      envelope = CASE WHEN ${inArray(outbox.type, internalEventTypes)}
+        THEN jsonb_set(envelope, '{data}', 'null'::jsonb) ELSE envelope END
+    WHERE id = ${id}
+  `);
+}
+
+// Retry with capped exponential backoff (~13h) before giving up on an event.
+export async function markFailed(db: Db, id: string, error: string, maxAttempts = 20): Promise<void> {
+  await db.execute(sql`
+    UPDATE outbox SET
+      status = CASE WHEN attempts >= ${maxAttempts} THEN 'failed' ELSE 'queued' END,
+      available_at = CASE
+        WHEN attempts >= ${maxAttempts} THEN available_at
+        ELSE now() + (least(power(2, attempts), 3600) * (1 + random() * 0.2)) * interval '1 second'
+      END,
+      last_error = ${error},
+      locked_at = NULL
+    WHERE id = ${id}
+  `);
+}

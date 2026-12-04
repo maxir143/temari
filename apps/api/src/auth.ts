@@ -1,0 +1,31 @@
+import type { Context } from 'hono';
+import { getCookie, setCookie } from 'hono/cookie';
+
+export const SESSION_COOKIE = 'tmr_session';
+// Panel only: the landing page has no session cookie and joins the waitlist uncredentialed.
+export const DEFAULT_ORIGINS = ['http://localhost:8080'];
+const SESSION_MAX_AGE = 12 * 60 * 60;
+
+/** The session cookie is only trusted with a same-site Origin: a browser sends it on cross-site requests too. */
+export function requestKey(c: Context, origins: readonly string[]): string | null {
+  const authorization = c.req.header('Authorization');
+  if (authorization !== undefined) {
+    // An explicit credential never falls back to the cookie: a stale or injected header wins.
+    return /^Bearer (tmr_\S+)$/.exec(authorization)?.[1] ?? null;
+  }
+
+  const origin = c.req.header('Origin');
+  if (!origin || !origins.includes(origin)) return null;
+  const cookie = getCookie(c, SESSION_COOKIE);
+  return cookie?.startsWith('tmr_') ? cookie : null;
+}
+
+export function sessionCookieOptions(secure: boolean): NonNullable<Parameters<typeof setCookie>[3]> {
+  return {
+    httpOnly: true,
+    sameSite: 'strict',
+    path: '/',
+    secure,
+    maxAge: SESSION_MAX_AGE,
+  };
+}

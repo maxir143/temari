@@ -1,0 +1,30 @@
+import { z } from 'zod';
+import { LeadSource } from '../common.ts';
+
+export const leadIngest = {
+  name: 'lead.ingest',
+  input: z.object({
+    name: z.string().trim().max(200).optional(),
+    contacts: z
+      .array(
+        z.object({
+          kind: z.enum(['phone', 'email']),
+          value: z.string().trim().min(1).max(254),
+          label: z.string().trim().min(1).max(40).optional(),
+        }),
+      )
+      .min(1)
+      .max(10),
+    source: LeadSource,
+    source_ref: z.string().max(200).optional(),
+    inbound_record_id: z.uuid().optional(),
+    consent: z
+      .object({
+        marketing: z.boolean().optional(),
+        whatsapp: z.boolean().optional(),
+      })
+      .optional(),
+    attributes: z.record(z.string(), z.unknown()).optional(),
+  }),
+  output: z.object({ lead_id: z.uuid(), created: z.boolean() }),
+} as const;

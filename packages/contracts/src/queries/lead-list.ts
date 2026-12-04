@@ -1,0 +1,39 @@
+import { z } from 'zod';
+
+export const MessageDirection = z.enum(['inbound', 'outbound']);
+export const LeadStage = z.enum(['new', 'contacted', 'appointment', 'trash']);
+export const AssistantState = z.enum(['active', 'paused', 'handoff', 'opted_out']);
+export const Attention = z.enum(['handoff', 'opt_out_requested']);
+
+export const LeadFields = z.object({
+  id: z.uuid(),
+  name: z.string().nullable(),
+  stage: LeadStage,
+  assistant_state: AssistantState,
+  primary_phone: z.string().nullable(),
+  primary_email: z.string().nullable(),
+  updated_at: z.iso.datetime(),
+  created_at: z.iso.datetime(),
+});
+
+export const leadList = {
+  name: 'lead.list',
+  input: z.object({
+    stage: LeadStage.optional(),
+    assistant_state: AssistantState.optional(),
+    attention: Attention.optional(),
+    q: z.string().trim().max(200).optional(),
+    cursor: z.string().max(1000).optional(),
+    limit: z.number().int().min(1).max(100).default(50),
+  }),
+  output: z.object({
+    items: z.array(LeadFields.extend({
+      last_message: z.object({
+        body: z.string().max(200),
+        direction: MessageDirection,
+        created_at: z.iso.datetime(),
+      }).nullable(),
+    })),
+    next_cursor: z.string().nullable(),
+  }),
+} as const;

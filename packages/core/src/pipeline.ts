@@ -1,0 +1,183 @@
+import {
+  commands,
+  events,
+  EventEnvelope,
+  type Actor,
+  type CommandName,
+  type EventType,
+} from '@temari/contracts';
+import { and, eq, sql } from 'drizzle-orm';
+import type { Db } from './db/client.ts';
+import { idempotencyKeys, outbox } from './db/schema.ts';
+import { CommandError } from './errors.ts';
+import { authorize, type Scope } from './identity.ts';
+import { newId } from './ids.ts';
+import { withAccount, withSystem, type Tx } from './db/scope.ts';
+import { defaultHandlers } from './commands/index.ts';
+
+export type { Tx } from './db/scope.ts';
+
+export type CommandContext = {
+  accountId: string | null;
+  actor: Actor;
+  correlationId: string;
+  idempotencyKey?: string;
+  scopes?: Scope[];
+};
+
+/** One-time secrets must never be replayed or stored in the idempotency result. */
+const SECRET_OUTPUT_COMMANDS = new Set<CommandName>([
+  'apikey.issue',
+  'auth.otp_verify',
+  'connection.create',
+  'webhook.create',
+]);
+
+export type EmittedEvent = {
+  type: EventType;
+  accountId: string | null;
+  subject: string;
+  data: unknown;
+};
+
+/**
+ * Input is `any` here because the pipeline narrows it with the contract schema first.
+ * A handler may return `{ output, events, fail }`: its writes are committed, but no
+ * events or idempotency row are stored and `fail` is thrown after the commit.
+ */
+export type Handler = (
+  tx: Tx,
+  input: any,
+  ctx: CommandContext,
+) => Promise<{ output: unknown; events: EmittedEvent[]; fail?: CommandError }>;
+
+class CommitThenFail {
+  constructor(readonly error: CommandError) {}
+}
+
+async function executeOnce(
+  db: Db,
+  name: CommandName,
+  rawInput: unknown,
+  ctx: CommandContext,
+  handlers: Partial<Record<CommandName, Handler>> = defaultHandlers,
+): Promise<unknown> {
+  if (!Object.hasOwn(commands, name)) {
+    throw new CommandError('unknown_command', `Unknown command: ${String(name)}`);
+  }
+
+  const parsedInput = commands[name].input.safeParse(rawInput);
+  if (!parsedInput.success) {
+    throw new CommandError('invalid_input', `Invalid input for ${String(name)}`, parsedInput.error.issues);
+  }
+
+  authorize(ctx, name);
+
+  const handler = handlers[name];
+  if (!handler) {
+    throw new CommandError('unknown_command', `No handler for command: ${String(name)}`);
+  }
+
+  const idempotency = ctx.idempotencyKey && ctx.accountId ? {
+    key: ctx.idempotencyKey,
+    accountId: ctx.accountId,
+  } : null;
+
+  const run = async (tx: Tx): Promise<unknown> => {
+    if (idempotency) {
+      const [existing] = await tx
+        .select({ command: idempotencyKeys.command, result: idempotencyKeys.result })
+        .from(idempotencyKeys)
+        .where(
+          and(
+            eq(idempotencyKeys.accountId, idempotency.accountId),
+            eq(idempotencyKeys.key, idempotency.key),
+          ),
+        );
+
+      if (existing) {
+        if (existing.command !== name) {
+          throw new CommandError(
+            'idempotency_conflict',
+            `Idempotency key ${idempotency.key} was used for ${existing.command}`,
+          );
+        }
+        if (SECRET_OUTPUT_COMMANDS.has(name)) {
+          throw new CommandError('idempotency_conflict', 'one-time secret cannot be replayed');
+        }
+        return (commands[name].output as { parse(value: unknown): unknown }).parse(existing.result);
+      }
+    }
+
+    const result = await handler(tx, parsedInput.data, ctx);
+    if (result.fail) return new CommitThenFail(result.fail);
+
+    for (const event of result.events) {
+      const data = (events[event.type].data as { parse(value: unknown): unknown }).parse(event.data);
+      const envelope = EventEnvelope.parse({
+        specversion: '1.0',
+        id: newId(),
+        type: event.type,
+        source: event.accountId === null ? 'temari/system' : `temari/accounts/${event.accountId}`,
+        subject: event.subject,
+        time: new Date().toISOString(),
+        data,
+        temariactor: ctx.actor,
+        temaricorrelation: ctx.correlationId,
+      });
+
+      await tx.insert(outbox).values({
+        id: envelope.id,
+        accountId: event.accountId,
+        type: envelope.type,
+        subject: envelope.subject,
+        envelope,
+      });
+    }
+
+    const output = (commands[name].output as { parse(value: unknown): unknown }).parse(result.output);
+    if (idempotency) {
+      await tx.insert(idempotencyKeys).values({
+        ...idempotency,
+        command: name,
+        // JSON null (not SQL NULL) keeps the not-null column satisfied without storing the secret.
+        result: SECRET_OUTPUT_COMMANDS.has(name) ? sql`'null'::jsonb` : output,
+      });
+    }
+    return output;
+  };
+
+  const result = await (ctx.accountId === null
+    ? withSystem(db, run)
+    : withAccount(db, ctx.accountId, run));
+  if (result instanceof CommitThenFail) throw result.error;
+  return result;
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  if (!error || typeof error !== 'object') return false;
+  const code = (error as { code?: unknown }).code;
+  const cause = (error as { cause?: unknown }).cause;
+  const causeCode = cause && typeof cause === 'object'
+    ? (cause as { code?: unknown }).code
+    : undefined;
+  return code === '23505' || causeCode === '23505';
+}
+
+export async function executeCommand(
+  db: Db,
+  name: CommandName,
+  rawInput: unknown,
+  ctx: CommandContext,
+  handlers: Partial<Record<CommandName, Handler>> = defaultHandlers,
+): Promise<unknown> {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await executeOnce(db, name, rawInput, ctx, handlers);
+    } catch (error) {
+      // A unique race is transient: replaying lets the command see the row the concurrent writer committed.
+      if (attempt === 0 && isUniqueViolation(error)) continue;
+      throw error;
+    }
+  }
+}

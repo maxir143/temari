@@ -1,0 +1,39 @@
+import { Mail, MessageCircle, MessageSquare } from 'lucide-react';
+import { channelLabel, messageTime, statusLabel, whoLabel } from './labels';
+import type { LeadMessage } from './types';
+
+function ChannelIcon({ channel }: { channel: string }) {
+  const Icon = channel === 'email' ? Mail : channel === 'sms' ? MessageSquare : MessageCircle;
+  return <Icon className="size-3" aria-hidden="true" />;
+}
+
+export function MessageBubble({
+  message,
+  channel,
+}: {
+  message: LeadMessage;
+  channel: string;
+}) {
+  const outbound = message.direction === 'outbound';
+  const who = whoLabel(message.actor_type);
+  const status = statusLabel(message);
+
+  return (
+    <article className={`flex ${outbound ? 'justify-end' : 'justify-start'}`}>
+      <div
+        className={`max-w-[85%] rounded-lg px-3 py-2 text-sm ${
+          outbound ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground'
+        }`}
+      >
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs opacity-75">
+          <ChannelIcon channel={channel} />
+          <span>{channelLabel(channel)}</span>
+          {who && <span>· {who}</span>}
+          <time dateTime={message.created_at}>{messageTime(message.created_at)}</time>
+        </div>
+        <p className="mt-1 whitespace-pre-wrap break-words">{message.body}</p>
+        {status && <p className="mt-1 text-right text-xs opacity-75">{status}</p>}
+      </div>
+    </article>
+  );
+}

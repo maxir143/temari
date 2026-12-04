@@ -1,0 +1,17 @@
+{
+  "id": "gmail-message-1",
+  "threadId": "gmail-thread-1",
+  "internalDate": "1764800000000",
+  "payload": {
+    "headers": [
+      { "name": "From", "value": "Ana <ana@example.com>" },
+      { "name": "To", "value": "broker@example.com" },
+      { "name": "Subject", "value": "Re: Casa en Polanco" },
+      { "name": "Message-ID", "value": "<ana-1@example.com>" }
+    ],
+    "body": {
+      "mimeType": "text/plain",
+      "data": "SG9sYSwgwr9xdcOpIHRhbD8"
+    }
+  }
+}

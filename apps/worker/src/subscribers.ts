@@ -1,0 +1,174 @@
+import { RetryableError, subscribeMetaPage } from '@temari/adapters';
+import {
+  authOtpRequestedV1,
+  connectionMetaPageLinkedV1,
+  events,
+  inboundReceivedV1,
+  isInternalEvent,
+  webhookDeliveryRequestedV1,
+  type EventEnvelope,
+  type EventType,
+} from '@temari/contracts';
+import {
+  CommandError,
+  decryptSecret,
+  executeCommand,
+  findConnectionByRef,
+  loadConnectionCredentials,
+  loadInboundRecord,
+  type CommandContext,
+  type Db,
+  type SecretKey,
+} from '@temari/core';
+import type { TwilioTemplates } from '@temari/adapters';
+import {
+  createAssistantSubscribers,
+  type AssistantSubscriberDeps,
+} from './assistant/triggers.ts';
+import { createTwilioOutbound } from './channels.ts';
+import type { Mailer } from './email.ts';
+import type { Mapper, Mappers } from './mappers.ts';
+import {
+  accountFromSource,
+  createWebhookDelivery,
+  createWebhookFanout,
+  type WebhookLookup,
+} from './webhooks.ts';
+
+export type Subscriber = (envelope: EventEnvelope) => Promise<void>;
+
+export type WebhookSubscriberConfig = {
+  allowPrivate?: boolean;
+  lookup?: WebhookLookup;
+  now?: () => number;
+  fetchImpl?: typeof fetch;
+};
+
+export function createSubscribers({
+  mailer,
+  db,
+  mappers,
+  secretsKey,
+  publicUrl,
+  templates,
+  fetchImpl,
+  assistant,
+  webhook,
+}: {
+  mailer: Mailer;
+  db: Db;
+  mappers: Mappers;
+  secretsKey?: SecretKey;
+  publicUrl?: string;
+  templates?: TwilioTemplates;
+  fetchImpl?: typeof fetch;
+  assistant?: Pick<AssistantSubscriberDeps, 'model' | 'modelId'>;
+  webhook?: WebhookSubscriberConfig;
+}): Partial<Record<EventType, Subscriber[]>> {
+  const subscribers: Partial<Record<EventType, Subscriber[]>> = {
+    'temari.message.outbound_requested.v1': [
+      createTwilioOutbound({ db, secretsKey, publicUrl, templates, fetchImpl }),
+    ],
+    'temari.connection.meta_page_linked.v1': [
+      async (envelope) => {
+        if (!secretsKey || !fetchImpl) throw new Error('meta page subscription is not configured');
+        const { connection_id, page_id } = connectionMetaPageLinkedV1.data.parse(envelope.data);
+        const accountId = accountFromSource(envelope.source);
+        const connection = await findConnectionByRef(db, 'meta_lead_ads', page_id);
+        if (!accountId || !connection || connection.connectionId !== connection_id
+          || connection.accountId !== accountId) {
+          throw new Error('meta page connection mismatch');
+        }
+
+        const ciphertext = await loadConnectionCredentials(db, connection_id);
+        if (!ciphertext) throw new Error('meta page connection not found');
+        const pageToken = decryptSecret(ciphertext, secretsKey);
+        await subscribeMetaPage(page_id, pageToken, fetchImpl);
+      },
+    ],
+    'temari.account.created.v1': [
+      async (envelope) => {
+        console.log(
+          JSON.stringify({ event: envelope.type, id: envelope.id, subject: envelope.subject }),
+        );
+      },
+    ],
+    'temari.auth.otp_requested.v1': [
+      async (envelope) => {
+        const { email, code, expires_at } = authOtpRequestedV1.data.parse(envelope.data);
+        await mailer.send({
+          to: email,
+          subject: 'Tu código de Temari / Your Temari code',
+          text: `Tu código de Temari / Your Temari code: ${code}\nVence / Expires at: ${expires_at}`,
+        });
+      },
+    ],
+    'temari.inbound.received.v1': [
+      async (envelope) => {
+        const { inbound_record_id, connection_id, source } =
+          inboundReceivedV1.data.parse(envelope.data);
+        const accountId = accountFromSource(envelope.source);
+        if (!accountId) throw new Error('inbound event has no account');
+
+        const record = await loadInboundRecord(db, accountId, inbound_record_id);
+        if (!record) throw new Error('inbound record not found');
+        if (record.status !== 'received') return;
+
+        const ctx: CommandContext = {
+          accountId,
+          actor: { type: 'system', id: 'worker' },
+          correlationId: envelope.id,
+        };
+        const map = (input: Record<string, unknown>) =>
+          executeCommand(db, 'inbound.map', { inbound_record_id, ...input }, ctx);
+
+        const mapper = mappers[source];
+        if (!mapper) {
+          await map({ error: `no mapper for ${source}` });
+          return;
+        }
+
+        let lead: Awaited<ReturnType<Mapper>>;
+        try {
+          lead = await mapper(record.payload, { id: connection_id, accountId });
+        } catch (error) {
+          // The outbox retries with backoff; do not block a transient provider failure.
+          if (error instanceof RetryableError) throw error;
+          const reason = error instanceof Error ? error.message : String(error);
+          await map({ error: reason.slice(0, 500) });
+          return;
+        }
+        try {
+          await map({ lead });
+        } catch (error) {
+          if (error instanceof CommandError && error.code === 'invalid_input') {
+            await map({ error: error.message.slice(0, 500) });
+            return;
+          }
+          throw error;
+        }
+      },
+    ],
+  };
+
+  // Fan-out is first: an unrelated failing subscriber cannot delay webhooks.
+  const fanout = createWebhookFanout(db);
+  for (const type of Object.keys(events) as EventType[]) {
+    if (isInternalEvent(type)) continue;
+    subscribers[type] = [fanout, ...(subscribers[type] ?? [])];
+  }
+
+  if (assistant) {
+    const extra = createAssistantSubscribers({ db, ...assistant, templates });
+    for (const [type, handlers] of Object.entries(extra)) {
+      const key = type as EventType;
+      subscribers[key] = [...(subscribers[key] ?? []), ...handlers];
+    }
+  }
+
+  subscribers[webhookDeliveryRequestedV1.type] = [
+    createWebhookDelivery({ db, secretsKey, ...webhook }),
+  ];
+  return subscribers;
+}
+

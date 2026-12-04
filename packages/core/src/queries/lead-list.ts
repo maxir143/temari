@@ -1,0 +1,133 @@
+import { leadList } from '@temari/contracts';
+import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
+import { z } from 'zod';
+import { leads } from '../db/schema.ts';
+import { CommandError } from '../errors.ts';
+import type { QueryHandler } from './pipeline.ts';
+
+const Cursor = z.object({ updated_at: z.iso.datetime(), id: z.uuid() });
+
+export function encodeLeadCursor(value: { updated_at: string; id: string }): string {
+  return Buffer.from(JSON.stringify(value)).toString('base64url');
+}
+
+function decodeCursor(raw: string): z.infer<typeof Cursor> | null {
+  try {
+    const parsed = Cursor.safeParse(JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')));
+    return parsed.success ? parsed.data : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Backslash is the escape character, so a literal % or _ in q stays literal. */
+function likePattern(q: string): string {
+  return `%${q.replace(/[\\%_]/g, '\\$&')}%`;
+}
+
+function primaryContact(kind: 'phone' | 'email', alias: string) {
+  // Outer references are table-qualified: unqualified id/account_id would bind
+  // to the inner lead_contacts row instead of the lead being projected.
+  return sql<string | null>`
+    (select c.value from "lead_contacts" c
+      where c.account_id = leads.account_id and c.lead_id = leads.id
+        and c.kind = ${kind} and c.is_primary
+      order by c.created_at, c.id
+      limit 1)
+  `.as(alias);
+}
+
+// One correlated subquery per lead, executed in SQL — never one round trip per row.
+const lastMessage = sql<{
+  body: string;
+  direction: 'inbound' | 'outbound';
+  created_at: string;
+} | null>`
+  (select jsonb_build_object(
+      'body', left(m.body, 200),
+      'direction', m.direction,
+      'created_at', to_char(m.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
+    )
+    from "messages" m
+    where m.account_id = leads.account_id
+      and m.conversation_id in (
+        select c.id from "conversations" c
+        where c.account_id = leads.account_id and c.lead_id = leads.id
+      )
+    order by m.created_at desc, m.id desc
+    limit 1)
+`.as('last_message');
+
+export const leadListHandler: QueryHandler = async (tx, input, ctx) => {
+  const parsed = leadList.input.parse(input);
+  const filters: SQL[] = [eq(leads.accountId, ctx.accountId)];
+
+  if (parsed.stage) filters.push(eq(leads.stage, parsed.stage));
+  if (parsed.assistant_state) filters.push(eq(leads.assistantState, parsed.assistant_state));
+  if (parsed.attention === 'handoff') {
+    filters.push(eq(leads.assistantState, 'handoff'));
+  } else if (parsed.attention === 'opt_out_requested') {
+    filters.push(sql`exists (
+      select 1 from "conversations" c
+      where c.account_id = leads.account_id and c.lead_id = leads.id
+        and c.opt_out_requested_at is not null
+    )`);
+  }
+  if (parsed.q) {
+    const pattern = likePattern(parsed.q);
+    filters.push(sql`(
+      leads.name ilike ${pattern} escape '\\'
+      or exists (
+        select 1 from "lead_contacts" c
+        where c.account_id = leads.account_id and c.lead_id = leads.id
+          and c.value ilike ${pattern} escape '\\'
+      )
+    )`);
+  }
+  if (parsed.cursor) {
+    const cursor = decodeCursor(parsed.cursor);
+    if (!cursor) throw new CommandError('invalid_input', 'invalid cursor');
+    filters.push(sql`(leads.updated_at, leads.id) < (
+      ${cursor.updated_at}::timestamptz, ${cursor.id}::uuid
+    )`);
+  }
+
+  const rows = await tx
+    .select({
+      id: leads.id,
+      name: leads.name,
+      stage: leads.stage,
+      assistantState: leads.assistantState,
+      primaryPhone: primaryContact('phone', 'primary_phone'),
+      primaryEmail: primaryContact('email', 'primary_email'),
+      lastMessage,
+      updatedAt: leads.updatedAt,
+      createdAt: leads.createdAt,
+      // Date.toISOString() has ms precision; the column has µs. A cursor built
+      // from ms would skip rows sharing that millisecond on the next page.
+      cursorUpdatedAt: sql<string>`to_char(${leads.updatedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
+    })
+    .from(leads)
+    .where(and(...filters))
+    .orderBy(desc(leads.updatedAt), desc(leads.id))
+    .limit(parsed.limit + 1);
+
+  const page = rows.slice(0, parsed.limit);
+  const last = page.at(-1);
+  return {
+    items: page.map((row) => ({
+      id: row.id,
+      name: row.name,
+      stage: row.stage,
+      assistant_state: row.assistantState,
+      primary_phone: row.primaryPhone,
+      primary_email: row.primaryEmail,
+      last_message: row.lastMessage,
+      updated_at: row.updatedAt.toISOString(),
+      created_at: row.createdAt.toISOString(),
+    })),
+    next_cursor: rows.length > page.length && last
+      ? encodeLeadCursor({ updated_at: last.cursorUpdatedAt, id: last.id })
+      : null,
+  };
+};

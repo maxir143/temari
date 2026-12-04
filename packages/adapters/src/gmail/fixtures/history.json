@@ -1,0 +1,11 @@
+{
+  "historyId": "history-2",
+  "history": [
+    {
+      "messagesAdded": [
+        { "message": { "id": "gmail-message-1" } },
+        { "message": { "id": "gmail-message-2" } }
+      ]
+    }
+  ]
+}

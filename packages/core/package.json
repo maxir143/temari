@@ -1,0 +1,30 @@
+{
+  "name": "@temari/core",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./src/testing.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --testTimeout 20000 --hookTimeout 60000",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate": "node --experimental-strip-types src/db/migrate-cli.ts"
+  },
+  "dependencies": {
+    "@temari/contracts": "workspace:*",
+    "drizzle-orm": "^0.45.4",
+    "libphonenumber-js": "^1.13.17",
+    "postgres": "^4.2.0",
+    "uuid": "^14.0.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.1",
+    "@types/node": "^24.19.4",
+    "drizzle-kit": "^0.31.11",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}

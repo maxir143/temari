@@ -1,0 +1,41 @@
+# Webhooks
+
+Terms are defined in [glossary](../glossary.md). The delivery contract for
+consumers is in [apps/worker/src/WEBHOOKS.md](../../apps/worker/src/WEBHOOKS.md).
+
+## Rules
+
+- **A subscription belongs to one account and names an HTTPS URL plus public event types** — an account must not be able to listen to another account's events.
+- **The secret is returned once and stored encrypted** — a stored plaintext secret turns a database read into a delivery forgery key.
+- **The body is the original event envelope and `webhook-id` is its `id`** — a consumer must be able to correlate a delivery with the event that caused it, not with an internal delivery job.
+- **Signing follows Standard Webhooks: `v1,<base64 HMAC-SHA256>` over `id.timestamp.rawBody`** — a portable scheme lets consumers verify with a standard library and keeps replay within a timestamp tolerance.
+- **Fan-out emits one delivery event per matching active subscription** — one failing endpoint must never cause the same source event to be re-sent to the other subscribers.
+- **Delivery is at least once and out of order** — retries on timeouts and non-2xx responses can repeat an id, so consumers dedupe on `webhook-id` and read `time` instead of arrival order.
+- **Non-2xx and timeouts throw and let the outbox retry with capped backoff** — silently dropping a delivery would make the at-least-once promise false.
+- **Internal events are never subscribable** — OTP codes and delivery requests carry secrets or would loop the fan-out back into itself.
+- **Caller-supplied URLs are checked at save time and again at fetch time** — DNS and route ownership can change after a subscription is accepted.
+- **One checked address is the address connected to** — a second lookup between validation and connect reopens DNS rebinding.
+- **Private, loopback, link-local, CGNAT, documentation, benchmarking, reserved and multicast addresses and redirects are refused** — otherwise a subscription is an HTTP request primitive against the worker's own network.
+- **Delivery is time-bounded: 3s for DNS and 10s for the POST (≤15s per delivery)** — deliveries share an outbox batch under a five-minute lease, so one hostile endpoint must not stall other accounts' work.
+- **Response bodies are always consumed or cancelled** — an unread body holds a socket and TLS session open past the request.
+- **The private-URL override is a local test flag only** — a production deployment that sets it reopens the SSRF hole the checks close.
+
+## Decisions
+
+### Signed deliveries instead of a bespoke signature
+
+- **Problem:** consumers need to verify a delivery and dedupe retries without asking Temari.
+- **Choice:** Standard Webhooks headers (`webhook-id`, `webhook-timestamp`, `webhook-signature`) over the unchanged envelope, with a secret shown once.
+- **Keep aligned:** the [consumer contract](../../apps/worker/src/WEBHOOKS.md), the worker signer and the subscription command.
+
+### Fan-out in the command transaction
+
+- **Problem:** several accounts may subscribe to one event, and one bad endpoint must not hold the others hostage.
+- **Choice:** the worker turns each matching subscription into its own outbox event; each delivery is then claimed, signed and retried independently.
+- **Keep aligned:** the fan-out subscriber, the delivery subscriber and the one-event-per-subscription rule above.
+
+### Two-sided SSRF guard
+
+- **Problem:** a URL accepted at signup can later resolve to an internal service, a redirect can move the request there after a safe check, and a rebinding host can change its answer between validation and connect.
+- **Choice:** validate the URL when it is saved; at delivery resolve through the connection's own lookup, reject the whole answer if any address is blocked, and connect to an address from that answer; refuse redirects unless the local test flag is set.
+- **Keep aligned:** the save-time check in `core`, the pinned lookup and dispatcher in `worker`, and the test flag documented in `.env.example`.

@@ -1,0 +1,30 @@
+import { z } from 'zod';
+import { Actor } from '../actor.ts';
+
+export const leadMessages = {
+  name: 'lead.messages',
+  input: z.object({
+    lead_id: z.uuid(),
+    cursor: z.string().max(1000).optional(),
+    limit: z.number().int().min(1).max(100).default(50),
+  }),
+  output: z.object({
+    conversations: z.array(z.object({
+      id: z.uuid(),
+      channel: z.string(),
+      connection_id: z.uuid(),
+      address: z.string(),
+      last_inbound_at: z.iso.datetime().nullable(),
+    })),
+    messages: z.array(z.object({
+      id: z.uuid(),
+      conversation_id: z.uuid(),
+      direction: z.enum(['inbound', 'outbound']),
+      body: z.string(),
+      status: z.string(),
+      actor_type: Actor.shape.type.optional(),
+      created_at: z.iso.datetime(),
+    })),
+    next_cursor: z.string().nullable(),
+  }),
+} as const;

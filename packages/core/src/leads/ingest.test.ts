@@ -1,0 +1,164 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import { leadIngestHandler } from '../commands/lead-ingest.ts';
+import type { Db } from '../db/client.ts';
+import { accounts, leadContacts, leadInquiries, leads } from '../db/schema.ts';
+import { withAccount } from '../db/scope.ts';
+import type { CommandContext, EmittedEvent } from '../pipeline.ts';
+import { createTestDb } from '../testing.ts';
+
+const accountA = '018f0000-0000-7000-8000-00000000000a';
+const accountB = '018f0000-0000-7000-8000-00000000000b';
+
+type IngestResult = {
+  output: { lead_id: string; created: boolean };
+  events: EmittedEvent[];
+};
+
+function context(accountId: string): CommandContext {
+  return {
+    accountId,
+    actor: { type: 'api_key', id: 'test_key' },
+    correlationId: 'test_correlation',
+    scopes: ['leads:write', 'leads:read'],
+  };
+}
+
+function ingest(db: Db, accountId: string, input: unknown): Promise<IngestResult> {
+  return withAccount(db, accountId, (tx) => leadIngestHandler(tx, input, context(accountId))) as Promise<IngestResult>;
+}
+
+describe('lead.ingest', () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await createTestDb();
+    for (const id of [accountA, accountB]) {
+      await db.insert(accounts).values({
+        id,
+        name: 'Test broker',
+        country: 'MX',
+        timezone: 'America/Mexico_City',
+      });
+    }
+  });
+
+  it('creates a lead with two contacts, one inquiry and one ingested event', async () => {
+    const result = await ingest(db, accountA, {
+      name: 'Ana',
+      contacts: [
+        { kind: 'phone', value: '55 1234 5678', label: 'mobile' },
+        { kind: 'email', value: ' Ana@Example.COM ' },
+      ],
+      source: 'api',
+      source_ref: 'ref-1',
+      consent: { marketing: true },
+      attributes: { channel: 'web' },
+    });
+
+    expect(result.output).toEqual({ lead_id: expect.any(String), created: true });
+    const leadId = result.output.lead_id;
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0]).toMatchObject({
+      type: 'temari.lead.ingested.v1',
+      accountId: accountA,
+      subject: `lead/${leadId}`,
+      data: { lead_id: leadId, source: 'api', source_ref: 'ref-1' },
+    });
+
+    const [lead] = await db.select().from(leads);
+    expect(lead).toMatchObject({ id: leadId, name: 'Ana', stage: 'new', assistantState: 'active' });
+    expect(lead?.consent).toEqual({ marketing: true });
+    expect(lead?.attributes).toEqual({ channel: 'web' });
+
+    const contacts = await db.select().from(leadContacts);
+    expect(contacts).toHaveLength(2);
+    expect(contacts.map((contact) => [contact.kind, contact.value, contact.isPrimary])).toEqual([
+      ['phone', '+525512345678', true],
+      ['email', 'ana@example.com', true],
+    ]);
+    expect(contacts[0]?.label).toBe('mobile');
+
+    const inquiries = await db.select().from(leadInquiries);
+    expect(inquiries).toHaveLength(1);
+    expect(inquiries[0]).toMatchObject({ leadId, source: 'api', sourceRef: 'ref-1' });
+    expect(inquiries[0]?.conflictLeadIds).toEqual([]);
+  });
+
+  it('reinquires the same lead when the phone matches and the email is new', async () => {
+    const first = await ingest(db, accountA, {
+      contacts: [
+        { kind: 'phone', value: '+52 55 1234 5678' },
+        { kind: 'email', value: 'ana@example.com' },
+      ],
+      source: 'api',
+    });
+
+    const second = await ingest(db, accountA, {
+      contacts: [
+        { kind: 'phone', value: '55 1234 5678' },
+        { kind: 'email', value: 'other@example.com' },
+      ],
+      source: 'google_ads',
+      source_ref: 'ref-2',
+    });
+
+    expect(second.output).toEqual({ lead_id: first.output.lead_id, created: false });
+    expect(second.events).toHaveLength(1);
+    expect(second.events[0]).toMatchObject({
+      type: 'temari.lead.reinquired.v1',
+      accountId: accountA,
+      subject: `lead/${first.output.lead_id}`,
+      data: {
+        lead_id: first.output.lead_id,
+        inquiry_id: expect.any(String),
+        source: 'google_ads',
+        source_ref: 'ref-2',
+        conflict_lead_ids: [],
+      },
+    });
+    expect(await db.select().from(leadContacts)).toHaveLength(2);
+    expect(await db.select().from(leadInquiries)).toHaveLength(2);
+  });
+
+  it('uses the phone match as the target and records the email conflict', async () => {
+    const leadA = await ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+    });
+    const leadB = await ingest(db, accountA, {
+      contacts: [{ kind: 'email', value: 'ana@example.com' }],
+      source: 'api',
+    });
+
+    const result = await ingest(db, accountA, {
+      contacts: [
+        { kind: 'email', value: 'ANA@example.com' },
+        { kind: 'phone', value: '+52 55 1234 5678' },
+      ],
+      source: 'meta_lead_ads',
+    });
+
+    expect(result.output).toEqual({ lead_id: leadA.output.lead_id, created: false });
+    expect(result.events[0]).toMatchObject({
+      type: 'temari.lead.reinquired.v1',
+      data: { conflict_lead_ids: [leadB.output.lead_id] },
+    });
+    expect(await db.select().from(leadContacts)).toHaveLength(2);
+    const inquiries = await db.select().from(leadInquiries);
+    expect(inquiries).toHaveLength(3);
+    expect(inquiries[2]?.conflictLeadIds).toEqual([leadB.output.lead_id]);
+  });
+
+  it('hides account A\'s lead from account B', async () => {
+    await ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+    });
+
+    await withAccount(db, accountB, async (tx) => {
+      expect(await tx.select().from(leads)).toEqual([]);
+      expect(await tx.select().from(leadContacts)).toEqual([]);
+      expect(await tx.select().from(leadInquiries)).toEqual([]);
+    });
+  });
+});

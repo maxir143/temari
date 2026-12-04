@@ -1,0 +1,143 @@
+import { appointmentBook, appointmentCancel, availabilitySet } from './commands/activity.ts';
+import {
+  leadAssistantClaim,
+  leadAssistantRelease,
+  leadAssistantResume,
+  leadHandoff,
+  leadQualify,
+  modelCallRecord,
+} from './commands/assistant.ts';
+import { apikeyIssue, apikeyRevoke } from './commands/apikey.ts';
+import { authLogout, authOtpRequest, authOtpVerify } from './commands/auth.ts';
+import {
+  connectionConnectTwilio,
+  connectionCreate,
+  connectionDisable,
+  connectionLeaseMailbox,
+  connectionLinkEmail,
+  connectionLinkMetaPage,
+  connectionReleaseLease,
+  connectionSetCursor,
+} from './commands/connection.ts';
+import { inboundAccept, inboundMap, inboundReplay } from './commands/inbound.ts';
+import { leadImportCsv } from './commands/lead-import.ts';
+import { leadOptOut, leadOptOutResolve } from './commands/lead-opt-out.ts';
+import { leadIngest } from './commands/lead.ts';
+import { waitlistJoin } from './commands/waitlist.ts';
+import { webhookCreate, webhookDelete, webhookFanout } from './commands/webhook.ts';
+import {
+  messageDispatch,
+  messageReceive,
+  messageRequeue,
+  messageSend,
+  messageStatus,
+} from './commands/message.ts';
+import { accountMe } from './queries/account-me.ts';
+import { availabilityList } from './queries/availability.ts';
+import { connectionList } from './queries/connection.ts';
+import { leadGet } from './queries/lead-get.ts';
+import { leadList } from './queries/lead-list.ts';
+import { leadMessages } from './queries/lead-messages.ts';
+import { webhookList } from './queries/webhook-list.ts';
+import { accountCreatedV1 } from './events/account.ts';
+import { appointmentBookedV1, appointmentCancelledV1 } from './events/activity.ts';
+import { authOtpRequestedV1 } from './events/auth.ts';
+import { connectionMetaPageLinkedV1 } from './events/connection.ts';
+import { inboundBlockedV1, inboundReceivedV1 } from './events/inbound.ts';
+import {
+  leadAssistantResumedV1,
+  leadHandedOffV1,
+  leadIngestedV1,
+  leadOptedOutV1,
+  leadOptOutRequestedV1,
+  leadOptOutResolvedV1,
+  leadQualifiedV1,
+  leadReinquiredV1,
+} from './events/lead.ts';
+import { webhookDeliveryRequestedV1 } from './events/webhook.ts';
+import {
+  messageOutboundRequestedV1,
+  messageReceivedV1,
+  messageStatusChangedV1,
+} from './events/message.ts';
+
+export const commands = {
+  [availabilitySet.name]: availabilitySet,
+  [appointmentBook.name]: appointmentBook,
+  [appointmentCancel.name]: appointmentCancel,
+  [authOtpRequest.name]: authOtpRequest,
+  [authOtpVerify.name]: authOtpVerify,
+  [authLogout.name]: authLogout,
+  [apikeyIssue.name]: apikeyIssue,
+  [apikeyRevoke.name]: apikeyRevoke,
+  [leadIngest.name]: leadIngest,
+  [leadImportCsv.name]: leadImportCsv,
+  [leadOptOut.name]: leadOptOut,
+  [leadOptOutResolve.name]: leadOptOutResolve,
+  [leadQualify.name]: leadQualify,
+  [leadAssistantClaim.name]: leadAssistantClaim,
+  [leadAssistantRelease.name]: leadAssistantRelease,
+  [leadHandoff.name]: leadHandoff,
+  [leadAssistantResume.name]: leadAssistantResume,
+  [modelCallRecord.name]: modelCallRecord,
+  [messageSend.name]: messageSend,
+  [messageDispatch.name]: messageDispatch,
+  [messageReceive.name]: messageReceive,
+  [messageRequeue.name]: messageRequeue,
+  [messageStatus.name]: messageStatus,
+  [connectionCreate.name]: connectionCreate,
+  [connectionLinkMetaPage.name]: connectionLinkMetaPage,
+  [connectionLinkEmail.name]: connectionLinkEmail,
+  [connectionLeaseMailbox.name]: connectionLeaseMailbox,
+  [connectionSetCursor.name]: connectionSetCursor,
+  [connectionReleaseLease.name]: connectionReleaseLease,
+  [connectionDisable.name]: connectionDisable,
+  [connectionConnectTwilio.name]: connectionConnectTwilio,
+  [inboundAccept.name]: inboundAccept,
+  [inboundMap.name]: inboundMap,
+  [inboundReplay.name]: inboundReplay,
+  [waitlistJoin.name]: waitlistJoin,
+  [webhookCreate.name]: webhookCreate,
+  [webhookDelete.name]: webhookDelete,
+  [webhookFanout.name]: webhookFanout,
+};
+export const queries = {
+  [accountMe.name]: accountMe,
+  [availabilityList.name]: availabilityList,
+  [connectionList.name]: connectionList,
+  [leadList.name]: leadList,
+  [leadGet.name]: leadGet,
+  [leadMessages.name]: leadMessages,
+  [webhookList.name]: webhookList,
+};
+
+export const events = {
+  [accountCreatedV1.type]: accountCreatedV1,
+  [appointmentBookedV1.type]: appointmentBookedV1,
+  [appointmentCancelledV1.type]: appointmentCancelledV1,
+  [leadIngestedV1.type]: leadIngestedV1,
+  [leadReinquiredV1.type]: leadReinquiredV1,
+  [leadOptOutRequestedV1.type]: leadOptOutRequestedV1,
+  [leadOptedOutV1.type]: leadOptedOutV1,
+  [leadOptOutResolvedV1.type]: leadOptOutResolvedV1,
+  [leadQualifiedV1.type]: leadQualifiedV1,
+  [leadHandedOffV1.type]: leadHandedOffV1,
+  [leadAssistantResumedV1.type]: leadAssistantResumedV1,
+  [messageOutboundRequestedV1.type]: messageOutboundRequestedV1,
+  [messageReceivedV1.type]: messageReceivedV1,
+  [messageStatusChangedV1.type]: messageStatusChangedV1,
+  [authOtpRequestedV1.type]: authOtpRequestedV1,
+  [connectionMetaPageLinkedV1.type]: connectionMetaPageLinkedV1,
+  [inboundReceivedV1.type]: inboundReceivedV1,
+  [inboundBlockedV1.type]: inboundBlockedV1,
+  [webhookDeliveryRequestedV1.type]: webhookDeliveryRequestedV1,
+};
+
+export type CommandName = keyof typeof commands;
+export type QueryName = keyof typeof queries;
+export type EventType = keyof typeof events;
+
+export function isInternalEvent(type: EventType): boolean {
+  const event = events[type];
+  return 'internal' in event && event.internal === true;
+}

@@ -1,0 +1,406 @@
+import { readFile } from 'node:fs/promises';
+import { modelCallRecord, type Actor } from '@temari/contracts';
+import { eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
+import {
+  accountA,
+  accountB,
+  apiKeyActor,
+  assistantActor,
+  context,
+  freshDb,
+  seedLead,
+  userActor,
+} from '../conversations/test-support.ts';
+import type { Db } from '../db/client.ts';
+import { leads, modelCalls } from '../db/schema.ts';
+import { withAccount, withSystem } from '../db/scope.ts';
+import { newId } from '../ids.ts';
+import { executeCommand, type EmittedEvent, type Handler } from '../pipeline.ts';
+import { leadAssistantResumeHandler } from './lead-assistant-resume.ts';
+import { leadHandoffHandler } from './lead-handoff.ts';
+import { leadOptOutHandler } from './lead-opt-out.ts';
+import { leadQualifyHandler } from './lead-qualify.ts';
+import { modelCallRecordHandler } from './model-call-record.ts';
+
+type Result<T> = { output: T; events: EmittedEvent[] };
+const modelCallInput = {
+  purpose: 'reply',
+  model: 'test-model',
+  prompt_version: 'v1',
+  input_tokens: 12,
+  output_tokens: 34,
+  latency_ms: 56,
+  outcome: 'ok' as const,
+};
+
+function run<T>(
+  db: Db,
+  accountId: string,
+  handler: Handler,
+  input: unknown,
+  actor: Actor = apiKeyActor,
+): Promise<Result<T>> {
+  return withAccount(db, accountId, (tx) =>
+    handler(tx, input, context(accountId, actor))) as Promise<Result<T>>;
+}
+
+describe('assistant state commands', () => {
+  it('merges qualification fields and keeps other attributes', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await db.update(leads).set({
+      attributes: {
+        source_note: 'keep me',
+        qualification: { budget_min: 1_000_000, zone: 'Polanco', property_type: 'departamento' },
+      },
+    }).where(eq(leads.id, leadId));
+
+    const result = await run<{ lead_id: string }>(
+      db, accountA, leadQualifyHandler,
+      { lead_id: leadId, budget_max: 3_000_000, currency: 'MXN' },
+    );
+
+    expect(result.output).toEqual({ lead_id: leadId });
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0]).toMatchObject({
+      type: 'temari.lead.qualified.v1',
+      accountId: accountA,
+      subject: `lead/${leadId}`,
+      data: { lead_id: leadId, fields: ['budget_max', 'currency'] },
+    });
+    const [lead] = await db.select().from(leads);
+    expect(lead?.attributes).toEqual({
+      source_note: 'keep me',
+      qualification: {
+        budget_min: 1_000_000,
+        budget_max: 3_000_000,
+        currency: 'MXN',
+        zone: 'Polanco',
+        property_type: 'departamento',
+      },
+    });
+  });
+
+  it('refuses budget_min above the merged budget_max', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await db.update(leads).set({
+      attributes: { qualification: { budget_max: 2_000_000 } },
+    }).where(eq(leads.id, leadId));
+
+    await expect(run(db, accountA, leadQualifyHandler, {
+      lead_id: leadId,
+      budget_min: 3_000_000,
+    })).rejects.toMatchObject({ code: 'invalid_input' });
+
+    const [lead] = await db.select().from(leads);
+    expect((lead?.attributes as { qualification: object }).qualification)
+      .toEqual({ budget_max: 2_000_000 });
+  });
+
+  it('hands off from active and is idempotent when already handed off', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const input = { lead_id: leadId, reason: 'cliente pide agente' };
+
+    const result = await run<{ lead_id: string }>(
+      db, accountA, leadHandoffHandler, input, assistantActor,
+    );
+
+    expect(result.output).toEqual({ lead_id: leadId });
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0]).toMatchObject({
+      type: 'temari.lead.handed_off.v1',
+      accountId: accountA,
+      subject: `lead/${leadId}`,
+      data: input,
+    });
+    const [lead] = await db.select().from(leads);
+    expect(lead?.assistantState).toBe('handoff');
+
+    const again = await run<{ lead_id: string }>(
+      db, accountA, leadHandoffHandler, input, userActor,
+    );
+    expect(again.events).toEqual([]);
+    const [after] = await db.select().from(leads);
+    expect(after?.assistantState).toBe('handoff');
+  });
+
+  it('refuses handoff on an opted-out lead', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db, { assistantState: 'opted_out' });
+
+    await expect(run(db, accountA, leadHandoffHandler, {
+      lead_id: leadId,
+      reason: 'seguimiento',
+    }, userActor)).rejects.toMatchObject({ code: 'invalid_input' });
+
+    const [lead] = await db.select().from(leads);
+    expect(lead?.assistantState).toBe('opted_out');
+  });
+
+  it('sees an opt-out that commits while handoff waits on the lead lock', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+
+    let signalLocked!: () => void;
+    const locked = new Promise<void>((resolve) => { signalLocked = resolve; });
+    let allowCommit!: () => void;
+    const canCommit = new Promise<void>((resolve) => { allowCommit = resolve; });
+
+    const optOut = withAccount(db, accountA, async (tx) => {
+      await leadOptOutHandler(tx, { lead_id: leadId }, context(accountA, userActor));
+      signalLocked();
+      await canCommit;
+    });
+
+    await locked;
+    const handoff = run<{ lead_id: string }>(
+      db, accountA, leadHandoffHandler,
+      { lead_id: leadId, reason: 'seguimiento' }, userActor,
+    );
+    // Let handoff reach the lead row lock before opt_out commits.
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    allowCommit();
+    await optOut;
+
+    await expect(handoff).rejects.toMatchObject({ code: 'invalid_input' });
+    const [lead] = await db.select().from(leads);
+    expect(lead?.assistantState).toBe('opted_out');
+
+    // PGlite serializes transactions, so the interleaving above cannot truly hold the
+    // row lock. Capture the statement to prove the state read does ask for the lock.
+    const client = (db as unknown as {
+      $client: { query: (sql: string, ...args: unknown[]) => Promise<unknown> };
+    }).$client;
+    const originalQuery = client.query;
+    const statements: string[] = [];
+    client.query = ((sql: string, ...args: unknown[]) => {
+      statements.push(sql);
+      return originalQuery.call(client, sql, ...args);
+    }) as typeof client.query;
+    try {
+      await expect(leadHandoffHandler(
+        db as unknown as Parameters<typeof leadHandoffHandler>[0],
+        { lead_id: leadId, reason: 'seguimiento' },
+        context(accountA, userActor),
+      )).rejects.toMatchObject({ code: 'invalid_input' });
+    } finally {
+      client.query = originalQuery;
+    }
+    expect(statements.join('\n')).toMatch(/for update/i);
+  });
+
+  it('forbids the assistant from resuming', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db, { assistantState: 'handoff' });
+
+    await expect(run(db, accountA, leadAssistantResumeHandler,
+      { lead_id: leadId }, assistantActor)).rejects.toMatchObject({ code: 'forbidden' });
+
+    const [lead] = await db.select().from(leads);
+    expect(lead?.assistantState).toBe('handoff');
+  });
+
+  it('lets a human resume and emits one event', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db, { assistantState: 'paused' });
+
+    const result = await run<{ lead_id: string }>(
+      db, accountA, leadAssistantResumeHandler, { lead_id: leadId }, userActor,
+    );
+
+    expect(result.output).toEqual({ lead_id: leadId });
+    expect(result.events).toHaveLength(1);
+    expect(result.events[0]).toMatchObject({
+      type: 'temari.lead.assistant_resumed.v1',
+      accountId: accountA,
+      subject: `lead/${leadId}`,
+      data: { lead_id: leadId },
+    });
+    const [lead] = await db.select().from(leads);
+    expect(lead?.assistantState).toBe('active');
+  });
+
+  it('records a model call but forbids a user actor', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const input = { ...modelCallInput, lead_id: leadId };
+
+    const result = await run<{ model_call_id: string }>(
+      db, accountA, modelCallRecordHandler, input, assistantActor,
+    );
+
+    const [row] = await db.select().from(modelCalls);
+    expect(row).toMatchObject({
+      id: result.output.model_call_id,
+      accountId: accountA,
+      leadId,
+      purpose: 'reply',
+      model: 'test-model',
+      promptVersion: 'v1',
+      inputTokens: 12,
+      outputTokens: 34,
+      latencyMs: 56,
+      outcome: 'ok',
+      error: null,
+    });
+    expect(result.events).toEqual([]);
+    await expect(run(db, accountA, modelCallRecordHandler, input, userActor))
+      .rejects.toMatchObject({ code: 'forbidden' });
+  });
+
+  it('does not let another account touch the lead', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+
+    await expect(run(db, accountB, leadQualifyHandler,
+      { lead_id: leadId, zone: 'Polanco' }, userActor)).rejects.toMatchObject({
+      code: 'invalid_input',
+    });
+    await expect(run(db, accountB, leadHandoffHandler,
+      { lead_id: leadId, reason: 'test' }, userActor)).rejects.toMatchObject({
+      code: 'invalid_input',
+    });
+    await expect(run(db, accountB, leadAssistantResumeHandler,
+      { lead_id: leadId }, userActor)).rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(run(db, accountB, modelCallRecordHandler,
+      { ...modelCallInput, lead_id: leadId }, assistantActor))
+      .rejects.toMatchObject({ code: 'invalid_input' });
+
+    const [lead] = await db.select().from(leads);
+    expect(lead).toMatchObject({ assistantState: 'active', attributes: {} });
+    expect(await db.select().from(modelCalls)).toEqual([]);
+  });
+
+  it('keeps both fields when two qualifies interleave (lost update)', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+
+    const qualify = (input: Record<string, unknown>) => executeCommand(
+      db, 'lead.qualify', { lead_id: leadId, ...input }, context(accountA),
+    );
+    await Promise.all([
+      qualify({ zone: 'Polanco' }),
+      qualify({ timing: 'este a\u00f1o' }),
+    ]);
+
+    const [lead] = await db.select().from(leads);
+    expect((lead?.attributes as { qualification: Record<string, unknown> }).qualification)
+      .toEqual({ zone: 'Polanco', timing: 'este a\u00f1o' });
+  });
+
+  it('forbids an assistant from recording a call or resuming under another account', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db, { assistantState: 'handoff' });
+
+    await expect(run(db, accountB, modelCallRecordHandler,
+      { ...modelCallInput, lead_id: leadId }, assistantActor))
+      .rejects.toMatchObject({ code: 'invalid_input' });
+    await expect(run(db, accountB, leadAssistantResumeHandler,
+      { lead_id: leadId }, assistantActor)).rejects.toMatchObject({ code: 'forbidden' });
+
+    expect(await db.select().from(modelCalls)).toEqual([]);
+    const [lead] = await db.select().from(leads);
+    expect(lead?.assistantState).toBe('handoff');
+  });
+
+  it('fails closed on model_calls RLS without the right tenant', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await run(db, accountA, modelCallRecordHandler, {
+      ...modelCallInput, lead_id: leadId,
+    }, assistantActor);
+
+    await withAccount(db, accountB, async (tx) => {
+      expect(await tx.select().from(modelCalls)).toEqual([]);
+    });
+    await expect(withAccount(db, accountB, (tx) => tx.insert(modelCalls).values({
+      id: newId(),
+      accountId: accountA,
+      leadId,
+      purpose: 'reply',
+      model: 'test-model',
+      promptVersion: 'v1',
+      inputTokens: 1,
+      outputTokens: 1,
+      latencyMs: 1,
+      outcome: 'ok',
+    }))).rejects.toThrow();
+    await withSystem(db, async (tx) => {
+      expect(await tx.select().from(modelCalls)).toEqual([]);
+    });
+
+    const migration = await readFile(
+      new URL('../../drizzle/0018_model_calls_rls.sql', import.meta.url),
+      'utf8',
+    );
+    expect(migration).toContain('ALTER TABLE "model_calls" ENABLE ROW LEVEL SECURITY');
+    expect(migration).toContain('ALTER TABLE "model_calls" FORCE ROW LEVEL SECURITY');
+    expect(migration).toContain(
+      'CREATE POLICY "tenant_isolation" ON "model_calls" FOR ALL TO "temari_app"',
+    );
+    expect(migration).toContain(
+      "USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)",
+    );
+    expect(migration).toContain(
+      "WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid)",
+    );
+  });
+
+  it('takes the model call account from scope and only allows ok/error outcomes', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const base = {
+      purpose: 'reply',
+      model: 'test-model',
+      prompt_version: 'v1',
+      input_tokens: 1,
+      output_tokens: 1,
+      latency_ms: 1,
+    };
+
+    expect(modelCallRecord.input.parse({ ...base, account_id: accountB, outcome: 'ok' }))
+      .not.toHaveProperty('account_id');
+    expect(modelCallRecord.input.safeParse({ ...base, outcome: 'refused' }).success).toBe(false);
+
+    await run(db, accountA, modelCallRecordHandler, {
+      ...base, account_id: accountB, lead_id: leadId, outcome: 'ok',
+    }, assistantActor);
+    const [row] = await db.select().from(modelCalls);
+    expect(row?.accountId).toBe(accountA);
+
+    await expect(withAccount(db, accountA, (tx) => tx.insert(modelCalls).values({
+      id: newId(),
+      accountId: accountA,
+      leadId,
+      purpose: base.purpose,
+      model: base.model,
+      promptVersion: base.prompt_version,
+      inputTokens: base.input_tokens,
+      outputTokens: base.output_tokens,
+      latencyMs: base.latency_ms,
+      outcome: 'refused',
+    }))).rejects.toThrow();
+  });
+
+  it('never stores prompt or reply text on a model call', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const secret = 'CONFIDENTIAL-PROMPT-AND-REPLY-TEXT';
+
+    await run(db, accountA, modelCallRecordHandler, {
+      ...modelCallInput, lead_id: leadId,
+      prompt: secret, reply: secret, response: secret, body: secret,
+    }, assistantActor);
+
+    const [row] = await db.select().from(modelCalls);
+    expect(row).toBeDefined();
+    expect(Object.keys(row!).sort()).toEqual([
+      'accountId', 'createdAt', 'error', 'id', 'inputTokens', 'latencyMs', 'leadId',
+      'model', 'outcome', 'promptVersion', 'purpose', 'outputTokens',
+    ].sort());
+    expect(JSON.stringify(row)).not.toContain(secret);
+  });
+});

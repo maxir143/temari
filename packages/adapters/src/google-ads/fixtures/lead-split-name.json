@@ -1,0 +1,28 @@
+{
+  "lead_id": "TeSter-456-ABCDEFGHIJKLMNOPQRSTUVWXYZ-abcdefghijklmnopqrstuvwxyz-0123456789-FfGgHhIiJj",
+  "user_column_data": [
+    {
+      "column_name": "Nombre",
+      "string_value": "Victor Manuel",
+      "column_id": "FIRST_NAME"
+    },
+    {
+      "column_name": "Apellidos",
+      "string_value": "Contreras Adorno",
+      "column_id": "LAST_NAME"
+    },
+    {
+      "column_name": "Teléfono",
+      "string_value": "+52 545455776",
+      "column_id": "PHONE_NUMBER"
+    }
+  ],
+  "api_version": "1.0",
+  "form_id": 40000000001,
+  "campaign_id": 12345678902,
+  "google_key": "<connection secret>",
+  "is_test": true,
+  "gcl_id": "gclid-split",
+  "adgroup_id": 20000000001,
+  "creative_id": 30000000001
+}

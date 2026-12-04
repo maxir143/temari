@@ -1,0 +1,81 @@
+import { executeCommand, schema, type CommandContext, type Db } from '@temari/core';
+import { createTestDb } from '@temari/core/testing';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { drainOnce } from './drain.ts';
+import { createMappers } from './mappers.ts';
+import { createSubscribers } from './subscribers.ts';
+
+const accountId = '018f0000-0000-7000-8000-00000000000a';
+const NAME = 'Marta Escobar Griego';
+const EMAIL = 'Yamileth.CarreroCarreon@nearbpo.com';
+const PHONE = '5297-513-644';
+const OTHER_NAME = 'Adán López Collado';
+const OTHER_EMAIL = 'Andrea54@yahoo.com';
+
+const csv = `name,email,phone\n${NAME},${EMAIL},${PHONE}\n${OTHER_NAME},${OTHER_EMAIL},\n,,\n`;
+const mapping = { name: 'name', emails: ['email'], phones: ['phone'] };
+
+const ctx: CommandContext = {
+  accountId,
+  actor: { type: 'api_key', id: 'test_key' },
+  correlationId: 'cmd_test',
+  scopes: ['leads:write'],
+};
+
+async function importAndDrain(db: Db, csv: string) {
+  const result = await executeCommand(db, 'lead.import_csv', { csv, mapping }, ctx);
+  const subs = createSubscribers({
+    db,
+    mailer: { send: vi.fn() },
+    mappers: createMappers(),
+  });
+  for (let pass = 0; pass < 5; pass += 1) {
+    if (await drainOnce(db, subs) === 0) break;
+  }
+  return result;
+}
+
+describe('CSV import through the worker', () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await createTestDb();
+    await db.insert(schema.accounts).values({
+      id: accountId,
+      name: 'Test broker',
+      country: 'MX',
+      timezone: 'America/Mexico_City',
+    });
+  });
+
+  it('drains three rows into two leads and one blocked record, then dedups a re-import', async () => {
+    expect(await importAndDrain(db, csv))
+      .toEqual({ rows: 3, accepted: 3, duplicates: 0 });
+
+    expect(await db.select().from(schema.leads)).toHaveLength(2);
+    const records = await db.select().from(schema.inboundRecords);
+    expect(records.filter((row) => row.status === 'mapped')).toHaveLength(2);
+    expect(records.filter((row) => row.status === 'blocked')).toHaveLength(1);
+    expect(records.find((row) => row.status === 'blocked')?.reason).toBe('no phone or email');
+
+    expect(await executeCommand(db, 'lead.import_csv', { csv, mapping }, ctx))
+      .toEqual({ rows: 3, accepted: 0, duplicates: 3 });
+    expect(await db.select().from(schema.leads)).toHaveLength(2);
+    expect(await db.select().from(schema.inboundRecords)).toHaveLength(3);
+  });
+
+  it('never writes row contents to the console on success or block', async () => {
+    const secret = 'SENSITIVE_CSV_VALUE_4d0c';
+    const spies = (['log', 'info', 'warn', 'error'] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation(() => {}));
+    try {
+      await importAndDrain(db, `name,email,phone\n${NAME},${EMAIL},\n${secret},,\n`);
+
+      const logged = JSON.stringify(spies.flatMap((spy) => spy.mock.calls));
+      expect(logged).not.toContain(secret);
+      expect(logged).not.toContain(EMAIL);
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+});
