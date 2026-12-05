@@ -1,11 +1,16 @@
-import type { Actor, EventEnvelope, MessageMeta, SecretMetadata } from '@temari/contracts';
+import type {
+  Actor, EventEnvelope, MessageMeta, PropertyLabels, PropertyMetadata, SecretMetadata,
+} from '@temari/contracts';
 import { sql } from 'drizzle-orm';
+import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import {
   boolean,
   check,
+  doublePrecision,
   index,
   integer,
   jsonb,
+  numeric,
   pgTable,
   primaryKey,
   smallint,
@@ -391,9 +396,110 @@ export const inboundRecords = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    check('inbound_records_source_check', sql`${t.source} in ('meta_lead_ads', 'google_ads', 'csv', 'api')`),
+    check('inbound_records_source_check', sql`${t.source} in ('meta_lead_ads', 'google_ads', 'csv', 'api', 'easybroker')`),
     check('inbound_records_status_check', sql`${t.status} in ('received', 'mapped', 'blocked')`),
     unique('inbound_records_connection_dedup_key_key').on(t.connectionId, t.dedupKey),
+  ],
+);
+
+export const properties = pgTable(
+  'properties',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id').notNull().references(() => accounts.id),
+    parentId: uuid('parent_id').references((): AnyPgColumn => properties.id),
+    kind: text('kind').notNull(),
+    subtype: text('subtype'),
+    name: text('name').notNull(),
+    status: text('status').notNull().default('draft'),
+    latitude: doublePrecision('latitude'),
+    longitude: doublePrecision('longitude'),
+    locationLabels: jsonb('location_labels').$type<PropertyLabels>().notNull().default({}),
+    metadata: jsonb('metadata').$type<PropertyMetadata>().notNull().default({}),
+    lastSourceUpdateAt: timestamp('last_source_update_at', { withTimezone: true }),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('properties_kind_check', sql`${t.kind} in ('terrain', 'house', 'building', 'unit')`),
+    check('properties_status_check', sql`${t.status} in ('draft', 'available', 'reserved', 'closed')`),
+    check(
+      'properties_coordinates_check',
+      sql`(${t.latitude} is null) = (${t.longitude} is null)`,
+    ),
+    index('properties_account_status_idx').on(t.accountId, t.status),
+    index('properties_parent_id_idx').on(t.parentId),
+  ],
+);
+
+export const propertyOperations = pgTable(
+  'property_operations',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id').notNull().references(() => accounts.id),
+    propertyId: uuid('property_id').notNull().references(() => properties.id),
+    type: text('type').notNull(),
+    price: numeric('price', { precision: 14, scale: 2 }).notNull(),
+    currency: text('currency').notNull(),
+    terms: text('terms'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('property_operations_type_check', sql`${t.type} in ('sale', 'rental')`),
+    check('property_operations_price_check', sql`${t.price} >= 0`),
+    check('property_operations_currency_check', sql`length(${t.currency}) = 3`),
+    unique('property_operations_property_type_key').on(t.propertyId, t.type),
+  ],
+);
+
+export const propertySpecs = pgTable(
+  'property_specs',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id').notNull().references(() => accounts.id),
+    propertyId: uuid('property_id').notNull().references(() => properties.id),
+    scope: text('scope').notNull(),
+    key: text('key').notNull(),
+    valueText: text('value_text'),
+    valueNumber: numeric('value_number', { precision: 14, scale: 4 }),
+    unit: text('unit'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('property_specs_scope_check', sql`${t.scope} in ('unit', 'group')`),
+    check(
+      'property_specs_value_check',
+      sql`(${t.valueText} is not null)::int + (${t.valueNumber} is not null)::int = 1`,
+    ),
+    unique('property_specs_property_scope_key_key').on(t.propertyId, t.scope, t.key),
+  ],
+);
+
+export const propertyExternalRefs = pgTable(
+  'property_external_refs',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id').notNull().references(() => accounts.id),
+    propertyId: uuid('property_id').notNull().references(() => properties.id),
+    source: text('source').notNull(),
+    externalId: text('external_id').notNull(),
+    observedAt: timestamp('observed_at', { withTimezone: true }),
+    payloadHash: text('payload_hash'),
+    metadata: jsonb('metadata').$type<PropertyMetadata>().notNull().default({}),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check(
+      'property_external_refs_source_check',
+      sql`${t.source} in ('manual', 'api', 'csv', 'easybroker')`,
+    ),
+    unique('property_external_refs_account_source_external_key').on(
+      t.accountId, t.source, t.externalId,
+    ),
+    index('property_external_refs_property_id_idx').on(t.propertyId),
   ],
 );
 

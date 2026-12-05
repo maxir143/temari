@@ -97,6 +97,8 @@ describe('identity', () => {
     expect(auth?.scopes).toEqual([
       'leads:write',
       'leads:read',
+      'properties:write',
+      'properties:read',
       'connections:write',
       'apikeys:write',
       'webhooks:write',

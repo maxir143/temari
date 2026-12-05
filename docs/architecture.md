@@ -29,7 +29,7 @@ assistant ┘  (the assistant is just another actor)
 | leads | `lead.ingest`, `lead.contact`, `lead.book`, `lead.trash`, `lead.reopen` | dedup, stage rules, assignment, assistant trigger |
 | deals | `deal.open`, `deal.advance`, `deal.lose` | stage rules, loss reason, activity creation |
 | activities | `activity.schedule`, `activity.log`, `activity.complete` | reminders, calendar sync, notifications |
-| inventory | `property.upsert`, `owner.upsert`, `location.resolve` | location canonicalization, media pipeline |
+| inventory | `property.upsert`, `property.merge`, `property.get`, `property.list` | external-ref dedupe, parent/unit rules, operations, specs, location labels, media/document/party side effects |
 | conversations | `message.send`, `message.receive`, `conversation.handoff` | channel choice, 24h window, templates, opt-out, rate limits, provider IDs |
 | assistant | `assistant.run(lead)`, `assistant.ask(prompt, scope)` | prompts, model routing, tools, guardrails, evals |
 | ingestion | `source.connect`, `inbound.accept(raw)` | raw storage, hash dedup, mapping, replay |

@@ -1,5 +1,6 @@
 import { appointmentBook, appointmentCancel, availabilitySet } from './commands/activity.ts';
 import { modelSlotClear, modelSlotSet } from './commands/model-slot.ts';
+import { propertyMerge, propertyUpsert } from './commands/property.ts';
 import { secretRemove, secretRotate, secretSet } from './commands/secret.ts';
 import {
   leadAssistantClaim,
@@ -36,6 +37,7 @@ import {
 } from './commands/message.ts';
 import { accountMe } from './queries/account-me.ts';
 import { modelSlotList } from './queries/model-slot.ts';
+import { propertyGet, propertyList } from './queries/property.ts';
 import { secretGet, secretList } from './queries/secret.ts';
 import { availabilityList } from './queries/availability.ts';
 import { connectionList } from './queries/connection.ts';
@@ -58,6 +60,9 @@ import {
   leadQualifiedV1,
   leadReinquiredV1,
 } from './events/lead.ts';
+import {
+  propertyIngestedV1, propertyMergedV1, propertyUpdatedV1,
+} from './events/property.ts';
 import { webhookDeliveryRequestedV1 } from './events/webhook.ts';
 import {
   messageOutboundRequestedV1,
@@ -71,6 +76,8 @@ export const commands = {
   [secretRemove.name]: secretRemove,
   [modelSlotSet.name]: modelSlotSet,
   [modelSlotClear.name]: modelSlotClear,
+  [propertyUpsert.name]: propertyUpsert,
+  [propertyMerge.name]: propertyMerge,
   [availabilitySet.name]: availabilitySet,
   [appointmentBook.name]: appointmentBook,
   [appointmentCancel.name]: appointmentCancel,
@@ -115,6 +122,8 @@ export const queries = {
   [secretGet.name]: secretGet,
   [secretList.name]: secretList,
   [modelSlotList.name]: modelSlotList,
+  [propertyGet.name]: propertyGet,
+  [propertyList.name]: propertyList,
   [availabilityList.name]: availabilityList,
   [connectionList.name]: connectionList,
   [leadList.name]: leadList,
@@ -142,6 +151,9 @@ export const events = {
   [connectionMetaPageLinkedV1.type]: connectionMetaPageLinkedV1,
   [inboundReceivedV1.type]: inboundReceivedV1,
   [inboundBlockedV1.type]: inboundBlockedV1,
+  [propertyIngestedV1.type]: propertyIngestedV1,
+  [propertyUpdatedV1.type]: propertyUpdatedV1,
+  [propertyMergedV1.type]: propertyMergedV1,
   [webhookDeliveryRequestedV1.type]: webhookDeliveryRequestedV1,
 };
 

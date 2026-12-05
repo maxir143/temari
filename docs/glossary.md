@@ -21,8 +21,11 @@ This file is the only place where terms are defined. Other docs link here and do
 - **Activity** — a scheduled or logged item on a lead or deal: `call | appointment | notification`. In the original brief this was called an "event". It was renamed so that "event" can keep its meaning below.
 - **Availability** — an agent's weekly open slots (weekday, local start/end, IANA timezone) that appointments must fit inside.
 - **Owner** — the person or company that owns a property (propietario). An owner is not a user.
-- **Property** — one sellable or rentable unit with a simple status (`draft | available | reserved | closed`). Marketplace-only concepts such as containers, units and publish gates are excluded.
-- **Location** — a canonical place in a tree `country → state → city → neighborhood`. MX uses estado / municipio / colonia; ES uses comunidad / provincia / municipio / barrio.
+- **Property** — one inventory row with kind `terrain | house | building | unit`, a nullable parent (a unit under a building; a standalone unit has none) and status `draft | available | reserved | closed`.
+- **Property operation** — one `sale` (ownership transfer) or `rental` (use allowance) row on a property. One property can hold both.
+- **Property spec** — a typed characteristic (`unit` scope) or communal amenity (`group` scope, inherited from the parent building).
+- **External ref** — the external-source identity of a property, unique per account and source. Several refs can point to one property after a user merge.
+- **Location** — coordinates on a property. Hierarchical place names are optional labels, not a canonical tree until map search needs one.
 
 ## Messaging
 

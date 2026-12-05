@@ -15,7 +15,7 @@ const ALL_SCOPES: Scope[] = [...Scope.options];
 export const ROLE_SCOPES: Record<Role, Scope[]> = {
   owner: [...ALL_SCOPES],
   admin: [...ALL_SCOPES],
-  agent: ['leads:read', 'leads:write'],
+  agent: ['leads:read', 'leads:write', 'properties:read'],
 };
 
 export type CommandAccess = Scope | 'public' | 'system' | 'internal';
@@ -26,6 +26,8 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'secret.remove': 'connections:write',
   'model_slot.set': 'connections:write',
   'model_slot.clear': 'connections:write',
+  'property.upsert': 'properties:write',
+  'property.merge': 'properties:write',
   'auth.otp_request': 'public',
   'auth.otp_verify': 'public',
   'auth.logout': 'leads:read',
@@ -71,6 +73,8 @@ export const QUERY_ACCESS: Record<QueryName, Scope> = {
   'secret.get': 'connections:write',
   'secret.list': 'connections:write',
   'model_slot.list': 'connections:write',
+  'property.get': 'properties:read',
+  'property.list': 'properties:read',
   'availability.list': 'leads:read',
   'connection.list': 'leads:read',
   'lead.list': 'leads:read',

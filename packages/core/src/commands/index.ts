@@ -11,6 +11,8 @@ import { leadQualifyHandler } from './lead-qualify.ts';
 import { modelCallRecordHandler } from './model-call-record.ts';
 import { modelSlotClearHandler } from './model-slot-clear.ts';
 import { modelSlotSetHandler } from './model-slot-set.ts';
+import { propertyMergeHandler } from './property-merge.ts';
+import { propertyUpsertHandler } from './property-upsert.ts';
 import { availabilitySetHandler } from './availability-set.ts';
 import { apikeyRevokeHandler } from './apikey-revoke.ts';
 import { authLogoutHandler } from './auth-logout.ts';
@@ -50,6 +52,8 @@ export const defaultHandlers = {
   'secret.remove': secretRemoveHandler,
   'model_slot.set': modelSlotSetHandler,
   'model_slot.clear': modelSlotClearHandler,
+  'property.upsert': propertyUpsertHandler,
+  'property.merge': propertyMergeHandler,
   'auth.otp_request': authOtpRequestHandler,
   'auth.otp_verify': authOtpVerifyHandler,
   'auth.logout': authLogoutHandler,

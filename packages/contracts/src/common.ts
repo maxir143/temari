@@ -23,13 +23,45 @@ export type SecretMetadata = z.infer<typeof SecretMetadata>;
 export const Scope = z.enum([
   'leads:write',
   'leads:read',
+  'properties:write',
+  'properties:read',
   'connections:write',
   'apikeys:write',
   'webhooks:write',
 ]);
 export type Scope = z.infer<typeof Scope>;
 
-export const LeadSource = z.enum(['meta_lead_ads', 'google_ads', 'csv', 'api', 'inbound_message', 'manual']);
+export const LeadSource = z.enum([
+  'meta_lead_ads', 'google_ads', 'csv', 'api', 'inbound_message', 'manual', 'easybroker',
+]);
+
+/** Speakers of inventory facts. A property can hold refs from several sources after a merge. */
+export const PropertySource = z.enum(['manual', 'api', 'csv', 'easybroker']);
+export type PropertySource = z.infer<typeof PropertySource>;
+
+/** The only construction kinds in the domain. Subclasses are free text, not new entity types. */
+export const PropertyKind = z.enum(['terrain', 'house', 'building', 'unit']);
+export type PropertyKind = z.infer<typeof PropertyKind>;
+
+export const PropertyStatus = z.enum(['draft', 'available', 'reserved', 'closed']);
+export type PropertyStatus = z.infer<typeof PropertyStatus>;
+
+export const OperationType = z.enum(['sale', 'rental']);
+export type OperationType = z.infer<typeof OperationType>;
+
+/** `group` specs belong to the parent building; `unit` specs belong to the property itself. */
+export const SpecScope = z.enum(['unit', 'group']);
+export type SpecScope = z.infer<typeof SpecScope>;
+
+export const PropertyMetadata = z.record(
+  z.string().max(40),
+  z.union([z.string().max(500), z.number(), z.boolean()]),
+).refine((value) => Object.keys(value).length <= 12);
+export type PropertyMetadata = z.infer<typeof PropertyMetadata>;
+
+export const PropertyLabels = z.record(z.string().max(40), z.string().max(120))
+  .refine((value) => Object.keys(value).length <= 8);
+export type PropertyLabels = z.infer<typeof PropertyLabels>;
 
 export const ConnectionSource = z.enum([
   'meta_lead_ads', 'google_ads', 'csv', 'api', 'twilio', 'gmail', 'outlook',
