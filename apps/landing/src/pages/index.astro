@@ -11,9 +11,9 @@ const PANEL_URL = import.meta.env.PUBLIC_PANEL_URL ?? 'http://localhost:8080';
     <meta name="viewport" content="width=device-width" />
     <meta
       name="description"
-      content="El asistente de IA que contacta, califica y agenda tus leads inmobiliarios. Únete a la lista de espera de Temari."
+      content="Temari atiende, califica y agenda cada lead inmobiliario en 60 segundos, por WhatsApp, sobre las herramientas que ya usas."
     />
-    <title>Temari · Tus leads respondidos en 60 segundos</title>
+    <title>Temari · Cada lead atendido en 60 segundos</title>
   </head>
   <body>
     <a class="skip-link" href="#contenido">Saltar al contenido</a>
@@ -21,85 +21,159 @@ const PANEL_URL = import.meta.env.PUBLIC_PANEL_URL ?? 'http://localhost:8080';
     <header class="site-header">
       <div class="container">
         <a class="brand" href="/">Temari</a>
-        <a href="#lista-de-espera">Lista de espera</a>
+        <nav class="site-nav" aria-label="Navegación principal">
+          <a class="nav-secondary" href="#como-funciona">Cómo funciona</a>
+          <a class="nav-secondary" href="#conexiones">Conexiones</a>
+          <a href="#lista-de-espera">Lista de espera</a>
+          <a href={`${PANEL_URL}/login`}>Entrar</a>
+        </nav>
       </div>
     </header>
 
     <main id="contenido">
       <section class="hero">
-        <div class="container">
-          <h1>Tus leads respondidos en 60 segundos</h1>
-          <p class="lead">
-            Asistente de IA que contacta, califica y agenda a tus leads inmobiliarios por WhatsApp.
-          </p>
-          <a class="button" href="#lista-de-espera">Únete a la lista de espera</a>
-        </div>
-      </section>
+        <div class="container hero-grid">
+          <div>
+            <h1>Cada lead, atendido en <span class="swipe"><em>60 segundos.</em></span></h1>
+            <p class="lead">
+              Tus leads, tu CRM. Temari los atiende, los perfila y agenda citas sin cambiar tu
+              forma de trabajar.
+            </p>
+          </div>
 
-      <section class="section" aria-labelledby="como-funciona">
-        <div class="container">
-          <h2 id="como-funciona">Cómo funciona</h2>
-          <ol class="steps">
-            <li>
-              <h3>Conectas tus fuentes</h3>
-              <p>Meta Lead Ads, Google Ads y tu correo, sin cambiar tu forma de trabajar.</p>
-            </li>
-            <li>
-              <h3>El asistente responde</h3>
-              <p>Contacta por WhatsApp o correo, califica cada lead y agenda la visita.</p>
-            </li>
-            <li>
-              <h3>Tú tomas el control</h3>
-              <p>Revisa cada conversación e intervén cuando quieras.</p>
-            </li>
-          </ol>
-          <p class="disclosure">
-            El asistente se presenta como asistente virtual de tu inmobiliaria.
-          </p>
-        </div>
-      </section>
-
-      <section class="section" aria-labelledby="para-quien">
-        <div class="container">
-          <h2 id="para-quien">Para quién</h2>
-          <p class="section-text">
-            Inmobiliarias y asesores inmobiliarios en México y España que quieren responder a cada
-            lead sin dejar de atender a sus clientes.
-          </p>
-        </div>
-      </section>
-
-      <section class="section" id="lista-de-espera" aria-labelledby="waitlist-title">
-        <div class="container">
-          <h2 id="waitlist-title">Lista de espera</h2>
-          <p class="section-text">
-            Estamos abriendo acceso a un grupo reducido. Déjanos tus datos y te escribiremos cuando
-            haya lugar.
-          </p>
-
-          <div class="waitlist-card">
-            <form id="waitlist-form">
-              <div class="field">
-                <label for="waitlist-email">Correo electrónico (obligatorio)</label>
-                <input
-                  id="waitlist-email"
-                  name="email"
-                  type="email"
-                  autocomplete="email"
-                  required
-                />
-              </div>
-              <button class="button" type="submit">Unirme a la lista de espera</button>
-            </form>
-            <div class="form-status" aria-live="polite">
-              <p class="form-error" id="waitlist-error"></p>
-              <p class="form-success" id="waitlist-success" hidden>
-                ¡Listo! Te escribiremos cuando haya lugar.
-              </p>
+          <div class="demo-panel" id="lista-de-espera">
+            <div class="chat-head">
+              <strong>Asistente virtual · Inmobiliaria Sierra</strong>
             </div>
+
+            <div class="transcript" id="demo-transcript" aria-live="polite" aria-label="Conversación de ejemplo">
+              <p class="msg msg-lead">
+                <span class="msg-meta">Lead · Meta Lead Ads</span>
+                Hola, busco renta en Polanco.
+              </p>
+              <p class="msg msg-assistant">
+                <span class="msg-meta">Asistente virtual · 00:04</span>
+                Soy el asistente virtual de Sierra. ¿Algo indispensable?
+              </p>
+              <p class="msg msg-lead">
+                <span class="msg-meta">Lead · WhatsApp</span>
+                Dos recámaras.
+              </p>
+              <p class="msg msg-assistant">
+                <span class="msg-meta">Asistente virtual · 00:31</span>
+                Tengo tres opciones. ¿Mañana a las 11:00?
+              </p>
+              <p class="stamp" id="demo-stamp">Cita confirmada · 00:58</p>
+              <p class="msg msg-assistant">
+                <span class="msg-meta">Asistente virtual · ahora</span>
+                ¿A qué correo enviamos la información y la confirmación?
+              </p>
+              <p class="typing" id="demo-typing" aria-hidden="true" hidden><span></span><span></span><span></span></p>
+            </div>
+
+            <form class="chat-form" id="demo-chat-form" novalidate>
+              <label for="demo-input">Correo electrónico para recibir la información</label>
+              <input
+                class="chat-input"
+                id="demo-input"
+                name="email"
+                type="email"
+                placeholder="tu@correo.com"
+                autocomplete="email"
+                maxlength="254"
+              />
+              <button class="chat-send" id="demo-send" type="submit">Enviar</button>
+              <p class="chat-note">
+                Acceso por lista de espera: abrimos a un grupo reducido y te escribimos cuando haya
+                lugar. <a href="/privacidad">Aviso de privacidad</a>
+              </p>
+            </form>
+            <p class="chat-status" id="demo-status" role="status" aria-live="polite"></p>
           </div>
         </div>
       </section>
+
+      <section class="section" id="como-funciona" aria-labelledby="como-funciona-title">
+        <div class="container">
+          <h2 id="como-funciona-title">Cómo funciona</h2>
+          <div class="beat-grid">
+            <div class="beat">
+              <h3>Atendido al instante</h3>
+              <p>En cuanto se registra, Temari escribe al lead antes de que busque otra opción.</p>
+            </div>
+            <div class="beat">
+              <h3>Perfilado en la conversación</h3>
+              <p>Temari conversa para entender presupuesto, zona y urgencia, y separa a quienes sólo curiosean.</p>
+            </div>
+            <div class="beat">
+              <h3>Agendado con tu asesor</h3>
+              <p>La cita cae en la agenda del asesor indicado, con todo el contexto de la conversación.</p>
+            </div>
+            <div class="beat beat-human">
+              <h3>Tú cierras</h3>
+              <p>Recibes la conversación y el resumen. Intervienes cuando quieras y continúas el trato con tu cliente.</p>
+            </div>
+          </div>
+          <div class="pipeline" role="group" aria-label="Etapas del lead">
+            <p class="pipeline-group pipeline-auto">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <rect x="2.5" y="5" width="15" height="11" rx="2" stroke-width="1.5" />
+                <path d="M10 5V2.75" stroke-width="1.5" stroke-linecap="round" />
+                <circle cx="7.25" cy="10" r="1" fill="currentColor" stroke="none" />
+                <circle cx="12.75" cy="10" r="1" fill="currentColor" stroke="none" />
+                <path d="M7.5 13h5" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+              Temari
+            </p>
+            <p class="pipeline-group pipeline-human">
+              <svg viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <circle cx="10" cy="6.5" r="3.25" stroke-width="1.5" />
+                <path d="M3.5 17c.8-3.4 3.3-5.25 6.5-5.25S15.7 13.6 16.5 17" stroke-width="1.5" stroke-linecap="round" />
+              </svg>
+              Vendedor
+            </p>
+            <span class="stage">Contactado</span>
+            <span class="stage">Calificado</span>
+            <span class="stage">Cita</span>
+            <span class="stage stage-human">Cierre</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="section" id="conexiones" aria-labelledby="conexiones-title">
+        <div class="container system-grid">
+          <div>
+            <h2 id="conexiones-title">Tu CRM y Temari, siempre en sintonía.</h2>
+            <p class="section-text">
+              No es otro CRM: es el motor de IA que vuelve inteligente el que ya usas. Traes tus
+              leads; Temari responde, ofrece tu inventario y agenda visitas en tu CRM.
+            </p>
+            <p class="system-note">La IA atiende y agenda. Tú tienes la última palabra.</p>
+          </div>
+          <ul class="todo" aria-label="Tu flujo de trabajo">
+            <li class="todo-item">
+              <span class="todo-box" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none"><path d="m3.5 8.5 3 3 6-7" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" /></svg></span>
+              <span><strong>Traes tus leads</strong><small>Meta Lead Ads, Google Ads, correo o tu CRM</small></span>
+            </li>
+            <li class="todo-item todo-temari">
+              <span class="todo-box" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none"><path d="m3.5 8.5 3 3 6-7" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" /></svg></span>
+              <span>
+                <strong>Temari <em class="todo-tag">Se integra aquí</em></strong>
+                <code>responde · califica · agenda</code>
+              </span>
+            </li>
+            <li class="todo-item">
+              <span class="todo-box" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none"><path d="m3.5 8.5 3 3 6-7" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" /></svg></span>
+              <span><strong>Canales de contacto</strong><small>WhatsApp, SMS y correo · ofrece tu inventario</small></span>
+            </li>
+            <li class="todo-item">
+              <span class="todo-box" aria-hidden="true"><svg viewBox="0 0 16 16" fill="none"><path d="m3.5 8.5 3 3 6-7" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" /></svg></span>
+              <span><strong>Tu CRM y tu equipo</strong><small>Embudo, oportunidades y visitas en tu CRM</small></span>
+            </li>
+          </ul>
+        </div>
+      </section>
+
     </main>
 
     <footer class="site-footer">
@@ -114,37 +188,69 @@ const PANEL_URL = import.meta.env.PUBLIC_PANEL_URL ?? 'http://localhost:8080';
       const API_URL = import.meta.env.PUBLIC_API_URL ?? 'http://localhost:3000';
       const ERROR_MESSAGE = 'No pudimos registrarte. Intenta de nuevo.';
 
-      const form = document.querySelector<HTMLFormElement>('#waitlist-form');
-      const submitButton = form?.querySelector<HTMLButtonElement>('button[type="submit"]');
-      const errorMessage = document.getElementById('waitlist-error');
-      const successMessage = document.getElementById('waitlist-success');
+      const demoForm = document.querySelector<HTMLFormElement>('#demo-chat-form');
+      const demoInput = document.querySelector<HTMLInputElement>('#demo-input');
+      const demoSend = document.querySelector<HTMLButtonElement>('#demo-send');
+      const demoStatus = document.getElementById('demo-status');
+      const transcript = document.getElementById('demo-transcript');
+      const typing = document.getElementById('demo-typing');
 
-      if (!form || !submitButton || !errorMessage || !successMessage) {
-        throw new Error('Faltan elementos del formulario de lista de espera.');
+      if (!demoForm || !demoInput || !demoSend || !demoStatus || !transcript || !typing) {
+        throw new Error('Faltan elementos de la demo del asistente.');
       }
 
-      form.addEventListener('submit', async (event) => {
+      // Lines start hidden only when JS runs and motion is allowed; without either, the full transcript shows.
+      if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        const lines = Array.from(transcript.querySelectorAll<HTMLElement>('.msg, .stamp'));
+        transcript.classList.add('is-playing');
+        let at = 500;
+        for (const line of lines) {
+          if (line.classList.contains('msg-assistant')) {
+            window.setTimeout(() => {
+              transcript.insertBefore(typing, line);
+              typing.hidden = false;
+            }, at);
+            at += 1100;
+          }
+          window.setTimeout(() => {
+            typing.hidden = true;
+            line.classList.add('is-in');
+          }, at);
+          at += line.classList.contains('msg-lead') ? 900 : 600;
+        }
+      }
+
+      demoForm.addEventListener('submit', async (event) => {
         event.preventDefault();
-        errorMessage.textContent = '';
+        const email = demoInput!.value.trim();
+        demoStatus!.textContent = '';
+        delete demoStatus!.dataset.kind;
 
-        const data = new FormData(form);
-        const email = String(data.get('email') ?? '').trim();
-        const payload = { email };
+        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+          demoStatus!.textContent = 'Escribe un correo válido para recibir la información.';
+          demoStatus!.dataset.kind = 'error';
+          demoInput!.focus();
+          return;
+        }
 
-        submitButton.disabled = true;
+        demoSend!.disabled = true;
+        demoSend!.setAttribute('aria-busy', 'true');
         try {
           const response = await fetch(`${API_URL}/v1/commands/waitlist.join`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
+            body: JSON.stringify({ email }),
           });
           if (response.status !== 200) throw new Error('waitlist.join failed');
-          form.hidden = true;
-          successMessage.hidden = false;
+          demoStatus!.textContent = '¡Listo! Te escribiremos cuando haya lugar.';
+          demoStatus!.dataset.kind = 'success';
+          demoForm!.hidden = true;
         } catch {
-          errorMessage.textContent = ERROR_MESSAGE;
+          demoStatus!.textContent = ERROR_MESSAGE;
+          demoStatus!.dataset.kind = 'error';
         } finally {
-          submitButton.disabled = false;
+          demoSend!.disabled = false;
+          demoSend!.removeAttribute('aria-busy');
         }
       });
     </script>

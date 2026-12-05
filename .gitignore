@@ -9,3 +9,8 @@ coverage
 .vitest/
 apps/panel/e2e/artifacts/
 plan/
+
+.impeccable/
+.agents/
+.claude/
+skills-lock.json
