@@ -7,10 +7,12 @@ export const settingsKeys = {
   secrets: ['settings', 'secrets'] as const,
   modelSlots: ['settings', 'model-slots'] as const,
   webhooks: ['settings', 'webhooks'] as const,
+  eventTypes: ['settings', 'event-types'] as const,
 };
 
 export const fetchConnections = () => query('connection.list', {});
 export const fetchWebhooks = () => query('webhook.list', {});
+export const fetchEventTypes = () => query('event.list', {});
 
 export function isForbidden(error: unknown): boolean {
   return error instanceof ApiError && error.code === 'forbidden';

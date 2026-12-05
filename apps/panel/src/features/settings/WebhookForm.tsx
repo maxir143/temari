@@ -1,4 +1,4 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useState, type FormEvent } from 'react';
 import { Button } from '../../components/ui/button';
 import {
@@ -12,15 +12,15 @@ import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
 import { Separator } from '../../components/ui/separator';
 import { command } from '../../lib/api';
-import { eventTypeGroups } from './event-types';
 import { webhookCreateErrorMessage } from './errors';
-import { settingsKeys } from './keys';
+import { fetchEventTypes, friendlyError, settingsKeys } from './keys';
 
 export function WebhookForm({ onCreated, onCancel }: {
   onCreated: (secret: string, reset: () => void) => void;
   onCancel: () => void;
 }) {
   const queryClient = useQueryClient();
+  const eventTypes = useQuery({ queryKey: settingsKeys.eventTypes, queryFn: fetchEventTypes });
   const [url, setUrl] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
   const [errors, setErrors] = useState<{ url?: string; types?: string }>({});
@@ -80,7 +80,14 @@ export function WebhookForm({ onCreated, onCancel }: {
         <fieldset className="space-y-2" aria-describedby={errors.types ? 'webhook-types-error' : undefined}>
           <legend className="text-sm font-medium">Eventos que recibirás</legend>
           <div className="max-h-80 space-y-3 overflow-y-auto pr-1">
-            {eventTypeGroups.map((group, groupIndex) => {
+            {eventTypes.isPending && <p role="status" className="text-sm text-muted-foreground">Cargando eventos…</p>}
+            {eventTypes.isError && (
+              <div role="alert" className="space-y-2 text-sm">
+                <p className="text-destructive">{friendlyError(eventTypes.error, 'No pudimos cargar los eventos.')}</p>
+                <Button type="button" variant="outline" size="sm" onClick={() => void eventTypes.refetch()}>Reintentar</Button>
+              </div>
+            )}
+            {eventTypes.data?.groups.map((group, groupIndex) => {
               return (
                 <Fragment key={group.label}>
                   {groupIndex > 0 && <Separator />}
@@ -120,7 +127,7 @@ export function WebhookForm({ onCreated, onCancel }: {
         {mutationError && <p role="alert" className="text-sm text-destructive">{mutationError}</p>}
         <DialogFooter>
           <Button type="button" variant="outline" onClick={cancel}>Cancelar</Button>
-          <Button type="submit" disabled={mutation.isPending}>
+          <Button type="submit" disabled={mutation.isPending || !eventTypes.data}>
             {mutation.isPending ? 'Creando…' : 'Crear webhook'}
           </Button>
         </DialogFooter>

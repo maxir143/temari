@@ -14,6 +14,8 @@ export const messageOutboundRequestedV1 = {
 
 export const messageReceivedV1 = {
   type: 'temari.message.received.v1',
+  label: 'Mensaje recibido',
+  group: 'Mensajes',
   data: z.object({
     message_id: z.uuid(),
     conversation_id: z.uuid(),
@@ -23,6 +25,8 @@ export const messageReceivedV1 = {
 
 export const messageStatusChangedV1 = {
   type: 'temari.message.status_changed.v1',
+  label: 'Estado de mensaje cambiado',
+  group: 'Mensajes',
   data: z.object({
     message_id: z.uuid(),
     from: MessageStatus,

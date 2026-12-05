@@ -4,6 +4,8 @@ import { LeadSource } from '../common.ts';
 
 export const leadIngestedV1 = {
   type: 'temari.lead.ingested.v1',
+  label: 'Lead recibido',
+  group: 'Leads',
   data: z.object({
     lead_id: z.uuid(),
     source: LeadSource,
@@ -13,6 +15,8 @@ export const leadIngestedV1 = {
 
 export const leadReinquiredV1 = {
   type: 'temari.lead.reinquired.v1',
+  label: 'Lead consultado de nuevo',
+  group: 'Leads',
   data: z.object({
     lead_id: z.uuid(),
     inquiry_id: z.uuid(),
@@ -24,6 +28,8 @@ export const leadReinquiredV1 = {
 
 export const leadOptOutRequestedV1 = {
   type: 'temari.lead.opt_out_requested.v1',
+  label: 'Solicitud de baja',
+  group: 'Bajas',
   data: z.object({
     lead_id: z.uuid(),
     conversation_id: z.uuid(),
@@ -33,6 +39,8 @@ export const leadOptOutRequestedV1 = {
 
 export const leadOptedOutV1 = {
   type: 'temari.lead.opted_out.v1',
+  label: 'Lead dado de baja',
+  group: 'Bajas',
   data: z.object({
     lead_id: z.uuid(),
     by: z.enum(['user', 'api_key', 'assistant']),
@@ -41,11 +49,15 @@ export const leadOptedOutV1 = {
 
 export const leadOptOutResolvedV1 = {
   type: 'temari.lead.opt_out_resolved.v1',
+  label: 'Solicitud de baja resuelta',
+  group: 'Bajas',
   data: z.object({ lead_id: z.uuid() }),
 } as const;
 
 export const leadQualifiedV1 = {
   type: 'temari.lead.qualified.v1',
+  label: 'Lead calificado',
+  group: 'Leads',
   data: z.object({
     lead_id: z.uuid(),
     fields: z.array(QualificationField),
@@ -54,6 +66,8 @@ export const leadQualifiedV1 = {
 
 export const leadHandedOffV1 = {
   type: 'temari.lead.handed_off.v1',
+  label: 'Lead derivado a una persona',
+  group: 'Leads',
   data: z.object({
     lead_id: z.uuid(),
     reason: z.string().min(1).max(500),
@@ -62,5 +76,7 @@ export const leadHandedOffV1 = {
 
 export const leadAssistantResumedV1 = {
   type: 'temari.lead.assistant_resumed.v1',
+  label: 'Asistente reanudado',
+  group: 'Leads',
   data: z.object({ lead_id: z.uuid() }),
 } as const;

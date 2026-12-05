@@ -13,6 +13,8 @@ export const inboundReceivedV1 = {
 
 export const inboundBlockedV1 = {
   type: 'temari.inbound.blocked.v1',
+  label: 'Registro entrante bloqueado',
+  group: 'Sistema',
   data: z.object({
     inbound_record_id: z.uuid(),
     connection_id: z.uuid(),

@@ -77,6 +77,7 @@ export const QUERY_ACCESS: Record<QueryName, Scope> = {
   'property.list': 'properties:read',
   'availability.list': 'leads:read',
   'connection.list': 'leads:read',
+  'event.list': 'webhooks:write',
   'lead.list': 'leads:read',
   'lead.get': 'leads:read',
   'lead.messages': 'leads:read',

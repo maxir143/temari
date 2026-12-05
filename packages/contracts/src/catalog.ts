@@ -41,6 +41,7 @@ import { propertyGet, propertyList } from './queries/property.ts';
 import { secretGet, secretList } from './queries/secret.ts';
 import { availabilityList } from './queries/availability.ts';
 import { connectionList } from './queries/connection.ts';
+import { eventList } from './queries/event-list.ts';
 import { leadGet } from './queries/lead-get.ts';
 import { leadList } from './queries/lead-list.ts';
 import { leadMessages } from './queries/lead-messages.ts';
@@ -126,6 +127,7 @@ export const queries = {
   [propertyList.name]: propertyList,
   [availabilityList.name]: availabilityList,
   [connectionList.name]: connectionList,
+  [eventList.name]: eventList,
   [leadList.name]: leadList,
   [leadGet.name]: leadGet,
   [leadMessages.name]: leadMessages,
