@@ -22,6 +22,8 @@ export async function expectAccessible(
     await view.cdp('Runtime.evaluate', { expression: axeSource });
     injectedViews.add(view);
   }
+  // axe reads computed color mid-fade; infinite loops (typing dots) never finish, so skip them.
+  await view.evaluate(`Promise.all(document.getAnimations().filter((a) => a.effect?.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))).then(() => true)`);
   const rules = Object.fromEntries(disabledRules.map((id) => [id, { enabled: false }]));
   await step(view, `a11y-${label.replace(/[^a-z0-9-]+/gi, '-')}`, async () => {
     const violations = await view.evaluate(`(async () => {
