@@ -51,10 +51,8 @@ test('login/logout flow', async () => {
   });
 
   await step(view, 'logout', async () => {
-    await click(view, 'button', 'Menú de usuario', { exact: false });
-    // A floating menu portals outside the page landmarks; page-region checks do not apply.
-    await expectAccessible(view, 'user menu', { disabledRules: ['region'] });
-    await click(view, 'menuitem', 'Cerrar sesión');
+    expect(await view.evaluate(`document.querySelector('header')?.textContent?.includes('E2e Login') ?? false`)).toBe(true);
+    await click(view, 'button', 'Cerrar sesión');
     await waitForUrl(view, `${BASE}/login`);
     await byRole(view, 'textbox', 'Correo electrónico');
   });

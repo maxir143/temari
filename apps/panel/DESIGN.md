@@ -108,7 +108,7 @@ Roles are unchanged from the landing; the Tailwind names below are the tokens de
 
 Bodoni Moda is self-hosted from `public/fonts/bodoni-moda-latin.woff2` and `public/fonts/bodoni-moda-italic-latin.woff2` (`@font-face`, weights 400–500, `font-display: swap`), with Iowan Old Style / Georgia / serif fallback. System sans is the 14px body; mono is the record font.
 
-- **Display** (Bodoni 400, `1.5rem`): sidebar and mobile wordmark "Temari", page h1 (`Bandeja`, `Ajustes`), lead name in `LeadHeader`. Page h1s and the lead name have no tracking; `0.02em` is on the two wordmarks and, see Title, the login heading.
+- **Display** (Bodoni 400, `1.5rem`): header wordmark "Temari", page h1 (`Bandeja`, `Ajustes`), lead name in `LeadHeader`. Page h1s and the lead name have no tracking; `0.02em` is on the header wordmark and, see Title, the login heading.
 - **Title** (Bodoni 400, `2.25rem`, `0.02em`): login wordmark heading "Temari".
 - **Italic note** (Bodoni italic, `1.125rem`): empty states only — no leads, no messages, no lead selected.
 - **Body** (system sans, `0.875rem`): fields, rows, descriptions. Sans emphasis stops at 600.
@@ -119,7 +119,7 @@ Bodoni never appears in buttons, labels, data or badges. Body and label roles do
 
 ## Layout
 
-Shell: `md:h-screen` flex row. Sidebar is `w-60`, paper-lift, with a 1px `line` right rule, Bodoni wordmark, nav items and a truncated account name at the bottom. Desktop header is `h-14`, white, with a 1px ink bottom rule, compact nav on the left, account name and user menu on the right. The mobile header (wordmark, user menu, nav strip, 1px ink bottom rule) remains. Main content is `p-4 md:p-6`, scrollable on desktop. Of the two shells, only `LoadingShell` uses square `animate-pulse` skeleton blocks; `ErrorShell` has none.
+Shell: one always-visible `h-14` header, white, with a 1px ink bottom rule — Bodoni wordmark "Temari", the horizontal nav labeled "Navegación principal", then a right-aligned inline account name (`text-muted-foreground`, truncated, `title`), a 1px `line` divider, the humanized user name (`font-semibold`, truncated, `title` = full email) and an outline "Cerrar sesión" button. No sidebar, no mobile header, no avatar, no user dropdown. The shell is an `h-screen` flex column; `main` is `p-6` and scrolls. `humanizeEmail` (`apps/panel/src/lib/humanize-email.ts`) takes the email's local part, drops `+tag`, splits on `. _ - /` and capitalizes each word. `LoadingShell` is a header pulse bar plus content pulse blocks; `ErrorShell` has no skeletons.
 
 Inbox is two panes: a `380px` lead list on `md` with a 1px `line` right rule and a flexible detail pane. The list header is paper-lift with a `line` bottom rule, Bodoni `Bandeja` h1 and the new-lead dialog. The detail pane has an ink bottom-rule header (`LeadHeader`), opt-out banners in coral, a scrollable conversation and a paper-lift composer above a `line` top rule. `SettingsPage` is `max-w-4xl` with a Bodoni h1, the tab strip and the tab content.
 
@@ -129,7 +129,7 @@ Flat. No shadows, no gradients. Depth comes from paper-lift on paper and from ru
 
 ## Shapes
 
-Square corners everywhere: `--radius-sm/md/lg/xl` are all `0px`. Badges, buttons, cards, dialogs, popovers, selects, switches and skeleton blocks are square. Structure is a 1px ink edge (inputs, overlays, default and outline buttons, header, login card), a 1px `line` edge (secondary buttons, cards, sidebar, dividers, row separators, panel borders) or coral (destructive buttons); ghost and link buttons are borderless. Nothing is rounded, tilted or hand-drawn.
+Square corners everywhere: `--radius-sm/md/lg/xl` are all `0px`. Badges, buttons, cards, dialogs, popovers, selects, switches and skeleton blocks are square. Structure is a 1px ink edge (inputs, overlays, default and outline buttons, header, login card), a 1px `line` edge (secondary buttons, cards, dividers, row separators, panel borders) or coral (destructive buttons); ghost and link buttons are borderless. Nothing is rounded, tilted or hand-drawn.
 
 ## Components
 
@@ -140,12 +140,12 @@ Square corners everywhere: `--radius-sm/md/lg/xl` are all `0px`. Badges, buttons
 ### Fields, cards and overlays
 - **Inputs:** `Input` and `SelectTrigger` are `h-8`, paper fill, 1px ink border, 14px; `Textarea` uses the same field with a `min-h-16`; the composer's channel `<select>` is `h-9`. `aria-invalid` turns the border coral; focus is global.
 - **Card:** paper-lift fill, 1px `line` border, square, `py-6`, `gap-6`; `CardTitle` is sans 14px semibold. Login card is paper-lift with a 1px ink outer rule and an inset hairline outline.
-- **Dialog and overlays:** content is white with a 1px ink border, `p-6`, `max-w-[calc(100%-2rem)]` (`sm:max-w-lg`); overlay is ink at 40%; dropdown, select and popover surfaces are white with a 1px ink border. Menu items hover/focus to `accent` (green-wash), destructive items to coral text. No shadow.
+- **Dialog and overlays:** content is white with a 1px ink border, `p-6`, `max-w-[calc(100%-2rem)]` (`sm:max-w-lg`); overlay is ink at 40%; menu, select and popover surfaces are white with a 1px ink border. Menu items hover/focus to `accent` (green-wash), destructive items to coral text. No shadow.
 
 ### Controls and navigation
 - **Switch:** `h-4 w-7`, paper track with 1px ink border; checked becomes green with a green border; the square `size-3` thumb moves 3.5 and turns from ink to paper. Color-only transition at 120ms.
-- **Nav item:** ink-soft 14px, `px-3 py-2`, hover paper + ink, active = 1px `line` border + paper fill + 600 ink. The same items appear in the sidebar, desktop header and mobile strip.
-- **Settings tabs:** bottom `line` rule; active tab has a 2px brass bottom border, ink text and 600 weight; inactive tabs are ink-soft with a transparent border and ink hover.
+- **Nav item:** ink-soft 14px, `px-3 py-2`, hover paper + ink, active = 1px `line` border + paper fill + 600 ink and `aria-current="page"`. The only nav is the header's horizontal strip.
+- **Settings tabs:** bottom `line` rule; active tab has a 2px brass bottom border, ink text and 600 weight; inactive tabs are ink-soft with a transparent border and ink hover. Tabs, in order: Fuentes y canales, Claves y modelos, Disponibilidad, Webhooks, Cuenta. `Cuenta` is read-only: Cards hold `dl` grids for Inmobiliaria (Nombre, País, Zona horaria) and Tu usuario (Correo in mono, Rol); no account update command exists.
 
 ### Inbox surfaces
 - **Lead row:** 1px `line` bottom separator; active row is green-wash (`accent`), others hover paper-lift. Truncated 14px semibold title, mono 11px `tabular-nums` time, ink-soft last message, stage and assistant badges below.

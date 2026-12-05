@@ -6,6 +6,7 @@ const tabs = [
   { to: '/ajustes/claves', label: 'Claves y modelos' },
   { to: '/ajustes/disponibilidad', label: 'Disponibilidad' },
   { to: '/ajustes/webhooks', label: 'Webhooks' },
+  { to: '/ajustes/cuenta', label: 'Cuenta' },
 ];
 
 export function SettingsTabs() {

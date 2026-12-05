@@ -1,7 +1,19 @@
 import type { connectionList } from '@temari/contracts';
 import type { z } from 'zod';
+import type { CountryCode } from '../../lib/timezones';
 
 export type ConnectionItem = z.output<typeof connectionList.output>['items'][number];
+
+export const roleLabels: Record<'owner' | 'admin' | 'agent', string> = {
+  owner: 'Propietario',
+  admin: 'Administrador',
+  agent: 'Agente',
+};
+
+export const countryLabels: Record<CountryCode, string> = {
+  MX: 'México',
+  ES: 'España',
+};
 
 /** 0 is Sunday in the stored weekday, but the editor starts on Monday. */
 export const weekdays = [

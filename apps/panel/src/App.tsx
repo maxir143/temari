@@ -20,6 +20,9 @@ const SecretsTab = lazy(() =>
 const WebhooksTab = lazy(() =>
   import('./features/settings/WebhooksTab').then((m) => ({ default: m.WebhooksTab })),
 );
+const AccountTab = lazy(() =>
+  import('./features/settings/AccountTab').then((m) => ({ default: m.AccountTab })),
+);
 
 function withLoading(element: ReactNode) {
   return (
@@ -43,6 +46,7 @@ export function App() {
           <Route path="claves" element={withLoading(<SecretsTab />)} />
           <Route path="disponibilidad" element={withLoading(<AvailabilityTab />)} />
           <Route path="webhooks" element={withLoading(<WebhooksTab />)} />
+          <Route path="cuenta" element={withLoading(<AccountTab />)} />
           <Route path="*" element={<Navigate to="/ajustes/fuentes" replace />} />
         </Route>
       </Route>
