@@ -84,6 +84,32 @@ describe('ingestion', () => {
     expect(events.filter((row) => row.type === 'temari.inbound.received.v1')).toHaveLength(1);
   });
 
+  it('dedupes the same JSON payload regardless of object key order', async () => {
+    const { connection_id: connectionId } = await createConnection(db, accountA);
+
+    const first = await accept(db, accountA, connectionId, {
+      lead: { phone: '55 1234 5678', name: 'Ana' },
+      meta: { source: 'web', retry: 1 },
+    });
+    const reordered = await accept(db, accountA, connectionId, {
+      meta: { retry: 1, source: 'web' },
+      lead: { name: 'Ana', phone: '55 1234 5678' },
+    });
+
+    expect(reordered).toEqual({ inbound_record_id: first.inbound_record_id, duplicate: true });
+    expect(await db.select().from(inboundRecords)).toHaveLength(1);
+  });
+
+  it('keeps array order significant when computing the dedupe key', async () => {
+    const { connection_id: connectionId } = await createConnection(db, accountA);
+
+    const first = await accept(db, accountA, connectionId, { tags: ['one', 'two'] });
+    const changed = await accept(db, accountA, connectionId, { tags: ['two', 'one'] });
+
+    expect(changed.duplicate).toBe(false);
+    expect(changed.inbound_record_id).not.toBe(first.inbound_record_id);
+  });
+
   it('maps a received record with a lead and links the inquiry', async () => {
     const { connection_id: connectionId } = await createConnection(db, accountA);
     const { inbound_record_id: inboundRecordId } = await accept(db, accountA, connectionId, {

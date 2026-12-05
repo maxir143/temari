@@ -2,8 +2,8 @@ import { inboundAccept } from '@temari/contracts';
 import { and, eq } from 'drizzle-orm';
 import { connections, inboundRecords } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
-import { sha256Hex } from '../identity.ts';
 import { newId } from '../ids.ts';
+import { canonicalHash } from '../serialization.ts';
 import type { Handler } from '../pipeline.ts';
 
 export const inboundAcceptHandler: Handler = async (tx, input, ctx) => {
@@ -21,7 +21,7 @@ export const inboundAcceptHandler: Handler = async (tx, input, ctx) => {
     .limit(1);
   if (!connection) throw new CommandError('forbidden');
 
-  const dedupKey = parsed.dedup_key ?? sha256Hex(String(JSON.stringify(parsed.payload)));
+  const dedupKey = parsed.dedup_key ?? canonicalHash(parsed.payload);
   const id = newId();
   const [inserted] = await tx.insert(inboundRecords).values({
     id,
