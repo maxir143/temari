@@ -42,12 +42,13 @@ export async function claimBatch(db: Db, limit: number): Promise<ClaimedEvent[]>
 }
 
 export async function markDone(db: Db, id: string, lockedAt: Date): Promise<void> {
+  // postgres-js rejects Date params in raw sql; PGlite does not.
   await db.execute(sql`
     UPDATE outbox SET
       status = 'done', processed_at = now(), locked_at = NULL,
       envelope = CASE WHEN ${inArray(outbox.type, internalEventTypes)}
         THEN jsonb_set(envelope, '{data}', 'null'::jsonb) ELSE envelope END
-    WHERE id = ${id} AND status = 'processing' AND locked_at = ${lockedAt}
+    WHERE id = ${id} AND status = 'processing' AND locked_at = ${lockedAt.toISOString()}::timestamptz
   `);
 }
 
@@ -70,6 +71,6 @@ export async function markFailed(
       locked_at = NULL,
       envelope = CASE WHEN ${inArray(outbox.type, internalEventTypes)}
         THEN jsonb_set(envelope, '{data}', 'null'::jsonb) ELSE envelope END
-    WHERE id = ${id} AND status = 'processing' AND locked_at = ${lockedAt}
+    WHERE id = ${id} AND status = 'processing' AND locked_at = ${lockedAt.toISOString()}::timestamptz
   `);
 }
