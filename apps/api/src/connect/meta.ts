@@ -4,13 +4,11 @@ import {
   fetchMetaPages,
   createMetaOAuthState,
   metaOAuthUrl,
+  type MetaOAuthState,
   verifyMetaOAuthState,
 } from '@temari/adapters';
 import {
-  apiKeyCanConnect,
-  authenticateApiKey,
   CommandError,
-  consumeOAuthNonce,
   createConnectionCredential,
   executeCommand,
   newId,
@@ -18,7 +16,12 @@ import {
   type SecretKey,
 } from '@temari/core';
 import type { OpenAPIHono } from '@hono/zod-openapi';
-import { DEFAULT_ORIGINS, requestKey } from '../auth.ts';
+import {
+  oauthErrorPage,
+  registerOAuthConnect,
+  type OAuthConnectProvider,
+  type OAuthRuntime,
+} from './oauth.ts';
 
 export type MetaConnectConfig = {
   appId?: string;
@@ -29,20 +32,12 @@ export type MetaConnectConfig = {
   origins?: readonly string[];
 };
 
-type Configured = {
+type MetaRuntime = OAuthRuntime<MetaConnectConfig> & {
   appId: string;
   appSecret: string;
-  redirectUri: string;
-  secretsKey: SecretKey;
-  fetchImpl: typeof fetch;
 };
 
-/** Fixed text: no code, state or token may reach the browser log or the HTML. */
-const ERROR_PAGE = '<!doctype html><html lang="en"><head><meta charset="utf-8">'
-  + '<title>Temari</title></head><body>'
-  + '<p>We could not connect Meta. You can close this window.</p>'
-  + '<p lang="es">No pudimos conectar Meta. Puedes cerrar esta ventana.</p>'
-  + '</body></html>';
+const ERROR_PAGE = oauthErrorPage('Meta');
 
 function successPage(count: number): string {
   return '<!doctype html><html lang="en"><head><meta charset="utf-8">'
@@ -52,70 +47,42 @@ function successPage(count: number): string {
     + '</body></html>';
 }
 
-function configure(config: MetaConnectConfig): Configured | null {
-  if (!config.appId || !config.appSecret || !config.publicUrl || !config.secretsKey) return null;
-  return {
-    appId: config.appId,
-    appSecret: config.appSecret,
-    redirectUri: `${config.publicUrl.replace(/\/$/, '')}/v1/connect/meta/callback`,
-    secretsKey: config.secretsKey,
-    fetchImpl: config.fetchImpl ?? fetch,
-  };
-}
-
-/** Plain routes: connect state is never exposed in the command OpenAPI. */
-export function registerMetaConnect(
-  app: OpenAPIHono,
-  db: Db,
-  config: MetaConnectConfig = {},
-): void {
-  const oauth = configure(config);
-
-  app.post('/v1/connect/meta/start', async (c) => {
-    if (!oauth) return c.json({ error: 'meta_not_configured' }, 503);
-
-    const apiKey = requestKey(c, config.origins ?? DEFAULT_ORIGINS);
-    const authenticated = apiKey ? await authenticateApiKey(db, apiKey) : null;
-    if (!authenticated) return c.json({ error: 'unauthorized' }, 401);
-    if (!authenticated.scopes.includes('connections:write')) {
-      return c.json({ error: 'forbidden' }, 403);
-    }
-
-    const state = createMetaOAuthState({
-      accountId: authenticated.accountId,
-      apiKeyId: authenticated.actor.id,
-      secretsKey: oauth.secretsKey,
-    });
-    return c.json({
-      url: metaOAuthUrl({ appId: oauth.appId, redirectUri: oauth.redirectUri, state }),
-    }, 200);
-  });
-
-  app.get('/v1/connect/meta/callback', async (c) => {
-    if (!oauth) return c.json({ error: 'meta_not_configured' }, 503);
-
-    const code = c.req.query('code');
-    if (c.req.query('error') || !code) return c.html(ERROR_PAGE, 400);
-
-    const state = verifyMetaOAuthState(c.req.query('state'), oauth.secretsKey);
-    if (!state) return c.html(ERROR_PAGE, 400);
-
-    const fresh = await consumeOAuthNonce(db, state.nonce, state.exp);
-    if (!fresh) return c.html(ERROR_PAGE, 400);
-    if (!(await apiKeyCanConnect(db, state.api_key_id, state.account_id))) {
-      return c.html(ERROR_PAGE, 400);
-    }
-
-    let pages: Awaited<ReturnType<typeof fetchMetaPages>>;
-    try {
-      const app = { appId: oauth.appId, appSecret: oauth.appSecret, redirectUri: oauth.redirectUri };
-      const shortLived = await exchangeMetaCode(code, app, oauth.fetchImpl);
-      const longLived = await exchangeMetaLongLivedToken(shortLived, app, oauth.fetchImpl);
-      pages = await fetchMetaPages(longLived, oauth.fetchImpl);
-    } catch {
-      console.log(JSON.stringify({ event: 'meta_oauth_failed' }));
-      return c.html(ERROR_PAGE, 400);
-    }
+const provider: OAuthConnectProvider<MetaConnectConfig, MetaOAuthState, MetaRuntime> = {
+  name: 'meta',
+  notConfiguredError: 'meta_not_configured',
+  errorPage: ERROR_PAGE,
+  failureEvent: 'meta_oauth_failed',
+  configure: (config) => {
+    if (!config.appId || !config.appSecret || !config.publicUrl || !config.secretsKey) return null;
+    return {
+      ...config,
+      appId: config.appId,
+      appSecret: config.appSecret,
+      secretsKey: config.secretsKey,
+      fetchImpl: config.fetchImpl ?? fetch,
+      redirectUri: `${config.publicUrl.replace(/\/$/, '')}/v1/connect/meta/callback`,
+    };
+  },
+  createState: ({ accountId, apiKeyId, runtime }) => createMetaOAuthState({
+    accountId,
+    apiKeyId,
+    secretsKey: runtime.secretsKey,
+  }),
+  authorizationUrl: ({ state, runtime }) => metaOAuthUrl({
+    appId: runtime.appId,
+    redirectUri: runtime.redirectUri,
+    state,
+  }),
+  verifyState: (raw, runtime) => verifyMetaOAuthState(raw, runtime.secretsKey),
+  complete: async ({ code, state, runtime, db }) => {
+    const app = {
+      appId: runtime.appId,
+      appSecret: runtime.appSecret,
+      redirectUri: runtime.redirectUri,
+    };
+    const shortLived = await exchangeMetaCode(code, app, runtime.fetchImpl);
+    const longLived = await exchangeMetaLongLivedToken(shortLived, app, runtime.fetchImpl);
+    const pages = await fetchMetaPages(longLived, runtime.fetchImpl);
 
     let linked = 0;
     for (const page of pages) {
@@ -123,7 +90,7 @@ export function registerMetaConnect(
         await executeCommand(db, 'connection.link_meta_page', {
           page_id: page.id,
           page_name: page.name,
-          credentials: createConnectionCredential(page.accessToken, oauth.secretsKey),
+          credentials: createConnectionCredential(page.accessToken, runtime.secretsKey),
         }, {
           accountId: state.account_id,
           actor: { type: 'integration', id: 'meta_oauth' },
@@ -134,9 +101,18 @@ export function registerMetaConnect(
         // A page already linked to a different account is skipped, not a failed callback.
         if (error instanceof CommandError && error.code === 'forbidden') continue;
         console.log(JSON.stringify({ event: 'meta_oauth_link_failed' }));
-        return c.html(ERROR_PAGE, 400);
+        return { html: ERROR_PAGE, status: 400 };
       }
     }
-    return c.html(successPage(linked), 200);
-  });
+    return { html: successPage(linked), status: 200 };
+  },
+};
+
+/** Plain routes: connect state is never exposed in the command OpenAPI. */
+export function registerMetaConnect(
+  app: OpenAPIHono,
+  db: Db,
+  config: MetaConnectConfig = {},
+): void {
+  registerOAuthConnect(app, db, config, provider);
 }

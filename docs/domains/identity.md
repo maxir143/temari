@@ -24,6 +24,7 @@ Turn an email into a scoped [API key](../glossary.md) for one [Account](../gloss
 - **An idempotency key belongs to one Account and one Command** — retries must replay the same result, never a different write.
 - **Never log codes, keys or payloads outside the dev console mailer** — logs are the easiest place to leak a credential; `EMAIL_PROVIDER=console` prints OTP mail only in local development, never in staging or production.
 - **OTP mail carries the outbox event id as its idempotency key** — an at-least-once retry must not deliver a second code.
+- **OAuth connect routes share one start/callback flow** — Gmail, Outlook and Meta copied the same key, state and nonce checks; provider modules now only create URLs and exchange tokens.
 
 ## Decisions
 
