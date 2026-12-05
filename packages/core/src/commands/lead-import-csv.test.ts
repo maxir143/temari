@@ -123,6 +123,21 @@ describe('lead.import_csv', () => {
     expect(records.every((row) => row.connectionId === earlierId)).toBe(true);
   });
 
+  it('imports more than one insert batch with one event per accepted row', async () => {
+    const rows = Array.from({ length: 510 }, (_, index) =>
+      `Name ${index},user${index}@example.test`);
+    const largeCsv = `name,email\n${rows.join('\n')}\n`;
+
+    const result = await executeCommand(db, 'lead.import_csv', {
+      csv: largeCsv, mapping: { name: 'name', emails: ['email'] },
+    }, ctx);
+
+    expect(result).toEqual({ rows: 510, accepted: 510, duplicates: 0 });
+    expect(await db.select().from(inboundRecords)).toHaveLength(510);
+    const events = await db.select().from(outbox);
+    expect(events.filter((row) => row.type === 'temari.inbound.received.v1')).toHaveLength(510);
+  });
+
   it('rejects an unknown mapped header and names it', async () => {
     await expect(executeCommand(db, 'lead.import_csv', {
       csv: `name,email\n${NAME},${EMAIL}\n`,

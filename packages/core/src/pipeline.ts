@@ -8,6 +8,7 @@ import {
 } from '@temari/contracts';
 import { and, eq, sql } from 'drizzle-orm';
 import type { Db } from './db/client.ts';
+import { chunks } from './db/chunks.ts';
 import { idempotencyKeys, outbox } from './db/schema.ts';
 import { CommandError } from './errors.ts';
 import { authorize, type Scope } from './identity.ts';
@@ -112,7 +113,7 @@ async function executeOnce(
     const result = await handler(tx, parsedInput.data, ctx);
     if (result.fail) return new CommitThenFail(result.fail);
 
-    for (const event of result.events) {
+    const envelopes = result.events.map((event) => {
       const data = (events[event.type].data as { parse(value: unknown): unknown }).parse(event.data);
       const envelope = EventEnvelope.parse({
         specversion: '1.0',
@@ -125,14 +126,16 @@ async function executeOnce(
         temariactor: ctx.actor,
         temaricorrelation: ctx.correlationId,
       });
-
-      await tx.insert(outbox).values({
+      return {
         id: envelope.id,
         accountId: event.accountId,
         type: envelope.type,
         subject: envelope.subject,
         envelope,
-      });
+      };
+    });
+    for (const batch of chunks(envelopes, 500)) {
+      await tx.insert(outbox).values(batch);
     }
 
     const output = (commands[name].output as { parse(value: unknown): unknown }).parse(result.output);

@@ -1,12 +1,14 @@
 import { leadImportCsv } from '@temari/contracts';
 import { and, asc, eq } from 'drizzle-orm';
-import { connections } from '../db/schema.ts';
+import { chunks } from '../db/chunks.ts';
+import { connections, inboundRecords } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { sha256Hex } from '../identity.ts';
 import { newId } from '../ids.ts';
 import { parseCsv } from '../ingestion/csv-parse.ts';
 import type { CommandContext, EmittedEvent, Handler, Tx } from '../pipeline.ts';
-import { inboundAcceptHandler } from './inbound-accept.ts';
+
+const INSERT_CHUNK = 500;
 
 async function csvConnectionId(tx: Tx, accountId: string): Promise<string> {
   const id = newId();
@@ -61,24 +63,38 @@ export const leadImportCsvHandler: Handler = async (tx: Tx, input, ctx: CommandC
   }
 
   const connectionId = await csvConnectionId(tx, ctx.accountId);
-  const events: EmittedEvent[] = [];
-  let accepted = 0;
-  let duplicates = 0;
+  const candidates = csv.rows.map((row) => ({
+    id: newId(),
+    accountId: ctx.accountId!,
+    connectionId,
+    source: 'csv',
+    dedupKey: sha256Hex(JSON.stringify({ row, mapping })),
+    payload: { row, mapping },
+  }));
 
-  for (const row of csv.rows) {
-    const result = await inboundAcceptHandler(tx, {
-      connection_id: connectionId,
-      payload: { row, mapping },
-      dedup_key: sha256Hex(JSON.stringify({ row, mapping })),
-    }, ctx);
-    const output = result.output as { duplicate: boolean };
-    if (output.duplicate) duplicates += 1;
-    else accepted += 1;
-    events.push(...result.events);
+  const insertedIds: string[] = [];
+  for (const batch of chunks(candidates, INSERT_CHUNK)) {
+    const inserted = await tx.insert(inboundRecords).values(batch)
+      .onConflictDoNothing({
+        target: [inboundRecords.connectionId, inboundRecords.dedupKey],
+      })
+      .returning({ id: inboundRecords.id });
+    insertedIds.push(...inserted.map((row) => row.id));
   }
 
+  const events: EmittedEvent[] = insertedIds.map((id) => ({
+    type: 'temari.inbound.received.v1',
+    accountId: ctx.accountId,
+    subject: `inbound_record/${id}`,
+    data: { inbound_record_id: id, connection_id: connectionId, source: 'csv' },
+  }));
+
   return {
-    output: { rows: csv.rows.length, accepted, duplicates },
+    output: {
+      rows: csv.rows.length,
+      accepted: insertedIds.length,
+      duplicates: csv.rows.length - insertedIds.length,
+    },
     events,
   };
 };
