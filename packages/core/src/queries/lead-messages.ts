@@ -3,22 +3,10 @@ import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { conversations, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
+import { decodeCursor, encodeCursor } from './cursor.ts';
 import type { QueryHandler } from './pipeline.ts';
 
 const Cursor = z.object({ created_at: z.iso.datetime(), id: z.uuid() });
-
-function decodeCursor(raw: string): z.infer<typeof Cursor> | null {
-  try {
-    const parsed = Cursor.safeParse(JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')));
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
-  }
-}
-
-function encodeMessagesCursor(value: { created_at: string; id: string }): string {
-  return Buffer.from(JSON.stringify(value)).toString('base64url');
-}
 
 export const leadMessagesHandler: QueryHandler = async (tx, input, ctx) => {
   const parsed = leadMessages.input.parse(input);
@@ -50,7 +38,7 @@ export const leadMessagesHandler: QueryHandler = async (tx, input, ctx) => {
     inArray(messages.conversationId, leadConversations),
   ];
   if (parsed.cursor) {
-    const cursor = decodeCursor(parsed.cursor);
+    const cursor = decodeCursor(Cursor, parsed.cursor);
     if (!cursor) throw new CommandError('invalid_input', 'invalid cursor');
     filters.push(sql`(${messages.createdAt}, ${messages.id}) < (
       ${cursor.created_at}::timestamptz, ${cursor.id}::uuid
@@ -95,7 +83,7 @@ export const leadMessagesHandler: QueryHandler = async (tx, input, ctx) => {
       created_at: message.createdAt.toISOString(),
     })),
     next_cursor: rows.length > page.length && last
-      ? encodeMessagesCursor({ created_at: last.cursorCreatedAt, id: last.id })
+      ? encodeCursor({ created_at: last.cursorCreatedAt, id: last.id })
       : null,
   };
 };

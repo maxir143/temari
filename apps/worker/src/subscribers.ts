@@ -1,5 +1,6 @@
 import { RetryableError, subscribeMetaPage } from '@temari/adapters';
 import {
+  accountFromSource,
   authOtpRequestedV1,
   connectionMetaPageLinkedV1,
   events,
@@ -29,7 +30,6 @@ import { createTwilioOutbound } from './channels.ts';
 import type { Mailer } from './email.ts';
 import type { Mapper, Mappers } from './mappers.ts';
 import {
-  accountFromSource,
   createWebhookDelivery,
   createWebhookFanout,
   type WebhookLookup,

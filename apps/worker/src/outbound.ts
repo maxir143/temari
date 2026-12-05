@@ -1,11 +1,10 @@
-import { messageOutboundRequestedV1, type EventEnvelope } from '@temari/contracts';
+import { accountFromSource, messageOutboundRequestedV1, type EventEnvelope } from '@temari/contracts';
 import {
   executeCommand,
   loadOutboundMessage,
   type CommandContext,
   type Db,
 } from '@temari/core';
-import { accountFromSource } from './webhooks.ts';
 
 export type OutboundRequested = ReturnType<typeof messageOutboundRequestedV1.data.parse>;
 export type OutboundRecord = NonNullable<Awaited<ReturnType<typeof loadOutboundMessage>>>;

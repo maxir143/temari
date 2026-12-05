@@ -1,5 +1,8 @@
-export const TWILIO_LOCALES = ['es-MX', 'es-ES'] as const;
-export type TwilioLocale = (typeof TWILIO_LOCALES)[number];
+import { LOCALES, localeForCountry, type Locale } from '@temari/contracts';
+
+export const TWILIO_LOCALES = LOCALES;
+export type TwilioLocale = Locale;
+export { localeForCountry };
 
 export type TwilioTemplate = { contentSid: string };
 export type TwilioTemplates = Record<string, Partial<Record<TwilioLocale, TwilioTemplate>>>;
@@ -39,10 +42,6 @@ export function loadTemplates(json: string | undefined = process.env.TWILIO_TEMP
 }
 
 export const TEMPLATES: TwilioTemplates = loadTemplates();
-
-export function localeForCountry(country: string): TwilioLocale {
-  return country === 'ES' ? 'es-ES' : 'es-MX';
-}
 
 /** A missing template or locale is a configuration error, never a retryable provider failure. */
 export function resolveTemplate(

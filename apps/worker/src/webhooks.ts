@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import { promises as dns, type LookupAddress } from 'node:dns';
 import type { LookupFunction } from 'node:net';
-import { webhookDeliveryRequestedV1, type EventEnvelope } from '@temari/contracts';
+import { accountFromSource, webhookDeliveryRequestedV1, type EventEnvelope } from '@temari/contracts';
 import {
   checkWebhookUrl,
   readConnectionCredential,
@@ -14,10 +14,6 @@ import {
 } from '@temari/core';
 import { Agent, fetch as undiciFetch } from 'undici';
 import type { Subscriber } from './subscribers.ts';
-
-export function accountFromSource(source: string): string | null {
-  return /^temari\/accounts\/([^/]+)$/.exec(source)?.[1] ?? null;
-}
 
 /** Registered for every public event type: fan-out is one command in one transaction. */
 export function createWebhookFanout(db: Db): Subscriber {

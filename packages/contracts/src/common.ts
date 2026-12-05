@@ -4,6 +4,14 @@ export const Email = z.string().trim().toLowerCase().pipe(z.email().max(254));
 
 export const Country = z.enum(['MX', 'ES']);
 
+export const LOCALES = ['es-MX', 'es-ES'] as const;
+export const Locale = z.enum(LOCALES);
+export type Locale = z.infer<typeof Locale>;
+
+export function localeForCountry(country: string): Locale {
+  return country === 'ES' ? 'es-ES' : 'es-MX';
+}
+
 /** Providers we can build a model from today; the registry stays open to more. */
 export const SecretProvider = z.enum(['openai']);
 export type SecretProvider = z.infer<typeof SecretProvider>;

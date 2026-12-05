@@ -1,10 +1,12 @@
 import type { LanguageModel } from 'ai';
 import {
+  accountFromSource,
   type Actor,
   type ModelSlot,
   type EventEnvelope,
   type EventType,
   leadIngestedV1,
+  localeForCountry,
   messageReceivedV1,
 } from '@temari/contracts';
 import {
@@ -32,10 +34,6 @@ export type AssistantSubscriberDeps = {
 
 const systemActor: Actor = { type: 'system', id: 'worker' };
 const assistantActor: Actor = { type: 'assistant', id: 'assistant' };
-
-function accountFromSource(source: string): string | null {
-  return /^temari\/accounts\/([^/]+)$/.exec(source)?.[1] ?? null;
-}
 
 function logRun(leadId: string, result: AssistantRunResult): void {
   console.log(JSON.stringify({
@@ -78,7 +76,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
 
     const available = await findAssistantChannels(db, accountId);
     if (!available) return;
-    const locale = available.country === 'ES' ? 'es-ES' : 'es-MX';
+    const locale = localeForCountry(available.country);
     const phone = context.contacts.find((contact) => contact.kind === 'phone');
     const twilio = phone
       ? available.channels.find((channel) => channel.source === 'twilio')
@@ -150,7 +148,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     if (channel !== 'whatsapp' && channel !== 'sms' && channel !== 'email') return;
     const available = await findAssistantChannels(db, accountId);
     if (!available) return;
-    const locale = available.country === 'ES' ? 'es-ES' : 'es-MX';
+    const locale = localeForCountry(available.country);
 
     const resolved = await accountModel(accountId, 'chat');
     if (!resolved) return;

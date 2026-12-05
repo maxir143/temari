@@ -3,21 +3,13 @@ import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { leads } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
+import { decodeCursor, encodeCursor } from './cursor.ts';
 import type { QueryHandler } from './pipeline.ts';
 
 const Cursor = z.object({ updated_at: z.iso.datetime(), id: z.uuid() });
 
 export function encodeLeadCursor(value: { updated_at: string; id: string }): string {
-  return Buffer.from(JSON.stringify(value)).toString('base64url');
-}
-
-function decodeCursor(raw: string): z.infer<typeof Cursor> | null {
-  try {
-    const parsed = Cursor.safeParse(JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')));
-    return parsed.success ? parsed.data : null;
-  } catch {
-    return null;
-  }
+  return encodeCursor(value);
 }
 
 /** Backslash is the escape character, so a literal % or _ in q stays literal. */
@@ -85,7 +77,7 @@ export const leadListHandler: QueryHandler = async (tx, input, ctx) => {
     )`);
   }
   if (parsed.cursor) {
-    const cursor = decodeCursor(parsed.cursor);
+    const cursor = decodeCursor(Cursor, parsed.cursor);
     if (!cursor) throw new CommandError('invalid_input', 'invalid cursor');
     filters.push(sql`(leads.updated_at, leads.id) < (
       ${cursor.updated_at}::timestamptz, ${cursor.id}::uuid

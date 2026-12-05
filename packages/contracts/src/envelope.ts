@@ -14,3 +14,9 @@ export const EventEnvelope = z.object({
 });
 
 export type EventEnvelope = z.infer<typeof EventEnvelope>;
+
+const ACCOUNT_SOURCE = /^temari\/accounts\/([^/]+)$/;
+
+export function accountFromSource(source: string): string | null {
+  return ACCOUNT_SOURCE.exec(source)?.[1] ?? null;
+}

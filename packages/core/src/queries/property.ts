@@ -4,21 +4,10 @@ import { z } from 'zod';
 import { properties } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { loadProperty, propertyFilters } from '../inventory/property.ts';
+import { encodeCursor, requireCursor } from './cursor.ts';
 import type { QueryHandler } from './pipeline.ts';
 
 const Cursor = z.object({ updated_at: z.iso.datetime(), id: z.uuid() });
-
-function encodeCursor(value: z.infer<typeof Cursor>): string {
-  return Buffer.from(JSON.stringify(value)).toString('base64url');
-}
-
-function decodeCursor(raw: string): z.infer<typeof Cursor> {
-  try {
-    const parsed = Cursor.safeParse(JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')));
-    if (parsed.success) return parsed.data;
-  } catch { /* invalid cursor */ }
-  throw new CommandError('invalid_input', 'invalid cursor');
-}
 
 export const propertyGetHandler: QueryHandler = async (tx, input, ctx) => {
   const parsed = propertyGet.input.parse(input);
@@ -47,7 +36,7 @@ export const propertyListHandler: QueryHandler = async (tx, input, ctx) => {
   const parsed = propertyList.input.parse(input);
   const where = propertyFilters(ctx.accountId!, parsed);
   if (parsed.cursor) {
-    const cursor = decodeCursor(parsed.cursor);
+    const cursor = requireCursor(Cursor, parsed.cursor);
     where.push(sql`(properties.updated_at, properties.id) < (
       ${cursor.updated_at}::timestamptz, ${cursor.id}::uuid
     )`);
