@@ -17,10 +17,12 @@ Give every other module one narrow way to store and find inventory. Domain rules
 - **A property's kind cannot change after creation** — downstream matching assumes a stable construction type.
 - **An external ref is unique per account and source** — two feeds can reuse the same id for different things.
 - **Several refs can point to one property only after a user merge** — cross-source identity is an explicit human decision.
+- **A property id and a ref that point at different properties are refused** — a feed row must never silently rewrite another property.
+- **A property with children cannot be merged** — a closed parent would leave its units with stale inheritance.
 - **The last write to a property wins** — an import must not need a merge queue to be correct.
 - **A replay older than the ref's observed time is ignored** — out-of-order feed rows must not roll inventory back.
 - **Sale and rental each get their own operation row** — one property can be both without duplicate price columns.
-- **Group specs come from the parent building** — amenities are communal and must not be copied onto every unit.
+- **Only group specs come from the parent building** — unit-scope specs on a building describe the building, not its units.
 - **Coordinates are canonical; place names are labels** — map search has not been built yet.
 - **Callers send neutral patches and receive ids** — vendor vocabulary and domain rules stay hidden.
 - **Only inventory handlers write inventory tables** — one write path (D1).

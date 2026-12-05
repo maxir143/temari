@@ -44,12 +44,17 @@ export const connectionLinkMetaPageHandler: Handler = async (tx, input, ctx) => 
 /** Ciphertext for a page token, or null when the connection is missing/disabled. */
 export async function loadConnectionCredentials(
   db: Db,
+  accountId: string,
   connectionId: string,
 ): Promise<string | null> {
   const [connection] = await db
     .select({ credentials: connections.credentials })
     .from(connections)
-    .where(and(eq(connections.id, connectionId), eq(connections.status, 'active')))
+    .where(and(
+      eq(connections.id, connectionId),
+      eq(connections.accountId, accountId),
+      eq(connections.status, 'active'),
+    ))
     .limit(1);
   return connection?.credentials ?? null;
 }

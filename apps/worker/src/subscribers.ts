@@ -80,7 +80,7 @@ export function createSubscribers({
           throw new Error('meta page connection mismatch');
         }
 
-        const ciphertext = await loadConnectionCredentials(db, connection_id);
+        const ciphertext = await loadConnectionCredentials(db, accountId, connection_id);
         if (!ciphertext) throw new Error('meta page connection not found');
         const pageToken = decryptSecret(ciphertext, secretsKey);
         await subscribeMetaPage(page_id, pageToken, fetchImpl);

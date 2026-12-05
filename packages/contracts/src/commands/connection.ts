@@ -8,7 +8,7 @@ const Cursor = z.string().trim().min(1).max(2048);
 export const connectionCreate = {
   name: 'connection.create',
   input: z.object({
-    source: z.enum(['google_ads', 'api']),
+    source: z.enum(['google_ads', 'api', 'easybroker']),
     name: z.string().trim().min(1).max(80),
   }),
   output: z.object({ connection_id: z.uuid(), secret: z.string() }),

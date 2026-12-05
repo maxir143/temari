@@ -51,7 +51,8 @@ describe('connection.link_meta_page', () => {
       credentials: 'cipher-2',
       status: 'active',
     });
-    expect(await loadConnectionCredentials(db, first.connection_id)).toBe('cipher-2');
+    expect(await loadConnectionCredentials(db, accountA, first.connection_id)).toBe('cipher-2');
+    expect(await loadConnectionCredentials(db, accountB, first.connection_id)).toBeNull();
   });
 
   it('refuses a page already linked to another account', async () => {
@@ -60,7 +61,7 @@ describe('connection.link_meta_page', () => {
 
     await expect(link(db, accountB, 'cipher-2')).rejects.toMatchObject({ code: 'forbidden' });
     expect(await db.select().from(schema.connections)).toHaveLength(1);
-    expect(await loadConnectionCredentials(db, '018f0000-0000-7000-8000-000000000099'))
+    expect(await loadConnectionCredentials(db, accountA, '018f0000-0000-7000-8000-000000000099'))
       .toBeNull();
   });
 

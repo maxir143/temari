@@ -30,7 +30,7 @@ export function createMappers(deps: MapperDeps = {}): Mappers {
     meta_lead_ads: async (payload, connection) => {
       if (!deps.db || !deps.secretsKey) throw new Error('meta mapper is not configured');
       const { leadgen_id } = metaLeadgenValue.parse(payload);
-      const ciphertext = await loadConnectionCredentials(deps.db, connection.id);
+      const ciphertext = await loadConnectionCredentials(deps.db, connection.accountId, connection.id);
       if (!ciphertext) throw new Error('meta page token is missing');
       const pageToken = decryptSecret(ciphertext, deps.secretsKey);
       const lead = await fetchMetaLead(leadgen_id, pageToken, deps.fetchImpl ?? fetch);

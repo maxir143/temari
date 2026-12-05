@@ -54,8 +54,16 @@ describe('inventory deep module', () => {
     expect(row.operations).toHaveLength(1);
     expect(row.specs).toHaveLength(1);
 
+    const other = await executeCommand(db, 'property.upsert', house('Two'), context(accountA)) as {
+      property_id: string;
+    };
+    await expect(executeCommand(db, 'property.upsert', {
+      ...house('One', '2026-01-04T00:00:00Z'),
+      property_id: other.property_id,
+    }, context(accountA))).rejects.toMatchObject({ message: 'property_ref_mismatch' });
+
     const rows = await db.query.properties.findMany();
-    expect(rows).toHaveLength(1);
+    expect(rows).toHaveLength(2);
   });
 
   it('keeps units as properties and inherits group specs from the building', async () => {
@@ -64,7 +72,10 @@ describe('inventory deep module', () => {
       kind: 'building',
       name: 'Torre',
       status: 'available',
-      specs: [{ scope: 'group', key: 'pool', value_text: 'yes' }],
+      specs: [
+        { scope: 'group', key: 'pool', value_text: 'yes' },
+        { scope: 'unit', key: 'building_only', value_text: 'x' },
+      ],
     }, context(accountA)) as { property_id: string };
 
     const unit = await executeCommand(db, 'property.upsert', {
@@ -84,6 +95,14 @@ describe('inventory deep module', () => {
       expect.objectContaining({ key: 'pool', inherited: true }),
       expect.objectContaining({ key: 'bedrooms', inherited: false }),
     ]));
+    expect(row.specs.some((spec) => spec.key === 'building_only')).toBe(false);
+
+    const target = await executeCommand(db, 'property.upsert', house('MergeTarget'), context(accountA)) as {
+      property_id: string;
+    };
+    await expect(executeCommand(db, 'property.merge', {
+      property_id: target.property_id, source_property_id: building.property_id,
+    }, context(accountA))).rejects.toMatchObject({ message: 'property_has_children' });
 
     await expect(executeCommand(db, 'property.upsert', {
       external: { source: 'api', external_id: 'bad-unit' },

@@ -64,7 +64,7 @@ export const PropertyLabels = z.record(z.string().max(40), z.string().max(120))
 export type PropertyLabels = z.infer<typeof PropertyLabels>;
 
 export const ConnectionSource = z.enum([
-  'meta_lead_ads', 'google_ads', 'csv', 'api', 'twilio', 'gmail', 'outlook',
+  'meta_lead_ads', 'google_ads', 'csv', 'api', 'twilio', 'gmail', 'outlook', 'easybroker',
 ]);
 export type ConnectionSource = z.infer<typeof ConnectionSource>;
 

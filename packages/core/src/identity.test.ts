@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { apikeyIssue, authOtpRequestedV1, EventEnvelope, Scope } from '@temari/contracts';
 import { and, desc, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -64,6 +65,16 @@ function errorCode(error: unknown): string | undefined {
 }
 
 describe('identity', () => {
+  it('backfills property scopes on existing owner and admin keys', async () => {
+    const migration = await readFile(
+      new URL('../drizzle/0038_api_key_property_scopes.sql', import.meta.url),
+      'utf8',
+    );
+    expect(migration).toContain("ARRAY['properties:write']::text[]");
+    expect(migration).toContain("ARRAY['properties:read']::text[]");
+    expect(migration).toContain("m.role IN ('owner', 'admin')");
+  });
+
   let db: Db;
 
   beforeEach(async () => {

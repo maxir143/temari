@@ -1,5 +1,5 @@
 import { propertyMerge, propertyUpsert } from '@temari/contracts';
-import { and, eq, sql, type SQL } from 'drizzle-orm';
+import { and, eq, or, sql, type SQL } from 'drizzle-orm';
 import type { z } from 'zod';
 import {
   properties, propertyExternalRefs, propertyOperations, propertySpecs,
@@ -35,6 +35,9 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     )).limit(1);
     existingRef = ref;
     if (ref) {
+      if (input.property_id && input.property_id !== ref.propertyId) {
+        throw new CommandError('invalid_input', 'property_ref_mismatch');
+      }
       propertyId = ref.propertyId;
       const observed = input.external.observed_at ? new Date(input.external.observed_at) : null;
       // A replay of an older feed row must not clobber a newer write from any ref.
@@ -247,6 +250,12 @@ export async function mergeProperties(
   ));
   if (rows.length !== 2) throw new CommandError('not_found', 'property_not_found');
 
+  const [child] = await tx.select({ id: properties.id }).from(properties).where(and(
+    eq(properties.accountId, accountId),
+    eq(properties.parentId, sourceId),
+  )).limit(1);
+  if (child) throw new CommandError('invalid_input', 'property_has_children');
+
   const sourceRefs = await tx.select().from(propertyExternalRefs)
     .where(and(eq(propertyExternalRefs.accountId, accountId), eq(propertyExternalRefs.propertyId, sourceId)));
   let movedRefs = 0;
@@ -337,7 +346,15 @@ export async function loadProperty(tx: Tx, accountId: string, propertyId: string
       .where(and(eq(propertyOperations.propertyId, propertyId), eq(propertyOperations.accountId, accountId))),
     tx.select().from(propertySpecs).where(and(
       eq(propertySpecs.accountId, accountId),
-      sql`${propertySpecs.propertyId} in (${propertyId}::uuid, ${row.parentId === null ? '00000000-0000-0000-0000-000000000000' : row.parentId}::uuid)`,
+      or(
+        eq(propertySpecs.propertyId, propertyId),
+        ...(row.parentId
+          ? [and(
+            eq(propertySpecs.propertyId, row.parentId),
+            eq(propertySpecs.scope, 'group'),
+          )]
+          : []),
+      ),
     )),
     tx.select().from(propertyExternalRefs)
       .where(and(eq(propertyExternalRefs.propertyId, propertyId), eq(propertyExternalRefs.accountId, accountId))),

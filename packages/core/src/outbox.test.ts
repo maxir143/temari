@@ -1,3 +1,4 @@
+import { readFile } from 'node:fs/promises';
 import { EventEnvelope } from '@temari/contracts';
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
@@ -47,6 +48,13 @@ describe('outbox', () => {
   beforeEach(async () => {
     db = await createTestDb();
     await insertEvent(db);
+  });
+
+  it('claims in one statement so SKIP LOCKED lasts through the update', async () => {
+    const source = await readFile(new URL('./outbox.ts', import.meta.url), 'utf8');
+    expect(source).toContain("db.$with('outbox_candidates')");
+    expect(source).toContain(".for('update', { skipLocked: true })");
+    expect(source).not.toContain('.where(inArray(outbox.id, candidates))');
   });
 
   it('claims a queued row once', async () => {

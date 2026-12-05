@@ -8,30 +8,35 @@ export type ClaimedEvent = typeof outbox.$inferSelect;
 const internalEventTypes = (Object.keys(events) as EventType[]).filter(isInternalEvent);
 
 export async function claimBatch(db: Db, limit: number): Promise<ClaimedEvent[]> {
-  const candidates = db
-    .select({ id: outbox.id })
-    .from(outbox)
-    .where(
-      or(
-        and(eq(outbox.status, 'queued'), lte(outbox.availableAt, sql`now()`)),
-        and(
-          eq(outbox.status, 'processing'),
-          lt(outbox.lockedAt, sql`now() - interval '5 minutes'`),
+  // One statement: the row locks taken by SKIP LOCKED live until this UPDATE ends.
+  // Two statements would release them after the SELECT and let two workers claim one row.
+  const candidates = db.$with('outbox_candidates').as(
+    db
+      .select({ id: outbox.id })
+      .from(outbox)
+      .where(
+        or(
+          and(eq(outbox.status, 'queued'), lte(outbox.availableAt, sql`now()`)),
+          and(
+            eq(outbox.status, 'processing'),
+            lt(outbox.lockedAt, sql`now() - interval '5 minutes'`),
+          ),
         ),
-      ),
-    )
-    .orderBy(outbox.availableAt)
-    .limit(limit)
-    .for('update', { skipLocked: true });
+      )
+      .orderBy(outbox.availableAt)
+      .limit(limit)
+      .for('update', { skipLocked: true }),
+  );
 
   return db
+    .with(candidates)
     .update(outbox)
     .set({
       status: 'processing',
       lockedAt: sql`now()`,
       attempts: sql`attempts + 1`,
     })
-    .where(inArray(outbox.id, candidates))
+    .where(inArray(outbox.id, sql`(select id from ${candidates})`))
     .returning();
 }
 

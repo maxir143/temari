@@ -260,6 +260,20 @@
       "when": 1796437331172,
       "tag": "0036_property_inventory_rls",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1796440642144,
+      "tag": "0037_abandoned_daimon_hellstrom",
+      "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1796440642262,
+      "tag": "0038_api_key_property_scopes",
+      "breakpoints": true
     }
   ]
 }
