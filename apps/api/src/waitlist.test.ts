@@ -4,6 +4,7 @@ import { outbox, schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from './app.ts';
+import { liveTestHandlers } from './test-handlers.ts';
 
 const json = { 'Content-Type': 'application/json' };
 const account = { name: 'Review broker', country: 'MX', timezone: 'America/Mexico_City' };
@@ -19,7 +20,7 @@ describe('waitlist and signup gate over HTTP', () => {
 
   beforeEach(async () => {
     db = await createTestDb();
-    app = createApp({ db, web: { origins } });
+    app = createApp({ db, web: { origins }, handlers: liveTestHandlers() });
   });
 
   afterEach(() => {

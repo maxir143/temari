@@ -8,10 +8,6 @@ import type { QueryHandler } from './pipeline.ts';
 
 const Cursor = z.object({ updated_at: z.iso.datetime(), id: z.uuid() });
 
-export function encodeLeadCursor(value: { updated_at: string; id: string }): string {
-  return encodeCursor(value);
-}
-
 /** Backslash is the escape character, so a literal % or _ in q stays literal. */
 function likePattern(q: string): string {
   return `%${q.replace(/[\\%_]/g, '\\$&')}%`;
@@ -119,7 +115,7 @@ export const leadListHandler: QueryHandler = async (tx, input, ctx) => {
       created_at: row.createdAt.toISOString(),
     })),
     next_cursor: rows.length > page.length && last
-      ? encodeLeadCursor({ updated_at: last.cursorUpdatedAt, id: last.id })
+      ? encodeCursor({ updated_at: last.cursorUpdatedAt, id: last.id })
       : null,
   };
 };

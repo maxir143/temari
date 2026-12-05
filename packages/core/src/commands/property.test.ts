@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../db/client.ts';
 import { accountA, accountB, freshDb } from '../conversations/test-support.ts';
+import { outbox } from '../db/schema.ts';
 import { executeCommand, executeQuery } from '../index.ts';
 import type { CommandContext } from '../pipeline.ts';
 
@@ -64,6 +65,61 @@ describe('inventory deep module', () => {
 
     const rows = await db.query.properties.findMany();
     expect(rows).toHaveLength(2);
+  });
+
+  it('does not churn on an identical replay', async () => {
+    const first = await executeCommand(db, 'property.upsert',
+      house('Noop', '2026-01-02T00:00:00Z'), context(accountA)) as { property_id: string };
+    const before = await db.query.properties.findFirst({
+      where: (row, { eq }) => eq(row.id, first.property_id),
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    const replay = await executeCommand(db, 'property.upsert',
+      house('Noop', '2026-01-02T00:00:00Z'), context(accountA)) as {
+      updated: boolean; operations_written: number; specs_written: number;
+    };
+    const after = await db.query.properties.findFirst({
+      where: (row, { eq }) => eq(row.id, first.property_id),
+    });
+
+    expect(replay).toMatchObject({
+      updated: false, operations_written: 0, specs_written: 0,
+    });
+    expect(after?.updatedAt.getTime()).toBe(before?.updatedAt.getTime());
+    const events = await db.select().from(outbox);
+    expect(events.filter((row) => row.type === 'temari.property.updated.v1')).toEqual([]);
+  });
+
+  it('ignores a stale replay from a second external ref', async () => {
+    const first = await executeCommand(db, 'property.upsert',
+      house('Multi', '2026-01-03T00:00:00Z'), context(accountA)) as { property_id: string };
+
+    const stale = await executeCommand(db, 'property.upsert', {
+      ...house('Multi', '2026-01-02T00:00:00Z'),
+      property_id: first.property_id,
+      external: { source: 'csv', external_id: 'csv-multi', observed_at: '2026-01-02T00:00:00Z' },
+      name: 'Old name',
+    }, context(accountA)) as { updated: boolean };
+
+    expect(stale.updated).toBe(false);
+    const row = await executeQuery(db, 'property.get', { property_id: first.property_id }, context(accountA)) as {
+      name: string;
+    };
+    expect(row.name).toBe('Multi');
+  });
+
+  it('treats reordered location labels as the same value', async () => {
+    const first = await executeCommand(db, 'property.upsert',
+      house('Labels', '2026-01-02T00:00:00Z'), context(accountA)) as { property_id: string };
+
+    const replay = await executeCommand(db, 'property.upsert', {
+      ...house('Labels', '2026-01-02T00:00:00Z'),
+      property_id: first.property_id,
+      location_labels: { neighborhood: 'Roma', city: 'Ciudad de México' },
+    }, context(accountA)) as { updated: boolean };
+
+    expect(replay.updated).toBe(false);
   });
 
   it('keeps units as properties and inherits group specs from the building', async () => {

@@ -6,9 +6,17 @@ import type { Db } from './db/client.ts';
 import { accounts, apiKeys, memberships, oauthNonces, otpCodes, outbox, users } from './db/schema.ts';
 import { CommandError } from './errors.ts';
 import { newId } from './ids.ts';
-import { apiKeyCanConnect, authenticateApiKey, consumeOAuthNonce, hashesMatch, otpHash } from './identity.ts';
+import {
+  apiKeyCanConnect,
+  authenticateApiKey,
+  consumeOAuthNonce,
+  createOtpHasher,
+  hashesMatch,
+} from './identity.ts';
 import { executeCommand, type CommandContext } from './pipeline.ts';
 import { createTestDb } from './testing.ts';
+
+const otpHash = createOtpHasher(Buffer.alloc(32, 7));
 
 const systemCtx: CommandContext = {
   accountId: null,

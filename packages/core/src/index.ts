@@ -37,6 +37,7 @@ export {
 
 export {
   loadModelSlot,
+  countRecentAssistantReplies,
   findAssistantChannels,
   loadAssistantContext,
   findOpenSlots,

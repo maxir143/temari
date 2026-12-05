@@ -4,6 +4,7 @@ import { outbox, schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from './app.ts';
+import { liveTestHandlers } from './test-handlers.ts';
 
 const json = { 'Content-Type': 'application/json' };
 const account = { name: 'Predovic, Quitzon and Little', country: 'MX', timezone: 'America/Mexico_City' };
@@ -28,7 +29,11 @@ describe('panel session cookie', () => {
 
   beforeEach(async () => {
     db = await createTestDb();
-    app = createApp({ db, web: { origins, secureCookie: false } });
+    app = createApp({
+      db,
+      web: { origins, secureCookie: false },
+      handlers: liveTestHandlers(secretsKey),
+    });
   });
 
   const post = (path: string, body: Record<string, unknown>, headers: Record<string, string> = {}) =>
@@ -97,7 +102,11 @@ describe('panel session cookie', () => {
   });
 
   it('adds Secure to the session cookie over https', async () => {
-    const secureApp = createApp({ db, web: { origins, secureCookie: true } });
+    const secureApp = createApp({
+      db,
+      web: { origins, secureCookie: true },
+      handlers: liveTestHandlers(secretsKey),
+    });
     await executeCommand(db, 'waitlist.join', { email: 'Hertha.Collier@hotmail.com' }, systemCtx);
     await otpRequest('Hertha.Collier@hotmail.com');
     const res = await secureApp.request('/v1/commands/auth.otp_verify', {

@@ -7,6 +7,8 @@ import type { Db } from './db/client.ts';
 import * as schema from './db/schema.ts';
 
 export async function createTestDb(): Promise<Db> {
+  // Test-only key: direct callers of executeCommand use the configured default handlers.
+  process.env.SECRETS_KEY ??= Buffer.alloc(32, 7).toString('base64');
   // The lead search migration creates pg_trgm; PGlite ships it as a contrib
   // bundle that must be registered before migrate() runs.
   const client = new PGlite({ extensions: { pg_trgm } });

@@ -1,16 +1,12 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { connectionCreate } from '@temari/contracts';
 import { and, eq } from 'drizzle-orm';
 import { connections } from '../db/schema.ts';
 import type { Db } from '../db/client.ts';
 import { CommandError } from '../errors.ts';
-import { hashesMatch } from '../identity.ts';
+import { hashesMatch, sha256Hex } from '../identity.ts';
 import { newId } from '../ids.ts';
 import type { Handler } from '../pipeline.ts';
-
-function sha256Hex(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
-}
 
 function newSecret(): string {
   return `tmrs_${randomBytes(32).toString('base64url')}`;

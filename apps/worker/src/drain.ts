@@ -17,9 +17,14 @@ export async function drainOnce(
       for (const subscriber of subs[envelope.type as EventType] ?? []) {
         await subscriber(envelope);
       }
-      await markDone(db, row.id);
+      await markDone(db, row.id, row.lockedAt!);
     } catch (error) {
-      await markFailed(db, row.id, error instanceof Error ? error.message : String(error));
+      await markFailed(
+        db,
+        row.id,
+        error instanceof Error ? error.message : String(error),
+        row.lockedAt!,
+      );
     }
   }
 

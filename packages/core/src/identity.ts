@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Scope, type CommandName, type QueryName } from '@temari/contracts';
 import { and, eq, gt, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import type { Db } from './db/client.ts';
@@ -6,6 +6,7 @@ import { apiKeys, memberships, oauthNonces } from './db/schema.ts';
 import { CommandError } from './errors.ts';
 import { newId } from './ids.ts';
 import type { CommandContext, Tx } from './pipeline.ts';
+import { decodeSecretsKey, type SecretKey } from './secrets.ts';
 
 export type { Scope };
 export type Role = 'owner' | 'admin' | 'agent';
@@ -193,8 +194,14 @@ export function sha256Hex(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
-export function otpHash(id: string, code: string): string {
-  return sha256Hex(`${id}:${code}`);
+export type OtpHasher = (id: string, code: string) => string;
+
+/** A database leak must not let someone brute-force a six-digit code offline. */
+export function createOtpHasher(secretsKey: SecretKey): OtpHasher {
+  const key = typeof secretsKey === 'string' ? decodeSecretsKey(secretsKey) : secretsKey;
+  return (id, code) => createHmac('sha256', key)
+    .update(`${id}:${code}`)
+    .digest('hex');
 }
 
 /** Constant-time comparison of two hex digests of the same length. */

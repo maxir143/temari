@@ -156,6 +156,7 @@ export const leads = pgTable('leads', {
     'leads_assistant_state_check',
     sql`${t.assistantState} in ('active', 'paused', 'handoff', 'opted_out')`,
   ),
+  index('leads_account_updated_id_idx').on(t.accountId, t.updatedAt, t.id),
 ]);
 
 export const activities = pgTable('activities', {
@@ -335,6 +336,7 @@ export const conversations = pgTable(
   },
   (t) => [
     check('conversations_channel_check', sql`${t.channel} in ('whatsapp', 'sms', 'email')`),
+    index('conversations_account_lead_idx').on(t.accountId, t.leadId),
     unique('conversations_account_channel_address_connection_key').on(
       t.accountId,
       t.channel,

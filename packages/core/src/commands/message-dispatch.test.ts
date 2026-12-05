@@ -2,6 +2,7 @@ import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   accountA,
+  assistantActor,
   context,
   freshDb,
   integrationActor,
@@ -55,6 +56,26 @@ describe('message.dispatch', () => {
       .toEqual({ claimed: false });
     const [message] = await db.select().from(messages);
     expect(message).toMatchObject({ status: 'failed', error: 'lead opted out' });
+  });
+
+  it('fails an assistant message when an opt-out request is still pending', async () => {
+    await db.update(conversations)
+      .set({ optOutRequestedAt: new Date() });
+    await db.update(messages)
+      .set({ sentBy: assistantActor });
+
+    expect(await executeCommand(db, 'message.dispatch', { message_id: messageId }, ctx))
+      .toEqual({ claimed: false });
+    const [message] = await db.select().from(messages);
+    expect(message).toMatchObject({ status: 'failed', error: 'opt out pending' });
+  });
+
+  it('does not fail a human message while an opt-out request is pending', async () => {
+    await db.update(conversations)
+      .set({ optOutRequestedAt: new Date() });
+
+    expect(await executeCommand(db, 'message.dispatch', { message_id: messageId }, ctx))
+      .toEqual({ claimed: true });
   });
 
   it('does not fail an already sending message of an opted-out lead', async () => {

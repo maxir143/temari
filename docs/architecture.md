@@ -87,7 +87,7 @@ The envelope follows CloudEvents 1.0 field names, so consumers can use standard 
 - **A deterministic policy layer sits above the LLM:** opt-out, quiet hours, handoff state, a per-lead lease (one reply in flight), loop breaker, message budget per lead per day, 24h-window check.
 - **The model never authors IDs.** IDs come from tool results. Unknown facts produce "I'll confirm with an agent", never invented data.
 - **Triggers are events:** `lead.ingested` → first contact; `message.received` → reply; `activity.due` → reminder.
-- **Everything is recorded:** prompts are versioned in the repo, every model call is logged (model, tokens, latency, cost), and golden-conversation evals run in CI before any prompt or model change.
+- **Everything is recorded:** prompts are versioned in the repo, every model call is logged (model, tokens, latency), and golden-conversation evals run in CI before any prompt or model change.
 - **On-demand mode:** `assistant.ask` lets a user ask anything about their account. It runs with the user's rights, and writes need confirmation.
 
 ## Data

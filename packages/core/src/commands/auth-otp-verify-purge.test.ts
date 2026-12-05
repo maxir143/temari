@@ -4,10 +4,12 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../db/client.ts';
 import { accounts, apiKeys, idempotencyKeys, memberships, otpCodes, users } from '../db/schema.ts';
 import { newId } from '../ids.ts';
-import { otpHash } from '../identity.ts';
+import { createOtpHasher } from '../identity.ts';
 import type { CommandContext } from '../pipeline.ts';
 import { executeCommand } from '../pipeline.ts';
 import { createTestDb } from '../testing.ts';
+
+const otpHash = createOtpHasher(Buffer.alloc(32, 7));
 
 const systemCtx: CommandContext = {
   accountId: null,

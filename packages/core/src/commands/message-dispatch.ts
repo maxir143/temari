@@ -1,5 +1,5 @@
 import { messageDispatch } from '@temari/contracts';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { conversations, leads, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { Handler } from '../pipeline.ts';
@@ -10,7 +10,15 @@ export const messageDispatchHandler: Handler = async (tx, input, ctx) => {
   if (!ctx.accountId) throw new CommandError('forbidden');
 
   const [candidate] = await tx
-    .select({ assistantState: leads.assistantState })
+    .select({
+      assistantState: leads.assistantState,
+      sentBy: messages.sentBy,
+      optOutPending: sql<boolean>`exists (
+        select 1 from "conversations" c
+        where c.account_id = ${ctx.accountId} and c.lead_id = ${leads.id}
+          and c.opt_out_requested_at is not null
+      )`,
+    })
     .from(messages)
     .innerJoin(conversations, eq(messages.conversationId, conversations.id))
     .innerJoin(leads, eq(conversations.leadId, leads.id))
@@ -20,9 +28,15 @@ export const messageDispatchHandler: Handler = async (tx, input, ctx) => {
       eq(leads.accountId, ctx.accountId),
     ))
     .limit(1);
-  if (candidate?.assistantState === 'opted_out') {
+  const assistantOptOut = candidate?.optOutPending
+    && (candidate.sentBy as { type?: string } | null)?.type === 'assistant';
+  if (candidate?.assistantState === 'opted_out' || assistantOptOut) {
     await tx.update(messages)
-      .set({ status: 'failed', error: 'lead opted out', updatedAt: new Date() })
+      .set({
+        status: 'failed',
+        error: assistantOptOut ? 'opt out pending' : 'lead opted out',
+        updatedAt: new Date(),
+      })
       .where(and(
         eq(messages.id, parsed.message_id),
         eq(messages.accountId, ctx.accountId),

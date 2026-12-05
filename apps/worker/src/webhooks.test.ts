@@ -268,7 +268,7 @@ describe('webhook delivery', () => {
     expect(calls).toEqual([]);
   });
 
-  it('cancels a failed response body and consumes a successful one', async () => {
+  it('cancels both failed and successful response bodies', async () => {
     const subscriptionId = await subscribe();
     const cancel = vi.fn(async () => {});
     const failedResponse = { status: 500, body: { cancel } } as unknown as Response;
@@ -277,12 +277,12 @@ describe('webhook delivery', () => {
     })).rejects.toThrow('500');
     expect(cancel).toHaveBeenCalledOnce();
 
-    const arrayBuffer = vi.fn(async () => new ArrayBuffer(0));
-    const okResponse = { status: 200, arrayBuffer } as unknown as Response;
+    const okCancel = vi.fn(async () => {});
+    const okResponse = { status: 200, body: { cancel: okCancel } } as unknown as Response;
     await delivery(subscriptionId, {
       fetchImpl: vi.fn(async () => okResponse) as unknown as typeof fetch,
     });
-    expect(arrayBuffer).toHaveBeenCalledOnce();
+    expect(okCancel).toHaveBeenCalledOnce();
   });
 
   it('fails a delivery within the DNS timeout instead of stalling the batch', async () => {

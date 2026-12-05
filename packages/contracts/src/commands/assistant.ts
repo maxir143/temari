@@ -11,17 +11,18 @@ export const QualificationFields = [
 ] as const;
 export const QualificationField = z.enum(QualificationFields);
 
+export const qualificationFields = z.object({
+  budget_min: z.int().min(0).optional(),
+  budget_max: z.int().min(0).optional(),
+  currency: z.enum(['MXN', 'EUR', 'USD']).optional(),
+  zone: z.string().trim().max(200).optional(),
+  timing: z.string().trim().max(200).optional(),
+  property_type: z.string().trim().max(100).optional(),
+});
+
 export const leadQualify = {
   name: 'lead.qualify',
-  input: z.object({
-    lead_id: z.uuid(),
-    budget_min: z.int().min(0).optional(),
-    budget_max: z.int().min(0).optional(),
-    currency: z.enum(['MXN', 'EUR', 'USD']).optional(),
-    zone: z.string().trim().max(200).optional(),
-    timing: z.string().trim().max(200).optional(),
-    property_type: z.string().trim().max(100).optional(),
-  }).refine(
+  input: qualificationFields.extend({ lead_id: z.uuid() }).refine(
     (value) => QualificationFields.some((field) => value[field] !== undefined),
     { message: 'at least one qualification field is required' },
   ),

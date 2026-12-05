@@ -5,6 +5,8 @@ import { createTestDb } from '@temari/core/testing';
 import { describe, expect, it } from 'vitest';
 import { createApp } from './app.ts';
 
+process.env.SECRETS_KEY ??= Buffer.alloc(32, 7).toString('base64');
+
 const json = { 'Content-Type': 'application/json' };
 const EMAIL = 'reviewer@temari.local';
 const account = { name: 'Review broker', country: 'MX', timezone: 'America/Mexico_City' };

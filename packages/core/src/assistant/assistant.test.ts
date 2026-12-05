@@ -26,7 +26,7 @@ import {
 } from '../db/schema.ts';
 import { newId } from '../ids.ts';
 import { executeCommand } from '../pipeline.ts';
-import { loadAssistantContext } from './context.ts';
+import { countRecentAssistantReplies, loadAssistantContext } from './context.ts';
 import { findOpenSlots } from './slots.ts';
 
 const mxAgent = '018f0000-0000-7000-8000-0000000000c1';
@@ -114,6 +114,43 @@ describe('assistant lease', () => {
 });
 
 describe('loadAssistantContext', () => {
+  it('counts recent assistant replies beyond the display slice', async () => {
+    const db = await freshDb();
+    const { leadId, connectionId } = await seedLead(db);
+    const conversationId = newId();
+    await db.insert(conversations).values({
+      id: conversationId, accountId: accountA, leadId, channel: 'email',
+      connectionId, leadAddress: email, lastInboundAt: new Date(),
+    });
+    const now = Date.now();
+    await db.insert(messages).values([
+      ...Array.from({ length: 9 }, (_, index) => ({
+        id: newId(),
+        accountId: accountA,
+        conversationId,
+        direction: 'outbound',
+        body: `reply ${index}`,
+        status: 'sent',
+        sentBy: assistantActor,
+        createdAt: new Date(now - index * 1000),
+      })),
+      ...Array.from({ length: 20 }, (_, index) => ({
+        id: newId(),
+        accountId: accountA,
+        conversationId,
+        direction: 'inbound',
+        body: `inbound ${index}`,
+        status: 'received',
+        sentBy: systemActor,
+        createdAt: new Date(now - 10_000 - index * 1000),
+      })),
+    ]);
+
+    expect(await countRecentAssistantReplies(
+      db, accountA, leadId, new Date(now - 24 * 3600_000),
+    )).toBe(9);
+  });
+
   it('reads qualification, contacts and the last 20 messages oldest first', async () => {
     const db = await freshDb();
     const { leadId, connectionId } = await seedLead(db);

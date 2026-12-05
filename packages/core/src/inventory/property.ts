@@ -1,5 +1,5 @@
 import { propertyMerge, propertyUpsert } from '@temari/contracts';
-import { and, eq, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, or, sql, type SQL } from 'drizzle-orm';
 import type { z } from 'zod';
 import {
   properties, propertyExternalRefs, propertyOperations, propertySpecs,
@@ -7,6 +7,7 @@ import {
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { CommandContext, EmittedEvent, Tx } from '../pipeline.ts';
+import { canonicalHash } from '../serialization.ts';
 
 type UpsertInput = z.infer<typeof propertyUpsert.input>;
 type MergeInput = z.infer<typeof propertyMerge.input>;
@@ -60,6 +61,19 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   )).limit(1);
   if (!existing) throw new CommandError('not_found', 'property_not_found');
 
+  const observedAfterRef = input.external?.observed_at
+    ? new Date(input.external.observed_at) : null;
+  if (observedAfterRef && existing.lastSourceUpdateAt
+    && observedAfterRef < existing.lastSourceUpdateAt) {
+    return {
+      output: {
+        property_id: propertyId, created: false, updated: false,
+        operations_written: 0, specs_written: 0,
+      },
+      events: [],
+    };
+  }
+
   if (input.parent_id) {
     const [parent] = await tx.select({ kind: properties.kind }).from(properties).where(and(
       eq(properties.id, input.parent_id),
@@ -84,41 +98,77 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   if (Object.hasOwn(input, 'longitude') && existing.longitude !== input.longitude) {
     patch.longitude = input.longitude ?? null; fields.push('longitude');
   }
-  if (input.location_labels && JSON.stringify(existing.locationLabels) !== JSON.stringify(input.location_labels)) {
+  if (input.location_labels
+    && canonicalHash(existing.locationLabels) !== canonicalHash(input.location_labels)) {
     patch.locationLabels = input.location_labels; fields.push('location_labels');
   }
   const observed = input.external?.observed_at ? new Date(input.external.observed_at) : null;
   if (observed && (!existing.lastSourceUpdateAt || observed > existing.lastSourceUpdateAt)) {
     patch.lastSourceUpdateAt = observed;
   }
-  patch.updatedAt = new Date();
 
-  await tx.update(properties).set(patch).where(and(
-    eq(properties.id, propertyId), eq(properties.accountId, accountId),
-  ));
-
+  let operationsWritten = 0;
   if (input.operations) {
-    await tx.delete(propertyOperations).where(and(
+    const next = input.operations.map((op) => ({
+      type: op.type, price: String(op.price), currency: op.currency, terms: op.terms ?? null,
+    })).sort((a, b) => canonicalHash(a).localeCompare(canonicalHash(b)));
+    const current = (await tx.select({
+      type: propertyOperations.type, price: propertyOperations.price,
+      currency: propertyOperations.currency, terms: propertyOperations.terms,
+    }).from(propertyOperations).where(and(
       eq(propertyOperations.propertyId, propertyId), eq(propertyOperations.accountId, accountId),
-    ));
-    await tx.insert(propertyOperations).values(input.operations.map((op) => ({
-      id: newId(), accountId, propertyId, type: op.type, price: String(op.price),
-      currency: op.currency, terms: op.terms ?? null,
-    })));
-    fields.push('operations');
+    )).orderBy(asc(propertyOperations.type), asc(propertyOperations.price)))
+      .map((row) => ({
+        type: row.type, price: String(Number(row.price)), currency: row.currency, terms: row.terms,
+      }));
+    if (canonicalHash(current) !== canonicalHash(next)) {
+      await tx.delete(propertyOperations).where(and(
+        eq(propertyOperations.propertyId, propertyId), eq(propertyOperations.accountId, accountId),
+      ));
+      await tx.insert(propertyOperations).values(next.map((op) => ({
+        id: newId(), accountId, propertyId, ...op,
+      })));
+      fields.push('operations');
+      operationsWritten = next.length;
+    }
   }
 
+  let specsWritten = 0;
   if (input.specs) {
-    await tx.delete(propertySpecs).where(and(
-      eq(propertySpecs.propertyId, propertyId), eq(propertySpecs.accountId, accountId),
-    ));
-    await tx.insert(propertySpecs).values(input.specs.map((spec) => ({
-      id: newId(), accountId, propertyId, scope: spec.scope, key: spec.key,
-      valueText: spec.value_text ?? null,
+    const next = input.specs.map((spec) => ({
+      scope: spec.scope, key: spec.key, valueText: spec.value_text ?? null,
       valueNumber: spec.value_number === undefined ? null : String(spec.value_number),
       unit: spec.unit ?? null,
-    })));
-    fields.push('specs');
+    })).sort((a, b) => canonicalHash(a).localeCompare(canonicalHash(b)));
+    const current = (await tx.select({
+      scope: propertySpecs.scope, key: propertySpecs.key,
+      valueText: propertySpecs.valueText, valueNumber: propertySpecs.valueNumber,
+      unit: propertySpecs.unit,
+    }).from(propertySpecs).where(and(
+      eq(propertySpecs.propertyId, propertyId), eq(propertySpecs.accountId, accountId),
+    )).orderBy(asc(propertySpecs.scope), asc(propertySpecs.key)))
+      .map((row) => ({
+        scope: row.scope, key: row.key, valueText: row.valueText,
+        valueNumber: row.valueNumber === null ? null : String(Number(row.valueNumber)),
+        unit: row.unit,
+      }));
+    if (canonicalHash(current) !== canonicalHash(next)) {
+      await tx.delete(propertySpecs).where(and(
+        eq(propertySpecs.propertyId, propertyId), eq(propertySpecs.accountId, accountId),
+      ));
+      await tx.insert(propertySpecs).values(next.map((spec) => ({
+        id: newId(), accountId, propertyId, ...spec,
+      })));
+      fields.push('specs');
+      specsWritten = next.length;
+    }
+  }
+
+  if (fields.length > 0) patch.updatedAt = new Date();
+  if (Object.keys(patch).length > 0) {
+    await tx.update(properties).set(patch).where(and(
+      eq(properties.id, propertyId), eq(properties.accountId, accountId),
+    ));
   }
 
   if (input.external) {
@@ -151,8 +201,8 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
       property_id: propertyId,
       created: false,
       updated: fields.length > 0,
-      operations_written: input.operations?.length ?? 0,
-      specs_written: input.specs?.length ?? 0,
+      operations_written: operationsWritten,
+      specs_written: specsWritten,
     },
     events,
   };
@@ -379,7 +429,7 @@ export async function loadProperty(tx: Tx, accountId: string, propertyId: string
 }
 
 export function propertyFilters(accountId: string, filters: {
-  kind?: string; status?: string; source?: string; cursor?: string;
+  kind?: string; status?: string; source?: string;
 }): SQL[] {
   const where: SQL[] = [eq(properties.accountId, accountId)];
   if (filters.kind) where.push(eq(properties.kind, filters.kind));

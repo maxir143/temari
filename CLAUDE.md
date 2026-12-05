@@ -14,7 +14,7 @@ pnpm 12 via corepack (`corepack enable`). Node 24.
 - `pnpm typecheck` / `pnpm test` / `pnpm check:docs` — the same checks CI runs. Tests run one package at a time: parallel PGlite suites time out.
 - `pnpm --filter @temari/core test` — one package. `pnpm --filter @temari/core exec vitest run src/outbox.test.ts -t "claims"` — one file or test.
 - `pnpm --filter @temari/core db:generate` — create a migration after changing `packages/core/src/db/schema.ts`. Never hand-edit the generated SQL.
-- `cp .env.example .env` once, then `pnpm dev` — dev mode: Postgres + migrations + hot reload on api `:3000` (`/openapi.json`), panel `:8080`, landing `:8081`, Postgres `:5432`. OTP codes print in the worker output.
+- `cp .env.example .env` once, set fresh database passwords and `SECRETS_KEY` (`openssl rand -base64 32`), then `pnpm dev` — dev mode: Postgres + migrations + hot reload on api `:3000` (`/openapi.json`), panel `:8080`, landing `:8081`, Postgres `:5432`. OTP codes print in the worker output.
 - `pnpm main` — promote current `main` to those same ports. Cron does this every minute from the commit on `main`, not from the checked-out branch.
 - `pnpm stack status` / `pnpm dev:stop` — see active mode, SHA and health, or stop dev and free the ports.
 - One `.env` serves both modes. URLs are identical; scripts own the two differences: dev uses `EMAIL_PROVIDER=console` and empty `SIGNUP_ALLOWLIST`, main uses `EMAIL_PROVIDER=resend` and `STAGING_SIGNUP_ALLOWLIST`. `scripts/dev.sh` derives `DATABASE_URL`; do not put it in `.env`.

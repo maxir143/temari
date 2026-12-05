@@ -12,6 +12,7 @@ import {
   type Handler,
 } from '@temari/core';
 import type { Context } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { setCookie } from 'hono/cookie';
 import { cors } from 'hono/cors';
 import { HTTPException } from 'hono/http-exception';
@@ -84,6 +85,21 @@ export function createApp({ db, meta, gmail, outlook, twilio, web, handlers }: C
   });
 
   const allowPublicRequest = createRateLimiter();
+
+  // Bound JSON buffering before zod parses it. CSV imports need a larger ceiling.
+  const defaultBodyLimit = bodyLimit({
+    maxSize: 1_000_000,
+    onError: (c) => c.json({ error: 'payload_too_large' }, 413),
+  });
+  const csvBodyLimit = bodyLimit({
+    maxSize: 6_000_000,
+    onError: (c) => c.json({ error: 'payload_too_large' }, 413),
+  });
+  app.use('/v1/*', (c, next) => (
+    c.req.path === '/v1/commands/lead.import_csv'
+      ? csvBodyLimit(c, next)
+      : defaultBodyLimit(c, next)
+  ));
 
   const allowCors = cors({
     origin: [...origins],

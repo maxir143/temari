@@ -1,6 +1,15 @@
-import { type CommandName, type ModelSlot, type SecretProvider } from '@temari/contracts';
+import {
+  appointmentBook,
+  leadHandoff,
+  leadOptOut,
+  qualificationFields,
+  type CommandName,
+  type ModelSlot,
+  type SecretProvider,
+} from '@temari/contracts';
 import {
   CommandError,
+  countRecentAssistantReplies,
   executeCommand,
   findOpenSlots,
   loadAssistantContext,
@@ -106,6 +115,9 @@ export async function runAssistant(
 
     // Dedupe belongs under the lease: an older event may answer the newest inbound,
     // but that inbound's own event must not produce a second reply.
+    if (job.purpose === 'first_contact' && outbound.length > 0) {
+      return { status: 'skipped', reason: 'already contacted' };
+    }
     if (job.purpose === 'reply' && newestInbound) {
       const answered = outbound.some((message) =>
         message.meta.reply_to_message_id === newestInbound.id
@@ -115,8 +127,9 @@ export async function runAssistant(
     }
 
     const cutoff = Date.now() - 24 * 3600_000;
-    const recentAssistantReplies = outbound.filter((message) =>
-      message.sentBy?.type === 'assistant' && message.createdAt.getTime() >= cutoff).length;
+    const recentAssistantReplies = await countRecentAssistantReplies(
+      deps.db, job.accountId, job.leadId, new Date(cutoff),
+    );
     if (recentAssistantReplies >= 8) {
       await executeCommand(deps.db, 'lead.handoff', {
         lead_id: job.leadId,
@@ -195,14 +208,7 @@ export async function runAssistant(
       }),
       qualify: tool({
         description: 'Guarda los datos de calificación que el lead ha confirmado.',
-        inputSchema: z.object({
-          budget_min: z.int().min(0).optional(),
-          budget_max: z.int().min(0).optional(),
-          currency: z.enum(['MXN', 'EUR', 'USD']).optional(),
-          zone: z.string().trim().max(200).optional(),
-          timing: z.string().trim().max(200).optional(),
-          property_type: z.string().trim().max(100).optional(),
-        }),
+        inputSchema: qualificationFields,
         execute: guarded(async (fields) => runCommand('lead.qualify', {
           lead_id: job.leadId, ...fields,
         })),
@@ -228,10 +234,7 @@ export async function runAssistant(
       }),
       book_appointment: tool({
         description: 'Reserva la visita en el horario elegido por el lead.',
-        inputSchema: z.object({
-          user_id: z.uuid(),
-          starts_at: z.iso.datetime({ offset: true }),
-        }),
+        inputSchema: appointmentBook.input.pick({ user_id: true, starts_at: true }),
         execute: guarded(async ({ user_id, starts_at }) => runCommand('appointment.book', {
           lead_id: job.leadId,
           user_id,
@@ -241,7 +244,7 @@ export async function runAssistant(
       }),
       handoff: tool({
         description: 'Pasa el lead a una persona cuando no puedes ayudar con certeza.',
-        inputSchema: z.object({ reason: z.string().trim().min(1).max(500) }),
+        inputSchema: leadHandoff.input.omit({ lead_id: true }),
         execute: guarded(async ({ reason }) => {
           const result = await runCommand('lead.handoff', { lead_id: job.leadId, reason });
           if (result.ok) handedOff = true;
@@ -250,7 +253,7 @@ export async function runAssistant(
       }),
       opt_out: tool({
         description: 'Registra que el lead confirmó claramente que no quiere más mensajes.',
-        inputSchema: z.object({}),
+        inputSchema: leadOptOut.input.omit({ lead_id: true }),
         execute: guarded(async () => {
           const result = await runCommand('lead.opt_out', { lead_id: job.leadId });
           if (result.ok) optedOut = true;
@@ -303,9 +306,18 @@ export async function runAssistant(
         error,
       }, systemCtx, deps.handlers);
     };
+    let inputTokens = 0;
+    let outputTokens = 0;
     const recordError = async (error: unknown) => {
       try {
-        await recordCall('error', errorLabel(error));
+        await recordCall('error', errorLabel(error), { inputTokens, outputTokens });
+      } catch {
+        console.log(JSON.stringify({ event: 'model_call.record_failed' }));
+      }
+    };
+    const recordOk = async (usage: { inputTokens?: number; outputTokens?: number }) => {
+      try {
+        await recordCall('ok', null, usage);
       } catch {
         console.log(JSON.stringify({ event: 'model_call.record_failed' }));
       }
@@ -327,6 +339,10 @@ export async function runAssistant(
         abortSignal: AbortSignal.timeout(60_000),
         // The outbox owns retries; an SDK retry loop would outlive the lease.
         maxRetries: 0,
+        onStepFinish: ({ usage }) => {
+          inputTokens += usage.inputTokens ?? 0;
+          outputTokens += usage.outputTokens ?? 0;
+        },
         stopWhen: [
           hasToolCall('send_reply'),
           hasToolCall('handoff'),
@@ -351,7 +367,7 @@ export async function runAssistant(
       await recordError(fatal);
       throw fatal;
     }
-    await recordCall('ok', null, completion.totalUsage);
+    await recordOk(completion.totalUsage);
 
     if (optedOut) return { status: 'opted_out' };
     if (refusedCode) {

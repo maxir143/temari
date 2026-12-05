@@ -69,6 +69,19 @@ describe('api app', () => {
     expect(await res.json()).toEqual({ ok: true });
   });
 
+  it('rejects an oversized public body before parsing it', async () => {
+    const body = JSON.stringify({
+      email: EMAIL,
+      padding: 'a'.repeat(1_100_000),
+    });
+    const res = await app.request('/v1/commands/auth.otp_request', {
+      method: 'POST', headers: json, body,
+    });
+
+    expect(res.status).toBe(413);
+    expect((await res.json() as { error?: string }).error).toBe('payload_too_large');
+  });
+
   it('signs up through public OTP commands and returns a fresh api key', async () => {
     await executeCommand(db, 'waitlist.join', { email: EMAIL }, systemCtx);
     expect((await otpRequest(EMAIL, { 'x-request-id': 'req_123' })).status).toBe(200);

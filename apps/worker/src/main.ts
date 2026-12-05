@@ -12,13 +12,24 @@ function sleep(ms: number): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  if (process.env.NODE_ENV === 'production' && process.env.WEBHOOK_ALLOW_PRIVATE === '1') {
+    console.error('WEBHOOK_ALLOW_PRIVATE=1 is forbidden in production');
+    process.exit(1);
+  }
+
   const url = process.env.DATABASE_URL;
   if (!url) {
     console.error('DATABASE_URL is required');
     process.exit(1);
   }
 
-  const secretsKey = decodeSecretsKey(process.env.SECRETS_KEY);
+  let secretsKey: ReturnType<typeof decodeSecretsKey>;
+  try {
+    secretsKey = decodeSecretsKey(process.env.SECRETS_KEY);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : 'invalid SECRETS_KEY');
+    process.exit(1);
+  }
 
   // Dev prints mail to the worker log; staging/production must opt into Resend.
   const provider = process.env.EMAIL_PROVIDER ?? 'console';

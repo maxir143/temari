@@ -15,6 +15,14 @@ function webOrigins(value: string | undefined): string[] {
 
 const databaseUrl = process.env.DATABASE_URL;
 
+if (process.env.NODE_ENV === 'production' && process.env.WEBHOOK_ALLOW_PRIVATE === '1') {
+  console.error('WEBHOOK_ALLOW_PRIVATE=1 is forbidden in production');
+  process.exit(1);
+}
+if (process.env.NODE_ENV === 'production' && !process.env.PUBLIC_URL?.startsWith('https://')) {
+  console.warn('PUBLIC_URL must be https in production; session cookies will not be Secure');
+}
+
 if (!databaseUrl) {
   console.error('DATABASE_URL is required');
   process.exit(1);

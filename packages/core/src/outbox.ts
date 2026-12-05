@@ -33,25 +33,32 @@ export async function claimBatch(db: Db, limit: number): Promise<ClaimedEvent[]>
     .update(outbox)
     .set({
       status: 'processing',
-      lockedAt: sql`now()`,
+      // Millisecond precision survives the JS Date round trip; the fence compares it exactly.
+      lockedAt: sql`date_trunc('milliseconds', now())`,
       attempts: sql`attempts + 1`,
     })
     .where(inArray(outbox.id, sql`(select id from ${candidates})`))
     .returning();
 }
 
-export async function markDone(db: Db, id: string): Promise<void> {
+export async function markDone(db: Db, id: string, lockedAt: Date): Promise<void> {
   await db.execute(sql`
     UPDATE outbox SET
       status = 'done', processed_at = now(), locked_at = NULL,
       envelope = CASE WHEN ${inArray(outbox.type, internalEventTypes)}
         THEN jsonb_set(envelope, '{data}', 'null'::jsonb) ELSE envelope END
-    WHERE id = ${id}
+    WHERE id = ${id} AND status = 'processing' AND locked_at = ${lockedAt}
   `);
 }
 
 // Retry with capped exponential backoff (~13h) before giving up on an event.
-export async function markFailed(db: Db, id: string, error: string, maxAttempts = 20): Promise<void> {
+export async function markFailed(
+  db: Db,
+  id: string,
+  error: string,
+  lockedAt: Date,
+  maxAttempts = 20,
+): Promise<void> {
   await db.execute(sql`
     UPDATE outbox SET
       status = CASE WHEN attempts >= ${maxAttempts} THEN 'failed' ELSE 'queued' END,
@@ -60,7 +67,9 @@ export async function markFailed(db: Db, id: string, error: string, maxAttempts 
         ELSE now() + (least(power(2, attempts), 3600) * (1 + random() * 0.2)) * interval '1 second'
       END,
       last_error = ${error},
-      locked_at = NULL
-    WHERE id = ${id}
+      locked_at = NULL,
+      envelope = CASE WHEN ${inArray(outbox.type, internalEventTypes)}
+        THEN jsonb_set(envelope, '{data}', 'null'::jsonb) ELSE envelope END
+    WHERE id = ${id} AND status = 'processing' AND locked_at = ${lockedAt}
   `);
 }

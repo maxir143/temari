@@ -189,7 +189,7 @@ async function sendEmail(
       source,
       email: connection.externalRef,
       credentials: access.blob,
-    }, ctx);
+    }, ctx, config.handlers);
   }
 
   const previous = await loadLastInboundMeta(db, accountId, record.conversation.id);

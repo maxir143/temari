@@ -1,5 +1,5 @@
 import type { Actor, MessageMeta } from '@temari/contracts';
-import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import {
   accounts, connections, conversations, leadContacts, leads, messages,
@@ -37,6 +37,30 @@ export type AssistantContext = {
   conversations: AssistantConversation[];
   messages: AssistantMessage[];
 };
+
+/** Counts real replies, not the display slice returned to build the prompt. */
+export async function countRecentAssistantReplies(
+  db: Db,
+  accountId: string,
+  leadId: string,
+  since: Date,
+): Promise<number> {
+  return withAccount(db, accountId, async (tx) => {
+    const [row] = await tx
+      .select({ count: sql<number>`count(*)::int` })
+      .from(messages)
+      .innerJoin(conversations, eq(messages.conversationId, conversations.id))
+      .where(and(
+        eq(messages.accountId, accountId),
+        eq(conversations.accountId, accountId),
+        eq(conversations.leadId, leadId),
+        eq(messages.direction, 'outbound'),
+        sql`${messages.sentBy}->>'type' = 'assistant'`,
+        gte(messages.createdAt, since),
+      ));
+    return row?.count ?? 0;
+  });
+}
 
 function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)

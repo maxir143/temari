@@ -6,7 +6,7 @@ import {
   ROLE_SCOPES,
   hashesMatch,
   insertApiKey,
-  otpHash,
+  type OtpHasher,
   type Role,
   type Scope,
 } from '../identity.ts';
@@ -27,7 +27,7 @@ export function parseAllowlist(value: string | undefined): Set<string> {
   );
 }
 
-export type AuthOtpVerifyConfig = { signupAllowlist?: string };
+export type AuthOtpVerifyConfig = { signupAllowlist?: string; otpHash: OtpHasher };
 
 export function createAuthOtpVerifyHandler(config: AuthOtpVerifyConfig): Handler {
   return async (tx, input) => {
@@ -61,7 +61,7 @@ export function createAuthOtpVerifyHandler(config: AuthOtpVerifyConfig): Handler
       throw new CommandError('invalid_code');
     }
 
-    const givenHash = otpHash(codeRow.id, parsed.code);
+    const givenHash = config.otpHash(codeRow.id, parsed.code);
     if (!hashesMatch(givenHash, codeRow.codeHash)) {
       await tx
         .update(otpCodes)

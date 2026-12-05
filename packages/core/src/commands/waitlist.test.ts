@@ -5,8 +5,9 @@ import { otpCodes, outbox, users, waitlistEntries } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { COMMAND_ACCESS } from '../identity.ts';
 import { executeCommand, type CommandContext } from '../pipeline.ts';
+import { decodeSecretsKey } from '../secrets.ts';
 import { createTestDb } from '../testing.ts';
-import { defaultHandlers } from './index.ts';
+import { createDefaultHandlers, defaultHandlers } from './index.ts';
 
 const ctx: CommandContext = {
   accountId: null,
@@ -15,6 +16,13 @@ const ctx: CommandContext = {
 };
 const account = { name: 'Waitlist broker', country: 'MX', timezone: 'America/Mexico_City' } as const;
 const originalAllowlist = process.env.SIGNUP_ALLOWLIST;
+
+function handlers() {
+  return createDefaultHandlers({
+    secretsKey: decodeSecretsKey(process.env.SECRETS_KEY),
+    signupAllowlist: process.env.SIGNUP_ALLOWLIST,
+  });
+}
 
 describe('waitlist signup gate', () => {
   let db: Awaited<ReturnType<typeof createTestDb>>;
@@ -32,7 +40,7 @@ describe('waitlist signup gate', () => {
     executeCommand(db, 'waitlist.join', input, ctx);
 
   async function requestOtp(email: string): Promise<void> {
-    await executeCommand(db, 'auth.otp_request', { email }, ctx);
+    await executeCommand(db, 'auth.otp_request', { email }, ctx, handlers());
   }
 
   async function latestCode(): Promise<string> {
@@ -42,7 +50,7 @@ describe('waitlist signup gate', () => {
   }
 
   const verify = (input: Record<string, unknown>) =>
-    executeCommand(db, 'auth.otp_verify', input, ctx);
+    executeCommand(db, 'auth.otp_verify', input, ctx, handlers());
 
   it('joins twice without updating the first entry', async () => {
     expect(await join({ email: 'ana@example.com' })).toEqual({ ok: true });
@@ -67,7 +75,7 @@ describe('waitlist signup gate', () => {
 
     const result = await executeCommand(db, 'auth.otp_request', {
       email: 'new@example.com',
-    }, ctx);
+    }, ctx, handlers());
 
     expect(result).toEqual({ ok: true, waitlisted: true });
     expect((await db.select().from(waitlistEntries)).map((row) => row.email)).toEqual([
@@ -82,7 +90,7 @@ describe('waitlist signup gate', () => {
 
     const result = await executeCommand(db, 'auth.otp_request', {
       email: 'allowed@example.com',
-    }, ctx);
+    }, ctx, handlers());
 
     expect(result).toEqual({ ok: true });
     expect(await latestCode()).toMatch(/^[0-9]{6}$/);
@@ -98,7 +106,7 @@ describe('waitlist signup gate', () => {
 
     const result = await executeCommand(db, 'auth.otp_request', {
       email: 'known@example.com',
-    }, ctx);
+    }, ctx, handlers());
 
     expect(result).toEqual({ ok: true });
     expect(await latestCode()).toMatch(/^[0-9]{6}$/);

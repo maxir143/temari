@@ -1,4 +1,5 @@
 import type { CommandName } from '@temari/contracts';
+import { createOtpHasher } from '../identity.ts';
 import type { Handler } from '../pipeline.ts';
 import type { SecretKey } from '../secrets.ts';
 import { apikeyIssueHandler } from './apikey-issue.ts';
@@ -55,6 +56,7 @@ export type DefaultHandlersConfig = {
 
 /** One config style for every configured handler. Apps pass this into executeCommand. */
 export function createDefaultHandlers(config: DefaultHandlersConfig): Record<CommandName, Handler> {
+  const otpHash = createOtpHasher(config.secretsKey);
   return {
     'secret.set': createSecretSetHandler(config),
     'secret.rotate': createSecretRotateHandler(config),
@@ -63,8 +65,8 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'model_slot.clear': modelSlotClearHandler,
     'property.upsert': propertyUpsertHandler,
     'property.merge': propertyMergeHandler,
-    'auth.otp_request': createAuthOtpRequestHandler(config),
-    'auth.otp_verify': createAuthOtpVerifyHandler(config),
+    'auth.otp_request': createAuthOtpRequestHandler({ ...config, otpHash }),
+    'auth.otp_verify': createAuthOtpVerifyHandler({ ...config, otpHash }),
     'auth.logout': authLogoutHandler,
     'apikey.issue': apikeyIssueHandler,
     'apikey.revoke': apikeyRevokeHandler,
@@ -107,9 +109,10 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
   } satisfies Record<CommandName, Handler>;
 }
 
-// shortcut: direct callers without a config still read env per access; move them to createDefaultHandlers as each app is wired
+// shortcut: direct callers without a config still read env at first access; move them to createDefaultHandlers as each app is wired
+let cachedEnvHandlers: Record<CommandName, Handler> | undefined;
 function envHandlers(): Record<CommandName, Handler> {
-  return createDefaultHandlers({
+  return cachedEnvHandlers ??= createDefaultHandlers({
     secretsKey: process.env.SECRETS_KEY ?? '',
     signupAllowlist: process.env.SIGNUP_ALLOWLIST,
     allowPrivateWebhook: process.env.WEBHOOK_ALLOW_PRIVATE === '1',

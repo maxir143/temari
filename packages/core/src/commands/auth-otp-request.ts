@@ -1,8 +1,8 @@
 import { randomInt } from 'node:crypto';
 import { authOtpRequest } from '@temari/contracts';
-import { and, eq, gte } from 'drizzle-orm';
+import { and, eq, gte, lt, sql } from 'drizzle-orm';
 import { otpCodes, users, waitlistEntries } from '../db/schema.ts';
-import { otpHash } from '../identity.ts';
+import type { OtpHasher } from '../identity.ts';
 import { newId } from '../ids.ts';
 import type { Handler } from '../pipeline.ts';
 import { parseAllowlist } from './auth-otp-verify.ts';
@@ -10,7 +10,7 @@ import { parseAllowlist } from './auth-otp-verify.ts';
 const WINDOW_MS = 10 * 60_000;
 const MAX_CODES = 3;
 
-export type AuthOtpRequestConfig = { signupAllowlist?: string };
+export type AuthOtpRequestConfig = { signupAllowlist?: string; otpHash: OtpHasher };
 
 export function createAuthOtpRequestHandler(config: AuthOtpRequestConfig): Handler {
   return async (tx, input) => {
@@ -25,6 +25,12 @@ export function createAuthOtpRequestHandler(config: AuthOtpRequestConfig): Handl
         return { output: { ok: true, waitlisted: true }, events: [] };
       }
     }
+
+    // Expired codes keep an email address and a code hash for no purpose.
+    await tx.delete(otpCodes).where(and(
+      eq(otpCodes.email, email),
+      lt(otpCodes.expiresAt, sql`now()`),
+    ));
 
     // shortcut: consumed codes count toward the 3 per 10 min send limit, refine if users complain
     const recent = await tx
@@ -43,7 +49,7 @@ export function createAuthOtpRequestHandler(config: AuthOtpRequestConfig): Handl
     await tx.insert(otpCodes).values({
       id,
       email,
-      codeHash: otpHash(id, code),
+      codeHash: config.otpHash(id, code),
       expiresAt,
     });
 

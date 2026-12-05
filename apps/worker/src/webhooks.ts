@@ -177,8 +177,9 @@ export function createWebhookDelivery(config: WebhookDeliveryConfig): Subscriber
         await response.body?.cancel().catch(() => undefined);
         throw new Error(`webhook delivery failed with status ${response.status}`);
       }
-      // Release the connection: an unread body keeps a socket and its TLS session open.
-      await response.arrayBuffer();
+      // Release the connection without buffering an attacker-controlled body.
+      // An unread body keeps a socket and its TLS session open.
+      await response.body?.cancel().catch(() => undefined);
     } catch (error) {
       failed(subscription_id, failureStatus);
       throw error;

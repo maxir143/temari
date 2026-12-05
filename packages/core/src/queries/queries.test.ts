@@ -28,7 +28,7 @@ import { withAccount } from '../db/scope.ts';
 import { CommandError } from '../errors.ts';
 import type { CommandContext } from '../pipeline.ts';
 import { newId } from '../ids.ts';
-import { encodeLeadCursor } from './lead-list.ts';
+import { encodeCursor } from './cursor.ts';
 import { executeQuery } from './pipeline.ts';
 
 // Faker fixtures (es_MX, seed 32): unique contact values per lead.
@@ -261,7 +261,7 @@ describe('query pipeline and lead queries', () => {
     await expect(executeQuery(
       db,
       'lead.list',
-      { cursor: encodeLeadCursor({ updated_at: 'not-a-date', id: 'nope' }) },
+      { cursor: encodeCursor({ updated_at: 'not-a-date', id: 'nope' }) },
       queryCtx(accountA),
     )).rejects.toMatchObject({ code: 'invalid_input' });
 

@@ -3,7 +3,9 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { accounts, apiKeys, memberships, otpCodes, outbox, users, waitlistEntries } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
+import { decodeSecretsKey } from '../secrets.ts';
 import { executeCommand, type CommandContext } from '../pipeline.ts';
+import { createDefaultHandlers } from './index.ts';
 import { createTestDb } from '../testing.ts';
 import { parseAllowlist } from './auth-otp-verify.ts';
 
@@ -17,6 +19,13 @@ const otherEmail = 'different@example.com';
 const originalAllowlist = process.env.SIGNUP_ALLOWLIST;
 
 type Db = Awaited<ReturnType<typeof createTestDb>>;
+
+function handlers() {
+  return createDefaultHandlers({
+    secretsKey: decodeSecretsKey(process.env.SECRETS_KEY),
+    signupAllowlist: process.env.SIGNUP_ALLOWLIST,
+  });
+}
 
 function setAllowlist(value: string | undefined): void {
   if (value === undefined) delete process.env.SIGNUP_ALLOWLIST;
@@ -39,10 +48,10 @@ describe('waitlist gate: no enumeration and no bypass', () => {
       email,
       code,
       ...(withAccount ? { account } : {}),
-    }, ctx);
+    }, ctx, handlers());
 
   async function requestOtp(email: string): Promise<void> {
-    await executeCommand(db, 'auth.otp_request', { email }, ctx);
+    await executeCommand(db, 'auth.otp_request', { email }, ctx, handlers());
   }
 
   async function latestCode(): Promise<string> {

@@ -685,6 +685,24 @@ describe('runAssistant', () => {
       .toEqual({ reply_to_message_id: inboundId });
   });
 
+  it('skips first contact when an outbound message already exists', async () => {
+    await addHistory(seedData, [{
+      direction: 'outbound',
+      body: 'Welcome',
+      status: 'sent',
+      sentBy: { type: 'assistant', id: 'assistant' },
+      createdAt: new Date(),
+    }]);
+
+    const result = await runAssistant({
+      db: seedData.db, model: modelWith(), modelId: MODEL_ID,
+    }, { ...jobFor(seedData), purpose: 'first_contact' });
+
+    expect(result).toEqual({ status: 'skipped', reason: 'already contacted' });
+    expect(await seedData.db.select().from(schema.modelCalls)).toEqual([]);
+    await assertLeaseReleased(seedData);
+  });
+
   it('skips an inbound already answered by the assistant', async () => {
     const inboundId = newId();
     await addHistory(seedData, [
