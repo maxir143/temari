@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Status
 
-Temari is a headless real-estate CRM for Mexico and Spain. Its core is an autonomous AI lead assistant. M0 skeleton is done; see `plan/PLAN.md` for the current milestone.
+Temari is a headless real-estate CRM for Mexico and Spain. Its core is an autonomous AI lead assistant. M0 skeleton is done; the working milestone lives in local, gitignored `plan/PLAN.md`.
 
 ## Commands
 
@@ -35,7 +35,7 @@ pnpm 12 via corepack (`corepack enable`). Node 24.
 
 ## Read before working
 
-- `plan/PLAN.md` — current milestone, assumptions, open decisions. This is task memory: update it as work moves.
+- local, gitignored `plan/PLAN.md` — current milestone, assumptions, open decisions. This is task memory: update it as work moves; absent in a fresh clone.
 - `docs/vision.md` — product, market, phases, legal ground rules.
 - `docs/architecture.md` — system shape, module interfaces, command pipeline, event envelope, decisions D1–D6.
 - `docs/heuristics.md` — rules for recurring problems, each with its why.

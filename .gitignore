@@ -8,3 +8,4 @@ coverage
 *.log
 .vitest/
 apps/panel/e2e/artifacts/
+plan/
