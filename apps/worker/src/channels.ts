@@ -1,3 +1,4 @@
+import type { CommandName } from '@temari/contracts';
 import {
   buildRawMessage,
   localeForCountry,
@@ -17,6 +18,7 @@ import {
   loadLastInboundMeta,
   readConnectionCredential,
   type Db,
+  type Handler,
   type SecretKey,
 } from '@temari/core';
 import { accessTokenFor, isMailboxInvalidGrant, isMailboxRetryable } from './mailbox.ts';
@@ -36,6 +38,7 @@ export type TwilioChannelConfig = {
   publicUrl?: string;
   templates?: TwilioTemplates;
   fetchImpl?: typeof fetch;
+  handlers?: Partial<Record<CommandName, Handler>>;
 };
 
 type Credentials = { authToken: string; whatsappFrom?: string; smsFrom?: string };
@@ -63,6 +66,7 @@ export function createTwilioOutbound(config: TwilioChannelConfig) {
 
   return createOutboundSender<Connection>({
     db,
+    handlers: config.handlers,
     provider: {
       loadConnection: async (tx, event, accountId) => {
         const connection = await loadConnectionForSource(tx, event.connection_id, 'twilio');
@@ -129,6 +133,7 @@ export type EmailChannelConfig = {
   oauth?: GmailOAuthApp;
   microsoft?: OutlookOAuthApp;
   fetchImpl?: typeof fetch;
+  handlers?: Partial<Record<CommandName, Handler>>;
 };
 
 type EmailSource = 'gmail' | 'outlook';
@@ -222,6 +227,7 @@ export function createEmailOutbound(config: EmailChannelConfig) {
 
   return createOutboundSender<EmailConnection>({
     db,
+    handlers: config.handlers,
     provider: {
       accepts: (event) => event.channel === 'email',
       loadConnection: async (tx, event, accountId) => {

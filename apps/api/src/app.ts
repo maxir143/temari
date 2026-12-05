@@ -9,6 +9,7 @@ import {
   newId,
   type CommandContext,
   type Db,
+  type Handler,
 } from '@temari/core';
 import type { Context } from 'hono';
 import { setCookie } from 'hono/cookie';
@@ -37,6 +38,7 @@ export type CreateAppOptions = {
   gmail?: GmailConnectConfig;
   outlook?: OutlookConnectConfig;
   twilio?: TwilioInboundConfig;
+  handlers?: Partial<Record<CommandName, Handler>>;
 };
 
 const RATE_LIMIT = 10;
@@ -70,7 +72,7 @@ function clientIp(env: unknown): string {
   return incomingEnv?.incoming?.socket?.remoteAddress ?? 'unknown';
 }
 
-export function createApp({ db, meta, gmail, outlook, twilio, web }: CreateAppOptions) {
+export function createApp({ db, meta, gmail, outlook, twilio, web, handlers }: CreateAppOptions) {
   const origins = web?.origins ?? DEFAULT_ORIGINS;
   const secureCookie = web?.secureCookie ?? false;
   const app = new OpenAPIHono({
@@ -202,7 +204,7 @@ export function createApp({ db, meta, gmail, outlook, twilio, web }: CreateAppOp
       }
       if (idempotencyKey !== undefined) ctx.idempotencyKey = idempotencyKey;
 
-      const result = await executeCommand(db, name, c.req.valid('json'), ctx);
+      const result = await executeCommand(db, name, c.req.valid('json'), ctx, handlers);
       const sessionLogin = name === 'auth.otp_verify'
         && (c.req.valid('json') as { session?: boolean }).session === true;
       if (sessionLogin) {

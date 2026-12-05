@@ -5,12 +5,10 @@ import { accounts, webhookSubscriptions } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { Handler } from '../pipeline.ts';
-import { decodeSecretsKey, encryptSecret, type SecretKey } from '../secrets.ts';
+import { encryptSecret, type SecretKey } from '../secrets.ts';
 import { checkWebhookUrl } from '../webhooks/url.ts';
 
 const MAX_ACTIVE = 10;
-// Read once when the command configuration is built.
-const ALLOW_PRIVATE = process.env.WEBHOOK_ALLOW_PRIVATE === '1';
 
 export type WebhookCreateConfig = {
   secretsKey: SecretKey;
@@ -70,10 +68,3 @@ export function createWebhookCreateHandler(config: WebhookCreateConfig): Handler
     return { output: { webhook_id: id, secret }, events: [] };
   };
 }
-
-/** shortcut: secrets key and private-URL flag are read from env at module load; upgrade when the API passes a config object into handlers. */
-export const webhookCreateHandler: Handler = (tx, input, ctx) =>
-  createWebhookCreateHandler({
-    secretsKey: decodeSecretsKey(process.env.SECRETS_KEY),
-    allowPrivate: ALLOW_PRIVATE,
-  })(tx, input, ctx);

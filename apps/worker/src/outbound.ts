@@ -1,9 +1,15 @@
-import { accountFromSource, messageOutboundRequestedV1, type EventEnvelope } from '@temari/contracts';
+import {
+  accountFromSource,
+  messageOutboundRequestedV1,
+  type CommandName,
+  type EventEnvelope,
+} from '@temari/contracts';
 import {
   executeCommand,
   loadOutboundMessage,
   type CommandContext,
   type Db,
+  type Handler,
 } from '@temari/core';
 
 export type OutboundRequested = ReturnType<typeof messageOutboundRequestedV1.data.parse>;
@@ -44,8 +50,9 @@ export type OutboundSender = (envelope: EventEnvelope) => Promise<void>;
 export function createOutboundSender<TConnection>(config: {
   db: Db;
   provider: OutboundProvider<TConnection>;
+  handlers?: Partial<Record<CommandName, Handler>>;
 }): OutboundSender {
-  const { db, provider } = config;
+  const { db, provider, handlers } = config;
 
   return async (envelope) => {
     const event = messageOutboundRequestedV1.data.parse(envelope.data);
@@ -71,7 +78,7 @@ export function createOutboundSender<TConnection>(config: {
     };
     // at-most-once: a crash after the provider call leaves the row in sending; never resend
     const { claimed } = await executeCommand(
-      db, 'message.dispatch', { message_id: message.id }, ctx,
+      db, 'message.dispatch', { message_id: message.id }, ctx, handlers,
     ) as { claimed: boolean };
     if (!claimed) return;
 
@@ -81,15 +88,15 @@ export function createOutboundSender<TConnection>(config: {
           message_id: message.id,
           status: 'failed',
           error,
-        }, ctx);
+        }, ctx, handlers);
       },
       requeue: async () => {
-        await executeCommand(db, 'message.requeue', { message_id: message.id }, ctx);
+        await executeCommand(db, 'message.requeue', { message_id: message.id }, ctx, handlers);
       },
       disableConnection: async () => {
         await executeCommand(db, 'connection.disable', {
           connection_id: provider.connectionId(connection),
-        }, ctx);
+        }, ctx, handlers);
       },
     };
 
@@ -101,6 +108,6 @@ export function createOutboundSender<TConnection>(config: {
       message_id: message.id,
       status: 'sent',
       ...(providerMessageId ? { provider_message_id: providerMessageId } : {}),
-    }, ctx);
+    }, ctx, handlers);
   };
 }

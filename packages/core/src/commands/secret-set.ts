@@ -4,10 +4,12 @@ import { accountSecrets } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { Handler } from '../pipeline.ts';
-import { decodeSecretsKey, encryptSecret, type SecretKey } from '../secrets.ts';
+import { encryptSecret, type SecretKey } from '../secrets.ts';
+
+export type SecretSetConfig = { secretsKey: SecretKey };
 
 /** First credential for a (provider, label). Rotation is separate so a typo cannot replace a working key. */
-export function createSecretSetHandler(secretsKey: SecretKey): Handler {
+export function createSecretSetHandler(config: SecretSetConfig): Handler {
   return async (tx, input, ctx) => {
     const parsed = secretSet.input.parse(input);
     if (!ctx.accountId) throw new CommandError('forbidden');
@@ -28,7 +30,7 @@ export function createSecretSetHandler(secretsKey: SecretKey): Handler {
       accountId: ctx.accountId,
       provider: parsed.provider,
       label: parsed.label,
-      keyCiphertext: encryptSecret(parsed.value, secretsKey),
+      keyCiphertext: encryptSecret(parsed.value, config.secretsKey),
       last4,
       version: 1,
       metadata: parsed.metadata,
@@ -46,6 +48,3 @@ export function createSecretSetHandler(secretsKey: SecretKey): Handler {
     };
   };
 }
-
-export const secretSetHandler: Handler = (tx, input, ctx) =>
-  createSecretSetHandler(decodeSecretsKey(process.env.SECRETS_KEY))(tx, input, ctx);

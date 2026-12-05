@@ -1,7 +1,12 @@
 import { createHmac } from 'node:crypto';
 import { promises as dns, type LookupAddress } from 'node:dns';
 import type { LookupFunction } from 'node:net';
-import { accountFromSource, webhookDeliveryRequestedV1, type EventEnvelope } from '@temari/contracts';
+import {
+  accountFromSource,
+  webhookDeliveryRequestedV1,
+  type CommandName,
+  type EventEnvelope,
+} from '@temari/contracts';
 import {
   checkWebhookUrl,
   readConnectionCredential,
@@ -13,10 +18,14 @@ import {
   type SecretKey,
 } from '@temari/core';
 import { Agent, fetch as undiciFetch } from 'undici';
+import type { Handler } from '@temari/core';
 import type { Subscriber } from './subscribers.ts';
 
 /** Registered for every public event type: fan-out is one command in one transaction. */
-export function createWebhookFanout(db: Db): Subscriber {
+export function createWebhookFanout(
+  db: Db,
+  handlers?: Partial<Record<CommandName, Handler>>,
+): Subscriber {
   return async (envelope) => {
     const accountId = accountFromSource(envelope.source);
     if (!accountId) return;
@@ -26,7 +35,7 @@ export function createWebhookFanout(db: Db): Subscriber {
       actor: { type: 'system', id: 'worker' },
       correlationId: envelope.id,
       idempotencyKey: `webhook.fanout:${envelope.id}`,
-    });
+    }, handlers);
   };
 }
 

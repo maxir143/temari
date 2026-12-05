@@ -1,4 +1,4 @@
-import { createDb, decodeSecretsKey } from '@temari/core';
+import { createDb, createDefaultHandlers, decodeSecretsKey } from '@temari/core';
 import { createAssistantModelResolver } from './assistant/model.ts';
 import { createEmailOutbound } from './channels.ts';
 import { drainOnce } from './drain.ts';
@@ -81,6 +81,11 @@ async function main(): Promise<void> {
   // No hosted key or model id: each account binds a slot to its own secret and model.
   // Only the base URL stays platform config.
   const db = createDb(url);
+  const handlers = createDefaultHandlers({
+    secretsKey,
+    signupAllowlist: process.env.SIGNUP_ALLOWLIST,
+    allowPrivateWebhook: webhookAllowPrivate,
+  });
   const assistant = {
     modelFor: createAssistantModelResolver({
       db,
@@ -96,16 +101,18 @@ async function main(): Promise<void> {
     secretsKey,
     publicUrl: process.env.PUBLIC_URL,
     fetchImpl: twilioFetch,
-    assistant,
+    assistant: { ...assistant, handlers },
     webhook: { allowPrivate: webhookAllowPrivate },
+    handlers,
   });
   // Email is registered here, not in subscribers.ts: no shared file edits between ITERs.
   subs['temari.message.outbound_requested.v1'] = [
     ...(subs['temari.message.outbound_requested.v1'] ?? []),
-    createEmailOutbound({ db, secretsKey, oauth: googleOAuth, microsoft: microsoftOAuth }),
+    createEmailOutbound({ db, secretsKey, oauth: googleOAuth, microsoft: microsoftOAuth, handlers }),
   ];
   const mailbox = createMailboxPoller({
     db, secretsKey, oauth: googleOAuth, microsoft: microsoftOAuth, minIntervalMs: mailPollMs,
+    handlers,
   });
 
   let stopping = false;

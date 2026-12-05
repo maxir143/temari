@@ -39,6 +39,7 @@ These rules are for problems that kept recurring in nolab-marketplace, nolab-lam
 - **One queue primitive** — axia had 4 queues (`message_queue`, `step_executions`, `bulk_send_jobs`, `notifications`).
 - **A package index exports capabilities, not storage internals** — Temari's 82-name core index let apps import tables, transactions and crypto directly; capability folders make the small surface enforceable.
 - **One rule lives in one helper** — event source parsing, locale mapping and cursor encoding were copied across modules; a second copy drifts the moment the rule changes.
+- **Configuration enters through one handler factory** — secrets key, allowlist and private-URL flag were read in scattered handlers; apps now build one configured handler map.
 - **A file over about 400 lines is a design smell** — axia's `whatsapp-webhook` (1,862 lines) and orchestrator (2,010) hid all their bugs.
 - **PGlite unit tests do not prove driver behavior; the compose smoke test does** — in M0, `claimBatch` passed every PGlite test but returned no rows on postgres-js, because the result shapes differ. Prefer the query builder over raw `execute`.
 - **Tests run in CI or they do not exist** — axia's ~62 Deno tests were outside the test glob, so they never ran.

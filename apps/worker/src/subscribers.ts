@@ -7,6 +7,7 @@ import {
   inboundReceivedV1,
   isInternalEvent,
   webhookDeliveryRequestedV1,
+  type CommandName,
   type EventEnvelope,
   type EventType,
 } from '@temari/contracts';
@@ -19,6 +20,7 @@ import {
   loadInboundRecord,
   type CommandContext,
   type Db,
+  type Handler,
   type SecretKey,
 } from '@temari/core';
 import type { TwilioTemplates } from '@temari/adapters';
@@ -54,6 +56,7 @@ export function createSubscribers({
   fetchImpl,
   assistant,
   webhook,
+  handlers,
 }: {
   mailer: Mailer;
   db: Db;
@@ -64,10 +67,11 @@ export function createSubscribers({
   fetchImpl?: typeof fetch;
   assistant?: Omit<AssistantSubscriberDeps, 'db'>;
   webhook?: WebhookSubscriberConfig;
+  handlers?: Partial<Record<CommandName, Handler>>;
 }): Partial<Record<EventType, Subscriber[]>> {
   const subscribers: Partial<Record<EventType, Subscriber[]>> = {
     'temari.message.outbound_requested.v1': [
-      createTwilioOutbound({ db, secretsKey, publicUrl, templates, fetchImpl }),
+      createTwilioOutbound({ db, secretsKey, publicUrl, templates, fetchImpl, handlers }),
     ],
     'temari.connection.meta_page_linked.v1': [
       async (envelope) => {
@@ -121,7 +125,7 @@ export function createSubscribers({
           correlationId: envelope.id,
         };
         const map = (input: Record<string, unknown>) =>
-          executeCommand(db, 'inbound.map', { inbound_record_id, ...input }, ctx);
+          executeCommand(db, 'inbound.map', { inbound_record_id, ...input }, ctx, handlers);
 
         const mapper = mappers[source];
         if (!mapper) {
@@ -153,14 +157,14 @@ export function createSubscribers({
   };
 
   // Fan-out is first: an unrelated failing subscriber cannot delay webhooks.
-  const fanout = createWebhookFanout(db);
+  const fanout = createWebhookFanout(db, handlers);
   for (const type of Object.keys(events) as EventType[]) {
     if (isInternalEvent(type)) continue;
     subscribers[type] = [fanout, ...(subscribers[type] ?? [])];
   }
 
   if (assistant) {
-    const extra = createAssistantSubscribers({ ...assistant, db, templates });
+    const extra = createAssistantSubscribers({ ...assistant, db, templates, handlers });
     for (const [type, handlers] of Object.entries(extra)) {
       const key = type as EventType;
       subscribers[key] = [...(subscribers[key] ?? []), ...handlers];

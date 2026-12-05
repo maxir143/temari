@@ -2,6 +2,7 @@ import type { LanguageModel } from 'ai';
 import {
   accountFromSource,
   type Actor,
+  type CommandName,
   type ModelSlot,
   type EventEnvelope,
   type EventType,
@@ -15,6 +16,7 @@ import {
   loadAssistantContext,
   type CommandContext,
   type Db,
+  type Handler,
 } from '@temari/core';
 import { runAssistant, type AssistantRunDeps, type AssistantRunResult } from './run.ts';
 
@@ -30,6 +32,7 @@ export type AssistantSubscriberDeps = {
   model?: LanguageModel;
   modelId?: string;
   modelFor?: (accountId: string, slot: ModelSlot) => Promise<AssistantModelSource | null>;
+  handlers?: Partial<Record<CommandName, Handler>>;
 };
 
 const systemActor: Actor = { type: 'system', id: 'worker' };
@@ -50,6 +53,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
   model,
   modelId,
   modelFor,
+  handlers,
 }: T): Partial<Record<EventType, Subscriber[]>> {
   async function accountModel(accountId: string, slot: ModelSlot): Promise<AssistantModelSource | null> {
     if (modelFor) return modelFor(accountId, slot);
@@ -88,6 +92,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
         'lead.assistant_claim',
         { lead_id, ttl_seconds: 180 },
         systemCtx,
+        handlers,
       ) as { run_id: string | null };
       if (!claim.run_id) throw new Error('assistant busy');
 
@@ -102,12 +107,12 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
           connection_id: twilio.connectionId,
           template_key: 'welcome',
           template_vars: { name: claimed.lead.name ?? '' },
-        }, assistantCtx);
+        }, assistantCtx, handlers);
       } finally {
         await executeCommand(db, 'lead.assistant_release', {
           lead_id,
           run_id: claim.run_id,
-        }, systemCtx);
+        }, systemCtx, handlers);
       }
       return;
     }
@@ -119,7 +124,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     if (email && mailbox) {
       const resolved = await accountModel(accountId, 'chat');
       if (!resolved) return;
-      const result = await runAssistant({ db, ...resolved, locale }, {
+      const result = await runAssistant({ db, ...resolved, locale, handlers }, {
         accountId,
         leadId: lead_id,
         purpose: 'first_contact',
@@ -152,7 +157,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
 
     const resolved = await accountModel(accountId, 'chat');
     if (!resolved) return;
-    const result = await runAssistant({ db, ...resolved, locale }, {
+    const result = await runAssistant({ db, ...resolved, locale, handlers }, {
       accountId,
       leadId: lead_id,
       purpose: 'reply',

@@ -1,5 +1,5 @@
 import { serve } from '@hono/node-server';
-import { createDb, decodeSecretsKey } from '@temari/core';
+import { createDb, createDefaultHandlers, decodeSecretsKey } from '@temari/core';
 import { createApp } from './app.ts';
 import { DEFAULT_ORIGINS } from './auth.ts';
 
@@ -60,6 +60,11 @@ const app = createApp({
     secretsKey,
   },
   twilio: { publicUrl: process.env.PUBLIC_URL, secretsKey },
+  handlers: createDefaultHandlers({
+    secretsKey,
+    signupAllowlist: process.env.SIGNUP_ALLOWLIST,
+    allowPrivateWebhook: process.env.WEBHOOK_ALLOW_PRIVATE === '1',
+  }),
 });
 const server = serve({ fetch: app.fetch, port }, () => {
   console.log(`Temari API listening on port ${port}`);

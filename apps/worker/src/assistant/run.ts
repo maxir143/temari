@@ -1,4 +1,4 @@
-import { type ModelSlot, type SecretProvider } from '@temari/contracts';
+import { type CommandName, type ModelSlot, type SecretProvider } from '@temari/contracts';
 import {
   CommandError,
   executeCommand,
@@ -6,6 +6,7 @@ import {
   loadAssistantContext,
   type CommandContext,
   type Db,
+  type Handler,
 } from '@temari/core';
 import {
   APICallError,
@@ -27,6 +28,7 @@ export type AssistantRunDeps = {
   slot?: ModelSlot;
   provider?: SecretProvider;
   locale?: 'es-MX' | 'es-ES';
+  handlers?: Partial<Record<CommandName, Handler>>;
 };
 
 export type AssistantRunJob = {
@@ -86,6 +88,7 @@ export async function runAssistant(
     'lead.assistant_claim',
     { lead_id: job.leadId, ttl_seconds: 180 },
     systemCtx,
+    deps.handlers,
   ) as { run_id: string | null };
   if (!claim.run_id) return { status: 'busy' };
 
@@ -118,7 +121,7 @@ export async function runAssistant(
       await executeCommand(deps.db, 'lead.handoff', {
         lead_id: job.leadId,
         reason: 'turn budget',
-      }, assistantCtx);
+      }, assistantCtx, deps.handlers);
       return { status: 'handed_off' };
     }
 
@@ -136,7 +139,7 @@ export async function runAssistant(
       input: unknown,
     ): Promise<CommandResult> {
       try {
-        return { ok: true, output: await executeCommand(deps.db, name, input, assistantCtx) };
+        return { ok: true, output: await executeCommand(deps.db, name, input, assistantCtx, deps.handlers) };
       } catch (error) {
         if (error instanceof CommandError) return { ok: false, error: error.code };
         throw error;
@@ -298,7 +301,7 @@ export async function runAssistant(
         latency_ms: Math.max(0, Date.now() - startedAt),
         outcome,
         error,
-      }, systemCtx);
+      }, systemCtx, deps.handlers);
     };
     const recordError = async (error: unknown) => {
       try {
@@ -338,7 +341,7 @@ export async function runAssistant(
         await executeCommand(deps.db, 'lead.handoff', {
           lead_id: job.leadId,
           reason: `model unavailable: ${status}`,
-        }, assistantCtx);
+        }, assistantCtx, deps.handlers);
         return { status: 'handed_off' };
       }
       throw error;
@@ -355,7 +358,7 @@ export async function runAssistant(
       await executeCommand(deps.db, 'lead.handoff', {
         lead_id: job.leadId,
         reason: `send refused: ${refusedCode}`,
-      }, assistantCtx);
+      }, assistantCtx, deps.handlers);
       return { status: 'handed_off' };
     }
     if (handedOff) return { status: 'handed_off' };
@@ -364,7 +367,7 @@ export async function runAssistant(
     await executeCommand(deps.db, 'lead.handoff', {
       lead_id: job.leadId,
       reason: 'assistant produced no reply',
-    }, assistantCtx);
+    }, assistantCtx, deps.handlers);
     return { status: 'handed_off' };
   } finally {
     await executeCommand(
@@ -372,6 +375,7 @@ export async function runAssistant(
       'lead.assistant_release',
       { lead_id: job.leadId, run_id: claim.run_id },
       systemCtx,
+      deps.handlers,
     );
   }
 }

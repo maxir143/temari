@@ -3,10 +3,12 @@ import { and, eq } from 'drizzle-orm';
 import { accountSecrets } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { Handler } from '../pipeline.ts';
-import { decodeSecretsKey, encryptSecret, type SecretKey } from '../secrets.ts';
+import { encryptSecret, type SecretKey } from '../secrets.ts';
+
+export type SecretRotateConfig = { secretsKey: SecretKey };
 
 /** Rotation overwrites one ciphertext with a fresh IV and bumps the version. No old value is retained. */
-export function createSecretRotateHandler(secretsKey: SecretKey): Handler {
+export function createSecretRotateHandler(config: SecretRotateConfig): Handler {
   return async (tx, input, ctx) => {
     const parsed = secretRotate.input.parse(input);
     if (!ctx.accountId) throw new CommandError('forbidden');
@@ -22,7 +24,7 @@ export function createSecretRotateHandler(secretsKey: SecretKey): Handler {
     const last4 = parsed.value.slice(-4);
     const version = existing.version + 1;
     await tx.update(accountSecrets).set({
-      keyCiphertext: encryptSecret(parsed.value, secretsKey),
+      keyCiphertext: encryptSecret(parsed.value, config.secretsKey),
       last4,
       version,
       // Omitted metadata means "keep"; provided means replace with the parsed object.
@@ -46,6 +48,3 @@ export function createSecretRotateHandler(secretsKey: SecretKey): Handler {
     };
   };
 }
-
-export const secretRotateHandler: Handler = (tx, input, ctx) =>
-  createSecretRotateHandler(decodeSecretsKey(process.env.SECRETS_KEY))(tx, input, ctx);

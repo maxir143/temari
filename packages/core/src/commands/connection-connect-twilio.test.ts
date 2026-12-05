@@ -10,7 +10,7 @@ const accountB = '018f0000-0000-7000-8000-00000000000b';
 const accountSid = 'AC00000000000000000000000000000000';
 const authToken = 'twilio-auth-token-secret';
 const secretsKey = 'a'.repeat(43) + '=';
-const handlers = { 'connection.connect_twilio': createConnectionConnectTwilioHandler(secretsKey) };
+const handlers = { 'connection.connect_twilio': createConnectionConnectTwilioHandler({ secretsKey }) };
 
 function context(accountId: string): CommandContext {
   return {

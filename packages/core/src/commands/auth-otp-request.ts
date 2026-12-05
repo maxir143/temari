@@ -10,49 +10,53 @@ import { parseAllowlist } from './auth-otp-verify.ts';
 const WINDOW_MS = 10 * 60_000;
 const MAX_CODES = 3;
 
-export const authOtpRequestHandler: Handler = async (tx, input) => {
-  const { email } = authOtpRequest.input.parse(input);
+export type AuthOtpRequestConfig = { signupAllowlist?: string };
 
-  const allowlist = parseAllowlist(process.env.SIGNUP_ALLOWLIST);
-  if (allowlist.size > 0 && !allowlist.has(email)) {
-    const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
-    if (!user) {
-      await tx.insert(waitlistEntries).values({ id: newId(), email })
-        .onConflictDoNothing({ target: waitlistEntries.email });
-      return { output: { ok: true, waitlisted: true }, events: [] };
+export function createAuthOtpRequestHandler(config: AuthOtpRequestConfig): Handler {
+  return async (tx, input) => {
+    const { email } = authOtpRequest.input.parse(input);
+
+    const allowlist = parseAllowlist(config.signupAllowlist);
+    if (allowlist.size > 0 && !allowlist.has(email)) {
+      const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1);
+      if (!user) {
+        await tx.insert(waitlistEntries).values({ id: newId(), email })
+          .onConflictDoNothing({ target: waitlistEntries.email });
+        return { output: { ok: true, waitlisted: true }, events: [] };
+      }
     }
-  }
 
-  // shortcut: consumed codes count toward the 3 per 10 min send limit, refine if users complain
-  const recent = await tx
-    .select({ id: otpCodes.id })
-    .from(otpCodes)
-    .where(and(eq(otpCodes.email, email), gte(otpCodes.createdAt, new Date(Date.now() - WINDOW_MS))))
-    .limit(MAX_CODES);
-  if (recent.length >= MAX_CODES) {
-    return { output: { ok: true }, events: [] };
-  }
+    // shortcut: consumed codes count toward the 3 per 10 min send limit, refine if users complain
+    const recent = await tx
+      .select({ id: otpCodes.id })
+      .from(otpCodes)
+      .where(and(eq(otpCodes.email, email), gte(otpCodes.createdAt, new Date(Date.now() - WINDOW_MS))))
+      .limit(MAX_CODES);
+    if (recent.length >= MAX_CODES) {
+      return { output: { ok: true }, events: [] };
+    }
 
-  const id = newId();
-  const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
-  const expiresAt = new Date(Date.now() + WINDOW_MS);
+    const id = newId();
+    const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
+    const expiresAt = new Date(Date.now() + WINDOW_MS);
 
-  await tx.insert(otpCodes).values({
-    id,
-    email,
-    codeHash: otpHash(id, code),
-    expiresAt,
-  });
+    await tx.insert(otpCodes).values({
+      id,
+      email,
+      codeHash: otpHash(id, code),
+      expiresAt,
+    });
 
-  return {
-    output: { ok: true },
-    events: [
-      {
-        type: 'temari.auth.otp_requested.v1',
-        accountId: null,
-        subject: `otp/${id}`,
-        data: { email, code, expires_at: expiresAt.toISOString() },
-      },
-    ],
+    return {
+      output: { ok: true },
+      events: [
+        {
+          type: 'temari.auth.otp_requested.v1',
+          accountId: null,
+          subject: `otp/${id}`,
+          data: { email, code, expires_at: expiresAt.toISOString() },
+        },
+      ],
+    };
   };
-};
+}

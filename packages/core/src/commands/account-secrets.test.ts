@@ -15,8 +15,8 @@ import { createSecretSetHandler } from './secret-set.ts';
 
 const secretsKey = `${'a'.repeat(43)}=`;
 const handlers = {
-  'secret.set': createSecretSetHandler(secretsKey),
-  'secret.rotate': createSecretRotateHandler(secretsKey),
+  'secret.set': createSecretSetHandler({ secretsKey }),
+  'secret.rotate': createSecretRotateHandler({ secretsKey }),
   'secret.remove': secretRemoveHandler,
   'model_slot.set': modelSlotSetHandler,
   'model_slot.clear': modelSlotClearHandler,

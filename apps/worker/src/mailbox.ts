@@ -20,7 +20,7 @@ import {
   type GmailOAuthApp,
   type OutlookOAuthApp,
 } from '@temari/adapters';
-import type { MailboxSource, MessageMeta } from '@temari/contracts';
+import type { CommandName, MailboxSource, MessageMeta } from '@temari/contracts';
 import {
   readConnectionCredential,
   createConnectionCredential,
@@ -30,6 +30,7 @@ import {
   newId,
   type CommandContext,
   type Db,
+  type Handler,
   type MailboxConnection,
   type SecretKey,
 } from '@temari/core';
@@ -54,6 +55,7 @@ export type MailboxConfig = {
   /** Tests can pin the owner; production uses one id per process. */
   owner?: string;
   log?: (line: string) => void;
+  handlers?: Partial<Record<CommandName, Handler>>;
 };
 
 const REFRESH_MARGIN_MS = 60_000;
@@ -150,6 +152,7 @@ export function createMailboxPoller(config: MailboxConfig) {
   async function lease(): Promise<LeasedMailbox | null> {
     const result = await executeCommand(
       db, 'connection.lease_mailbox', { owner, sources: MAILBOX_SOURCES }, systemContext(),
+      config.handlers,
     ) as Lease | null;
     if (!result) return null;
     const loaded = await loadConnectionForSource(db, result.connection_id, result.source);
@@ -168,7 +171,7 @@ export function createMailboxPoller(config: MailboxConfig) {
     await executeCommand(db, 'connection.release_lease', {
       connection_id: connection.connectionId,
       owner,
-    }, context(connection));
+    }, context(connection), config.handlers);
   }
 
   /** A lost lease or a moved cursor means this poll must not commit a cursor. */
@@ -182,7 +185,7 @@ export function createMailboxPoller(config: MailboxConfig) {
       owner,
       expected_cursor: expectedCursor,
       cursor,
-    }, context(connection)) as { updated: boolean };
+    }, context(connection), config.handlers) as { updated: boolean };
     if (!result.updated) log(JSON.stringify({ event: 'mailbox_lease_lost' }));
   }
 
@@ -206,7 +209,7 @@ export function createMailboxPoller(config: MailboxConfig) {
       provider_message_id: input.providerMessageId,
       received_at: input.receivedAt,
       meta: input.meta,
-    }, context(connection));
+    }, context(connection), config.handlers);
   }
 
   async function pollGmail(
@@ -324,7 +327,7 @@ export function createMailboxPoller(config: MailboxConfig) {
         email: connection.externalRef,
         credentials: access.blob,
         ...(connection.cursor ? { cursor: connection.cursor } : {}),
-      }, context(connection));
+      }, context(connection), config.handlers);
     }
 
     if (connection.source === 'outlook') {
@@ -351,7 +354,7 @@ export function createMailboxPoller(config: MailboxConfig) {
             if (isMailboxInvalidGrant(error)) {
               await executeCommand(db, 'connection.disable', {
                 connection_id: connection.connectionId,
-              }, context(connection));
+              }, context(connection), config.handlers);
               continue;
             }
             // Retryable and unexpected failures keep the cursor and the credentials:
