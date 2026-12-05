@@ -36,7 +36,7 @@ source ./.env
 : "${POSTGRES_DB:?POSTGRES_DB is required in .env}"
 # W1 needs a non-empty gate. The panel login flows use fixed accounts so they
 # stay allowed; the last address is the allowlisted control in the waitlist walk.
-export SIGNUP_ALLOWLIST=e2e-login@ejemplo.test,e2e-inbox@ejemplo.test,e2e-inbox-channel@ejemplo.test,e2e-settings@ejemplo.test,e2e-allowed@ejemplo.test
+export SIGNUP_ALLOWLIST=e2e-login@ejemplo.test,e2e-inbox@ejemplo.test,e2e-inbox-channel@ejemplo.test,e2e-settings@ejemplo.test,e2e-allowed@ejemplo.test,e2e-simulator@ejemplo.test
 # The dev-only private-URL permission must not leak in from a local .env.
 export WEBHOOK_ALLOW_PRIVATE=
 # Dev mail is printed by the worker; tests read the code from its log.

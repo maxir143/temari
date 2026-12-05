@@ -62,8 +62,8 @@ logs. Rotate by creating a new subscription and deleting the old one.
   time and again at delivery: if any DNS answer is in a private, loopback,
   link-local, CGNAT, documentation, reserved or multicast range, no address from
   that answer is used. The connected address comes from the checked answer.
-  `WEBHOOK_ALLOW_PRIVATE=1` allows http and private addresses for local tests
-  and smoke only.
+  `WEBHOOK_ALLOW_PRIVATE=1` allows http and private addresses for local e2e
+  only.
 - DNS resolution is capped at 3s and the POST at 10s (at most 15s per
   delivery) so a hostile endpoint cannot hold the shared outbox batch past its
   five-minute lease. A timed-out delivery is retried like a failed one.

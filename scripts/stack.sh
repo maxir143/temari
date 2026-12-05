@@ -111,7 +111,7 @@ start_dev() {
   export ASTRO_DEV_BACKGROUND=0
 
   # shellcheck disable=SC2086
-  # Keep a log so the proof driver can read console OTP codes without a tty.
+  # Keep a log so e2e tests can read console OTP codes without a tty.
   pnpm -r --parallel \
     --filter @temari/api --filter @temari/worker \
     --filter @temari/panel --filter @temari/landing dev \

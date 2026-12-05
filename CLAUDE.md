@@ -19,8 +19,8 @@ pnpm 12 via corepack (`corepack enable`). Node 24.
 - `pnpm stack status` / `pnpm dev:stop` — see active mode, SHA and health, or stop dev and free the ports.
 - One `.env` serves both modes. URLs are identical; scripts own the two differences: dev uses `EMAIL_PROVIDER=console` and empty `SIGNUP_ALLOWLIST`, main uses `EMAIL_PROVIDER=resend` and `STAGING_SIGNUP_ALLOWLIST`. `scripts/dev.sh` derives `DATABASE_URL`; do not put it in `.env`.
 - `CORS_ORIGINS` — comma-separated origins allowed to use the session cookie; panel and API must be same-site for `SameSite=Strict`.
-- `WEBHOOK_ALLOW_PRIVATE` — `1` only for local tests/smoke: allows http and private webhook URLs at save and fetch time.
-- `bash scripts/smoke.sh` — end-to-end proof on real Postgres (API → outbox → worker). It owns ports `3000/8080/8081`, so stop dev or main first. CI runs it too.
+- `WEBHOOK_ALLOW_PRIVATE` — `1` only for local e2e: allows http and private webhook URLs at save and fetch time.
+- `pnpm e2e` — the single local E2E surface: real Postgres, API, worker and panel driven by Bun.WebView. Runs only locally; CI runs typecheck and unit tests. It owns ports `3000/8080/8081`, so stop dev or main first.
 
 ## Layout
 

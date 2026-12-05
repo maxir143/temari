@@ -92,7 +92,7 @@ export function isBlockedAddress(address: string): boolean {
 
 /**
  * Save-time SSRF guard: pure, no DNS. Fetch-time resolution stays with the
- * delivery worker. `allowPrivate` is for local tests and smoke only.
+ * delivery worker. `allowPrivate` is for local e2e only.
  */
 export function checkWebhookUrl(raw: string, { allowPrivate }: WebhookUrlOptions): URL {
   if (typeof raw !== 'string' || raw.length === 0 || raw.length > 2048) {

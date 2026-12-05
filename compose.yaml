@@ -76,28 +76,6 @@ services:
       migrate:
         condition: service_completed_successfully
 
-  # Only scripts/smoke.sh starts this with --profile smoke.
-  fake-twilio:
-    image: node:24-alpine
-    profiles:
-      - smoke
-    command: ["node", "/app/fake-twilio.mjs"]
-    volumes:
-      - ./scripts/fake-twilio.mjs:/app/fake-twilio.mjs:ro
-    ports:
-      - "8026:3000"
-
-  # Only scripts/smoke.sh starts this with --profile smoke.
-  fake-webhook:
-    image: node:24-alpine
-    profiles:
-      - smoke
-    command: ["node", "/app/fake-webhook-receiver.mjs"]
-    volumes:
-      - ./scripts/fake-webhook-receiver.mjs:/app/fake-webhook-receiver.mjs:ro
-    ports:
-      - "8028:3000"
-
   panel:
     build:
       context: .

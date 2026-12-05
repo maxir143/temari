@@ -78,7 +78,7 @@ async function main(): Promise<void> {
     }
     : undefined;
 
-  // Only the smoke profile overrides this; production keeps Twilio's real API.
+  // Only local e2e may override this; production keeps Twilio's real API.
   const twilioApiBase = process.env.TWILIO_API_BASE ?? 'https://api.twilio.com';
   const twilioFetch: typeof fetch = (input, init) => {
     const target = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;

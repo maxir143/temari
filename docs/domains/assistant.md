@@ -66,8 +66,8 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 ### Known limit: no backfill when a slot is missing
 
 - **Problem:** skipped assistant events are marked done, so configuring a slot later does not replay turns that were skipped while the account had none.
-- **Choice:** configure the secret and chat slot before expecting assistant replies; CI covers runs with a mock model, and smoke/proof exercise the live path only with a caller-supplied test key and model id.
-- **Keep aligned:** [triggers](../../apps/worker/src/assistant/triggers.ts), [smoke](../../scripts/smoke.sh), [proof](../../scripts/PROOF.md).
+- **Choice:** configure the secret and chat slot before expecting assistant replies; CI covers runs with a mock model, and the panel e2e covers the live path without a model key.
+- **Keep aligned:** [triggers](../../apps/worker/src/assistant/triggers.ts), [panel e2e](../../apps/panel/e2e), manual `/simulador` lead flow.
 
 ### Known limit: auto-reply mail
 

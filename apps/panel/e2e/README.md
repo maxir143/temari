@@ -2,7 +2,7 @@
 
 Agent-run flows against the real compose stack (Postgres, API, worker, panel).
 No Playwright/Puppeteer dependency (Chrome still required): `Bun.WebView` drives Chrome over CDP.
-CI runs it; the runner's Chrome is found by Bun via PATH.
+It runs locally only; the runner's Chrome is found by Bun via PATH. The simulator flow (`simulator.e2e.test.ts`) is part of this single E2E suite.
 
 ## Run
 
