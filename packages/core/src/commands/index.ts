@@ -1,8 +1,5 @@
 import type { CommandName } from '@temari/contracts';
 import type { Handler } from '../pipeline.ts';
-import { assistantKeyRemoveHandler } from './assistant-key-remove.ts';
-import { assistantKeyRotateHandler } from './assistant-key-rotate.ts';
-import { assistantKeySetHandler } from './assistant-key-set.ts';
 import { apikeyIssueHandler } from './apikey-issue.ts';
 import { appointmentBookHandler } from './appointment-book.ts';
 import { appointmentCancelHandler } from './appointment-cancel.ts';
@@ -12,6 +9,8 @@ import { leadAssistantResumeHandler } from './lead-assistant-resume.ts';
 import { leadHandoffHandler } from './lead-handoff.ts';
 import { leadQualifyHandler } from './lead-qualify.ts';
 import { modelCallRecordHandler } from './model-call-record.ts';
+import { modelSlotClearHandler } from './model-slot-clear.ts';
+import { modelSlotSetHandler } from './model-slot-set.ts';
 import { availabilitySetHandler } from './availability-set.ts';
 import { apikeyRevokeHandler } from './apikey-revoke.ts';
 import { authLogoutHandler } from './auth-logout.ts';
@@ -37,15 +36,20 @@ import { messageReceiveHandler } from './message-receive.ts';
 import { messageRequeueHandler } from './message-requeue.ts';
 import { messageSendHandler } from './message-send.ts';
 import { messageStatusHandler } from './message-status.ts';
+import { secretRemoveHandler } from './secret-remove.ts';
+import { secretRotateHandler } from './secret-rotate.ts';
+import { secretSetHandler } from './secret-set.ts';
 import { waitlistJoinHandler } from './waitlist-join.ts';
 import { webhookCreateHandler } from './webhook-create.ts';
 import { webhookDeleteHandler } from './webhook-delete.ts';
 import { webhookFanoutHandler } from './webhook-fanout.ts';
 
 export const defaultHandlers = {
-  'assistant_key.set': assistantKeySetHandler,
-  'assistant_key.rotate': assistantKeyRotateHandler,
-  'assistant_key.remove': assistantKeyRemoveHandler,
+  'secret.set': secretSetHandler,
+  'secret.rotate': secretRotateHandler,
+  'secret.remove': secretRemoveHandler,
+  'model_slot.set': modelSlotSetHandler,
+  'model_slot.clear': modelSlotClearHandler,
   'auth.otp_request': authOtpRequestHandler,
   'auth.otp_verify': authOtpVerifyHandler,
   'auth.logout': authLogoutHandler,

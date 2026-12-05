@@ -1,6 +1,7 @@
 import type { LanguageModel } from 'ai';
 import {
   type Actor,
+  type ModelSlot,
   type EventEnvelope,
   type EventType,
   leadIngestedV1,
@@ -17,14 +18,16 @@ import { runAssistant, type AssistantRunDeps, type AssistantRunResult } from './
 
 type Subscriber = (envelope: EventEnvelope) => Promise<void>;
 
-export type AssistantModelSource = Pick<AssistantRunDeps, 'model' | 'modelId'>;
+export type AssistantModelSource = Pick<
+  AssistantRunDeps, 'model' | 'modelId' | 'slot' | 'provider'
+>;
 
-/** Tests pass a model directly; the worker resolves one per account from its BYOK key. */
+/** Tests pass a model directly; the worker resolves one per account and slot. */
 export type AssistantSubscriberDeps = {
   db: Db;
   model?: LanguageModel;
   modelId?: string;
-  modelFor?: (accountId: string) => Promise<AssistantModelSource | null>;
+  modelFor?: (accountId: string, slot: ModelSlot) => Promise<AssistantModelSource | null>;
 };
 
 const systemActor: Actor = { type: 'system', id: 'worker' };
@@ -50,9 +53,9 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
   modelId,
   modelFor,
 }: T): Partial<Record<EventType, Subscriber[]>> {
-  async function accountModel(accountId: string): Promise<AssistantModelSource | null> {
-    if (modelFor) return modelFor(accountId);
-    return model && modelId ? { model, modelId } : null;
+  async function accountModel(accountId: string, slot: ModelSlot): Promise<AssistantModelSource | null> {
+    if (modelFor) return modelFor(accountId, slot);
+    return model && modelId ? { model, modelId, slot, provider: 'openai' } : null;
   }
 
   async function firstContact(envelope: EventEnvelope): Promise<void> {
@@ -116,7 +119,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
       ? available.channels.find((channel) => channel.source === 'gmail' || channel.source === 'outlook')
       : undefined;
     if (email && mailbox) {
-      const resolved = await accountModel(accountId);
+      const resolved = await accountModel(accountId, 'chat');
       if (!resolved) return;
       const result = await runAssistant({ db, ...resolved, locale }, {
         accountId,
@@ -149,7 +152,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     if (!available) return;
     const locale = available.country === 'ES' ? 'es-ES' : 'es-MX';
 
-    const resolved = await accountModel(accountId);
+    const resolved = await accountModel(accountId, 'chat');
     if (!resolved) return;
     const result = await runAssistant({ db, ...resolved, locale }, {
       accountId,

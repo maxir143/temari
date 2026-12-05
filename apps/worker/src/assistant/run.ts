@@ -1,3 +1,4 @@
+import { type ModelSlot, type SecretProvider } from '@temari/contracts';
 import {
   CommandError,
   executeCommand,
@@ -22,6 +23,9 @@ export type AssistantRunDeps = {
   db: Db;
   model: LanguageModel;
   modelId: string;
+  // Mock-model tests and evals may omit these; the worker resolver always supplies them.
+  slot?: ModelSlot;
+  provider?: SecretProvider;
   locale?: 'es-MX' | 'es-ES';
 };
 
@@ -286,6 +290,8 @@ export async function runAssistant(
         lead_id: job.leadId,
         purpose: job.purpose,
         model: deps.modelId,
+        slot: deps.slot ?? 'chat',
+        provider: deps.provider ?? 'openai',
         prompt_version: REPLY_PROMPT.version,
         input_tokens: tokens?.inputTokens ?? 0,
         output_tokens: tokens?.outputTokens ?? 0,

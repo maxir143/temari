@@ -21,10 +21,11 @@ because env is read at boot. It never changes `.env`, so `pnpm main` still uses
 real providers and the production webhook guard.
 
 There is no hosted model key. Put a test key in `.env.dev` as
-`PROOF_BYOK_API_KEY='sk-…'`; `run` stores it with `assistant_key.set`, uses it for
-the real model calls, rotates it with `assistant_key.rotate` and proves the next
-run still replies. The key is never printed or written to the credentials file.
-`scripts/smoke.sh` takes its key the same way as `ASSISTANT_BYOK_KEY`. The old
+`PROOF_BYOK_API_KEY='sk-…'` and `PROOF_MODEL='gpt-6-luna'`; `run` stores the key
+with `secret.set`, binds the chat slot with `model_slot.set`, rotates the secret
+with `secret.rotate` and proves the next run still replies. The key is never
+printed or written to the credentials file. `scripts/smoke.sh` takes its key the
+same way as `ASSISTANT_BYOK_KEY` and its model id from `ASSISTANT_MODEL`. The old
 ports are unchanged:
 API `:3000`, panel `:8080`, landing `:8081`, Postgres `:5432`.
 

@@ -214,13 +214,25 @@ const cookie = sessionVerify.headers.get('set-cookie')?.match(/tmr_session=[^;]+
 if (!cookie) throw new Error('panel session has no tmr_session cookie');
 const panel = session(cookie);
 
-step('BYOK assistant key');
+step('BYOK secret and chat slot');
 const byokKey = process.env.PROOF_BYOK_API_KEY;
-if (!byokKey) throw new Error('PROOF_BYOK_API_KEY is required in .env.dev for the proof account');
-const storedKey = (await command('assistant_key.set', { api_key: byokKey }, auth)).json;
-const keyState = (await query('assistant_key.get', {}, auth)).json;
-if (!keyState.configured || keyState.last4 !== storedKey.last4 || keyState.version !== 1) {
-  throw new Error('assistant_key.get did not report the stored key metadata');
+const modelId = process.env.PROOF_MODEL;
+if (!byokKey || !modelId) {
+  throw new Error('PROOF_BYOK_API_KEY and PROOF_MODEL are required in .env.dev');
+}
+const storedKey = (await command('secret.set', {
+  provider: 'openai', label: 'assistant', value: byokKey,
+}, auth)).json;
+const keyState = (await query('secret.get', { secret_id: storedKey.secret_id }, auth)).json;
+if (keyState.last4 !== storedKey.last4 || keyState.version !== 1 || keyState.in_use) {
+  throw new Error('secret.get did not report the stored key metadata');
+}
+await command('model_slot.set', {
+  slot: 'chat', secret_id: storedKey.secret_id, model_id: modelId,
+}, auth);
+const slots = (await query('model_slot.list', {}, auth)).json;
+if (slots.items.find((slot) => slot.slot === 'chat')?.model_id !== modelId) {
+  throw new Error('model_slot.list did not report the chat binding');
 }
 
 step('fake Twilio connection');
@@ -369,7 +381,9 @@ if (blocked.headers['webhook-signature'] !== `v1,${expected}`) {
 }
 
 step('BYOK rotation');
-const rotatedKey = (await command('assistant_key.rotate', { api_key: byokKey }, auth)).json;
+const rotatedKey = (await command('secret.rotate', {
+  secret_id: storedKey.secret_id, value: byokKey,
+}, auth)).json;
 if (rotatedKey.version !== storedKey.version + 1) throw new Error('key version did not advance');
 const rotatedLead = leads[1] ?? leads[0];
 const rotatedPhone = rotatedLead.primary_phone.replace(/\s/g, '');

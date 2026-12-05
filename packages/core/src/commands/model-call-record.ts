@@ -27,6 +27,8 @@ export const modelCallRecordHandler: Handler = async (tx, input, ctx) => {
     leadId: parsed.lead_id ?? null,
     purpose: parsed.purpose,
     model: parsed.model,
+    slot: parsed.slot,
+    provider: parsed.provider,
     promptVersion: parsed.prompt_version,
     inputTokens: parsed.input_tokens,
     outputTokens: parsed.output_tokens,

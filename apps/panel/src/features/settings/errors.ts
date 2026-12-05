@@ -37,3 +37,15 @@ export function saveErrorMessage(error: unknown, fallback: string): string {
   }
   return fallback;
 }
+
+export function secretErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof ApiError && error.code === 'invalid_input') {
+    if (error.reason === 'secret_in_use') {
+      return 'Quita primero los modelos que usan esta clave.';
+    }
+    if (error.reason === 'already_configured') {
+      return 'Ya existe una clave con ese proveedor y nombre.';
+    }
+  }
+  return saveErrorMessage(error, fallback);
+}

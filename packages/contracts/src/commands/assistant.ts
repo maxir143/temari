@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ModelSlot, SecretProvider } from '../common.ts';
 
 export const QualificationFields = [
   'budget_min',
@@ -72,6 +73,8 @@ export const modelCallRecord = {
     lead_id: z.uuid().nullable().optional(),
     purpose: z.string().trim().min(1).max(100),
     model: z.string().trim().min(1).max(200),
+    slot: ModelSlot.default('chat'),
+    provider: SecretProvider.default('openai'),
     prompt_version: z.string().trim().min(1).max(100),
     input_tokens: z.int().min(0),
     output_tokens: z.int().min(0),

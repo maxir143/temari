@@ -59,7 +59,7 @@ source ./.env
 # Dev mail provider: OTP codes are read from the worker log.
 export EMAIL_PROVIDER=console
 # Assistant needs a model id and a test BYOK key supplied by the caller.
-# No hosted key exists in .env: smoke stores this one with assistant_key.set.
+# No hosted key exists in .env: smoke stores this one with secret.set.
 export ASSISTANT_MODEL OPENAI_BASE_URL
 # Smoke signs up with the gate open, whatever the local .env says.
 export SIGNUP_ALLOWLIST=
@@ -109,13 +109,23 @@ response=$(curl -sf -X POST http://localhost:3000/v1/commands/auth.otp_verify \
 account_id=$(jq -er '.account_id' <<<"$response")
 api_key=$(jq -er '.api_key' <<<"$response")
 
-if [[ -n "${ASSISTANT_BYOK_KEY:-}" ]]; then
-  STEP="assistant_key.set"
-  jq -n --arg key "${ASSISTANT_BYOK_KEY}" '{api_key: $key}' > "$SMOKE_TMP/byok.json"
-  curl -sf -X POST http://localhost:3000/v1/commands/assistant_key.set \
+if [[ -n "${ASSISTANT_BYOK_KEY:-}" && -n "${ASSISTANT_MODEL:-}" ]]; then
+  STEP="secret.set"
+  jq -n --arg key "${ASSISTANT_BYOK_KEY}" \
+    '{provider: "openai", label: "assistant", value: $key}' > "$SMOKE_TMP/byok.json"
+  chmod 600 "$SMOKE_TMP/byok.json"
+  secret_id=$(curl -sf -X POST http://localhost:3000/v1/commands/secret.set \
     -H 'Content-Type: application/json' \
     -H "Authorization: Bearer ${api_key}" \
-    --data-binary @"$SMOKE_TMP/byok.json" >/dev/null
+    --data-binary @"$SMOKE_TMP/byok.json" | jq -er '.secret_id')
+
+  STEP="model_slot.set"
+  jq -n --arg id "${secret_id}" --arg model "${ASSISTANT_MODEL}" \
+    '{slot: "chat", secret_id: $id, model_id: $model}' > "$SMOKE_TMP/slot.json"
+  curl -sf -X POST http://localhost:3000/v1/commands/model_slot.set \
+    -H 'Content-Type: application/json' \
+    -H "Authorization: Bearer ${api_key}" \
+    --data-binary @"$SMOKE_TMP/slot.json" >/dev/null
 fi
 
 # Superuser queries: RLS is checked separately, as temari_app.
@@ -274,10 +284,10 @@ if [[ "$visible" != 0 ]]; then
   fail "leads visible without app.account_id: ${visible:-<none>}"
 fi
 visible=$(docker compose -p "$P" exec -T -e PGPASSWORD="$APP_DB_PASSWORD" postgres \
-  psql -U temari_app -d "$POSTGRES_DB" -tAc 'select count(*) from assistant_keys' 2>/dev/null \
+  psql -U temari_app -d "$POSTGRES_DB" -tAc 'select count(*) from account_secrets' 2>/dev/null \
   | tr -d '[:space:]' || true)
 if [[ "$visible" != 0 ]]; then
-  fail "BYOK keys visible without app.account_id: ${visible:-<none>}"
+  fail "account secrets visible without app.account_id: ${visible:-<none>}"
 fi
 visible=$(printf "set app.account_id = :'account_id';\nselect count(*) from leads;\n" \
   | docker compose -p "$P" exec -T -e PGPASSWORD="$APP_DB_PASSWORD" postgres \

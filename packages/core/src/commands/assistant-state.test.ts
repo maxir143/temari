@@ -399,7 +399,7 @@ describe('assistant state commands', () => {
     expect(row).toBeDefined();
     expect(Object.keys(row!).sort()).toEqual([
       'accountId', 'createdAt', 'error', 'id', 'inputTokens', 'latencyMs', 'leadId',
-      'model', 'outcome', 'promptVersion', 'purpose', 'outputTokens',
+      'model', 'outcome', 'promptVersion', 'provider', 'purpose', 'outputTokens', 'slot',
     ].sort());
     expect(JSON.stringify(row)).not.toContain(secret);
   });

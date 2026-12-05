@@ -71,7 +71,6 @@ services:
       TWILIO_TEMPLATES: ${TWILIO_TEMPLATES:-}
       TWILIO_API_BASE: ${TWILIO_API_BASE:-https://api.twilio.com}
       WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE:-}
-      ASSISTANT_MODEL: ${ASSISTANT_MODEL:-}
       OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
     depends_on:
       migrate:

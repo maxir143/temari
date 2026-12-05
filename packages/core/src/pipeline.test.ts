@@ -53,7 +53,8 @@ const oneTimeProbes: Record<string, SecretProbe> = {
 function commandsWithSecretOutput(): string[] {
   return Object.entries(commands)
     .filter(([, contract]) => Object.keys((contract.output as { shape: object }).shape ?? {})
-      .some((field) => /secret|api_key|apikey|token/i.test(field)))
+      // Ids are handles, not values: only fields that can carry a credential count.
+      .some((field) => !field.endsWith('_id') && /secret|api_key|apikey|token/i.test(field)))
     .map(([name]) => name)
     .sort();
 }

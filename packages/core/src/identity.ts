@@ -21,9 +21,11 @@ export const ROLE_SCOPES: Record<Role, Scope[]> = {
 export type CommandAccess = Scope | 'public' | 'system' | 'internal';
 
 export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
-  'assistant_key.set': 'connections:write',
-  'assistant_key.rotate': 'connections:write',
-  'assistant_key.remove': 'connections:write',
+  'secret.set': 'connections:write',
+  'secret.rotate': 'connections:write',
+  'secret.remove': 'connections:write',
+  'model_slot.set': 'connections:write',
+  'model_slot.clear': 'connections:write',
   'auth.otp_request': 'public',
   'auth.otp_verify': 'public',
   'auth.logout': 'leads:read',
@@ -66,7 +68,9 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
 
 export const QUERY_ACCESS: Record<QueryName, Scope> = {
   'account.me': 'leads:read',
-  'assistant_key.get': 'connections:write',
+  'secret.get': 'connections:write',
+  'secret.list': 'connections:write',
+  'model_slot.list': 'connections:write',
   'availability.list': 'leads:read',
   'connection.list': 'leads:read',
   'lead.list': 'leads:read',

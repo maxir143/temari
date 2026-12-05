@@ -36,6 +36,8 @@ This file is the only place where terms are defined. Other docs link here and do
 
 ## Plumbing
 
+- **Account secret** — an account-owned credential (model key, provider token) stored encrypted under `SECRETS_KEY`. Reads return only `last4`, version, rotation time and non-secret metadata.
+- **Model slot** — a named app purpose (`chat | images | audio | transcripts`) bound to one account secret and one model id. A run resolves its slot at start; one secret can back several slots.
 - **Command** — a named, validated request to change state (for example `lead.contact`, `deal.advance`). It is the only write path for UI, API, MCP and assistant alike.
 - **Event** — an immutable fact emitted by a command (for example `lead.stage_changed`). It uses the standard envelope (CloudEvents-shaped) and is written to the outbox in the command's transaction.
 - **Outbox** — the database table of pending events and side effects. A worker drains it with `FOR UPDATE SKIP LOCKED`.

@@ -1,33 +1,51 @@
 import { createOpenAI } from '@ai-sdk/openai';
-import { loadAssistantApiKey, type Db, type SecretKey } from '@temari/core';
+import { loadModelSlot, type Db, type SecretKey } from '@temari/core';
+import { type ModelSlot, type SecretProvider } from '@temari/contracts';
 import type { LanguageModel } from 'ai';
 
-export type AccountModel = { model: LanguageModel; modelId: string };
+export type AccountModel = {
+  model: LanguageModel;
+  modelId: string;
+  slot: ModelSlot;
+  provider: SecretProvider;
+};
+
+type Factory = (apiKey: string, baseUrl?: string) => (modelId: string) => LanguageModel;
+
+/** Add a provider here when it is wired and eval'd; unknown providers never get a key. */
+const factories: Record<SecretProvider, Factory> = {
+  openai: (apiKey, baseUrl) => createOpenAI({
+    apiKey,
+    ...(baseUrl ? { baseURL: baseUrl } : {}),
+  }),
+};
 
 export type AssistantModelConfig = {
   db: Db;
-  modelId: string;
   baseUrl?: string;
   secretsKey: SecretKey;
 };
 
-/** One provider instance per account: a key belongs to one tenant and rotates without a restart. */
+/** Resolve the account's slot per run: a key can back several slots, and slots can use different providers. */
 export function createAssistantModelResolver(config: AssistantModelConfig) {
-  return async (accountId: string): Promise<AccountModel | null> => {
-    let apiKey: string | null;
+  return async (accountId: string, slot: ModelSlot): Promise<AccountModel | null> => {
+    let resolved;
     try {
-      apiKey = await loadAssistantApiKey(config.db, accountId, config.secretsKey);
+      resolved = await loadModelSlot(config.db, accountId, slot, config.secretsKey);
     } catch {
       // A bad SECRETS_KEY must not fall back to another key or echo decrypt errors.
-      console.log(JSON.stringify({ event: 'assistant_key_unavailable' }));
+      console.log(JSON.stringify({ event: 'assistant_slot_unavailable' }));
       return null;
     }
-    if (!apiKey) return null;
+    if (!resolved) return null;
 
-    const provider = createOpenAI({
-      apiKey,
-      ...(config.baseUrl ? { baseURL: config.baseUrl } : {}),
-    });
-    return { model: provider(config.modelId), modelId: config.modelId };
+    const factory = factories[resolved.provider];
+    if (!factory) return null;
+    return {
+      model: factory(resolved.apiKey, config.baseUrl)(resolved.modelId),
+      modelId: resolved.modelId,
+      slot: resolved.slot,
+      provider: resolved.provider,
+    };
   };
 }

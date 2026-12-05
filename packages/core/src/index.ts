@@ -57,7 +57,12 @@ export {
   type InboundRecord,
   type OutboundMessage,
 } from './ingestion/records.ts';
-export { loadAssistantApiKey } from './assistant/keys.ts';
+export {
+  loadAccountSecret,
+  loadLabelledSecret,
+  loadModelSlot,
+  type ResolvedModelSlot,
+} from './assistant/secrets.ts';
 export {
   findAssistantChannels,
   loadAssistantContext,

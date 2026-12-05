@@ -14,8 +14,8 @@ const SourcesTab = lazy(() =>
 const AvailabilityTab = lazy(() =>
   import('./features/settings/AvailabilityTab').then((m) => ({ default: m.AvailabilityTab })),
 );
-const AssistantTab = lazy(() =>
-  import('./features/settings/AssistantTab').then((m) => ({ default: m.AssistantTab })),
+const SecretsTab = lazy(() =>
+  import('./features/settings/SecretsTab').then((m) => ({ default: m.SecretsTab })),
 );
 const WebhooksTab = lazy(() =>
   import('./features/settings/WebhooksTab').then((m) => ({ default: m.WebhooksTab })),
@@ -40,7 +40,7 @@ export function App() {
         <Route path="/ajustes" element={withLoading(<SettingsPage />)}>
           <Route index element={<Navigate to="/ajustes/fuentes" replace />} />
           <Route path="fuentes" element={withLoading(<SourcesTab />)} />
-          <Route path="asistente" element={withLoading(<AssistantTab />)} />
+          <Route path="claves" element={withLoading(<SecretsTab />)} />
           <Route path="disponibilidad" element={withLoading(<AvailabilityTab />)} />
           <Route path="webhooks" element={withLoading(<WebhooksTab />)} />
           <Route path="*" element={<Navigate to="/ajustes/fuentes" replace />} />

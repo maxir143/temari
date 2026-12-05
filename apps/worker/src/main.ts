@@ -78,21 +78,16 @@ async function main(): Promise<void> {
     return fetch(input, init);
   };
 
-  // No platform key exists: each account supplies its own through assistant_key.set.
-  // The model id and base URL are platform config; only the key is per account.
-  const assistantModelId = process.env.ASSISTANT_MODEL;
+  // No hosted key or model id: each account binds a slot to its own secret and model.
+  // Only the base URL stays platform config.
   const db = createDb(url);
-  const assistant = assistantModelId
-    ? {
-      modelFor: createAssistantModelResolver({
-        db,
-        modelId: assistantModelId,
-        baseUrl: process.env.OPENAI_BASE_URL,
-        secretsKey,
-      }),
-    }
-    : undefined;
-  if (!assistant) console.log(JSON.stringify({ event: 'assistant.disabled' }));
+  const assistant = {
+    modelFor: createAssistantModelResolver({
+      db,
+      baseUrl: process.env.OPENAI_BASE_URL,
+      secretsKey,
+    }),
+  };
 
   const subs = createSubscribers({
     db,

@@ -1,17 +1,20 @@
 import type { QueryName } from '@temari/contracts';
 import { accountMeHandler } from './account-me.ts';
-import { assistantKeyGetHandler } from './assistant-key.ts';
 import { availabilityListHandler } from './availability-list.ts';
 import { connectionListHandler } from './connection-list.ts';
 import { leadGetHandler } from './lead-get.ts';
 import { leadListHandler } from './lead-list.ts';
 import { leadMessagesHandler } from './lead-messages.ts';
+import { modelSlotListHandler } from './model-slot.ts';
+import { secretGetHandler, secretListHandler } from './secret.ts';
 import { webhookListHandler } from './webhook-list.ts';
 import type { QueryHandler } from './pipeline.ts';
 
 export const defaultQueryHandlers = {
   'account.me': accountMeHandler,
-  'assistant_key.get': assistantKeyGetHandler,
+  'secret.get': secretGetHandler,
+  'secret.list': secretListHandler,
+  'model_slot.list': modelSlotListHandler,
   'availability.list': availabilityListHandler,
   'connection.list': connectionListHandler,
   'lead.list': leadListHandler,

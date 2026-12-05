@@ -1,4 +1,4 @@
-import type { Actor, EventEnvelope, MessageMeta } from '@temari/contracts';
+import type { Actor, EventEnvelope, MessageMeta, SecretMetadata } from '@temari/contracts';
 import { sql } from 'drizzle-orm';
 import {
   boolean,
@@ -185,6 +185,8 @@ export const modelCalls = pgTable('model_calls', {
   leadId: uuid('lead_id').references(() => leads.id),
   purpose: text('purpose').notNull(),
   model: text('model').notNull(),
+  slot: text('slot').notNull().default('chat'),
+  provider: text('provider').notNull().default('openai'),
   promptVersion: text('prompt_version').notNull(),
   inputTokens: integer('input_tokens').notNull(),
   outputTokens: integer('output_tokens').notNull(),
@@ -194,23 +196,47 @@ export const modelCalls = pgTable('model_calls', {
   error: text('error'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  check('model_calls_slot_check', sql`${t.slot} in ('chat', 'images', 'audio', 'transcripts')`),
+  check('model_calls_provider_check', sql`${t.provider} in ('openai')`),
   check('model_calls_outcome_check', sql`${t.outcome} in ('ok', 'error')`),
   check('model_calls_error_check', sql`${t.error} is null or length(${t.error}) <= 500`),
   index('model_calls_account_id_created_at_idx').on(t.accountId, t.createdAt),
 ]);
 
-/** One BYOK OpenAI key per Account. Only the ciphertext and a last4 hint are kept. */
-export const assistantKeys = pgTable('assistant_keys', {
-  accountId: uuid('account_id').primaryKey().references(() => accounts.id),
+/**
+ * One encrypted credential per (account, provider, label). A secret can back several
+ * model slots; only metadata and last4 are ever readable outside the account scope.
+ */
+export const accountSecrets = pgTable('account_secrets', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id').notNull().references(() => accounts.id),
+  provider: text('provider').notNull(),
+  label: text('label').notNull(),
   keyCiphertext: text('key_ciphertext').notNull(),
   last4: text('last4').notNull(),
   version: integer('version').notNull(),
+  metadata: jsonb('metadata').$type<SecretMetadata>().notNull().default({}),
   createdBy: text('created_by').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   rotatedAt: timestamp('rotated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
-  check('assistant_keys_last4_check', sql`length(${t.last4}) = 4`),
-  check('assistant_keys_version_check', sql`${t.version} > 0`),
+  unique('account_secrets_account_provider_label_key').on(t.accountId, t.provider, t.label),
+  check('account_secrets_provider_check', sql`${t.provider} in ('openai')`),
+  check('account_secrets_last4_check', sql`length(${t.last4}) = 4`),
+  check('account_secrets_version_check', sql`${t.version} > 0`),
+]);
+
+/** A named app purpose bound to one model id and one account secret. */
+export const modelSlots = pgTable('model_slots', {
+  accountId: uuid('account_id').notNull().references(() => accounts.id),
+  slot: text('slot').notNull(),
+  secretId: uuid('secret_id').notNull().references(() => accountSecrets.id),
+  modelId: text('model_id').notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.accountId, t.slot] }),
+  check('model_slots_slot_check', sql`${t.slot} in ('chat', 'images', 'audio', 'transcripts')`),
+  check('model_slots_model_id_check', sql`length(${t.modelId}) between 1 and 200`),
 ]);
 
 export const leadContacts = pgTable(

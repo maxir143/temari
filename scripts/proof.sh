@@ -98,6 +98,7 @@ run() {
   PROOF_POSTGRES_USER="${POSTGRES_USER:-temari}" \
   PROOF_POSTGRES_DB="${POSTGRES_DB:-temari}" \
   PROOF_BYOK_API_KEY="${PROOF_BYOK_API_KEY:-}" \
+  PROOF_MODEL="${PROOF_MODEL:-}" \
     node scripts/proof/scenario.mjs "$@"
 }
 
