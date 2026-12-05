@@ -33,7 +33,7 @@ assistant ┘  (the assistant is just another actor)
 | conversations | `message.send`, `message.receive`, `conversation.handoff` | channel choice, 24h window, templates, opt-out, rate limits, provider IDs |
 | assistant | `assistant.run(lead)`, `assistant.ask(prompt, scope)` | prompts, model routing, tools, guardrails, evals |
 | ingestion | `source.connect`, `inbound.accept(raw)` | raw storage, hash dedup, mapping, replay |
-| delivery | (no commands; consumes the outbox) | retries, backoff, HMAC signing, per-lane limits |
+| delivery | (no commands; consumes the outbox) | one outbound send pipeline, retries, backoff, HMAC signing, per-lane limits |
 
 Rule: a caller sends one command and gets back a result plus the IDs it touched. A caller never sends a WhatsApp message, writes an event or calls a vendor directly.
 

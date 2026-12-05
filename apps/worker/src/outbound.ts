@@ -1,0 +1,107 @@
+import { messageOutboundRequestedV1, type EventEnvelope } from '@temari/contracts';
+import {
+  executeCommand,
+  loadOutboundMessage,
+  type CommandContext,
+  type Db,
+} from '@temari/core';
+import { accountFromSource } from './webhooks.ts';
+
+export type OutboundRequested = ReturnType<typeof messageOutboundRequestedV1.data.parse>;
+export type OutboundRecord = NonNullable<Awaited<ReturnType<typeof loadOutboundMessage>>>;
+
+/** Commands a provider may run around its send. The common dispatch/status path stays here. */
+export type OutboundOps = {
+  fail(error: string): Promise<void>;
+  requeue(): Promise<void>;
+  disableConnection(): Promise<void>;
+};
+
+export type OutboundSendInput<TConnection> = {
+  event: OutboundRequested;
+  accountId: string;
+  connection: TConnection;
+  record: OutboundRecord;
+  ctx: CommandContext;
+  ops: OutboundOps;
+};
+
+export type OutboundProvider<TConnection> = {
+  accepts?(event: OutboundRequested): boolean;
+  loadConnection(db: Db, event: OutboundRequested, accountId: string): Promise<TConnection | null>;
+  connectionId(connection: TConnection): string;
+  assertConfigured?(): void;
+  /** Provider message id, or 'failed' when the provider already recorded the failure. */
+  send(input: OutboundSendInput<TConnection>): Promise<string | undefined | 'failed'>;
+};
+
+export type OutboundSender = (envelope: EventEnvelope) => Promise<void>;
+
+/**
+ * One outbound pipeline: parse, tenant scope, connection lookup, at-most-once
+ * dispatch, then provider send and status. Providers only own vendor calls and
+ * their error vocabulary.
+ */
+export function createOutboundSender<TConnection>(config: {
+  db: Db;
+  provider: OutboundProvider<TConnection>;
+}): OutboundSender {
+  const { db, provider } = config;
+
+  return async (envelope) => {
+    const event = messageOutboundRequestedV1.data.parse(envelope.data);
+    if (provider.accepts && !provider.accepts(event)) return;
+    const accountId = accountFromSource(envelope.source);
+    if (!accountId) throw new Error('outbound event has no account');
+
+    const connection = await provider.loadConnection(db, event, accountId);
+    if (!connection) return;
+    provider.assertConfigured?.();
+
+    const record = await loadOutboundMessage(
+      db, accountId, event.message_id, event.conversation_id,
+    );
+    if (!record) throw new Error('outbound message not found');
+    const { message } = record;
+    if (message.direction !== 'outbound') return;
+
+    const ctx: CommandContext = {
+      accountId,
+      actor: { type: 'integration', id: provider.connectionId(connection) },
+      correlationId: envelope.id,
+    };
+    // at-most-once: a crash after the provider call leaves the row in sending; never resend
+    const { claimed } = await executeCommand(
+      db, 'message.dispatch', { message_id: message.id }, ctx,
+    ) as { claimed: boolean };
+    if (!claimed) return;
+
+    const ops: OutboundOps = {
+      fail: async (error) => {
+        await executeCommand(db, 'message.status', {
+          message_id: message.id,
+          status: 'failed',
+          error,
+        }, ctx);
+      },
+      requeue: async () => {
+        await executeCommand(db, 'message.requeue', { message_id: message.id }, ctx);
+      },
+      disableConnection: async () => {
+        await executeCommand(db, 'connection.disable', {
+          connection_id: provider.connectionId(connection),
+        }, ctx);
+      },
+    };
+
+    const providerMessageId = await provider.send({
+      event, accountId, connection, record, ctx, ops,
+    });
+    if (providerMessageId === 'failed') return;
+    await executeCommand(db, 'message.status', {
+      message_id: message.id,
+      status: 'sent',
+      ...(providerMessageId ? { provider_message_id: providerMessageId } : {}),
+    }, ctx);
+  };
+}

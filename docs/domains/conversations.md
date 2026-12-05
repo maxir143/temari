@@ -39,7 +39,13 @@ Terms are defined in [glossary](../glossary.md).
 
 - **Problem:** a worker can crash between the provider call and the status write, and an automatic retry would duplicate a message to the lead.
 - **Choice:** `message.dispatch` claims the row once, `sending` is terminal for automatic retries, and `message.requeue` is an explicit recovery path.
-- **Keep aligned:** [dispatch handler](../../packages/core/src/commands/message-dispatch.ts), [Twilio outbound](../../apps/worker/src/channels.ts), [requeue handler](../../packages/core/src/commands/message-requeue.ts).
+- **Keep aligned:** [dispatch handler](../../packages/core/src/commands/message-dispatch.ts), [outbound pipeline](../../apps/worker/src/outbound.ts), [provider subscribers](../../apps/worker/src/channels.ts), [requeue handler](../../packages/core/src/commands/message-requeue.ts).
+
+### One outbound pipeline
+
+- **Problem:** Twilio, Gmail and Outlook repeated parse, tenant scope, dispatch, failure and status writes. A fix in one path could miss the others.
+- **Choice:** `createOutboundSender` owns the common path; a provider only loads its connection, sends through its adapter and translates vendor errors through `ops`.
+- **Keep aligned:** [pipeline](../../apps/worker/src/outbound.ts), [providers](../../apps/worker/src/channels.ts).
 
 ### Leased mailbox, fenced cursor
 
