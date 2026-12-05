@@ -14,3 +14,18 @@ export async function createTestDb(): Promise<Db> {
   await migrate(db, { migrationsFolder: fileURLToPath(new URL('../drizzle', import.meta.url)) });
   return db;
 }
+
+/** Test-only access to storage internals. Production code must use core capabilities. */
+export * as schema from './db/schema.ts';
+export {
+  accounts,
+  connections,
+  conversations,
+  inboundRecords,
+  messages,
+  outbox,
+  webhookSubscriptions,
+} from './db/schema.ts';
+export { withAccount, withSystem, type Tx } from './db/scope.ts';
+export { decryptSecret, encryptSecret, decodeSecretsKey } from './secrets.ts';
+export type { Handler } from './pipeline.ts';

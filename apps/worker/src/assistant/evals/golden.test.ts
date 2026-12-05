@@ -1,5 +1,6 @@
 import { createOpenAI } from '@ai-sdk/openai';
-import { newId, schema, type Db } from '@temari/core';
+import { newId, type Db } from '@temari/core';
+import { schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { wrapLanguageModel, type LanguageModel } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';

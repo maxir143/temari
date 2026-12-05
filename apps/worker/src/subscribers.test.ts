@@ -4,15 +4,8 @@ import {
   isInternalEvent,
   type EventType,
 } from '@temari/contracts';
-import {
-  encryptSecret,
-  executeCommand,
-  newId,
-  schema,
-  type CommandContext,
-  type Db,
-  type SecretKey,
-} from '@temari/core';
+import { executeCommand, newId, type CommandContext, type Db, type SecretKey } from '@temari/core';
+import { encryptSecret, schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Mail } from './email.ts';

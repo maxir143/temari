@@ -4,6 +4,7 @@ import type { Db } from '../db/client.ts';
 import { accounts, conversations, inboundRecords, leadContacts, messages } from '../db/schema.ts';
 import { withAccount } from '../db/scope.ts';
 import { normalizeEmail } from '../leads/normalize.ts';
+import { z } from 'zod';
 
 export type InboundRecord = typeof inboundRecords.$inferSelect;
 
@@ -118,5 +119,53 @@ export async function findMessageByProviderId(
       ))
       .limit(1);
     return row ?? null;
+  });
+}
+
+/**
+ * Status callbacks can arrive before we store a provider message id, so our own
+ * id wins when present. Both lookups stay tenant-scoped and only match the
+ * channels the caller allows.
+ */
+export async function findMessageForStatusCallback(
+  db: Db,
+  accountId: string,
+  messageId: string | null,
+  providerMessageId: string,
+  channels: readonly string[],
+): Promise<string | null> {
+  if (messageId && z.uuid().safeParse(messageId).success) {
+    const byId = await withAccount(db, accountId, async (tx) => {
+      const [row] = await tx
+        .select({ id: messages.id, conversationId: messages.conversationId })
+        .from(messages)
+        .where(and(eq(messages.id, messageId), eq(messages.accountId, accountId)))
+        .limit(1);
+      if (!row) return null;
+      const [conversation] = await tx
+        .select({ channel: conversations.channel })
+        .from(conversations)
+        .where(and(
+          eq(conversations.id, row.conversationId),
+          eq(conversations.accountId, accountId),
+        ))
+        .limit(1);
+      return conversation && channels.includes(conversation.channel) ? row.id : null;
+    });
+    if (byId) return byId;
+  }
+
+  const byProviderId = await findMessageByProviderId(db, accountId, providerMessageId);
+  if (!byProviderId) return null;
+  return withAccount(db, accountId, async (tx) => {
+    const [conversation] = await tx
+      .select({ channel: conversations.channel })
+      .from(conversations)
+      .where(and(
+        eq(conversations.id, byProviderId.conversationId),
+        eq(conversations.accountId, accountId),
+      ))
+      .limit(1);
+    return conversation && channels.includes(conversation.channel) ? byProviderId.messageId : null;
   });
 }

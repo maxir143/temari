@@ -2,7 +2,8 @@ import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { newId } from '../ids.ts';
 import { authenticateApiKey, sha256Hex } from '../identity.ts';
-import { executeCommand, schema, type CommandContext } from '../index.ts';
+import { executeCommand, type CommandContext } from '../index.ts';
+import { schema } from '../testing.ts';;
 import { createTestDb } from '../testing.ts';
 
 const accountA = '018f0000-0000-7000-8000-00000000000a';

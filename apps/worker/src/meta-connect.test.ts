@@ -1,13 +1,7 @@
 import { RetryableError } from '@temari/adapters';
 import { EventEnvelope, connectionMetaPageLinkedV1 } from '@temari/contracts';
-import {
-  decryptSecret,
-  encryptSecret,
-  executeCommand,
-  newId,
-  schema,
-  type Db,
-} from '@temari/core';
+import { executeCommand, newId, type Db } from '@temari/core';
+import { decryptSecret, encryptSecret, schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMappers } from './mappers.ts';

@@ -9,7 +9,7 @@ import {
   apiKeyCanConnect,
   authenticateApiKey,
   consumeOAuthNonce,
-  encryptSecret,
+  createConnectionCredential,
   executeCommand,
   newId,
   type Db,
@@ -111,7 +111,7 @@ export function registerOutlookConnect(
       const tokens = await exchangeOutlookCode(code, appCredentials, oauth.fetchImpl);
       const email = await fetchOutlookMailbox(tokens.access_token, oauth.fetchImpl);
       // The first delta sync filters by connect time; after that the cursor is a deltaLink.
-      const credentials = encryptSecret(JSON.stringify({
+      const credentials = createConnectionCredential(JSON.stringify({
         access_token: tokens.access_token,
         refresh_token: tokens.refresh_token,
         expires_at: Date.now() + tokens.expires_in * 1000,

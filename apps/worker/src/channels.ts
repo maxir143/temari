@@ -13,7 +13,7 @@ import {
 } from '@temari/adapters';
 import { messageOutboundRequestedV1, type EventEnvelope } from '@temari/contracts';
 import {
-  decryptSecret,
+  readConnectionCredential,
   executeCommand,
   loadConnectionForSource,
   loadLastInboundMeta,
@@ -37,7 +37,7 @@ type Credentials = { authToken: string; whatsappFrom?: string; smsFrom?: string 
 
 function readCredentials(blob: string | null, key: SecretKey): Credentials {
   if (!blob) throw new Error('twilio connection has no credentials');
-  const parsed: unknown = JSON.parse(decryptSecret(blob, key));
+  const parsed: unknown = JSON.parse(readConnectionCredential(blob, key));
   if (!parsed || typeof parsed !== 'object'
     || typeof (parsed as { auth_token?: unknown }).auth_token !== 'string') {
     throw new Error('invalid twilio credentials');

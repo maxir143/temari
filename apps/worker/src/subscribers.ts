@@ -11,7 +11,7 @@ import {
 } from '@temari/contracts';
 import {
   CommandError,
-  decryptSecret,
+  readConnectionCredential,
   executeCommand,
   findConnectionByRef,
   loadConnectionCredentials,
@@ -82,7 +82,7 @@ export function createSubscribers({
 
         const ciphertext = await loadConnectionCredentials(db, accountId, connection_id);
         if (!ciphertext) throw new Error('meta page connection not found');
-        const pageToken = decryptSecret(ciphertext, secretsKey);
+        const pageToken = readConnectionCredential(ciphertext, secretsKey);
         await subscribeMetaPage(page_id, pageToken, fetchImpl);
       },
     ],

@@ -1,8 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
-import {
-  decryptSecret, encryptSecret, newId, schema, type CommandContext, type Db,
-} from '../index.ts';
+import { newId, type CommandContext, type Db } from '../index.ts';
+import { decryptSecret, encryptSecret, schema } from '../testing.ts';;
 import { createTestDb } from '../testing.ts';
 import { executeCommand } from '../pipeline.ts';
 

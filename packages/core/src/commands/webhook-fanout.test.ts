@@ -9,7 +9,8 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../db/client.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
-import { executeCommand, schema, type CommandContext } from '../index.ts';
+import { executeCommand, type CommandContext } from '../index.ts';
+import { schema } from '../testing.ts';;
 import { encryptSecret } from '../secrets.ts';
 import { createTestDb } from '../testing.ts';
 

@@ -7,13 +7,8 @@ import {
   webhookDeliveryRequestedV1,
   type EventEnvelope as Envelope,
 } from '@temari/contracts';
-import {
-  encryptSecret,
-  newId,
-  schema,
-  type Db,
-  type SecretKey,
-} from '@temari/core';
+import { newId, type Db, type SecretKey } from '@temari/core';
+import { encryptSecret, schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSubscribers } from './subscribers.ts';

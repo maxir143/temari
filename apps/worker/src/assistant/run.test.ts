@@ -1,6 +1,7 @@
 import { EventEnvelope } from '@temari/contracts';
 import * as core from '@temari/core';
-import { newId, schema, type Db } from '@temari/core';
+import { newId, type Db } from '@temari/core';
+import { schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { APICallError } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';

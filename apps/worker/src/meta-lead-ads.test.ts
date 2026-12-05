@@ -1,14 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { RetryableError } from '@temari/adapters';
 import { EventEnvelope } from '@temari/contracts';
-import {
-  encryptSecret,
-  executeCommand,
-  newId,
-  schema,
-  type CommandContext,
-  type Db,
-} from '@temari/core';
+import { executeCommand, newId, type CommandContext, type Db } from '@temari/core';
+import { encryptSecret, schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { drainOnce } from './drain.ts';

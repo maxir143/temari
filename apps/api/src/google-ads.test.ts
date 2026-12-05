@@ -1,5 +1,6 @@
 import { authOtpRequestedV1 } from '@temari/contracts';
-import { executeCommand, schema, type Db } from '@temari/core';
+import { executeCommand, type Db } from '@temari/core';
+import { schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

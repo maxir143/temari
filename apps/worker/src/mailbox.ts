@@ -22,8 +22,8 @@ import {
 } from '@temari/adapters';
 import type { MailboxSource, MessageMeta } from '@temari/contracts';
 import {
-  decryptSecret,
-  encryptSecret,
+  readConnectionCredential,
+  createConnectionCredential,
   executeCommand,
   findLeadIdByEmail,
   loadConnectionForSource,
@@ -77,7 +77,7 @@ export function isMailboxRetryable(error: unknown): boolean {
 
 function parseCredentials(blob: string | null, key: SecretKey): GmailCredentials {
   if (!blob) throw new Error('mailbox connection has no credentials');
-  const parsed: unknown = JSON.parse(decryptSecret(blob, key));
+  const parsed: unknown = JSON.parse(readConnectionCredential(blob, key));
   if (!parsed || typeof parsed !== 'object'
     || typeof (parsed as { access_token?: unknown }).access_token !== 'string') {
     throw new Error('invalid mailbox credentials');
@@ -114,7 +114,7 @@ export async function accessTokenFor(input: {
   const tokens = source === 'outlook'
     ? await refreshOutlookToken(credentials.refresh_token, app, input.fetchImpl ?? fetch)
     : await refreshGmailToken(credentials.refresh_token, app, input.fetchImpl ?? fetch);
-  const blob = encryptSecret(JSON.stringify({
+  const blob = createConnectionCredential(JSON.stringify({
     ...credentials,
     access_token: tokens.access_token,
     // Microsoft rotates it; Gmail may omit it, in which case the old one stays valid.

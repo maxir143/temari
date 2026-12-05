@@ -1,8 +1,6 @@
 import { readFileSync } from 'node:fs';
-import {
-  decryptSecret, encryptSecret, executeCommand, newId, schema,
-  type CommandContext, type Db,
-} from '@temari/core';
+import { executeCommand, newId, type CommandContext, type Db } from '@temari/core';
+import { decryptSecret, encryptSecret, schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createMailboxPoller } from './mailbox.ts';

@@ -4,7 +4,7 @@ import type { LookupFunction } from 'node:net';
 import { webhookDeliveryRequestedV1, type EventEnvelope } from '@temari/contracts';
 import {
   checkWebhookUrl,
-  decryptSecret,
+  readConnectionCredential,
   executeCommand,
   hasActiveWebhookSubscription,
   isBlockedAddress,
@@ -139,7 +139,7 @@ export function createWebhookDelivery(config: WebhookDeliveryConfig): Subscriber
     }
 
     if (!secretsKey) throw new Error('webhook subscription is not configured');
-    const secret = decryptSecret(subscription.secretCiphertext, secretsKey);
+    const secret = readConnectionCredential(subscription.secretCiphertext, secretsKey);
     if (!secret.startsWith('whsec_')) throw new Error('invalid webhook secret');
     const key = Buffer.from(secret.slice('whsec_'.length), 'base64');
     const timestamp = Math.floor(now() / 1000);

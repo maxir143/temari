@@ -1,7 +1,8 @@
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { TWILIO_RESPONSE } from '@temari/adapters';
-import { encryptSecret, newId, schema } from '@temari/core';
+import { newId } from '@temari/core';
+import { encryptSecret, schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from './app.ts';

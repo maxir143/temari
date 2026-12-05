@@ -1,5 +1,6 @@
 import { authOtpRequestedV1 } from '@temari/contracts';
-import { outbox, schema, type Db } from '@temari/core';
+import { type Db } from '@temari/core';
+import { outbox, schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from './app.ts';

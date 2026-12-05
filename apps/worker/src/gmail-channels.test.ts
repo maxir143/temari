@@ -1,5 +1,6 @@
 import { EventEnvelope } from '@temari/contracts';
-import { encryptSecret, newId, schema, type Db } from '@temari/core';
+import { newId, type Db } from '@temari/core';
+import { encryptSecret, schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createGmailOutbound } from './channels.ts';

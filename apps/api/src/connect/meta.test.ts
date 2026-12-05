@@ -5,13 +5,8 @@ import {
   verifyMetaOAuthState,
 } from '@temari/adapters';
 import { authOtpRequestedV1, connectionMetaPageLinkedV1 } from '@temari/contracts';
-import {
-  decryptSecret,
-  encryptSecret,
-  executeCommand,
-  newId,
-  schema,
-} from '@temari/core';
+import { executeCommand, newId } from '@temari/core';
+import { decryptSecret, encryptSecret, schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.ts';

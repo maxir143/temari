@@ -6,7 +6,7 @@ import {
   metaLeadMapper,
 } from '@temari/adapters';
 import { inboundReceivedV1, leadIngest } from '@temari/contracts';
-import { decryptSecret, loadConnectionCredentials, type Db } from '@temari/core';
+import { readConnectionCredential, loadConnectionCredentials, type Db } from '@temari/core';
 
 type LeadIngestInput = ReturnType<typeof leadIngest.input.parse>;
 type InboundSource = ReturnType<typeof inboundReceivedV1.data.parse>['source'];
@@ -32,7 +32,7 @@ export function createMappers(deps: MapperDeps = {}): Mappers {
       const { leadgen_id } = metaLeadgenValue.parse(payload);
       const ciphertext = await loadConnectionCredentials(deps.db, connection.accountId, connection.id);
       if (!ciphertext) throw new Error('meta page token is missing');
-      const pageToken = decryptSecret(ciphertext, deps.secretsKey);
+      const pageToken = readConnectionCredential(ciphertext, deps.secretsKey);
       const lead = await fetchMetaLead(leadgen_id, pageToken, deps.fetchImpl ?? fetch);
       return metaLeadMapper(lead);
     },

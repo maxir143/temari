@@ -9,7 +9,7 @@ import {
   apiKeyCanConnect,
   authenticateApiKey,
   consumeOAuthNonce,
-  encryptSecret,
+  createConnectionCredential,
   executeCommand,
   newId,
   type Db,
@@ -110,7 +110,7 @@ export function registerGmailConnect(
       };
       const tokens = await exchangeGmailCode(code, appCredentials, oauth.fetchImpl);
       const profile = await fetchGmailProfile(tokens.access_token, oauth.fetchImpl);
-      const credentials = encryptSecret(JSON.stringify({
+      const credentials = createConnectionCredential(JSON.stringify({
         access_token: tokens.access_token,
         ...(tokens.refresh_token ? { refresh_token: tokens.refresh_token } : {}),
         expires_at: Date.now() + tokens.expires_in * 1000,

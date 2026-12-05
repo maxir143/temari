@@ -1,13 +1,6 @@
 import type { EventEnvelope } from '@temari/contracts';
-import {
-  executeCommand,
-  newId,
-  outbox,
-  schema,
-  type CommandContext,
-  type Db,
-  type Tx,
-} from '@temari/core';
+import { executeCommand, newId, type CommandContext, type Db } from '@temari/core';
+import { outbox, schema, type Tx } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { drainOnce } from './drain.ts';

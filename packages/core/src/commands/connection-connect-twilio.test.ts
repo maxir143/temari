@@ -1,4 +1,5 @@
-import { executeCommand, schema, withAccount, type CommandContext, type Handler } from '../index.ts';
+import { executeCommand, type CommandContext } from '../index.ts';
+import { schema, withAccount, type Handler } from '../testing.ts';;
 import { decryptSecret } from '../secrets.ts';
 import { createTestDb } from '../testing.ts';
 import { describe, expect, it } from 'vitest';

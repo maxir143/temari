@@ -37,6 +37,8 @@ assistant ┘  (the assistant is just another actor)
 
 Rule: a caller sends one command and gets back a result plus the IDs it touched. A caller never sends a WhatsApp message, writes an event or calls a vendor directly.
 
+The core facade exports capabilities, not storage. Tables, scoped transactions and row loaders stay inside `packages/core/src/<capability>/`; tests reach them through `@temari/core/testing` only.
+
 ## Command pipeline (one path for every actor)
 
 1. Parse the input against the `contracts` schema. Validation stays at the trust boundary.

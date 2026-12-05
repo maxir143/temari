@@ -4,7 +4,8 @@ import {
   verifyGmailOAuthState,
 } from '@temari/adapters';
 import { authOtpRequestedV1 } from '@temari/contracts';
-import { decryptSecret, executeCommand, schema } from '@temari/core';
+import { executeCommand } from '@temari/core';
+import { decryptSecret, schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../app.ts';

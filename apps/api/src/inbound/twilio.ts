@@ -6,12 +6,11 @@ import {
 } from '@temari/adapters';
 import {
   CommandError,
-  decryptSecret,
+  readConnectionCredential,
   executeCommand,
-  findMessageByProviderId,
+  findMessageForStatusCallback,
   loadConnectionForSource,
   newId,
-  withAccount,
   type Db,
   type SecretKey,
   type SourceConnection,
@@ -21,50 +20,18 @@ import type { Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { z } from 'zod';
 
-function isTwilioChannel(channel: string | undefined): boolean {
-  return channel === 'whatsapp' || channel === 'sms';
-}
+const TWILIO_STATUS_CHANNELS = ['whatsapp', 'sms'] as const;
 
-/**
- * A status callback can arrive before the worker stored Twilio's SID, so our own
- * message id in the URL wins. Both lookups stay inside the connection's account
- * and only match Twilio conversations.
- */
-async function findStatusMessageId(
+/** The core owns the tenant-scoped lookup; this adapter only names its channels. */
+function findStatusMessageId(
   db: Db,
   accountId: string,
   messageId: string | null,
   providerMessageId: string,
 ): Promise<string | null> {
-  if (messageId && z.uuid().safeParse(messageId).success) {
-    const byId = await withAccount(db, accountId, async (tx) => {
-      const message = await tx.query.messages.findFirst({
-        where: (fields, { and, eq }) => and(
-          eq(fields.id, messageId), eq(fields.accountId, accountId),
-        ),
-      });
-      if (!message) return null;
-      const conversation = await tx.query.conversations.findFirst({
-        where: (fields, { and, eq }) => and(
-          eq(fields.id, message.conversationId), eq(fields.accountId, accountId),
-        ),
-      });
-      return isTwilioChannel(conversation?.channel) ? message.id : null;
-    });
-    if (byId) return byId;
-  }
-
-  const bySid = await findMessageByProviderId(db, accountId, providerMessageId);
-  if (!bySid) return null;
-  const channel = await withAccount(db, accountId, async (tx) => {
-    const conversation = await tx.query.conversations.findFirst({
-      where: (fields, { and, eq }) => and(
-        eq(fields.id, bySid.conversationId), eq(fields.accountId, accountId),
-      ),
-    });
-    return conversation?.channel;
-  });
-  return isTwilioChannel(channel) ? bySid.messageId : null;
+  return findMessageForStatusCallback(
+    db, accountId, messageId, providerMessageId, TWILIO_STATUS_CHANNELS,
+  );
 }
 
 const TWILIO_MAX_BODY = 64 * 1024;
@@ -104,7 +71,7 @@ async function verifyRequest(
 
   let authToken: string;
   try {
-    authToken = credentialsSchema.parse(JSON.parse(decryptSecret(connection.credentials, config.secretsKey))).auth_token;
+    authToken = credentialsSchema.parse(JSON.parse(readConnectionCredential(connection.credentials, config.secretsKey))).auth_token;
   } catch {
     return null;
   }

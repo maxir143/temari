@@ -11,7 +11,7 @@ import {
   authenticateApiKey,
   CommandError,
   consumeOAuthNonce,
-  encryptSecret,
+  createConnectionCredential,
   executeCommand,
   newId,
   type Db,
@@ -123,7 +123,7 @@ export function registerMetaConnect(
         await executeCommand(db, 'connection.link_meta_page', {
           page_id: page.id,
           page_name: page.name,
-          credentials: encryptSecret(page.accessToken, oauth.secretsKey),
+          credentials: createConnectionCredential(page.accessToken, oauth.secretsKey),
         }, {
           accountId: state.account_id,
           actor: { type: 'integration', id: 'meta_oauth' },

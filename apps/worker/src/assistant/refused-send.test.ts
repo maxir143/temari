@@ -1,4 +1,5 @@
-import { newId, schema, type Db } from '@temari/core';
+import { newId, type Db } from '@temari/core';
+import { schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';

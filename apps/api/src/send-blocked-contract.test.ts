@@ -1,5 +1,6 @@
 import { authOtpRequestedV1 } from '@temari/contracts';
-import { COMMAND_ACCESS, CommandError, executeCommand, newId, outbox, type Db } from '@temari/core';
+import { COMMAND_ACCESS, CommandError, executeCommand, newId, type Db } from '@temari/core';
+import { outbox } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { describe, expect, it } from 'vitest';
 import { createApp } from './app.ts';
