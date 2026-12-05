@@ -166,6 +166,8 @@ describe('ingestion', () => {
       inbound_record_id: inboundRecordId,
       error: 'no mapper',
     }, systemContext(accountA));
+    await db.update(outbox).set({ status: 'done', processedAt: new Date() })
+      .where(eq(outbox.type, 'temari.inbound.received.v1'));
 
     const result = await executeCommand(
       db,
@@ -181,7 +183,7 @@ describe('ingestion', () => {
     expect(events.filter((row) => row.type === 'temari.inbound.received.v1')).toHaveLength(2);
   });
 
-  it('replays a received record with a fresh event and no state change', async () => {
+  it('does not duplicate a received event while one is still live', async () => {
     const { connection_id: connectionId } = await createConnection(db, accountA);
     const { inbound_record_id: inboundRecordId } = await accept(db, accountA, connectionId, {
       phone: '55 1234 5678',
@@ -198,15 +200,39 @@ describe('ingestion', () => {
 
     expect(result).toEqual({ status: 'received' });
     const [record] = await db.select().from(inboundRecords);
-    expect(record).toMatchObject({
-      id: inboundRecordId,
-      status: 'received',
-      reason: null,
-      payload: { phone: '55 1234 5678' },
-    });
-    expect(record?.updatedAt.getTime()).toBeGreaterThan(before.getTime());
+    expect(record?.updatedAt.getTime()).toBe(before.getTime());
     const events = await db.select().from(outbox);
-    expect(events.filter((row) => row.type === 'temari.inbound.received.v1')).toHaveLength(2);
+    expect(events.filter((row) => row.type === 'temari.inbound.received.v1')).toHaveLength(1);
+  });
+
+  it('re-emits a received event after the original one failed terminally', async () => {
+    const { connection_id: connectionId } = await createConnection(db, accountA);
+    const { inbound_record_id: inboundRecordId } = await accept(db, accountA, connectionId, {
+      phone: '55 1234 5678',
+    });
+    await db.update(outbox).set({
+      status: 'failed',
+      attempts: 20,
+      lastError: 'mapper unavailable',
+    }).where(eq(outbox.type, 'temari.inbound.received.v1'));
+    const before = new Date('2026-01-01T00:00:00Z');
+    await db.update(inboundRecords).set({ updatedAt: before });
+
+    const result = await executeCommand(
+      db,
+      'inbound.replay',
+      { inbound_record_id: inboundRecordId },
+      apiContext(accountA),
+    );
+
+    expect(result).toEqual({ status: 'received' });
+    const [record] = await db.select().from(inboundRecords);
+    expect(record?.updatedAt.getTime()).toBeGreaterThan(before.getTime());
+    const events = (await db.select().from(outbox))
+      .filter((row) => row.type === 'temari.inbound.received.v1');
+    expect(events).toHaveLength(2);
+    expect(events.filter((row) => row.status === 'failed')).toHaveLength(1);
+    expect(events.filter((row) => row.status === 'queued')).toHaveLength(1);
   });
 
   it('refuses to replay a mapped record', async () => {
