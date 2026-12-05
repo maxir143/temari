@@ -16,8 +16,8 @@ RELEASES="$BASE/releases"
 MODEFILE="$STATE/active-mode"
 PROJECT="temari-staging"
 IMAGES=(migrate api worker panel landing)
-KEEP_RELEASES=3
-KEEP_BACKUPS=5
+KEEP_RELEASES=2
+KEEP_BACKUPS=2
 HEALTH_TIMEOUT="${HEALTH_TIMEOUT:-90}"
 
 mkdir -p "$STATE" "$BACKUPS" "$RELEASES"
