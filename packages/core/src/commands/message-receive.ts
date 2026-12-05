@@ -1,4 +1,4 @@
-import { messageReceive } from '@temari/contracts';
+import { messageReceive, type MessageChannel, type MessageMeta } from '@temari/contracts';
 import { and, eq, isNull, lt, or } from 'drizzle-orm';
 import {
   findLeadByAddress,
@@ -10,10 +10,24 @@ import { accounts, connections, conversations, leads, messages } from '../db/sch
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
 import { ingestLead } from '../leads/ingest.ts';
-import type { EmittedEvent, Handler } from '../pipeline.ts';
+import type { CommandContext, EmittedEvent, Handler, Tx } from '../pipeline.ts';
 
-export const messageReceiveHandler: Handler = async (tx, input, ctx) => {
-  const parsed = messageReceive.input.parse(input);
+export type ReceiveInput = {
+  channel: MessageChannel;
+  from: string;
+  body: string;
+  provider_message_id: string;
+  received_at: string;
+  meta?: MessageMeta;
+};
+
+/** Shared by real and simulated inbound: both write the same messages and events. */
+export async function receiveMessage(
+  tx: Tx,
+  parsed: ReceiveInput,
+  ctx: CommandContext,
+  connectionId: string,
+): Promise<{ output: { message_id: string; duplicate: boolean }; events: EmittedEvent[] }> {
   if (!ctx.accountId) throw new CommandError('forbidden');
 
   const [account] = await tx
@@ -21,12 +35,7 @@ export const messageReceiveHandler: Handler = async (tx, input, ctx) => {
     .from(accounts)
     .where(eq(accounts.id, ctx.accountId))
     .limit(1);
-  const [connection] = await tx
-    .select({ id: connections.id })
-    .from(connections)
-    .where(and(eq(connections.id, parsed.connection_id), eq(connections.accountId, ctx.accountId)))
-    .limit(1);
-  if (!account || !connection) throw new CommandError('forbidden');
+  if (!account) throw new CommandError('forbidden');
 
   const address = normalizeAddress(parsed.from, parsed.channel, account.country);
   let leadId = await findLeadByAddress(tx, {
@@ -49,7 +58,7 @@ export const messageReceiveHandler: Handler = async (tx, input, ctx) => {
     accountId: ctx.accountId,
     leadId,
     channel: parsed.channel,
-    connectionId: connection.id,
+    connectionId,
     leadAddress: address,
   });
 
@@ -126,4 +135,18 @@ export const messageReceiveHandler: Handler = async (tx, input, ctx) => {
   });
 
   return { output: { message_id: inserted.id, duplicate: false }, events };
+}
+
+export const messageReceiveHandler: Handler = async (tx, input, ctx) => {
+  const parsed = messageReceive.input.parse(input);
+  if (!ctx.accountId) throw new CommandError('forbidden');
+
+  const [connection] = await tx
+    .select({ id: connections.id })
+    .from(connections)
+    .where(and(eq(connections.id, parsed.connection_id), eq(connections.accountId, ctx.accountId)))
+    .limit(1);
+  if (!connection) throw new CommandError('forbidden');
+
+  return receiveMessage(tx, parsed, ctx, connection.id);
 };

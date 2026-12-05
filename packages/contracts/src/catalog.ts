@@ -31,6 +31,7 @@ import { webhookCreate, webhookDelete, webhookFanout } from './commands/webhook.
 import {
   messageDispatch,
   messageReceive,
+  messageReceiveSimulated,
   messageRequeue,
   messageSend,
   messageStatus,
@@ -100,6 +101,7 @@ export const commands = {
   [messageSend.name]: messageSend,
   [messageDispatch.name]: messageDispatch,
   [messageReceive.name]: messageReceive,
+  [messageReceiveSimulated.name]: messageReceiveSimulated,
   [messageRequeue.name]: messageRequeue,
   [messageStatus.name]: messageStatus,
   [connectionCreate.name]: connectionCreate,

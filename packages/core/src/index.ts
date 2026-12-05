@@ -13,6 +13,7 @@ export {
   COMMAND_ACCESS,
 } from './identity/index.ts';
 export { claimBatch, markDone, markFailed } from './outbox.ts';
+export { isSimulatedAddress } from './conversations/simulated.ts';
 
 export {
   findConnectionByRef,

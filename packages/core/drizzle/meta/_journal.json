@@ -281,6 +281,13 @@
       "when": 1796454238872,
       "tag": "0039_giant_midnight",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796499295768,
+      "tag": "0040_aromatic_nuke",
+      "breakpoints": true
     }
   ]
 }

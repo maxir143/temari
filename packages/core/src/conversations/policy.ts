@@ -13,6 +13,8 @@ export type CanSendInput = {
   optOutRequestedAt: Date | null;
   lastInboundAt: Date | null;
   templateKey?: string | null;
+  // Reserved simulated contacts are operator-driven, so no provider window applies.
+  windowExempt?: boolean;
   now: Date;
 };
 
@@ -50,6 +52,7 @@ export function canSend(input: CanSendInput): CanSendResult {
   }
   if (
     input.channel === 'whatsapp' &&
+    !input.windowExempt &&
     !inWindow(input.lastInboundAt, input.now) &&
     !input.templateKey
   ) {

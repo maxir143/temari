@@ -127,6 +127,32 @@ export function createTwilioOutbound(config: TwilioChannelConfig) {
   });
 }
 
+export type SimulatedChannelConfig = {
+  db: Db;
+  handlers?: Partial<Record<CommandName, Handler>>;
+};
+
+/**
+ * Delivery for reserved test leads: the operator reads the message in the panel.
+ * No credentials, no network — the provider id makes the message status `sent`.
+ */
+export function createSimulatedOutbound(config: SimulatedChannelConfig) {
+  const { db } = config;
+
+  return createOutboundSender<Connection>({
+    db,
+    handlers: config.handlers,
+    provider: {
+      loadConnection: async (tx, event, accountId) => {
+        const connection = await loadConnectionForSource(tx, event.connection_id, 'simulated');
+        return connection?.accountId === accountId ? connection : null;
+      },
+      connectionId: (connection) => connection.connectionId,
+      send: async ({ record }) => `sim:${record.message.id}`,
+    },
+  });
+}
+
 export type EmailChannelConfig = {
   db: Db;
   secretsKey?: SecretKey;

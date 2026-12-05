@@ -50,6 +50,7 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'message.send': 'leads:write',
   'message.dispatch': 'internal',
   'message.receive': 'internal',
+  'message.receive_simulated': 'leads:write',
   'message.requeue': 'internal',
   'message.status': 'internal',
   'connection.create': 'connections:write',

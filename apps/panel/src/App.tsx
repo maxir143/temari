@@ -8,6 +8,9 @@ const LeadPage = lazy(() => import('./pages/LeadPage').then((m) => ({ default: m
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
 );
+const SimulatorPage = lazy(() =>
+  import('./pages/SimulatorPage').then((m) => ({ default: m.SimulatorPage })),
+);
 const SourcesTab = lazy(() =>
   import('./features/settings/SourcesTab').then((m) => ({ default: m.SourcesTab })),
 );
@@ -40,6 +43,7 @@ export function App() {
         <Route path="/" element={withLoading(<InboxPage />)}>
           <Route path="leads/:leadId" element={withLoading(<LeadPage />)} />
         </Route>
+        <Route path="/simulador" element={withLoading(<SimulatorPage />)} />
         <Route path="/ajustes" element={withLoading(<SettingsPage />)}>
           <Route index element={<Navigate to="/ajustes/fuentes" replace />} />
           <Route path="fuentes" element={withLoading(<SourcesTab />)} />

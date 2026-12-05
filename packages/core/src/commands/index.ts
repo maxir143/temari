@@ -29,6 +29,7 @@ import { leadHandoffHandler } from './lead-handoff.ts';
 import { leadQualifyHandler } from './lead-qualify.ts';
 import { messageDispatchHandler } from './message-dispatch.ts';
 import { messageReceiveHandler } from './message-receive.ts';
+import { messageReceiveSimulatedHandler } from './message-receive-simulated.ts';
 import { messageRequeueHandler } from './message-requeue.ts';
 import { messageSendHandler } from './message-send.ts';
 import { messageStatusHandler } from './message-status.ts';
@@ -86,6 +87,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'message.send': messageSendHandler,
     'message.dispatch': messageDispatchHandler,
     'message.receive': messageReceiveHandler,
+    'message.receive_simulated': messageReceiveSimulatedHandler,
     'message.requeue': messageRequeueHandler,
     'message.status': messageStatusHandler,
     'connection.create': connectionCreateHandler,

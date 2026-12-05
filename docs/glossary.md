@@ -46,7 +46,8 @@ This file is the only place where terms are defined. Other docs link here and do
 - **Outbox** — the database table of pending events and side effects. A worker drains it with `FOR UPDATE SKIP LOCKED`.
 - **Subscription** — a consumer of events: webhook, channel sender, notifier or assistant trigger.
 - **Webhook subscription** — an account's registered HTTPS endpoint for a chosen set of public events, with a delivery secret shown once.
-- **Source** — an inbound integration: `meta_lead_ads | google_ads | portal_email | csv | api | easybroker`.
+- **Source** — an inbound integration: `meta_lead_ads | google_ads | portal_email | csv | api | easybroker | simulated`.
+- **Simulated channel** — an account connection that lets an operator reply as a reserved test lead, gated by identity rather than by an environment flag.
 - **Inbound record** — a raw payload stored verbatim before any mapping, deduplicated by hash.
 - **Mapping** — a per-account declarative transform from an inbound record to a command. Temari ships a default mapping for each source.
 - **Adapter** — vendor-specific code at the edge (channel provider, source, portal). Deleting an adapter must not need a data migration.

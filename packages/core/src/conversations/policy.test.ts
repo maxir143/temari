@@ -110,6 +110,7 @@ describe('canSend', () => {
       reason: 'template_required',
     });
     expect(canSend(sendInput({ lastInboundAt: stale, templateKey: 'welcome_v1' }))).toEqual({ ok: true });
+    expect(canSend(sendInput({ lastInboundAt: stale, windowExempt: true }))).toEqual({ ok: true });
   });
 
   it('does not require a template for sms or email outside the window', () => {

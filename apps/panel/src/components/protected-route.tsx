@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { Inbox, LogOut, Settings2 } from 'lucide-react';
+import { Inbox, LogOut, MessageCircleMore, Settings2 } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router';
 import { ApiError, command, query } from '../lib/api';
@@ -10,6 +10,7 @@ import { Button } from './ui/button';
 
 const links = [
   { to: '/', label: 'Bandeja', icon: Inbox },
+  { to: '/simulador', label: 'Simulador de lead', icon: MessageCircleMore },
   { to: '/ajustes', label: 'Ajustes', icon: Settings2 },
 ];
 

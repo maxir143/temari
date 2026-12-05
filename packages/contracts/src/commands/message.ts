@@ -60,6 +60,20 @@ export const messageReceive = {
   output: z.object({ message_id: z.uuid(), duplicate: z.boolean() }),
 } as const;
 
+/**
+ * A human operator in the panel plays the lead on a reserved test contact.
+ * Agent and assistant use the same command/outbox path as real inbound messages.
+ */
+export const messageReceiveSimulated = {
+  name: 'message.receive_simulated',
+  input: z.object({
+    lead_id: z.uuid(),
+    channel: MessageChannel,
+    body: z.string().max(10_000),
+  }),
+  output: z.object({ message_id: z.uuid(), duplicate: z.boolean() }),
+} as const;
+
 export const messageStatus = {
   name: 'message.status',
   input: z

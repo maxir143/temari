@@ -73,6 +73,7 @@ export type PropertyLabels = z.infer<typeof PropertyLabels>;
 
 export const ConnectionSource = z.enum([
   'meta_lead_ads', 'google_ads', 'csv', 'api', 'twilio', 'gmail', 'outlook', 'easybroker',
+  'simulated',
 ]);
 export type ConnectionSource = z.infer<typeof ConnectionSource>;
 

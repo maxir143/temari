@@ -7,6 +7,7 @@ import {
   primaryLeadAddress,
 } from '../conversations/conversation.ts';
 import { canSend } from '../conversations/policy.ts';
+import { isSimulatedAddress } from '../conversations/simulated.ts';
 import { accounts, connections, leads, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
@@ -35,8 +36,10 @@ export const messageSendHandler: Handler = async (tx, input, ctx) => {
     .limit(1);
   if (!lead || !account || !connection) throw new CommandError('forbidden');
 
+  // `simulated` is a connection source, not a fourth channel: a human operator
+  // plays the lead on a reserved test contact across the existing channels.
   const sources = parsed.channel === 'email' ? ['gmail', 'outlook'] : ['twilio'];
-  if (!sources.includes(connection.source)) {
+  if (connection.source !== 'simulated' && !sources.includes(connection.source)) {
     throw new CommandError('invalid_input', 'connection does not support channel');
   }
   if (connection.status !== 'active') throw new CommandError('invalid_input', 'connection disabled');
@@ -49,6 +52,12 @@ export const messageSendHandler: Handler = async (tx, input, ctx) => {
       channel: parsed.channel,
       country: account.country,
     });
+  if (connection.source === 'simulated' && !isSimulatedAddress(address, parsed.channel, account.country)) {
+    throw new CommandError(
+      'invalid_input',
+      'Solo se puede enviar al contacto de prueba reservado',
+    );
+  }
   const conversation = await findOrCreateConversation(tx, {
     accountId: ctx.accountId,
     leadId: lead.id,
@@ -67,6 +76,7 @@ export const messageSendHandler: Handler = async (tx, input, ctx) => {
     }),
     lastInboundAt: conversation.lastInboundAt,
     templateKey: parsed.template_key ?? null,
+    windowExempt: connection.source === 'simulated',
     now: new Date(),
   });
   if (!decision.ok) throw new CommandError('send_blocked', decision.reason);

@@ -28,7 +28,7 @@ import {
   createAssistantSubscribers,
   type AssistantSubscriberDeps,
 } from './assistant/triggers.ts';
-import { createTwilioOutbound } from './channels.ts';
+import { createSimulatedOutbound, createTwilioOutbound } from './channels.ts';
 import type { Mailer } from './email.ts';
 import type { Mapper, Mappers } from './mappers.ts';
 import {
@@ -72,6 +72,7 @@ export function createSubscribers({
   const subscribers: Partial<Record<EventType, Subscriber[]>> = {
     'temari.message.outbound_requested.v1': [
       createTwilioOutbound({ db, secretsKey, publicUrl, templates, fetchImpl, handlers }),
+      createSimulatedOutbound({ db, handlers }),
     ],
     'temari.connection.meta_page_linked.v1': [
       async (envelope) => {
