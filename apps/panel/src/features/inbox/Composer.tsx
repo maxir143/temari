@@ -163,11 +163,11 @@ export function Composer({
   }
 
   return (
-    <section className="shrink-0 space-y-2 border-t bg-card p-3" aria-label="Escribir mensaje">
+    <section className="shrink-0 space-y-2 border-t border-border bg-card p-3" aria-label="Escribir mensaje">
       <div className="flex flex-wrap gap-2">
         <select
           aria-label="Canal"
-          className="h-9 max-w-full rounded-md border border-input bg-transparent px-2 text-sm"
+          className="h-9 max-w-full border border-input bg-transparent px-2 text-sm"
           value={selected}
           onChange={(event) => setSelected(event.target.value)}
         >

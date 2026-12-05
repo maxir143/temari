@@ -107,10 +107,10 @@ export function LoginPage() {
     <main className="flex min-h-screen items-center justify-center bg-background p-4">
       <div className="w-full max-w-sm">
         <div className="mb-6 text-center">
-          <h1 className="text-xl font-semibold tracking-tight">Temari</h1>
+          <h1 className="font-display text-4xl font-normal tracking-[0.02em]">Temari</h1>
           <p className="text-sm text-muted-foreground">Tu bandeja de leads</p>
         </div>
-        <Card className="gap-4 py-5">
+        <Card className="gap-4 border border-foreground bg-card py-5 outline outline-1 outline-border -outline-offset-[5px]">
           <CardHeader className="px-5">
             <CardTitle className="text-lg">{titles[step]}</CardTitle>
             <CardDescription>
@@ -154,6 +154,7 @@ export function LoginPage() {
                     value={code}
                     onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
                     placeholder="000000"
+                    className="font-mono tracking-[0.3em]"
                     aria-invalid={Boolean(error)}
                     aria-describedby={error ? 'login-error' : undefined}
                   />
@@ -239,9 +240,9 @@ export function LoginPage() {
 
             {error && (
               <div className="mt-4 space-y-1">
-                <p role="alert" id="login-error" className="text-sm text-destructive">{error}</p>
+                <p role="alert" id="login-error" className="text-sm font-semibold text-destructive">{error}</p>
                 {showWaitlist && (
-                  <a href={LANDING_URL} className="text-sm text-primary underline underline-offset-4">
+                  <a href={LANDING_URL} className="text-sm text-primary underline decoration-brass underline-offset-4">
                     Ir a la lista de espera
                   </a>
                 )}

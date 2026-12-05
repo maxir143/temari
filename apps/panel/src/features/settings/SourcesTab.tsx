@@ -33,11 +33,11 @@ export function SourcesTab() {
   });
 
   if (isPending) {
-    return <div aria-busy="true" className="h-48 animate-pulse rounded-lg bg-muted" />;
+    return <div aria-busy="true" className="h-48 animate-pulse bg-muted" />;
   }
   if (isError) {
     return (
-      <div role="alert" className="space-y-3 rounded-lg border p-6 text-sm">
+      <div role="alert" className="space-y-3 border border-border p-6 text-sm">
         <p>{friendlyError(error, 'No pudimos cargar tus conexiones.')}</p>
         <Button variant="outline" size="sm" onClick={() => void refetch()}>Reintentar</Button>
       </div>
@@ -61,7 +61,7 @@ export function SourcesTab() {
   return (
     <div className="space-y-6">
       {disconnect.error && (
-        <p role="alert" className="rounded-lg border border-destructive/30 p-3 text-sm text-destructive">
+        <p role="alert" className="border border-destructive/30 p-3 text-sm text-destructive">
           {friendlyError(disconnect.error, 'No pudimos desconectar la fuente. Inténtalo de nuevo.')}
         </p>
       )}

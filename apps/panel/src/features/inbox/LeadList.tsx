@@ -18,10 +18,10 @@ export function LeadList({
   const match = useMatch('/leads/:leadId');
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 space-y-3 border-b bg-card p-4">
+    <div className="flex h-full min-h-0 flex-col bg-background">
+      <div className="shrink-0 space-y-3 border-b border-border bg-card p-4">
         <div className="flex items-center justify-between gap-2">
-          <h1 className="text-lg font-semibold tracking-tight">Bandeja</h1>
+          <h1 className="font-display text-2xl font-normal">Bandeja</h1>
           <NewLeadDialog />
         </div>
         <LeadFilters filters={filters} onPatch={onPatch} />
@@ -40,14 +40,14 @@ export function LeadList({
         {!isPending && !isError && items.length === 0 && (
           <div className="flex flex-col items-center gap-2 p-10 text-center">
             <Inbox className="size-6 text-muted-foreground" aria-hidden="true" />
-            <p className="text-sm text-muted-foreground">
+            <p className="font-display text-lg italic text-muted-foreground">
               Aún no hay leads. Conecta una fuente en{' '}
               <Link to="/ajustes" className="text-primary underline underline-offset-4">Ajustes</Link>.
             </p>
           </div>
         )}
         {items.length > 0 && (
-          <ul className="space-y-1" aria-label="Leads">
+          <ul aria-label="Leads">
             {items.map((lead) => (
               <LeadRow key={lead.id} lead={lead} active={match?.params.leadId === lead.id} />
             ))}

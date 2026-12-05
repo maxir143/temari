@@ -14,14 +14,14 @@ export function LeadRow({ lead, active }: { lead: LeadListItem; active: boolean 
         to={`/leads/${lead.id}`}
         aria-current={active ? 'page' : undefined}
         className={({ isActive }) =>
-          `block rounded-md border px-3 py-2 transition-colors focus-visible:ring-2 focus-visible:ring-ring ${
-            isActive || active ? 'border-primary bg-accent' : 'border-transparent hover:bg-muted'
+          `block border-b border-border px-3 py-2 transition-colors duration-[120ms] ease-out ${
+            isActive || active ? 'bg-accent' : 'hover:bg-card'
           }`
         }
       >
         <div className="flex items-baseline justify-between gap-2">
-          <span className="min-w-0 truncate font-medium">{leadTitle(lead)}</span>
-          <time className="shrink-0 text-xs text-muted-foreground" dateTime={lead.updated_at}>
+          <span className="min-w-0 truncate text-sm font-semibold">{leadTitle(lead)}</span>
+          <time className="shrink-0 font-mono text-[11px] text-muted-foreground tabular-nums" dateTime={lead.updated_at}>
             {relativeTime(lead.updated_at)}
           </time>
         </div>

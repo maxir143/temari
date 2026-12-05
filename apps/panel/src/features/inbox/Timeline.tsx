@@ -42,7 +42,7 @@ export function Timeline({ result }: { result: ReturnType<typeof useLeadMessages
 
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label="Conversación">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b px-1 py-2">
+      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-1 py-2">
         <h3 className="text-sm font-medium">Conversación</h3>
         {hasNextPage && (
           <Button
@@ -72,7 +72,7 @@ export function Timeline({ result }: { result: ReturnType<typeof useLeadMessages
           </div>
         )}
         {!isPending && !isError && messages.length === 0 && (
-          <p className="p-4 text-center text-sm text-muted-foreground">Aún no hay mensajes.</p>
+          <p className="p-4 text-center font-display text-lg italic text-muted-foreground">Aún no hay mensajes.</p>
         )}
         <div role="list" className="space-y-3">
           {messages.map((message) => (

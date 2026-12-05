@@ -1,40 +1,91 @@
 @import 'tailwindcss';
 
+@font-face {
+  font-family: "Bodoni Moda";
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  src: url("/fonts/bodoni-moda-latin.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Bodoni Moda";
+  font-style: italic;
+  font-weight: 400 500;
+  font-display: swap;
+  src: url("/fonts/bodoni-moda-italic-latin.woff2") format("woff2");
+}
+
 @theme {
-  --font-sans: Inter, ui-sans-serif, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font-display: 'Bodoni Moda', 'Iowan Old Style', Georgia, serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  --color-background: #f6f8f8;
-  --color-foreground: #182628;
-  --color-card: #ffffff;
-  --color-card-foreground: #182628;
+  --color-background: #ffffff;
+  --color-foreground: #171815;
+  --color-card: #fbfaf7;
+  --color-card-foreground: #171815;
   --color-popover: #ffffff;
-  --color-popover-foreground: #182628;
-  --color-primary: #0d5d5a;
+  --color-popover-foreground: #171815;
+  --color-primary: #171815;
   --color-primary-foreground: #ffffff;
-  --color-secondary: #e8eeee;
-  --color-secondary-foreground: #183133;
-  --color-muted: #eff3f3;
-  --color-muted-foreground: #4d6163;
-  --color-accent: #e2efed;
-  --color-accent-foreground: #0c4b49;
-  --color-destructive: #b42318;
-  --color-border: #aabbbb;
-  --color-input: #7f9698;
-  --color-ring: #0d6d69;
+  --color-secondary: #fbfaf7;
+  --color-secondary-foreground: #171815;
+  --color-muted: #fbfaf7;
+  --color-muted-foreground: #4c504a;
+  --color-accent: #eef3f0;
+  --color-accent-foreground: #12483f;
+  --color-destructive: #a23a2e;
+  --color-border: #d9d4c8;
+  --color-input: #171815;
+  --color-ring: #171815;
 
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 10px;
-  --radius-xl: 12px;
+  --color-brass: #a4803a;
+  --color-green: #12483f;
+  --color-green-wash: #eef3f0;
+  --color-halo: #e8e0cf;
+
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
+    scrollbar-color: #d9d4c8 transparent;
+    scrollbar-width: thin;
   }
 
   body {
     @apply bg-background text-foreground antialiased;
     font-size: 14px;
+  }
+
+  ::selection {
+    background: #e8e0cf;
+    color: #171815;
+  }
+
+  input,
+  textarea {
+    caret-color: #171815;
+  }
+
+  :focus-visible {
+    outline: 2px solid #171815;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 4px #e8e0cf;
+  }
+
+  time,
+  [data-numeric] {
+    font-variant-numeric: tabular-nums;
+  }
+
+  a {
+    text-decoration-color: #a4803a;
+    text-underline-offset: 3px;
   }
 }

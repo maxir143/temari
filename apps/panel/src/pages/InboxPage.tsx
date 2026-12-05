@@ -16,7 +16,7 @@ export function InboxPage() {
       <section
         aria-label="Lista de leads"
         className={cn(
-          'min-h-0 flex-1 md:w-[380px] md:flex-none md:border-r',
+          'min-h-0 flex-1 md:w-[380px] md:flex-none md:border-r md:border-border',
           detailOpen && 'hidden md:block',
         )}
       >
@@ -29,7 +29,7 @@ export function InboxPage() {
         {detailOpen ? (
           <Outlet />
         ) : (
-          <div className="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground">
+          <div className="flex h-full items-center justify-center p-6 text-center font-display text-lg italic text-muted-foreground">
             Selecciona un lead para ver la conversación.
           </div>
         )}

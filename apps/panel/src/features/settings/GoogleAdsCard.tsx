@@ -121,7 +121,7 @@ export function GoogleAdsCard({
             {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
 
             {revealed && (
-              <div role="status" className="space-y-3 rounded-lg border bg-muted/30 p-3">
+              <div role="status" className="space-y-3 border border-border bg-card p-3">
                 <p className="font-medium">Guarda esta clave: no la volverás a ver.</p>
                 <SecretLine
                   id="google-ads-webhook"
@@ -165,7 +165,7 @@ function SecretLine({ id, label, value, missing }: {
       <p className="text-xs font-medium text-muted-foreground">{label}</p>
       {value ? (
         <div className="flex flex-wrap items-center gap-2">
-          <code id={id} className="min-w-0 flex-1 break-all text-xs">{value}</code>
+          <code id={id} className="min-w-0 flex-1 break-all border border-border bg-card px-1 font-mono text-xs">{value}</code>
           <CopyButton value={value} label={label.toLowerCase()} />
         </div>
       ) : (

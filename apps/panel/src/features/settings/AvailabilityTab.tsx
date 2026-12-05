@@ -14,11 +14,11 @@ export function AvailabilityTab() {
   });
 
   if (account.isPending || (userId && availability.isPending)) {
-    return <div aria-busy="true" className="h-80 animate-pulse rounded-lg bg-muted" />;
+    return <div aria-busy="true" className="h-80 animate-pulse bg-muted" />;
   }
   if (account.isError) {
     return (
-      <div role="alert" className="space-y-3 rounded-lg border p-6 text-sm">
+      <div role="alert" className="space-y-3 border border-border p-6 text-sm">
         <p>{friendlyError(account.error, 'No pudimos cargar tu cuenta.')}</p>
         <Button variant="outline" size="sm" onClick={() => void account.refetch()}>Reintentar</Button>
       </div>
@@ -29,14 +29,14 @@ export function AvailabilityTab() {
   }
   if (!userId) {
     return (
-      <p role="alert" className="rounded-lg border p-6 text-sm text-muted-foreground">
+      <p role="alert" className="border border-border p-6 text-sm text-muted-foreground">
         Tu sesión no está vinculada a un usuario. Inicia sesión de nuevo para editar tu disponibilidad.
       </p>
     );
   }
   if (availability.isError) {
     return (
-      <div role="alert" className="space-y-3 rounded-lg border p-6 text-sm">
+      <div role="alert" className="space-y-3 border border-border p-6 text-sm">
         <p>{friendlyError(availability.error, 'No pudimos cargar tu disponibilidad.')}</p>
         <Button variant="outline" size="sm" onClick={() => void availability.refetch()}>Reintentar</Button>
       </div>

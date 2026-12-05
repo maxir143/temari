@@ -144,7 +144,7 @@ export function TwilioCard({
                 <Button type="submit" size="sm" disabled={mutation.isPending}>
                   {mutation.isPending ? 'Conectando…' : 'Conectar Twilio'}
                 </Button>
-                {saved && <span role="status" className="text-sm text-emerald-700">Conexión guardada.</span>}
+                {saved && <span role="status" className="text-sm text-green">Conexión guardada.</span>}
               </div>
             </form>
             {mutationError && <p role="alert" className="text-sm text-destructive">{mutationError}</p>}
@@ -169,6 +169,7 @@ function Field({ id, label, value, error, onChange, type = 'text' }: {
       <Input
         id={id}
         type={type}
+        className={id === 'twilio-sid' || id === 'twilio-token' ? 'font-mono text-xs md:text-xs' : undefined}
         value={value}
         autoComplete="off"
         onChange={(event) => onChange(event.target.value)}

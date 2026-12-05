@@ -21,18 +21,22 @@ export function MessageBubble({
   return (
     <article className={`flex ${outbound ? 'justify-end' : 'justify-start'}`}>
       <div
-        className={`max-w-[85%] rounded-lg px-3 py-2 text-sm ${
-          outbound ? 'bg-primary text-primary-foreground' : 'bg-muted text-foreground'
+        className={`max-w-[85%] border px-3 py-2 text-sm ${
+          outbound
+            ? message.actor_type === 'assistant'
+              ? 'border-border bg-green-wash'
+              : 'border-input bg-card'
+            : 'border-border bg-background'
         }`}
       >
-        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs opacity-75">
+        <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] uppercase tracking-[0.06em] text-muted-foreground">
           <ChannelIcon channel={channel} />
           <span>{channelLabel(channel)}</span>
           {who && <span>· {who}</span>}
           <time dateTime={message.created_at}>{messageTime(message.created_at)}</time>
         </div>
         <p className="mt-1 whitespace-pre-wrap break-words">{message.body}</p>
-        {status && <p className="mt-1 text-right text-xs opacity-75">{status}</p>}
+        {status && <p className="mt-1 text-right font-mono text-[11px] uppercase tracking-[0.06em] text-muted-foreground">{status}</p>}
       </div>
     </article>
   );

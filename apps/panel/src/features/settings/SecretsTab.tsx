@@ -119,11 +119,11 @@ export function SecretsTab() {
 
   const loadError = secrets.error ?? slots.error;
   if (secrets.isPending || slots.isPending) {
-    return <div aria-busy="true" className="h-48 animate-pulse rounded-lg bg-muted" />;
+    return <div aria-busy="true" className="h-48 animate-pulse bg-muted" />;
   }
   if (loadError instanceof ApiError && loadError.code === 'forbidden') {
     return (
-      <p role="alert" className="rounded-lg border p-6 text-sm text-muted-foreground">
+      <p role="alert" className="border border-border p-6 text-sm text-muted-foreground">
         Solo el dueño o un admin puede gestionar claves y modelos.
       </p>
     );
@@ -142,7 +142,7 @@ export function SecretsTab() {
       </p>
       {message && <p role="alert" className="text-sm text-destructive">{message}</p>}
       {(secrets.isError || slots.isError) && !error && (
-        <div role="alert" className="space-y-3 rounded-lg border p-6 text-sm">
+        <div role="alert" className="space-y-3 border border-border p-6 text-sm">
           <p>No pudimos cargar tus claves y modelos.</p>
           <Button variant="outline" size="sm" onClick={() => {
             void secrets.refetch(); void slots.refetch();
@@ -152,16 +152,16 @@ export function SecretsTab() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Claves</CardTitle>
+          <CardTitle className="text-sm font-semibold">Claves</CardTitle>
           <CardDescription>Una clave por proveedor y nombre; se puede usar en varios modelos.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           {secretItems.map((secret) => (
-            <div key={secret.secret_id} className="space-y-2 rounded-lg border p-3">
+            <div key={secret.secret_id} className="space-y-2 border border-border p-3">
               <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                 <span className="font-medium">{secret.provider} · {secret.label}</span>
-                <span className="inline-flex items-center gap-2">
-                  <span aria-hidden="true" className="size-2 rounded-full bg-primary" />
+                <span className="inline-flex items-center gap-2 font-mono text-xs">
+                  <span aria-hidden="true" className="size-2 border border-green" />
                   ····{secret.last4} · v{secret.version}
                 </span>
               </div>
@@ -172,7 +172,7 @@ export function SecretsTab() {
               <div className="flex flex-wrap gap-2">
                 <Input
                   type="password"
-                  className="max-w-xs"
+                  className="max-w-xs font-mono text-xs md:text-xs"
                   value={rotations[secret.secret_id] ?? ''}
                   placeholder="Nueva clave"
                   aria-label={`Rotar clave ${secret.label}`}
@@ -205,7 +205,7 @@ export function SecretsTab() {
           ))}
 
           <form className="space-y-2 border-t pt-4" onSubmit={addSecret}>
-            <p className="text-sm font-medium">Nueva clave</p>
+            <p className="text-sm font-semibold">Nueva clave</p>
             <div className="flex flex-wrap gap-2">
               <Input
                 className="max-w-[12rem]"
@@ -216,7 +216,7 @@ export function SecretsTab() {
               />
               <Input
                 type="password"
-                className="max-w-sm"
+                className="max-w-sm font-mono text-xs md:text-xs"
                 value={value}
                 placeholder="sk-…"
                 aria-label="Valor de la clave"
@@ -232,7 +232,7 @@ export function SecretsTab() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">Modelos por uso</CardTitle>
+          <CardTitle className="text-sm font-semibold">Modelos por uso</CardTitle>
           <CardDescription>Cada uso elige una clave y un modelo; pueden usar proveedores distintos.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-3">
@@ -240,20 +240,20 @@ export function SecretsTab() {
             const meta = slotLabels[slot.slot];
             const draft = drafts[slot.slot] ?? { secret_id: '', model_id: '' };
             return (
-              <div key={slot.slot} className="space-y-2 rounded-lg border p-3">
+              <div key={slot.slot} className="space-y-2 border border-border p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                   <span className="font-medium">{meta.title}</span>
                   <span className="inline-flex items-center gap-2 text-muted-foreground">
                     <span
                       aria-hidden="true"
-                      className={cn('size-2 rounded-full', slot.secret_id ? 'bg-primary' : 'bg-muted-foreground')}
+                      className={cn('size-2 border', slot.secret_id ? 'border-green' : 'border-border')}
                     />
                     {slot.secret_id ? `${slot.provider} · ${slot.model_id}` : meta.hint}
                   </span>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <select
-                    className="h-9 max-w-xs rounded-md border border-input bg-transparent px-3 text-sm"
+                    className="h-9 max-w-xs border border-input bg-transparent px-3 font-mono text-xs"
                     aria-label={`Clave para ${meta.title}`}
                     value={draft.secret_id}
                     onChange={(event) => setDrafts((prev) => ({
@@ -268,7 +268,7 @@ export function SecretsTab() {
                     ))}
                   </select>
                   <Input
-                    className="max-w-xs"
+                    className="max-w-xs font-mono text-xs md:text-xs"
                     value={draft.model_id}
                     placeholder="gpt-…"
                     aria-label={`Modelo para ${meta.title}`}

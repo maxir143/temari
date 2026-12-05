@@ -35,12 +35,12 @@ export function LeadDetail({ leadId }: { leadId: string }) {
     <div className="flex h-full min-h-0 flex-col">
       <LeadHeader lead={lead} />
       {lead.assistant_state === 'opted_out' && (
-        <div role="status" className="shrink-0 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-sm text-destructive">
+        <div role="status" className="shrink-0 border-b border-destructive px-4 py-2 text-sm text-destructive">
           Este lead dio de baja. No se le enviarán mensajes.
         </div>
       )}
       {lead.opt_out_requested && lead.assistant_state !== 'opted_out' && (
-        <div role="status" className="shrink-0 space-y-2 border-b border-destructive/30 bg-destructive/10 px-4 py-2 text-sm">
+        <div role="status" className="shrink-0 space-y-2 border-b border-destructive px-4 py-2 text-sm">
           <p className="text-destructive">El lead pidió no recibir más mensajes.</p>
           <OptOutActions leadId={lead.id} />
         </div>

@@ -69,10 +69,10 @@ export function LeadHeader({ lead }: { lead: Lead }) {
   }
 
   return (
-    <header className="shrink-0 space-y-3 border-b bg-card p-4">
+    <header className="shrink-0 space-y-3 border-b border-foreground bg-background p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-2">
-          <h2 className="text-lg font-semibold tracking-tight">{title(lead)}</h2>
+          <h2 className="font-display text-2xl font-normal leading-tight">{title(lead)}</h2>
           <div className="flex flex-wrap gap-1.5">
             <StageBadge stage={lead.stage} />
             <AssistantBadge state={lead.assistant_state} />
@@ -121,7 +121,7 @@ export function LeadHeader({ lead }: { lead: Lead }) {
       </dl>
 
       {appointment && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background px-3 py-2 text-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2 border border-border bg-background px-3 py-2 text-sm">
           <span className="inline-flex items-center gap-2">
             <CalendarDays className="size-4 text-muted-foreground" aria-hidden="true" />
             <span>

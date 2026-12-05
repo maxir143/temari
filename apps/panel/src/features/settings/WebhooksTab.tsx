@@ -27,7 +27,7 @@ export function WebhooksTab() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsKeys.webhooks }),
   });
 
-  if (isPending) return <div aria-busy="true" className="h-48 animate-pulse rounded-lg bg-muted" />;
+  if (isPending) return <div aria-busy="true" className="h-48 animate-pulse bg-muted" />;
 
   if (isForbidden(error)) {
     return (
@@ -56,7 +56,7 @@ export function WebhooksTab() {
 
       {forbidden && <p role="alert" className="text-sm text-destructive">{WEBHOOK_FORBIDDEN}</p>}
       {!forbidden && loadError && (
-        <div role="alert" className="space-y-3 rounded-lg border p-6 text-sm">
+        <div role="alert" className="space-y-3 border border-border p-6 text-sm">
           <p>{loadError}</p>
           <Button variant="outline" size="sm" onClick={() => void refetch()}>Reintentar</Button>
         </div>
@@ -71,27 +71,27 @@ export function WebhooksTab() {
       )}
 
       {secret && (
-        <Card className="gap-3 border-primary/40 bg-muted/30">
+        <Card className="gap-3 border border-border bg-card">
           <CardHeader>
-            <CardTitle className="text-base">Tu webhook está listo</CardTitle>
+            <CardTitle className="text-sm font-semibold">Tu webhook está listo</CardTitle>
             <CardDescription>Guarda este secreto: no lo volverás a ver.</CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="space-y-1">
               <p className="text-xs font-medium text-muted-foreground">Secreto</p>
               <div className="flex flex-wrap items-center gap-2">
-                <code className="min-w-0 flex-1 break-all text-xs">{secret}</code>
+                <code className="min-w-0 flex-1 break-all border border-border bg-card px-1 font-mono text-xs">{secret}</code>
                 <CopyButton value={secret} label="secreto" />
               </div>
             </div>
             <details className="text-sm">
-              <summary className="cursor-pointer text-primary underline-offset-4 hover:underline">
+              <summary className="cursor-pointer text-primary decoration-brass underline-offset-4 hover:underline">
                 Cómo verificar la firma
               </summary>
               <p className="mt-2 text-muted-foreground">
-                Temari usa Standard Webhooks. Envía las cabeceras <code>webhook-id</code>,
-                {' '}<code>webhook-timestamp</code> y <code>webhook-signature: v1,&lt;firma&gt;</code>.
-                La firma es un HMAC-SHA256 aplicado a <code>id.timestamp.cuerpo</code>. Verifícala antes de procesar el evento.
+                Temari usa Standard Webhooks. Envía las cabeceras <code className="border border-border bg-card px-1 font-mono text-xs">webhook-id</code>,
+                {' '}<code className="border border-border bg-card px-1 font-mono text-xs">webhook-timestamp</code> y <code className="border border-border bg-card px-1 font-mono text-xs">webhook-signature: v1,&lt;firma&gt;</code>.
+                La firma es un HMAC-SHA256 aplicado a <code className="border border-border bg-card px-1 font-mono text-xs">id.timestamp.cuerpo</code>. Verifícala antes de procesar el evento.
               </p>
             </details>
             <Button variant="outline" size="sm" onClick={() => { resetCreate.current(); setSecret(null); }}>Listo</Button>
@@ -112,12 +112,12 @@ export function WebhooksTab() {
                 <CardHeader>
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="min-w-0 space-y-1">
-                      <CardTitle className="break-all text-sm font-medium">{item.url}</CardTitle>
+                      <CardTitle className="break-all font-mono text-xs">{item.url}</CardTitle>
                       <CardDescription>
                         Creado el {new Date(item.created_at).toLocaleDateString('es')}
                       </CardDescription>
                     </div>
-                    <Badge variant={item.status === 'active' ? 'default' : 'secondary'}>
+                    <Badge variant={item.status === 'active' ? 'default' : 'secondary'} className={item.status === 'active' ? 'text-green' : undefined}>
                       {item.status === 'active' ? 'Activo' : 'Desactivado'}
                     </Badge>
                   </div>
@@ -125,7 +125,7 @@ export function WebhooksTab() {
                 <CardContent className="flex flex-wrap items-end justify-between gap-3">
                   <div className="flex max-w-full flex-wrap gap-1" aria-label="Eventos del webhook">
                     {item.event_types.map((type) => (
-                      <Badge key={type} variant="outline" className="max-w-full truncate" title={type}>
+                      <Badge key={type} variant="outline" className="max-w-full truncate font-mono text-xs" title={type}>
                         {type}
                       </Badge>
                     ))}

@@ -10,16 +10,16 @@ const tabs = [
 
 export function SettingsTabs() {
   return (
-    <nav aria-label="Secciones de ajustes" className="flex gap-1 overflow-x-auto border-b">
+    <nav aria-label="Secciones de ajustes" className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-border">
       {tabs.map(({ to, label }) => (
         <NavLink
           key={to}
           to={to}
           className={({ isActive }) => cn(
-            '-mb-px shrink-0 border-b-2 px-3 py-2 text-sm font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring',
+            '-mb-px shrink-0 border-b-2 px-3 py-2 text-sm text-muted-foreground transition-colors duration-[120ms] ease-out hover:text-foreground',
             isActive
-              ? 'border-primary text-foreground'
-              : 'border-transparent text-muted-foreground hover:text-foreground',
+              ? 'border-brass font-semibold text-foreground'
+              : 'border-transparent',
           )}
         >
           {label}

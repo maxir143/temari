@@ -119,7 +119,7 @@ export function AvailabilityEditor({
 
       <ul className="space-y-2" aria-label="Disponibilidad semanal">
         {days.map((day) => (
-          <li key={day.value} className="grid gap-2 rounded-lg border p-3 sm:grid-cols-[1fr_7rem_7rem] sm:items-center">
+          <li key={day.value} className="grid gap-2 border-b border-border p-3 sm:grid-cols-[1fr_7rem_7rem] sm:items-center">
             <div className="flex items-center gap-2">
               <Switch
                 id={`day-${day.value}`}
@@ -161,7 +161,7 @@ export function AvailabilityEditor({
         <Button type="submit" disabled={mutation.isPending}>
           {mutation.isPending ? 'Guardando…' : 'Guardar'}
         </Button>
-        {saved && <span role="status" className="text-sm text-emerald-700">Disponibilidad guardada.</span>}
+        {saved && <span role="status" className="text-sm text-green">Disponibilidad guardada.</span>}
       </div>
     </form>
   );
@@ -188,7 +188,7 @@ function TimeSelect({ id, label, value, options, disabled, describedBy, onChange
           id={id}
           aria-invalid={Boolean(describedBy)}
           aria-describedby={describedBy}
-          className="w-full"
+          className="w-full tabular-nums"
         >
           <SelectValue />
         </SelectTrigger>
