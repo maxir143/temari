@@ -13,7 +13,7 @@ export function AssistantBadge({ state }: { state: AssistantState }) {
     : state === 'handoff'
       ? 'default'
       : state === 'active'
-        ? 'secondary'
+        ? 'default'
         : 'outline';
   return <Badge variant={variant}>{assistantLabels[state]}</Badge>;
 }

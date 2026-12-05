@@ -2,11 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ConfirmDialog } from '../../components/confirm-dialog';
 import { Button } from '../../components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
 import { Input } from '../../components/ui/input';
-import { Label } from '../../components/ui/label';
 import { ApiError, command, query } from '../../lib/api';
-import { cn } from '../../lib/utils';
 import { saveErrorMessage, secretErrorMessage } from './errors';
 import { settingsKeys } from './keys';
 
@@ -47,6 +44,12 @@ function invalidKey(value: string): boolean {
   return value.trim().length < 8 || /\s/.test(value.trim());
 }
 
+function focusSlot(slot: SlotItem['slot']) {
+  const row = document.getElementById(`modelo-${slot}`);
+  row?.focus();
+  row?.scrollIntoView({ block: 'center' });
+}
+
 /** One registry for every account secret; slots only reference a secret id and a model id. */
 export function SecretsTab() {
   const queryClient = useQueryClient();
@@ -61,7 +64,7 @@ export function SecretsTab() {
 
   const [label, setLabel] = useState('assistant');
   const [value, setValue] = useState('');
-  const [rotations, setRotations] = useState<Record<string, string>>({});
+  const [rotating, setRotating] = useState<{ id: string; value: string } | null>(null);
   const [drafts, setDrafts] = useState<Record<string, { secret_id: string; model_id: string }>>({});
   const [target, setTarget] = useState<string | null>(null);
 
@@ -77,7 +80,7 @@ export function SecretsTab() {
 
   const refresh = async () => {
     setValue('');
-    setRotations({});
+    setRotating(null);
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: settingsKeys.secrets }),
       queryClient.invalidateQueries({ queryKey: settingsKeys.modelSlots }),
@@ -86,11 +89,11 @@ export function SecretsTab() {
 
   const add = useMutation({
     mutationFn: () => command('secret.set', { provider: 'openai', label: label.trim(), value: value.trim() }),
-    onSuccess: refresh,
+    onSuccess: () => { setLabel(''); return refresh(); },
   });
   const rotate = useMutation({
     mutationFn: (secret_id: string) => command('secret.rotate', {
-      secret_id, value: (rotations[secret_id] ?? '').trim(),
+      secret_id, value: (rotating?.id === secret_id ? rotating.value : '').trim(),
     }),
     onSuccess: refresh,
   });
@@ -104,11 +107,17 @@ export function SecretsTab() {
       secret_id: drafts[slot]?.secret_id ?? '',
       model_id: drafts[slot]?.model_id.trim() ?? '',
     }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsKeys.modelSlots }),
+    onSuccess: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: settingsKeys.secrets }),
+      queryClient.invalidateQueries({ queryKey: settingsKeys.modelSlots }),
+    ]),
   });
   const clearSlot = useMutation({
     mutationFn: (slot: SlotItem['slot']) => command('model_slot.clear', { slot }),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsKeys.modelSlots }),
+    onSuccess: () => Promise.all([
+      queryClient.invalidateQueries({ queryKey: settingsKeys.secrets }),
+      queryClient.invalidateQueries({ queryKey: settingsKeys.modelSlots }),
+    ]),
   });
 
   function addSecret(event: FormEvent) {
@@ -134,8 +143,10 @@ export function SecretsTab() {
     ? secretErrorMessage(error, saveErrorMessage(error, 'No pudimos guardar estos ajustes.'))
     : null;
 
+  const targetSecret = secretItems.find((secret) => secret.secret_id === target);
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-6">
       <p className="text-sm text-muted-foreground">
         Guarda tus credenciales cifradas por proveedor y asígnelas a cada uso del asistente.
         Solo se muestra la clave final; el valor nunca vuelve a salir de tu cuenta.
@@ -150,164 +161,238 @@ export function SecretsTab() {
         </div>
       )}
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm font-semibold">Claves</CardTitle>
-          <CardDescription>Una clave por proveedor y nombre; se puede usar en varios modelos.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {secretItems.map((secret) => (
-            <div key={secret.secret_id} className="space-y-2 border border-border p-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                <span className="font-medium">{secret.provider} · {secret.label}</span>
-                <span className="inline-flex items-center gap-2 font-mono text-xs">
-                  <span aria-hidden="true" className="size-2 border border-green" />
-                  ····{secret.last4} · v{secret.version}
-                </span>
-              </div>
-              <p className="text-xs text-muted-foreground">
-                Actualizada {formatDate(secret.rotated_at)}
-                {secret.in_use ? ' · en uso' : ' · sin uso'}
-              </p>
-              <div className="flex flex-wrap gap-2">
-                <Input
-                  type="password"
-                  className="max-w-xs font-mono text-xs md:text-xs"
-                  value={rotations[secret.secret_id] ?? ''}
-                  placeholder="Nueva clave"
-                  aria-label={`Rotar clave ${secret.label}`}
-                  onChange={(event) => setRotations((prev) => ({ ...prev, [secret.secret_id]: event.target.value }))}
-                />
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={rotate.isPending || invalidKey(rotations[secret.secret_id] ?? '')}
-                  onClick={() => rotate.mutate(secret.secret_id)}
-                >
-                  Rotar
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  disabled={remove.isPending || secret.in_use}
-                  title={secret.in_use ? 'Quita los modelos que la usan primero' : undefined}
-                  onClick={() => setTarget(secret.secret_id)}
-                >
-                  Quitar
-                </Button>
-              </div>
-              {Object.keys(secret.metadata).length > 0 && (
-                <p className="text-xs text-muted-foreground">
-                  {Object.entries(secret.metadata).map(([key, val]) => `${key}: ${val}`).join(' · ')}
-                </p>
-              )}
-            </div>
-          ))}
+      <section aria-labelledby="claves-title" className="space-y-3">
+        <div>
+          <h2 id="claves-title" className="text-sm font-semibold">Claves</h2>
+          <p className="text-sm text-muted-foreground">
+            Una clave por proveedor y nombre; se puede usar en varios modelos.
+          </p>
+        </div>
 
-          <form className="space-y-2 border-t pt-4" onSubmit={addSecret}>
-            <p className="text-sm font-semibold">Nueva clave</p>
-            <div className="flex flex-wrap gap-2">
-              <Input
-                className="max-w-[12rem]"
-                value={label}
-                placeholder="Nombre"
-                aria-label="Nombre de la clave"
-                onChange={(event) => setLabel(event.target.value)}
-              />
-              <Input
-                type="password"
-                className="max-w-sm font-mono text-xs md:text-xs"
-                value={value}
-                placeholder="sk-…"
-                aria-label="Valor de la clave"
-                onChange={(event) => setValue(event.target.value)}
-              />
-              <Button type="submit" size="sm" disabled={add.isPending || invalidKey(value)}>
-                {add.isPending ? 'Guardando…' : 'Guardar'}
-              </Button>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
+        <form
+          className="grid grid-cols-[12rem_minmax(0,1fr)_6rem] items-center gap-2 border-b border-border pb-4"
+          onSubmit={addSecret}
+        >
+          <Input
+            value={label}
+            placeholder="Nombre"
+            aria-label="Nombre de la clave"
+            onChange={(event) => setLabel(event.target.value)}
+          />
+          <Input
+            type="password"
+            className="font-mono text-xs"
+            value={value}
+            placeholder="sk-…"
+            aria-label="Valor de la clave"
+            onChange={(event) => setValue(event.target.value)}
+          />
+          <Button type="submit" className="w-24" disabled={add.isPending || invalidKey(value)}>
+            {add.isPending ? 'Guardando…' : 'Guardar'}
+          </Button>
+        </form>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-sm font-semibold">Modelos por uso</CardTitle>
-          <CardDescription>Cada uso elige una clave y un modelo; pueden usar proveedores distintos.</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-3">
-          {slotItems.map((slot) => {
-            const meta = slotLabels[slot.slot];
-            const draft = drafts[slot.slot] ?? { secret_id: '', model_id: '' };
-            return (
-              <div key={slot.slot} className="space-y-2 border border-border p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-                  <span className="font-medium">{meta.title}</span>
-                  <span className="inline-flex items-center gap-2 text-muted-foreground">
-                    <span
-                      aria-hidden="true"
-                      className={cn('size-2 border', slot.secret_id ? 'border-green' : 'border-border')}
-                    />
-                    {slot.secret_id ? `${slot.provider} · ${slot.model_id}` : meta.hint}
-                  </span>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <select
-                    className="h-9 max-w-xs border border-input bg-transparent px-3 font-mono text-xs"
-                    aria-label={`Clave para ${meta.title}`}
-                    value={draft.secret_id}
-                    onChange={(event) => setDrafts((prev) => ({
-                      ...prev, [slot.slot]: { ...draft, secret_id: event.target.value },
-                    }))}
-                  >
-                    <option value="">Sin clave</option>
-                    {secretItems.map((secret) => (
-                      <option key={secret.secret_id} value={secret.secret_id}>
-                        {secret.provider} · {secret.label} · ····{secret.last4}
-                      </option>
-                    ))}
-                  </select>
-                  <Input
-                    className="max-w-xs font-mono text-xs md:text-xs"
-                    value={draft.model_id}
-                    placeholder="gpt-…"
-                    aria-label={`Modelo para ${meta.title}`}
-                    onChange={(event) => setDrafts((prev) => ({
-                      ...prev, [slot.slot]: { ...draft, model_id: event.target.value },
-                    }))}
-                  />
-                  <Button
-                    size="sm"
-                    disabled={saveSlot.isPending || !draft.secret_id || !draft.model_id.trim()}
-                    onClick={() => saveSlot.mutate(slot.slot)}
-                  >
-                    Guardar
-                  </Button>
-                  {slot.secret_id && (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={clearSlot.isPending}
-                      onClick={() => clearSlot.mutate(slot.slot)}
+        {secretItems.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Aún no hay claves.</p>
+        ) : (
+          <ul>
+            {secretItems.map((secret) => {
+              const editing = rotating?.id === secret.secret_id;
+              const users = slotItems.filter((slot) => slot.secret_id === secret.secret_id);
+              const blocked = users.length > 0 || secret.in_use;
+              const noteId = `clave-${secret.secret_id}-en-uso`;
+              const details = [
+                secret.provider,
+                `v${secret.version}`,
+                `Creada ${formatDate(secret.created_at)}`,
+                ...(secret.rotated_at !== secret.created_at
+                  ? [`Rotada ${formatDate(secret.rotated_at)}`]
+                  : []),
+                ...Object.entries(secret.metadata).map(([key, val]) => `${key}: ${val}`),
+              ];
+
+              return (
+                <li key={secret.secret_id} className="border-b border-border py-2">
+                  <div className="grid grid-cols-[12rem_minmax(0,1fr)_6rem_6rem] items-center gap-2">
+                    <span className="truncate text-sm font-semibold" title={secret.label}>
+                      {secret.label}
+                    </span>
+                    {editing ? (
+                      <Input
+                        autoFocus
+                        type="password"
+                        className="font-mono text-xs"
+                        value={rotating.value}
+                        placeholder="Pega la nueva clave"
+                        aria-label={`Nueva clave para ${secret.label}`}
+                        onChange={(event) => setRotating({ id: secret.secret_id, value: event.target.value })}
+                        onKeyDown={(event) => {
+                          if (event.key === 'Escape') {
+                            setRotating(null);
+                          } else if (event.key === 'Enter') {
+                            event.preventDefault();
+                            if (!invalidKey(rotating.value)) rotate.mutate(secret.secret_id);
+                          }
+                        }}
+                      />
+                    ) : (
+                      <button
+                        type="button"
+                        className="h-8 w-full cursor-text border border-border bg-card px-2.5 text-left font-mono text-xs hover:border-input"
+                        aria-label={`Rotar clave ${secret.label}`}
+                        onClick={() => setRotating({ id: secret.secret_id, value: '' })}
+                      >
+                        <span aria-hidden="true" className="select-none blur-[3px]">sk-••••••••••••••••</span>
+                        {secret.last4}
+                      </button>
+                    )}
+                    {editing ? (
+                      <Button
+                        className="w-24"
+                        disabled={rotate.isPending || invalidKey(rotating.value)}
+                        onClick={() => rotate.mutate(secret.secret_id)}
+                      >
+                        Rotar
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        className="w-24"
+                        onClick={() => setRotating({ id: secret.secret_id, value: '' })}
+                      >
+                        Rotar
+                      </Button>
+                    )}
+                    {editing ? (
+                      <Button variant="ghost" className="w-24" onClick={() => setRotating(null)}>
+                        Cancelar
+                      </Button>
+                    ) : (
+                      <Button
+                        variant="ghost"
+                        className="w-24"
+                        disabled={remove.isPending || blocked}
+                        aria-describedby={blocked ? noteId : undefined}
+                        onClick={() => setTarget(secret.secret_id)}
+                      >
+                        Quitar
+                      </Button>
+                    )}
+                  </div>
+                  <p className="flex flex-wrap gap-x-3 text-xs text-muted-foreground">
+                    {details.map((detail, index) => <span key={index}>{detail}</span>)}
+                    {blocked && (
+                      <span id={noteId}>
+                        En uso por {users.map((user, index) => (
+                          <span key={user.slot}>
+                            {index > 0 && ', '}
+                            <a
+                              href={`#modelo-${user.slot}`}
+                              className="underline decoration-brass underline-offset-2"
+                              onClick={(event) => {
+                                event.preventDefault();
+                                focusSlot(user.slot);
+                              }}
+                            >
+                              {slotLabels[user.slot].title}
+                            </a>
+                          </span>
+                        ))}. Quítala de esos modelos para poder borrarla.
+                      </span>
+                    )}
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+
+      <section aria-labelledby="modelos-title" className="space-y-3">
+        <div>
+          <h2 id="modelos-title" className="text-sm font-semibold">Modelos por uso</h2>
+          <p className="text-sm text-muted-foreground">
+            Cada uso elige una clave y un modelo; pueden usar proveedores distintos.
+          </p>
+        </div>
+        {secretItems.length === 0 ? (
+          <p className="text-sm text-muted-foreground">
+            Guarda una clave primero para asignarla a un modelo.
+          </p>
+        ) : (
+          <ul>
+            {slotItems.map((slot) => {
+              const meta = slotLabels[slot.slot];
+              const draft = drafts[slot.slot] ?? { secret_id: '', model_id: '' };
+              const dirty = draft.secret_id !== (slot.secret_id ?? '')
+                || draft.model_id.trim() !== (slot.model_id ?? '');
+              const saved = Boolean(slot.secret_id);
+
+              return (
+                <li key={slot.slot} id={`modelo-${slot.slot}`} tabIndex={-1} className="border-b border-border py-2">
+                  <div className="grid grid-cols-[12rem_14rem_minmax(0,1fr)_6rem] items-center gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold">{meta.title}</p>
+                      <p className="text-xs text-muted-foreground">{meta.hint}</p>
+                    </div>
+                    <select
+                      className="h-8 w-full border border-input bg-transparent px-2 font-mono text-xs"
+                      aria-label={`Clave para ${meta.title}`}
+                      value={draft.secret_id}
+                      onChange={(event) => setDrafts((prev) => ({
+                        ...prev, [slot.slot]: { ...draft, secret_id: event.target.value },
+                      }))}
                     >
-                      Quitar modelo
-                    </Button>
-                  )}
-                </div>
-              </div>
-            );
-          })}
-          {secretItems.length === 0 && (
-            <Label>Guarda una clave primero para asignarla a un modelo.</Label>
-          )}
-        </CardContent>
-      </Card>
+                      <option value="">Sin clave</option>
+                      {secretItems.map((secret) => (
+                        <option key={secret.secret_id} value={secret.secret_id}>
+                          {secret.label}
+                        </option>
+                      ))}
+                    </select>
+                    <Input
+                      className="font-mono text-xs"
+                      value={draft.model_id}
+                      placeholder="gpt-…"
+                      aria-label={`Modelo para ${meta.title}`}
+                      onChange={(event) => setDrafts((prev) => ({
+                        ...prev, [slot.slot]: { ...draft, model_id: event.target.value },
+                      }))}
+                    />
+                    {dirty ? (
+                      <Button
+                        className="w-24"
+                        disabled={saveSlot.isPending || !draft.secret_id || !draft.model_id.trim()}
+                        onClick={() => saveSlot.mutate(slot.slot)}
+                      >
+                        Guardar
+                      </Button>
+                    ) : saved ? (
+                      <Button
+                        variant="outline"
+                        className="w-24"
+                        disabled={clearSlot.isPending}
+                        onClick={() => clearSlot.mutate(slot.slot)}
+                      >
+                        Quitar
+                      </Button>
+                    ) : (
+                      <Button variant="outline" className="w-24" disabled>Guardar</Button>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
 
       <ConfirmDialog
         open={target !== null}
         onOpenChange={(open) => { if (!open) setTarget(null); }}
         title="Quitar clave"
-        description="Se borrará la credencial cifrada. Los modelos que la usan deben quitarse antes."
+        description={`Se borrará la clave cifrada «${targetSecret?.label ?? ''}». No se puede deshacer.`}
+        confirmText={targetSecret?.label ?? ''}
         confirmLabel="Quitar"
         destructive
         onConfirm={() => { if (target) remove.mutate(target); }}

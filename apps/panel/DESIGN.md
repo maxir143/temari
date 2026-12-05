@@ -135,17 +135,24 @@ Square corners everywhere: `--radius-sm/md/lg/xl` are all `0px`. Badges, buttons
 
 ### Buttons and badges
 - **Button:** sans 14px semibold, square, `h-8` default (`sm` `h-7`, `xs` `h-6`, `lg` `h-9`, icon `size-8`), `px-3` default. Variants keep their names and behavior: `default` ink fill/white text + ink border, `destructive` coral fill/white text + coral border, `outline` paper fill + ink border, `secondary` paper-lift fill + `line` border, `ghost` borderless with paper-lift hover, `link` borderless ink text with brass underline. Disabled is 55% opacity.
-- **Badge:** square, 1px border, mono 11px uppercase, `0.06em` tracking. `default` green-wash/green, `secondary` paper-lift/ink-soft, `destructive` paper/coral, `outline` transparent/ink-soft, `ghost` paper-lift hover, `link` ink text with brass underline. Stage badges: `appointment` default, `trash` destructive, rest secondary. Assistant badges: `opted_out` destructive, `handoff` default, `active` secondary, `paused` outline.
+- **Badge:** square, 1px border, mono 11px uppercase, `0.06em` tracking. `default` green-wash/green, `secondary` paper-lift/ink-soft, `destructive` paper/coral, `outline` transparent/ink-soft, `ghost` paper-lift hover, `link` ink text with brass underline. Stage badges: `appointment` default, `trash` destructive, rest secondary. Assistant badges: `opted_out` destructive, `handoff` and `active` default, `paused` outline.
 
 ### Fields, cards and overlays
 - **Inputs:** `Input` and `SelectTrigger` are `h-8`, paper fill, 1px ink border, 14px; `Textarea` uses the same field with a `min-h-16`; the composer's channel `<select>` is `h-9`. `aria-invalid` turns the border coral; focus is global.
 - **Card:** paper-lift fill, 1px `line` border, square, `py-6`, `gap-6`; `CardTitle` is sans 14px semibold. Login card is paper-lift with a 1px ink outer rule and an inset hairline outline.
 - **Dialog and overlays:** content is white with a 1px ink border, `p-6`, `max-w-[calc(100%-2rem)]` (`sm:max-w-lg`); overlay is ink at 40%; menu, select and popover surfaces are white with a 1px ink border. Menu items hover/focus to `accent` (green-wash), destructive items to coral text. No shadow.
+- **Typed confirmation:** `ConfirmDialog` with `confirmText` adds a mono input labeled `Escribe <name> para confirmar`; confirm stays disabled until the text matches exactly. Key removal uses it; rule in `docs/heuristics.md` under "Panel UI".
 
 ### Controls and navigation
 - **Switch:** `h-4 w-7`, paper track with 1px ink border; checked becomes green with a green border; the square `size-3` thumb moves 3.5 and turns from ink to paper. Color-only transition at 120ms.
 - **Nav item:** ink-soft 14px, `px-3 py-2`, hover paper + ink, active = 1px `line` border + paper fill + 600 ink and `aria-current="page"`. The only nav is the header's horizontal strip.
 - **Settings tabs:** bottom `line` rule; active tab has a 2px brass bottom border, ink text and 600 weight; inactive tabs are ink-soft with a transparent border and ink hover. Tabs, in order: Fuentes y canales, Claves y modelos, Disponibilidad, Webhooks, Cuenta. `Cuenta` is read-only: Cards hold `dl` grids for Inmobiliaria (Nombre, País, Zona horaria) and Tu usuario (Correo in mono, Rol); no account update command exists.
+
+### Claves y modelos
+- **Sections:** plain `h2` + muted description, no nested cards. Rows are slim (`py-2`) with a 1px `line` bottom rule. The new-key form comes first and spans the section: name input, mono password input, `w-24` Guardar button.
+- **Key row:** label, then an input-like button with a blurred placeholder and the real `last4` (`font-mono text-xs`) that opens an inline rotate input. Two `w-24` action slots: Rotar/Quitar idle, Rotar/Cancelar editing. A second muted `text-xs` line holds flex-wrap spans: provider, version, Creada, Rotada only when rotated, metadata entries.
+- **Blocked key:** Quitar is disabled and `aria-describedby` points to "En uso por <links>" — brass-underlined model titles that focus and scroll to their row, followed by "Quítala de esos modelos para poder borrarla."
+- **Model slot row:** title + muted hint, key `<select>` (labels only), mono model input, one `w-24` action: Guardar when dirty, Quitar when saved and clean, disabled outline Guardar when untouched.
 
 ### Inbox surfaces
 - **Lead row:** 1px `line` bottom separator; active row is green-wash (`accent`), others hover paper-lift. Truncated 14px semibold title, mono 11px `tabular-nums` time, ink-soft last message, stage and assistant badges below.

@@ -45,6 +45,12 @@ These rules are for problems that kept recurring in nolab-marketplace, nolab-lam
 - **PGlite unit tests do not prove driver behavior; the compose smoke test does** — in M0, `claimBatch` passed every PGlite test but returned no rows on postgres-js, because the result shapes differ. Prefer the query builder over raw `execute`.
 - **Tests run in CI or they do not exist** — axia's ~62 Deno tests were outside the test glob, so they never ran.
 
+## Panel UI
+
+- **Irreversible removal of a named resource asks the user to type its name (`ConfirmDialog` `confirmText`)** — a removed key or webhook cannot come back: only ciphertext is stored and the value never leaves the account.
+- **A blocked action says why and links to what blocks it** — a silently disabled "Quitar" sends users hunting for the model that still uses the key.
+- **Row actions keep fixed slots; a state change swaps the label, not the layout** — buttons that appear or resize move the target under the cursor.
+
 ## Docs and memory
 
 - **Docs hold rules and decisions; code holds facts** — versions, counts and paths in prose went stale in all 3 repos.
