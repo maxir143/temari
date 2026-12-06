@@ -208,12 +208,10 @@ describe('Outlook Graph API', () => {
     expect(JSON.parse(String(replyInit?.body))).toEqual({ comment: input.body });
   });
 
-  it('treats a body-read failure on a send as ambiguous and keeps an empty 2xx body a success', async () => {
+  it('treats a 2xx send as accepted even when its body cannot be read', async () => {
     const input = { subject: 'Hola', body: 'Hola', to: 'lead@example.com' };
     const stalled = (async () => brokenBody(202)) as unknown as typeof fetch;
-    const error = await sendOutlookMessage(input, TOKEN, stalled).catch((cause: unknown) => cause);
-    expect(error).toBeInstanceOf(OutlookRetryableError);
-    expect((error as OutlookRetryableError).definiteNonAcceptance).toBe(false);
+    await expect(sendOutlookMessage(input, TOKEN, stalled)).resolves.toBeUndefined();
 
     const empty = (async () => new Response(null, { status: 202 })) as unknown as typeof fetch;
     await expect(sendOutlookMessage(input, TOKEN, empty)).resolves.toBeUndefined();

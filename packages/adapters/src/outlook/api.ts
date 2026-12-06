@@ -129,13 +129,12 @@ async function outlookJson(response: Response): Promise<unknown> {
   try {
     text = await response.text();
   } catch {
-    // The body read can abort after Graph accepted a send: ambiguous, never a definite failure.
+    // The body read can abort after the headers arrived: retryable, never a definite answer.
     throw new OutlookRetryableError('outlook response unreadable');
   }
   try {
     return JSON.parse(text);
   } catch {
-    // sendMail and reply answer 202 with no body.
     return null;
   }
 }
@@ -308,5 +307,7 @@ export async function sendOutlookMessage(
     // A timeout may fire after Graph accepted the request: it surfaces as ambiguous, never definite.
     signal: AbortSignal.timeout(60_000),
   }, fetchImpl);
+  // A 2xx status is Graph's acceptance and the body is empty: never let a body read make it ambiguous.
+  if (response.ok) return;
   await outlookJson(response);
 }

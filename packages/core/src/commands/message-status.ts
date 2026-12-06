@@ -61,7 +61,11 @@ export const messageStatusHandler: Handler = async (tx, input, ctx) => {
       ))
       .returning({ id: messages.id });
     if (updated.length === 0) {
-      return { output: { message_id: message.id, status: from }, events: [] };
+      // A concurrent commit changed the row after the read: report what it holds now.
+      const [current] = await tx.select({ status: messages.status }).from(messages)
+        .where(eq(messages.id, message.id)).limit(1);
+      if (!current) throw new CommandError('invalid_input', 'message not found');
+      return { output: { message_id: message.id, status: current.status as MessageStatus }, events: [] };
     }
   }
   if (from !== parsed.status) {
