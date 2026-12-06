@@ -32,7 +32,7 @@ Move every inbound payload through the three [ETL phases](../glossary.md) — ex
 
 - **Problem:** mapping may call a vendor and emit a command; one worker event doing both would repeat the vendor call whenever the command failed.
 - **Choice:** extract stores the raw record (or quarantine row) before parsing; transform maps it to a neutral lead stored on the record; load runs `lead.ingest` from that stored lead. States are `received → transformed → loaded` or `blocked` at the failed phase; replay resumes there.
-- **Keep aligned:** [inbound commands](../../packages/contracts/src/commands/inbound.ts), [inbound events](../../packages/contracts/src/events/inbound.ts), [accept handler](../../packages/core/src/commands/inbound-accept.ts), [map handler](../../packages/core/src/commands/inbound-map.ts), [replay handler](../../packages/core/src/commands/inbound-replay.ts), [subscriber](../../apps/worker/src/subscribers.ts).
+- **Keep aligned:** [inbound commands](../../packages/contracts/src/commands/inbound.ts), [inbound events](../../packages/contracts/src/events/inbound.ts), [accept handler](../../packages/core/src/commands/inbound-accept.ts), [transform handler](../../packages/core/src/commands/inbound-transform.ts), [load handler](../../packages/core/src/commands/inbound-load.ts), [replay handler](../../packages/core/src/commands/inbound-replay.ts), [subscriber](../../apps/worker/src/subscribers.ts).
 
 ### Connections identify the tenant
 

@@ -30,6 +30,6 @@ export const inboundBlockedV1 = {
     connection_id: z.uuid(),
     source: LeadSource,
     reason: z.string(),
-    phase: z.enum(['transform', 'load']),
+    phase: z.enum(['transform', 'load']).optional(),
   }),
 } as const;

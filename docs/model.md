@@ -151,7 +151,7 @@ stateDiagram-v2
     blocked --> received : inbound.replay · user|api_key · transform failed, no live received event
     blocked --> transformed : inbound.replay · user|api_key · load failed, no live received event
 ```
-Replay re-emits only when no received event is queued or processing ([inbound-replay.ts:27](../packages/core/src/commands/inbound-replay.ts#L27)).
+Replay re-emits only when no live event of the type it would re-emit is queued or processing — a received event when resuming transform, a transformed one when resuming load ([inbound-replay.ts:27](../packages/core/src/commands/inbound-replay.ts#L27)).
 
 ### 3.7 Connection
 ```mermaid
