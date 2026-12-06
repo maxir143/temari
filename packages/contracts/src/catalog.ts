@@ -25,7 +25,7 @@ import {
 import { inboundAccept, inboundMap, inboundReplay } from './commands/inbound.ts';
 import { leadImportCsv } from './commands/lead-import.ts';
 import { leadOptOut, leadOptOutResolve } from './commands/lead-opt-out.ts';
-import { leadIngest } from './commands/lead.ts';
+import { leadIngest, leadReopen, leadTrash } from './commands/lead.ts';
 import { waitlistJoin } from './commands/waitlist.ts';
 import { webhookCreate, webhookDelete, webhookFanout } from './commands/webhook.ts';
 import {
@@ -61,6 +61,7 @@ import {
   leadOptOutResolvedV1,
   leadQualifiedV1,
   leadReinquiredV1,
+  leadStageChangedV1,
 } from './events/lead.ts';
 import {
   propertyIngestedV1, propertyMergedV1, propertyUpdatedV1,
@@ -90,6 +91,8 @@ export const commands = {
   [apikeyRevoke.name]: apikeyRevoke,
   [leadIngest.name]: leadIngest,
   [leadImportCsv.name]: leadImportCsv,
+  [leadTrash.name]: leadTrash,
+  [leadReopen.name]: leadReopen,
   [leadOptOut.name]: leadOptOut,
   [leadOptOutResolve.name]: leadOptOutResolve,
   [leadQualify.name]: leadQualify,
@@ -148,6 +151,7 @@ export const events = {
   [leadQualifiedV1.type]: leadQualifiedV1,
   [leadHandedOffV1.type]: leadHandedOffV1,
   [leadAssistantResumedV1.type]: leadAssistantResumedV1,
+  [leadStageChangedV1.type]: leadStageChangedV1,
   [messageOutboundRequestedV1.type]: messageOutboundRequestedV1,
   [messageReceivedV1.type]: messageReceivedV1,
   [messageStatusChangedV1.type]: messageStatusChangedV1,

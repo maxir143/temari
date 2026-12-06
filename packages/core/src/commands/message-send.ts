@@ -9,6 +9,7 @@ import {
 import { canSend } from '../conversations/policy.ts';
 import { isSimulatedAddress } from '../conversations/simulated.ts';
 import { accounts, connections, leads, messages } from '../db/schema.ts';
+import { moveLeadStage, type Stage } from '../leads/stage.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { Handler } from '../pipeline.ts';
@@ -96,30 +97,30 @@ export const messageSendHandler: Handler = async (tx, input, ctx) => {
     status: 'queued',
     sentBy: ctx.actor,
   });
-  // The lead row is locked above, so one statement both applies the stage change
-  // and bumps updated_at: active conversations rise to the top of lead.list.
-  await tx.update(leads)
-    .set({
-      ...(lead.stage === 'new' ? { stage: 'contacted' as const } : {}),
-      updatedAt: new Date(),
-    })
-    .where(and(
-      eq(leads.id, lead.id),
-      eq(leads.accountId, ctx.accountId),
-    ));
+  // The lead row is locked above, so the guarded move and the updated_at touch
+  // take one statement: active conversations rise to the top of lead.list.
+  const stageEvents = await moveLeadStage(tx, {
+    accountId: ctx.accountId,
+    leadId: lead.id,
+    from: lead.stage as Stage,
+    to: lead.stage === 'new' ? 'contacted' : lead.stage as Stage,
+  });
 
   return {
     output: { message_id: messageId },
-    events: [{
-      type: 'temari.message.outbound_requested.v1',
-      accountId: ctx.accountId,
-      subject: `message/${messageId}`,
-      data: {
-        message_id: messageId,
-        conversation_id: conversation.id,
-        channel: parsed.channel,
-        connection_id: connection.id,
+    events: [
+      {
+        type: 'temari.message.outbound_requested.v1',
+        accountId: ctx.accountId,
+        subject: `message/${messageId}`,
+        data: {
+          message_id: messageId,
+          conversation_id: conversation.id,
+          channel: parsed.channel,
+          connection_id: connection.id,
+        },
       },
-    }],
+      ...stageEvents,
+    ],
   };
 };

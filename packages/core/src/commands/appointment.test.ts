@@ -143,7 +143,8 @@ describe('activities and agent availability', () => {
       const [lead] = await db.select().from(leads).where(eq(leads.id, leadId));
       expect(lead?.stage).toBe('appointment');
 
-      const [event] = await db.select().from(outbox);
+      const [event] = await db.select().from(outbox)
+        .where(eq(outbox.type, 'temari.appointment.booked.v1'));
       expect(event).toMatchObject({
         type: 'temari.appointment.booked.v1',
         accountId: accountA,
@@ -155,6 +156,12 @@ describe('activities and agent availability', () => {
         user_id: agentMx,
         starts_at: result.starts_at,
         ends_at: result.ends_at,
+      });
+
+      const [stageEvent] = await db.select().from(outbox)
+        .where(eq(outbox.type, 'temari.lead.stage_changed.v1'));
+      expect(stageEvent?.envelope.data).toEqual({
+        lead_id: leadId, from: 'new', to: 'appointment',
       });
     });
 

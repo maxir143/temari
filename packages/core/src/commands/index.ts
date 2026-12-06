@@ -22,6 +22,8 @@ import { leadImportCsvHandler } from './lead-import-csv.ts';
 import { leadOptOutHandler } from './lead-opt-out.ts';
 import { leadOptOutResolveHandler } from './lead-opt-out-resolve.ts';
 import { leadIngestHandler } from './lead-ingest.ts';
+import { leadReopenHandler } from './lead-reopen.ts';
+import { leadTrashHandler } from './lead-trash.ts';
 import { leadAssistantClaimHandler } from './lead-assistant-claim.ts';
 import { leadAssistantReleaseHandler } from './lead-assistant-release.ts';
 import { leadAssistantResumeHandler } from './lead-assistant-resume.ts';
@@ -76,6 +78,8 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'appointment.cancel': appointmentCancelHandler,
     'lead.ingest': leadIngestHandler,
     'lead.import_csv': leadImportCsvHandler,
+    'lead.trash': leadTrashHandler,
+    'lead.reopen': leadReopenHandler,
     'lead.opt_out': leadOptOutHandler,
     'lead.opt_out_resolve': leadOptOutResolveHandler,
     'lead.qualify': leadQualifyHandler,

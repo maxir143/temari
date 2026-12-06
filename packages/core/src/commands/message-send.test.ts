@@ -91,7 +91,7 @@ describe('message.send', () => {
       leadAddress: phone,
     });
 
-    expect(result.events).toHaveLength(1);
+    expect(result.events).toHaveLength(2);
     expect(result.events[0]).toMatchObject({
       type: 'temari.message.outbound_requested.v1',
       accountId: accountA,
@@ -110,6 +110,10 @@ describe('message.send', () => {
       'message_id',
     ]);
     expect(isInternalEvent(result.events[0]!.type)).toBe(true);
+    expect(result.events[1]).toMatchObject({
+      type: 'temari.lead.stage_changed.v1',
+      data: { lead_id: leadId, from: 'new', to: 'contacted' },
+    });
   });
 
   it('moves a new lead to contacted when it queues a message', async () => {

@@ -2,6 +2,7 @@ import { appointmentBook } from '@temari/contracts';
 import { and, eq, gt, isNull, lt, or } from 'drizzle-orm';
 import { localTime } from '../assistant/slots.ts';
 import { activities, agentAvailability, leads, memberships } from '../db/schema.ts';
+import { moveLeadStage, type Stage } from '../leads/stage.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { Handler } from '../pipeline.ts';
@@ -105,11 +106,14 @@ export const appointmentBookHandler: Handler = async (tx, input, ctx) => {
     createdAt: now,
     updatedAt: now,
   });
-  if (lead.stage !== 'trash') {
-    await tx.update(leads)
-      .set({ stage: 'appointment', updatedAt: now })
-      .where(eq(leads.id, lead.id));
-  }
+  // A trashed lead keeps its stage: the visit is recorded, not the lead reopened.
+  const stageEvents = lead.stage === 'trash' ? [] : await moveLeadStage(tx, {
+    accountId,
+    leadId: lead.id,
+    from: lead.stage as Stage,
+    to: 'appointment',
+    now,
+  });
 
   return {
     output: {
@@ -117,17 +121,20 @@ export const appointmentBookHandler: Handler = async (tx, input, ctx) => {
       starts_at: startsAt.toISOString(),
       ends_at: endsAt.toISOString(),
     },
-    events: [{
-      type: 'temari.appointment.booked.v1',
-      accountId,
-      subject: `activity/${activityId}`,
-      data: {
-        activity_id: activityId,
-        lead_id: lead.id,
-        user_id: parsed.user_id,
-        starts_at: startsAt.toISOString(),
-        ends_at: endsAt.toISOString(),
+    events: [
+      {
+        type: 'temari.appointment.booked.v1',
+        accountId,
+        subject: `activity/${activityId}`,
+        data: {
+          activity_id: activityId,
+          lead_id: lead.id,
+          user_id: parsed.user_id,
+          starts_at: startsAt.toISOString(),
+          ends_at: endsAt.toISOString(),
+        },
       },
-    }],
+      ...stageEvents,
+    ],
   };
 };

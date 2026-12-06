@@ -28,3 +28,18 @@ export const leadIngest = {
   }),
   output: z.object({ lead_id: z.uuid(), created: z.boolean() }),
 } as const;
+
+export const leadTrash = {
+  name: 'lead.trash',
+  input: z.object({
+    lead_id: z.uuid(),
+    reason: z.string().trim().min(1).max(500),
+  }),
+  output: z.object({ lead_id: z.uuid() }),
+} as const;
+
+export const leadReopen = {
+  name: 'lead.reopen',
+  input: z.object({ lead_id: z.uuid() }),
+  output: z.object({ lead_id: z.uuid() }),
+} as const;

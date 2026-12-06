@@ -39,6 +39,8 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'appointment.cancel': 'leads:write',
   'lead.ingest': 'leads:write',
   'lead.import_csv': 'leads:write',
+  'lead.trash': 'leads:write',
+  'lead.reopen': 'leads:write',
   'lead.opt_out': 'leads:write',
   'lead.opt_out_resolve': 'leads:write',
   'lead.qualify': 'leads:write',
