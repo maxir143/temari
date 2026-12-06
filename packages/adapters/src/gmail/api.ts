@@ -133,8 +133,15 @@ async function gmailJson(response: Response): Promise<unknown> {
     if (code === 'invalid_grant') throw new GmailInvalidGrantError();
     throw new GmailStatusError(response.status, code);
   }
+  let text: string;
   try {
-    return await response.json();
+    text = await response.text();
+  } catch {
+    // The body read can abort after Gmail accepted a send: ambiguous, never a definite failure.
+    throw new GmailRetryableError('gmail response unreadable');
+  }
+  try {
+    return JSON.parse(text);
   } catch {
     throw new Error('invalid gmail response');
   }
@@ -176,12 +183,16 @@ export async function refreshGmailToken(
   app: GmailOAuthApp,
   fetchImpl: typeof fetch = fetch,
 ): Promise<GmailTokens> {
-  const response = await gmailFetch(TOKEN_URL, form({
-    refresh_token: refreshToken,
-    client_id: app.clientId,
-    client_secret: app.clientSecret,
-    grant_type: 'refresh_token',
-  }), fetchImpl);
+  // Same 60s cap as the send: the refresh and the send together stay inside the message.retry gate.
+  const response = await gmailFetch(TOKEN_URL, {
+    ...form({
+      refresh_token: refreshToken,
+      client_id: app.clientId,
+      client_secret: app.clientSecret,
+      grant_type: 'refresh_token',
+    }),
+    signal: AbortSignal.timeout(60_000),
+  }, fetchImpl);
   const parsed = tokenResponse.safeParse(await gmailJson(response));
   if (!parsed.success) throw new Error('invalid gmail token response');
   return parsed.data;

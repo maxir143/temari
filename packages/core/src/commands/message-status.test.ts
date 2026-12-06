@@ -161,4 +161,29 @@ describe('message.status', () => {
       message: 'invalid status transition: received -> sent',
     });
   });
+
+  it('with expected_from, changes nothing when the message already left that status', async () => {
+    await change(db, { message_id: messageId, status: 'sending' });
+    const result = await change(db, {
+      message_id: messageId,
+      status: 'failed',
+      error: 'connection_disabled',
+      expected_from: 'queued',
+    });
+    expect(result).toMatchObject({ output: { status: 'sending' }, events: [] });
+    const [message] = await db.select().from(messages);
+    expect(message).toMatchObject({ status: 'sending', error: null });
+  });
+
+  it('with expected_from, applies while the message still has that status', async () => {
+    const result = await change(db, {
+      message_id: messageId,
+      status: 'failed',
+      error: 'connection_disabled',
+      expected_from: 'queued',
+    });
+    expect(result.output.status).toBe('failed');
+    const [message] = await db.select().from(messages);
+    expect(message).toMatchObject({ status: 'failed', error: 'connection_disabled' });
+  });
 });

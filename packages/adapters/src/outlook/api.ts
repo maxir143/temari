@@ -125,8 +125,15 @@ async function outlookJson(response: Response): Promise<unknown> {
     if (code === 'invalid_grant') throw new OutlookInvalidGrantError();
     throw new OutlookStatusError(response.status, code);
   }
+  let text: string;
   try {
-    return await response.json();
+    text = await response.text();
+  } catch {
+    // The body read can abort after Graph accepted a send: ambiguous, never a definite failure.
+    throw new OutlookRetryableError('outlook response unreadable');
+  }
+  try {
+    return JSON.parse(text);
   } catch {
     // sendMail and reply answer 202 with no body.
     return null;
@@ -186,13 +193,17 @@ export async function refreshOutlookToken(
   app: OutlookOAuthApp,
   fetchImpl: typeof fetch = fetch,
 ): Promise<OutlookTokens> {
-  const response = await outlookFetch(TOKEN_URL, form({
-    client_id: app.clientId,
-    client_secret: app.clientSecret,
-    refresh_token: refreshToken,
-    grant_type: 'refresh_token',
-    scope: TOKEN_SCOPE,
-  }), fetchImpl);
+  // Same 60s cap as the send: the refresh and the send together stay inside the message.retry gate.
+  const response = await outlookFetch(TOKEN_URL, {
+    ...form({
+      client_id: app.clientId,
+      client_secret: app.clientSecret,
+      refresh_token: refreshToken,
+      grant_type: 'refresh_token',
+      scope: TOKEN_SCOPE,
+    }),
+    signal: AbortSignal.timeout(60_000),
+  }, fetchImpl);
   const parsed = tokenResponse.safeParse(await outlookJson(response));
   if (!parsed.success) throw new Error('invalid outlook token response');
   return parsed.data;

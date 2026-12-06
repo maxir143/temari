@@ -89,6 +89,8 @@ export const messageStatus = {
       provider_message_id: z.string().trim().min(1).max(200).optional(),
       status: MessageStatus,
       error: z.string().max(500).optional(),
+      /** Apply only while the message still has this status; otherwise change nothing. */
+      expected_from: MessageStatus.optional(),
     })
     .refine(
       (value) => {

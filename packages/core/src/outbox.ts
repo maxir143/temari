@@ -58,7 +58,10 @@ export async function claimBatch(db: Db, limit: number): Promise<ClaimedEvent[]>
         ELSE 'ingest:' || (${outbox.envelope}->'data'->>'connection_id')
       END
       WHERE ${outbox.lane} IS NULL
-        AND ${outbox.status} = 'queued'
+        AND (
+          ${outbox.status} = 'queued'
+          OR (${outbox.status} = 'processing' AND ${outbox.lockedAt} < now() - interval '5 minutes')
+        )
         AND ${outbox.type} IN (
           'temari.message.outbound_requested.v1',
           'temari.webhook.delivery_requested.v1',

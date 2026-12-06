@@ -34,6 +34,9 @@ export const messageStatusHandler: Handler = async (tx, input, ctx) => {
   if (!message) throw new CommandError('invalid_input', 'message not found');
 
   const from = message.status as MessageStatus;
+  if (parsed.expected_from && from !== parsed.expected_from) {
+    return { output: { message_id: message.id, status: from }, events: [] };
+  }
   if (!isForwardStatus(from, parsed.status)) {
     throw new CommandError('invalid_input', `invalid status transition: ${from} -> ${parsed.status}`);
   }
@@ -44,14 +47,22 @@ export const messageStatusHandler: Handler = async (tx, input, ctx) => {
     : undefined;
   const events = [];
   if (from !== parsed.status || providerMessageId) {
-    await tx.update(messages)
+    // The guard sits in the UPDATE itself: a dispatch committed after the read above must win.
+    const updated = await tx.update(messages)
       .set({
         status: parsed.status,
         error: parsed.error ?? null,
         updatedAt: new Date(),
         ...(providerMessageId ? { providerMessageId } : {}),
       })
-      .where(eq(messages.id, message.id));
+      .where(and(
+        eq(messages.id, message.id),
+        ...(parsed.expected_from ? [eq(messages.status, parsed.expected_from)] : []),
+      ))
+      .returning({ id: messages.id });
+    if (updated.length === 0) {
+      return { output: { message_id: message.id, status: from }, events: [] };
+    }
   }
   if (from !== parsed.status) {
     events.push({

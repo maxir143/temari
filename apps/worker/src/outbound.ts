@@ -76,6 +76,7 @@ export function createOutboundSender<TConnection>(config: {
       message_id: record.message.id,
       status: 'failed',
       error: 'connection_disabled',
+      expected_from: 'queued',
     }, {
       accountId,
       actor: { type: 'integration', id: event.connection_id },

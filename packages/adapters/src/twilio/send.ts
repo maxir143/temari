@@ -81,9 +81,16 @@ export async function sendTwilioMessage(
     throw new Error(`twilio ${response.status} ${await errorCode(response)}`);
   }
 
+  let text: string;
+  try {
+    text = await response.text();
+  } catch {
+    // The body read can abort after Twilio accepted the send: ambiguous, never a definite failure.
+    throw new TwilioRetryableError('twilio response unreadable');
+  }
   let body: unknown;
   try {
-    body = await response.json();
+    body = JSON.parse(text);
   } catch {
     throw new Error('invalid twilio response');
   }

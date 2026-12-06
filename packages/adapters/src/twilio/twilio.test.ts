@@ -182,4 +182,19 @@ describe('Twilio send', () => {
     expect(message).not.toContain(authToken);
     expect(message).not.toContain(input.to);
   });
+
+  it('treats a body-read failure after a 2xx as ambiguous, a malformed 2xx body as invalid', async () => {
+    const brokenBody = new Response(
+      new ReadableStream({ pull: (c) => c.error(new Error('aborted')) }), { status: 201 },
+    );
+    const error = await sendTwilioMessage(input, (async () => brokenBody) as unknown as typeof fetch)
+      .catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(TwilioRetryableError);
+    expect((error as TwilioRetryableError).definiteNonAcceptance).toBe(false);
+
+    const malformed = (async () => new Response('not json', { status: 201 })) as unknown as typeof fetch;
+    const invalid = await sendTwilioMessage(input, malformed).catch((cause: unknown) => cause);
+    expect(invalid).not.toBeInstanceOf(TwilioRetryableError);
+    expect((invalid as Error).message).toBe('invalid twilio response');
+  });
 });

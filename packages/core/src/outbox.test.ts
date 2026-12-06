@@ -341,4 +341,24 @@ describe('outbox', () => {
     const [row] = await db.select().from(outbox).where(eq(outbox.id, id));
     expect(row).toMatchObject({ lane, status: 'queued' });
   });
+
+  it('backfills a null-lane stale processing row on claim so an open send lane still gates it', async () => {
+    const connectionId = crypto.randomUUID();
+    const lane = `send:${connectionId}`;
+    await db.insert(outboxLanes).values({
+      accountId, lane, state: 'open', probeAt: new Date(Date.now() + 60_000),
+    });
+    const id = crypto.randomUUID();
+    const type = 'temari.message.outbound_requested.v1';
+    await db.insert(outbox).values({
+      id, accountId, type, subject: 'send', status: 'processing',
+      lockedAt: new Date(Date.now() - 10 * 60_000),
+      envelope: { ...envelope, id, type, data: { connection_id: connectionId } } as never,
+    });
+
+    const claimed = await claimBatch(db, 10);
+    expect(claimed.map((row) => row.id)).not.toContain(id);
+    const [row] = await db.select().from(outbox).where(eq(outbox.id, id));
+    expect(row).toMatchObject({ lane, status: 'processing' });
+  });
 });

@@ -28,6 +28,11 @@ function response(body: unknown, status = 200): Response {
   });
 }
 
+/** Headers arrive, then the body stream aborts (the 60s timeout firing mid-read). */
+function brokenBody(status = 200): Response {
+  return new Response(new ReadableStream({ pull: (c) => c.error(new Error('aborted')) }), { status });
+}
+
 function fixture(name: string): unknown {
   return JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
 }
@@ -201,5 +206,24 @@ describe('Outlook Graph API', () => {
       'https://graph.microsoft.com/v1.0/me/messages/graph-message-1/reply',
     );
     expect(JSON.parse(String(replyInit?.body))).toEqual({ comment: input.body });
+  });
+
+  it('treats a body-read failure on a send as ambiguous and keeps an empty 2xx body a success', async () => {
+    const input = { subject: 'Hola', body: 'Hola', to: 'lead@example.com' };
+    const stalled = (async () => brokenBody(202)) as unknown as typeof fetch;
+    const error = await sendOutlookMessage(input, TOKEN, stalled).catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(OutlookRetryableError);
+    expect((error as OutlookRetryableError).definiteNonAcceptance).toBe(false);
+
+    const empty = (async () => new Response(null, { status: 202 })) as unknown as typeof fetch;
+    await expect(sendOutlookMessage(input, TOKEN, empty)).resolves.toBeUndefined();
+  });
+
+  it('bounds the token refresh with a timeout signal', async () => {
+    const mock = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) => response({
+      access_token: 't', refresh_token: 'r', expires_in: 3600,
+    }));
+    await refreshOutlookToken('refresh', APP, mock as unknown as typeof fetch);
+    expect(mock.mock.calls[0]![1]?.signal).toBeInstanceOf(AbortSignal);
   });
 });
