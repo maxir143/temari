@@ -20,6 +20,7 @@ export {
   findConnectionByRef,
   verifyConnectionSecret,
   loadConnectionCredentials,
+  isConnectionInactive,
   loadConnectionForSource,
   createConnectionCredential,
   readConnectionCredential,

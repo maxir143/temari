@@ -252,6 +252,8 @@ export async function sendGmailMessage(
     method: 'POST',
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
+    // A timeout may fire after Gmail accepted the request: it surfaces as ambiguous, never definite.
+    signal: AbortSignal.timeout(60_000),
   }, fetchImpl);
   const body = await gmailJson(response);
   const parsed = z.object({ id: z.string().min(1) }).safeParse(body);

@@ -11,7 +11,7 @@ import {
   userActor,
 } from '../conversations/test-support.ts';
 import type { Db } from '../db/client.ts';
-import { conversations, messages, outbox } from '../db/schema.ts';
+import { connections, conversations, messages, outbox } from '../db/schema.ts';
 import { newId } from '../ids.ts';
 import { executeCommand } from '../pipeline.ts';
 
@@ -43,6 +43,7 @@ describe('message.retry', () => {
       body: 'Hola',
       status: 'sending',
       sentBy: userActor,
+      updatedAt: new Date(Date.now() - 6 * 60_000),
     });
   });
 
@@ -80,6 +81,30 @@ describe('message.retry', () => {
       const [message] = await db.select().from(messages);
       expect(message?.status).toBe(status);
     }
+    expect(await db.select().from(outbox)).toEqual([]);
+  });
+
+  it('refuses a retry before the send could have timed out, then accepts it', async () => {
+    const run = () => executeCommand(
+      db, 'message.retry', { message_id: messageId }, context(accountA, userActor),
+    );
+    await db.update(messages).set({ updatedAt: new Date(Date.now() - 4 * 60_000) })
+      .where(eq(messages.id, messageId));
+    await expect(run()).rejects.toMatchObject({ code: 'invalid_input' });
+    expect((await db.select().from(messages))[0]?.status).toBe('sending');
+    expect(await db.select().from(outbox)).toEqual([]);
+
+    await db.update(messages).set({ updatedAt: new Date(Date.now() - 6 * 60_000) })
+      .where(eq(messages.id, messageId));
+    await expect(run()).resolves.toEqual({ retried: true });
+  });
+
+  it('refuses a retry on a disabled connection and leaves the message sending', async () => {
+    await db.update(connections).set({ status: 'disabled' }).where(eq(connections.id, connectionId));
+    await expect(executeCommand(
+      db, 'message.retry', { message_id: messageId }, context(accountA, userActor),
+    )).rejects.toMatchObject({ code: 'invalid_input', message: 'connection not active' });
+    expect((await db.select().from(messages))[0]?.status).toBe('sending');
     expect(await db.select().from(outbox)).toEqual([]);
   });
 

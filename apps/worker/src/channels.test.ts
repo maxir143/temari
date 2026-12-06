@@ -313,6 +313,24 @@ describe('Twilio outbound channel', () => {
     expect(message?.status).toBe('queued');
   });
 
+  it('fails the queued message when its connection was disabled', async () => {
+    await db.update(schema.connections).set({ status: 'disabled' });
+    const send = vi.fn() as unknown as typeof fetch;
+    await sender(send)(envelope(row));
+
+    expect(send).not.toHaveBeenCalled();
+    const [message] = await db.select().from(schema.messages);
+    expect(message).toMatchObject({ status: 'failed', error: 'connection_disabled' });
+  });
+
+  it('leaves the message alone when the disabled connection belongs to another provider', async () => {
+    await db.update(schema.connections).set({ status: 'disabled', source: 'gmail' });
+    await sender(vi.fn() as unknown as typeof fetch)(envelope(row));
+
+    const [message] = await db.select().from(schema.messages);
+    expect(message?.status).toBe('queued');
+  });
+
   it('stores a decryptable credentials blob', async () => {
     const [connection] = await db.select().from(schema.connections);
     expect(JSON.parse(decryptSecret(connection!.credentials!, secretsKey))).toEqual({

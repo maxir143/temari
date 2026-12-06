@@ -294,6 +294,8 @@ export async function sendOutlookMessage(
     method: 'POST',
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
+    // A timeout may fire after Graph accepted the request: it surfaces as ambiguous, never definite.
+    signal: AbortSignal.timeout(60_000),
   }, fetchImpl);
   await outlookJson(response);
 }

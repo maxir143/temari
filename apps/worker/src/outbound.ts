@@ -6,6 +6,7 @@ import {
 } from '@temari/contracts';
 import {
   executeCommand,
+  isConnectionInactive,
   loadOutboundMessage,
   type CommandContext,
   type Db,
@@ -33,11 +34,16 @@ export type OutboundSendInput<TConnection> = {
 
 export type OutboundProvider<TConnection> = {
   accepts?(event: OutboundRequested): boolean;
+  /** Connection sources this provider serves: a disabled one of these fails its queued message. */
+  sources: string[];
   loadConnection(db: Db, event: OutboundRequested, accountId: string): Promise<TConnection | null>;
   connectionId(connection: TConnection): string;
   assertConfigured?(): void;
-  /** Provider message id, or 'failed' when the provider already recorded the failure. */
-  send(input: OutboundSendInput<TConnection>): Promise<string | undefined | 'failed'>;
+  /**
+   * Provider message id; 'failed' when the provider recorded the failure; 'unknown' when the
+   * provider may have accepted the send and the row stays in sending.
+   */
+  send(input: OutboundSendInput<TConnection>): Promise<string | undefined | 'failed' | 'unknown'>;
 };
 
 /** The provider may have accepted the send: the event is acked, but the lane must not count it as success. */
@@ -61,6 +67,22 @@ export function createOutboundSender<TConnection>(config: {
 }): OutboundSender {
   const { db, provider, handlers } = config;
 
+  async function failDisabled(accountId: string, event: OutboundRequested, correlationId: string) {
+    const record = await loadOutboundMessage(
+      db, accountId, event.message_id, event.conversation_id,
+    );
+    if (record?.message.direction !== 'outbound' || record.message.status !== 'queued') return;
+    await executeCommand(db, 'message.status', {
+      message_id: record.message.id,
+      status: 'failed',
+      error: 'connection_disabled',
+    }, {
+      accountId,
+      actor: { type: 'integration', id: event.connection_id },
+      correlationId,
+    }, handlers);
+  }
+
   return async (envelope) => {
     const event = messageOutboundRequestedV1.data.parse(envelope.data);
     if (provider.accepts && !provider.accepts(event)) return;
@@ -68,7 +90,13 @@ export function createOutboundSender<TConnection>(config: {
     if (!accountId) throw new Error('outbound event has no account');
 
     const connection = await provider.loadConnection(db, event, accountId);
-    if (!connection) return;
+    if (!connection) {
+      // Only a known provider source: a connection of another provider is not ours to fail.
+      if (await isConnectionInactive(db, event.connection_id, accountId, provider.sources)) {
+        await failDisabled(accountId, event, envelope.id);
+      }
+      return;
+    }
     provider.assertConfigured?.();
 
     const record = await loadOutboundMessage(
@@ -110,14 +138,8 @@ export function createOutboundSender<TConnection>(config: {
     const providerMessageId = await provider.send({
       event, accountId, connection, record, ctx, ops,
     });
-    if (providerMessageId === 'failed') {
-      // 'failed' with the row still sending is an ambiguous send; a recorded failure moved it on.
-      const after = await loadOutboundMessage(
-        db, accountId, event.message_id, event.conversation_id,
-      );
-      if (after?.message.status === 'sending') throw new OutcomeUnknown();
-      return;
-    }
+    if (providerMessageId === 'unknown') throw new OutcomeUnknown();
+    if (providerMessageId === 'failed') return;
     await executeCommand(db, 'message.status', {
       message_id: message.id,
       status: 'sent',

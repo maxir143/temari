@@ -1,10 +1,12 @@
 import { messageRetry } from '@temari/contracts';
 import { and, eq } from 'drizzle-orm';
-import { conversations, messages } from '../db/schema.ts';
+import { connections, conversations, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { Handler } from '../pipeline.ts';
 
 const ACTOR_TYPES = ['user', 'api_key'];
+// Provider sends are capped at 60s: after this no earlier attempt can still run or overwrite the retry.
+const MIN_SENDING_MS = 5 * 60_000;
 
 /** Human recovery for an ambiguous send: reclaim the message and ask dispatch to run again. */
 export const messageRetryHandler: Handler = async (tx, input, ctx) => {
@@ -19,17 +21,26 @@ export const messageRetryHandler: Handler = async (tx, input, ctx) => {
       channel: conversations.channel,
       connectionId: conversations.connectionId,
       status: messages.status,
+      updatedAt: messages.updatedAt,
+      connectionStatus: connections.status,
     })
     .from(messages)
     .innerJoin(conversations, eq(messages.conversationId, conversations.id))
+    .innerJoin(connections, eq(conversations.connectionId, connections.id))
     .where(and(
       eq(messages.id, parsed.message_id),
       eq(messages.accountId, ctx.accountId),
     ))
     .limit(1)
-    .for('update');
+    .for('update', { of: messages });
   if (message?.status !== 'sending') {
     throw new CommandError('invalid_input', 'message not sending');
+  }
+  if (message.connectionStatus !== 'active') {
+    throw new CommandError('invalid_input', 'connection not active');
+  }
+  if (Date.now() - message.updatedAt.getTime() < MIN_SENDING_MS) {
+    throw new CommandError('invalid_input', 'send may still be in flight');
   }
 
   await tx.update(messages)

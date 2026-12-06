@@ -35,6 +35,8 @@ async function errorCode(response: Response): Promise<string> {
   }
 }
 
+const SEND_TIMEOUT_MS = 60_000;
+
 /** Send one message with basic auth and a form body. Network/5xx/429 failures are retryable; only 429/503 prove non-acceptance. */
 export async function sendTwilioMessage(
   input: TwilioSendInput,
@@ -63,6 +65,8 @@ export async function sendTwilioMessage(
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: form.toString(),
+      // A timeout may fire after Twilio accepted the request: it surfaces as ambiguous, never definite.
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
   } catch {
     throw new TwilioRetryableError('twilio unavailable');
