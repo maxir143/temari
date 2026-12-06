@@ -3,7 +3,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
-import { afterEach } from 'vitest';
+import { afterEach, beforeAll } from 'vitest';
 import type { Db } from './db/client.ts';
 import * as schema from './db/schema.ts';
 
@@ -31,6 +31,12 @@ export async function createTestDb(): Promise<Db> {
   open.push(client);
   return drizzle(client, { schema });
 }
+
+// Migrate under the hook timeout, not inside the first test's timeout.
+beforeAll(async () => {
+  template ??= migratedTemplate();
+  await template;
+});
 
 // Every test builds its own database; free each one's WASM memory once its test ends.
 const open: PGlite[] = [];
