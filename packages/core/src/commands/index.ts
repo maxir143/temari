@@ -19,6 +19,7 @@ import { inboundAcceptHandler } from './inbound-accept.ts';
 import { inboundMapHandler } from './inbound-map.ts';
 import { inboundReplayHandler } from './inbound-replay.ts';
 import { leadImportCsvHandler } from './lead-import-csv.ts';
+import { leadOptInHandler } from './lead-opt-in.ts';
 import { leadOptOutHandler } from './lead-opt-out.ts';
 import { leadOptOutResolveHandler } from './lead-opt-out-resolve.ts';
 import { leadIngestHandler } from './lead-ingest.ts';
@@ -81,6 +82,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'lead.trash': leadTrashHandler,
     'lead.reopen': leadReopenHandler,
     'lead.opt_out': leadOptOutHandler,
+    'lead.opt_in': leadOptInHandler,
     'lead.opt_out_resolve': leadOptOutResolveHandler,
     'lead.qualify': leadQualifyHandler,
     'lead.assistant_claim': leadAssistantClaimHandler,

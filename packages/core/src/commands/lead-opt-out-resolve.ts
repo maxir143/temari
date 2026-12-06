@@ -4,9 +4,12 @@ import { conversations, leads } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { Handler } from '../pipeline.ts';
 
+const ACTOR_TYPES = ['user', 'api_key'];
+
 export const leadOptOutResolveHandler: Handler = async (tx, input, ctx) => {
   const parsed = leadOptOutResolve.input.parse(input);
   if (!ctx.accountId) throw new CommandError('forbidden');
+  if (!ACTOR_TYPES.includes(ctx.actor.type)) throw new CommandError('forbidden');
 
   const [lead] = await tx
     .select({ id: leads.id })

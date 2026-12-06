@@ -48,6 +48,16 @@ export const leadOptedOutV1 = {
   }),
 } as const;
 
+export const leadOptedInV1 = {
+  type: 'temari.lead.opted_in.v1',
+  label: 'Lead dado de alta de nuevo',
+  group: 'Bajas',
+  data: z.object({
+    lead_id: z.uuid(),
+    reason: z.string().min(1).max(500),
+  }),
+} as const;
+
 export const leadOptOutResolvedV1 = {
   type: 'temari.lead.opt_out_resolved.v1',
   label: 'Solicitud de baja resuelta',

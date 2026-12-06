@@ -24,7 +24,7 @@ import {
 } from './commands/connection.ts';
 import { inboundAccept, inboundMap, inboundReplay } from './commands/inbound.ts';
 import { leadImportCsv } from './commands/lead-import.ts';
-import { leadOptOut, leadOptOutResolve } from './commands/lead-opt-out.ts';
+import { leadOptIn, leadOptOut, leadOptOutResolve } from './commands/lead-opt-out.ts';
 import { leadIngest, leadReopen, leadTrash } from './commands/lead.ts';
 import { waitlistJoin } from './commands/waitlist.ts';
 import { webhookCreate, webhookDelete, webhookFanout } from './commands/webhook.ts';
@@ -56,6 +56,7 @@ import {
   leadAssistantResumedV1,
   leadHandedOffV1,
   leadIngestedV1,
+  leadOptedInV1,
   leadOptedOutV1,
   leadOptOutRequestedV1,
   leadOptOutResolvedV1,
@@ -94,6 +95,7 @@ export const commands = {
   [leadTrash.name]: leadTrash,
   [leadReopen.name]: leadReopen,
   [leadOptOut.name]: leadOptOut,
+  [leadOptIn.name]: leadOptIn,
   [leadOptOutResolve.name]: leadOptOutResolve,
   [leadQualify.name]: leadQualify,
   [leadAssistantClaim.name]: leadAssistantClaim,
@@ -147,6 +149,7 @@ export const events = {
   [leadReinquiredV1.type]: leadReinquiredV1,
   [leadOptOutRequestedV1.type]: leadOptOutRequestedV1,
   [leadOptedOutV1.type]: leadOptedOutV1,
+  [leadOptedInV1.type]: leadOptedInV1,
   [leadOptOutResolvedV1.type]: leadOptOutResolvedV1,
   [leadQualifiedV1.type]: leadQualifiedV1,
   [leadHandedOffV1.type]: leadHandedOffV1,
