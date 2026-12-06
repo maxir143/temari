@@ -6,15 +6,28 @@ import { migrate } from 'drizzle-orm/pglite/migrator';
 import type { Db } from './db/client.ts';
 import * as schema from './db/schema.ts';
 
-export async function createTestDb(): Promise<Db> {
-  // Test-only key: direct callers of executeCommand use the configured default handlers.
-  process.env.SECRETS_KEY ??= Buffer.alloc(32, 7).toString('base64');
+// Migrating costs ~2 s per database; loading a dump of a migrated one costs ~0.4 s.
+// Cached per test file (vitest isolates modules per file).
+let template: Promise<File | Blob> | undefined;
+
+async function migratedTemplate(): Promise<File | Blob> {
   // The lead search migration creates pg_trgm; PGlite ships it as a contrib
   // bundle that must be registered before migrate() runs.
   const client = new PGlite({ extensions: { pg_trgm } });
-  const db = drizzle(client, { schema });
-  await migrate(db, { migrationsFolder: fileURLToPath(new URL('../drizzle', import.meta.url)) });
-  return db;
+  await migrate(drizzle(client, { schema }), {
+    migrationsFolder: fileURLToPath(new URL('../drizzle', import.meta.url)),
+  });
+  const dump = await client.dumpDataDir('none');
+  await client.close();
+  return dump;
+}
+
+export async function createTestDb(): Promise<Db> {
+  // Test-only key: direct callers of executeCommand use the configured default handlers.
+  process.env.SECRETS_KEY ??= Buffer.alloc(32, 7).toString('base64');
+  template ??= migratedTemplate();
+  const client = await PGlite.create({ loadDataDir: await template, extensions: { pg_trgm } });
+  return drizzle(client, { schema });
 }
 
 /** Test-only access to storage internals. Production code must use core capabilities. */
