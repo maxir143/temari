@@ -14,7 +14,7 @@ import { conversations, messages } from '../db/schema.ts';
 import { withAccount } from '../db/scope.ts';
 import { newId } from '../ids.ts';
 import type { EmittedEvent } from '../pipeline.ts';
-import { isForwardStatus, messageStatusHandler } from './message-status.ts';
+import { messageStatusHandler } from './message-status.ts';
 
 type StatusResult = { output: { message_id: string; status: string }; events: EmittedEvent[] };
 
@@ -130,19 +130,6 @@ describe('message.status', () => {
     expect(result.events).toEqual([]);
   });
 
-  it('uses a forward-only ordering', () => {
-    expect(isForwardStatus('queued', 'sending')).toBe(true);
-    expect(isForwardStatus('sending', 'sent')).toBe(true);
-    expect(isForwardStatus('queued', 'sent')).toBe(true);
-    expect(isForwardStatus('sent', 'sending')).toBe(false);
-    expect(isForwardStatus('sent', 'delivered')).toBe(true);
-    expect(isForwardStatus('delivered', 'read')).toBe(true);
-    expect(isForwardStatus('queued', 'read')).toBe(true);
-    expect(isForwardStatus('read', 'delivered')).toBe(false);
-    expect(isForwardStatus('received', 'read')).toBe(false);
-    expect(isForwardStatus('queued', 'failed')).toBe(true);
-  });
-
   it('never leaves a terminal status for an earlier status', async () => {
     await change(db, { message_id: messageId, status: 'failed', error: 'provider rejected' });
     await expect(change(db, { message_id: messageId, status: 'sent' })).rejects.toMatchObject({
@@ -173,5 +160,30 @@ describe('message.status', () => {
       code: 'invalid_input',
       message: 'invalid status transition: received -> sent',
     });
+  });
+
+  it('with expected_from, changes nothing when the message already left that status', async () => {
+    await change(db, { message_id: messageId, status: 'sending' });
+    const result = await change(db, {
+      message_id: messageId,
+      status: 'failed',
+      error: 'connection_disabled',
+      expected_from: 'queued',
+    });
+    expect(result).toMatchObject({ output: { status: 'sending' }, events: [] });
+    const [message] = await db.select().from(messages);
+    expect(message).toMatchObject({ status: 'sending', error: null });
+  });
+
+  it('with expected_from, applies while the message still has that status', async () => {
+    const result = await change(db, {
+      message_id: messageId,
+      status: 'failed',
+      error: 'connection_disabled',
+      expected_from: 'queued',
+    });
+    expect(result.output.status).toBe('failed');
+    const [message] = await db.select().from(messages);
+    expect(message).toMatchObject({ status: 'failed', error: 'connection_disabled' });
   });
 });

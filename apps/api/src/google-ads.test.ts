@@ -1,7 +1,8 @@
 import { authOtpRequestedV1 } from '@temari/contracts';
 import { executeCommand, type Db } from '@temari/core';
-import { schema } from '@temari/core/testing';;
+import { decryptSecret, schema } from '@temari/core/testing';
 import { createTestDb } from '@temari/core/testing';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from './app.ts';
@@ -17,6 +18,7 @@ type Raw = {
 };
 
 const EMAIL = 'broker@temari.local';
+const SECRETS_KEY = `${'a'.repeat(43)}=`;
 const json = { 'Content-Type': 'application/json' };
 const account = { name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City' };
 const systemCtx = { accountId: null, actor: { type: 'system', id: 'test_runner' }, correlationId: 'setup' } as const;
@@ -38,7 +40,7 @@ describe('google ads inbound webhook', () => {
 
   beforeEach(async () => {
     db = await createTestDb();
-    app = createApp({ db });
+    app = createApp({ db, googleAds: { secretsKey: SECRETS_KEY } });
 
     await executeCommand(db, 'waitlist.join', { email: EMAIL }, systemCtx);
     expect((await app.request('/v1/commands/auth.otp_request', {
@@ -147,7 +149,7 @@ describe('google ads inbound webhook', () => {
     expect(await db.select().from(schema.inboundRecords)).toEqual([]);
   });
 
-  it('rejects invalid, non-JSON and oversized bodies', async () => {
+  it('quarantines an invalid body and rejects non-JSON and oversized bodies', async () => {
     const invalid = await post({ google_key: connection.secret, user_column_data: [] });
     const nonJson = await app.request(`/v1/inbound/google_ads/${connection.connection_id}`, {
       method: 'POST',
@@ -161,19 +163,98 @@ describe('google ads inbound webhook', () => {
       body: oversized,
     });
 
-    expect(invalid.status).toBe(400);
+    expect(invalid.status).toBe(500);
     expect(nonJson.status).toBe(415);
     expect(tooBig.status).toBe(413);
     expect(await db.select().from(schema.inboundRecords)).toEqual([]);
+    expect(await db.select().from(schema.inboundQuarantine)).toHaveLength(1);
   });
 
-  it('drains the received event into a mapped lead', async () => {
+  it('quarantines an unparseable body for a known connection only', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const body = JSON.stringify({ google_key: connection.secret, user_column_data: [] });
+    const url = `/v1/inbound/google_ads/${connection.connection_id}`;
+    const known = await app.request(url, { method: 'POST', headers: json, body });
+
+    expect(known.status).toBe(500);
+    expect(await known.json()).toEqual({ error: 'parse_failed' });
+    const rows = await db.select().from(schema.inboundQuarantine);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      source: 'google_ads',
+      connectionHint: connection.connection_id,
+      bodyHash: createHash('sha256').update(body).digest('hex'),
+      attempts: 1,
+      reason: 'parse_failed',
+    });
+    expect(rows[0]?.bodyCiphertext).not.toContain(body);
+    expect(decryptSecret(rows[0]!.bodyCiphertext, SECRETS_KEY)).toBe(
+      Buffer.from(body).toString('base64url'),
+    );
+
+    const retry = await app.request(url, { method: 'POST', headers: json, body });
+    expect(retry.status).toBe(500);
+
+    const unknown = await app.request(
+      '/v1/inbound/google_ads/018f0000-0000-7000-8000-000000000099',
+      { method: 'POST', headers: json, body },
+    );
+    const wrongType = await app.request(url, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain' }, body,
+    });
+
+    expect(unknown.status).toBe(400);
+    expect(wrongType.status).toBe(415);
+    const retried = await db.select().from(schema.inboundQuarantine);
+    expect(retried).toHaveLength(1);
+    expect(retried[0]?.attempts).toBe(2);
+    expect(await db.select().from(schema.inboundRecords)).toEqual([]);
+    expect(log.mock.calls.flat().join(' ')).not.toContain(body);
+  });
+
+  it('rejects malformed bodies that cannot be authenticated without quarantining them', async () => {
+    const url = `/v1/inbound/google_ads/${connection.connection_id}`;
+    const noKey = await app.request(url, {
+      method: 'POST', headers: json, body: JSON.stringify({ padding: 'one' }),
+    });
+    const wrongKey = await post({ google_key: 'wrong-secret', user_column_data: [] });
+    const unparseable = await app.request(url, {
+      method: 'POST', headers: json,
+      body: `{"lead_id":"x","google_key":"${connection.secret}",`,
+    });
+
+    expect(noKey.status).toBe(403);
+    expect(wrongKey.status).toBe(403);
+    expect(unparseable.status).toBe(400);
+    expect(await db.select().from(schema.inboundQuarantine)).toEqual([]);
+    expect(await db.select().from(schema.inboundRecords)).toEqual([]);
+  });
+
+  it('answers 500 and logs once without storing when no quarantine key is configured', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const unconfigured = createApp({ db });
+    const body = JSON.stringify({ google_key: connection.secret, user_column_data: [] });
+
+    const response = await unconfigured.request(
+      `/v1/inbound/google_ads/${connection.connection_id}`,
+      { method: 'POST', headers: json, body },
+    );
+
+    expect(response.status).toBe(500);
+    expect(log).toHaveBeenCalledWith(
+      JSON.stringify({ event: 'quarantine_unconfigured', source: 'google_ads' }),
+    );
+    expect(await db.select().from(schema.inboundQuarantine)).toEqual([]);
+  });
+
+  it('drains the received event through transform and load into a lead', async () => {
     expect((await post(withSecret('lead.json'))).status).toBe(200);
 
     expect(await drainOnce(db, subscribers(), 100)).toBeGreaterThan(0);
+    expect(await drainOnce(db, subscribers(), 100)).toBeGreaterThan(0);
 
     const [record] = await db.select().from(schema.inboundRecords);
-    expect(record).toMatchObject({ status: 'mapped', leadId: expect.any(String) });
+    expect(record).toMatchObject({ status: 'loaded', leadId: expect.any(String) });
     const leads = await db.select().from(schema.leads);
     expect(leads).toHaveLength(1);
     expect(leads[0]?.name).toBe('Ana López');
@@ -189,7 +270,7 @@ describe('google ads inbound webhook', () => {
     expect(await drainOnce(db, subscribers(), 100)).toBeGreaterThan(0);
 
     const [record] = await db.select().from(schema.inboundRecords);
-    expect(record).toMatchObject({ status: 'blocked', reason: 'no phone or email' });
+    expect(record).toMatchObject({ status: 'blocked', blockedPhase: 'transform', reason: 'no phone or email' });
     expect(await db.select().from(schema.leads)).toEqual([]);
     const events = await db.select().from(schema.outbox);
     expect(events.map((row) => row.type)).toContain('temari.inbound.blocked.v1');

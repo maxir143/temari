@@ -103,7 +103,7 @@ export async function runAssistant(
 
   try {
     const context = await loadAssistantContext(deps.db, job.accountId, job.leadId);
-    if (!context || context.lead.assistantState !== 'active') {
+    if (!context || context.lead.assistantState !== 'active' || context.lead.stage === 'trash') {
       return { status: 'skipped', reason: 'lead not active' };
     }
 

@@ -4,6 +4,8 @@ import { decryptSecret, encryptSecret, schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTwilioOutbound } from './channels.ts';
+import { drainOnce } from './drain.ts';
+import { OutcomeUnknown } from './outbound.ts';
 import { createSubscribers } from './subscribers.ts';
 
 const accountId = '018f0000-0000-7000-8000-00000000000a';
@@ -180,8 +182,8 @@ describe('Twilio outbound channel', () => {
     expect(message?.status).toBe('sending');
   });
 
-  it('requeues a retryable failure and sends once on the outbox retry', async () => {
-    const failing = vi.fn(async () => response({}, 500)) as unknown as typeof fetch;
+  it('requeues a 503 and sends once on the outbox retry', async () => {
+    const failing = vi.fn(async () => response({}, 503)) as unknown as typeof fetch;
     await expect(sender(failing)(envelope(row)))
       .rejects.toMatchObject({ name: 'TwilioRetryableError' });
 
@@ -196,8 +198,8 @@ describe('Twilio outbound channel', () => {
     expect(message).toMatchObject({ status: 'sent', providerMessageId: sid });
   });
 
-  it('retries 500 and 429 but fails a numeric-code 4xx with provider text hidden', async () => {
-    for (const status of [500, 429]) {
+  it('keeps a 500 in sending and fails a numeric-code 4xx with provider text hidden', async () => {
+    for (const status of [429, 503]) {
       db = await createTestDb();
       row = await seed(db);
       const send = async () => response({}, status);
@@ -206,6 +208,19 @@ describe('Twilio outbound channel', () => {
       const [message] = await db.select().from(schema.messages);
       expect(message?.status).toBe('queued');
     }
+
+    db = await createTestDb();
+    row = await seed(db);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const ambiguous = async () => response({}, 500);
+    // Drain acks the event and counts a lane failure on OutcomeUnknown (docs/architecture.md D8).
+    await expect(sender(ambiguous as unknown as typeof fetch)(envelope(row)))
+      .rejects.toBeInstanceOf(OutcomeUnknown);
+    expect((await db.select().from(schema.messages))[0]?.status).toBe('sending');
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+      event: 'send.ambiguous', message_id: row.messageId, error_code: 'twilio 500',
+    });
+    log.mockRestore();
 
     db = await createTestDb();
     row = await seed(db);
@@ -219,6 +234,34 @@ describe('Twilio outbound channel', () => {
     expect(message).toMatchObject({ status: 'failed', error: 'twilio 400 30007' });
     expect(JSON.stringify(message)).not.toContain(authToken);
   }, 20_000);
+
+  it('leaves a network-failed send in sending and acks the outbox event', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const event = envelope(row);
+    await db.insert(schema.outbox).values({
+      id: newId(), accountId,
+      type: 'temari.message.outbound_requested.v1',
+      subject: `message/${row.messageId}`,
+      envelope: event,
+    });
+    const failing = vi.fn(async () => {
+      throw new Error(`socket broke for ${authToken}`);
+    }) as unknown as typeof fetch;
+
+    await expect(drainOnce(db, {
+      'temari.message.outbound_requested.v1': [sender(failing)],
+    })).resolves.toBe(1);
+
+    expect((await db.select().from(schema.messages))[0]?.status).toBe('sending');
+    const queued = (await db.select().from(schema.outbox))
+      .find((item) => item.type === 'temari.message.outbound_requested.v1');
+    expect(queued?.status).toBe('done');
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+      event: 'send.ambiguous', message_id: row.messageId, error_code: 'twilio 0',
+    });
+    expect(String(log.mock.calls[0]![0])).not.toContain(authToken);
+    log.mockRestore();
+  });
 
   it('uses ContentSid for a template outside the WhatsApp window', async () => {
     db = await createTestDb();
@@ -266,6 +309,24 @@ describe('Twilio outbound channel', () => {
     await sender(send)(envelope(row, otherAccountId));
 
     expect(send).not.toHaveBeenCalled();
+    const [message] = await db.select().from(schema.messages);
+    expect(message?.status).toBe('queued');
+  });
+
+  it('fails the queued message when its connection was disabled', async () => {
+    await db.update(schema.connections).set({ status: 'disabled' });
+    const send = vi.fn() as unknown as typeof fetch;
+    await sender(send)(envelope(row));
+
+    expect(send).not.toHaveBeenCalled();
+    const [message] = await db.select().from(schema.messages);
+    expect(message).toMatchObject({ status: 'failed', error: 'connection_disabled' });
+  });
+
+  it('leaves the message alone when the disabled connection belongs to another provider', async () => {
+    await db.update(schema.connections).set({ status: 'disabled', source: 'gmail' });
+    await sender(vi.fn() as unknown as typeof fetch)(envelope(row));
+
     const [message] = await db.select().from(schema.messages);
     expect(message?.status).toBe('queued');
   });

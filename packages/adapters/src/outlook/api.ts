@@ -8,7 +8,8 @@ const PREFER = 'outlook.body-content-type="text"';
 const TOKEN_SCOPE = 'offline_access Mail.Read Mail.Send User.Read';
 
 export class OutlookRetryableError extends Error {
-  constructor(message = 'outlook retryable') {
+  /** True only for 429: other retries, including 503, may hide a message Graph accepted. */
+  constructor(message = 'outlook retryable', readonly definiteNonAcceptance = false) {
     super(message);
     this.name = 'OutlookRetryableError';
   }
@@ -108,8 +109,10 @@ async function outlookFetch(url: string, init: RequestInit, fetchImpl: typeof fe
 }
 
 async function outlookJson(response: Response): Promise<unknown> {
-  if (response.status === 429 || response.status === 503 || response.status >= 500) {
-    throw new OutlookRetryableError(`outlook status ${response.status}`);
+  if (response.status === 429 || response.status >= 500) {
+    throw new OutlookRetryableError(
+      `outlook status ${response.status}`, response.status === 429,
+    );
   }
   if (!response.ok) {
     let body: unknown;
@@ -122,10 +125,16 @@ async function outlookJson(response: Response): Promise<unknown> {
     if (code === 'invalid_grant') throw new OutlookInvalidGrantError();
     throw new OutlookStatusError(response.status, code);
   }
+  let text: string;
   try {
-    return await response.json();
+    text = await response.text();
   } catch {
-    // sendMail and reply answer 202 with no body.
+    // The body read can abort after the headers arrived: retryable, never a definite answer.
+    throw new OutlookRetryableError('outlook response unreadable');
+  }
+  try {
+    return JSON.parse(text);
+  } catch {
     return null;
   }
 }
@@ -183,13 +192,17 @@ export async function refreshOutlookToken(
   app: OutlookOAuthApp,
   fetchImpl: typeof fetch = fetch,
 ): Promise<OutlookTokens> {
-  const response = await outlookFetch(TOKEN_URL, form({
-    client_id: app.clientId,
-    client_secret: app.clientSecret,
-    refresh_token: refreshToken,
-    grant_type: 'refresh_token',
-    scope: TOKEN_SCOPE,
-  }), fetchImpl);
+  // Same 60s cap as the send: the refresh and the send together stay inside the message.retry gate.
+  const response = await outlookFetch(TOKEN_URL, {
+    ...form({
+      client_id: app.clientId,
+      client_secret: app.clientSecret,
+      refresh_token: refreshToken,
+      grant_type: 'refresh_token',
+      scope: TOKEN_SCOPE,
+    }),
+    signal: AbortSignal.timeout(60_000),
+  }, fetchImpl);
   const parsed = tokenResponse.safeParse(await outlookJson(response));
   if (!parsed.success) throw new Error('invalid outlook token response');
   return parsed.data;
@@ -291,6 +304,10 @@ export async function sendOutlookMessage(
     method: 'POST',
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
+    // A timeout may fire after Graph accepted the request: it surfaces as ambiguous, never definite.
+    signal: AbortSignal.timeout(60_000),
   }, fetchImpl);
+  // A 2xx status is Graph's acceptance and the body is empty: never let a body read make it ambiguous.
+  if (response.ok) return;
   await outlookJson(response);
 }

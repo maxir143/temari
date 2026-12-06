@@ -91,7 +91,7 @@ describe('message.send', () => {
       leadAddress: phone,
     });
 
-    expect(result.events).toHaveLength(1);
+    expect(result.events).toHaveLength(2);
     expect(result.events[0]).toMatchObject({
       type: 'temari.message.outbound_requested.v1',
       accountId: accountA,
@@ -109,16 +109,15 @@ describe('message.send', () => {
       'conversation_id',
       'message_id',
     ]);
+    expect(result.events[0]!.lane).toBe(`send:${connectionId}`);
     expect(isInternalEvent(result.events[0]!.type)).toBe(true);
+    expect(result.events[1]).toMatchObject({
+      type: 'temari.lead.stage_changed.v1',
+      data: { lead_id: leadId, from: 'new', to: 'contacted' },
+    });
   });
 
-  it.each([
-    ['api_key', apiKeyActor],
-    ['assistant', assistantActor],
-    ['user', userActor],
-    ['integration', integrationActor],
-    ['system', systemActor],
-  ] as const)('moves a new lead to contacted when %s queues a message', async (_label, actor) => {
+  it('moves a new lead to contacted when it queues a message', async () => {
     const [before] = await db.select().from(leads).where(eq(leads.id, leadId));
     expect(before?.stage).toBe('new');
 
@@ -128,7 +127,7 @@ describe('message.send', () => {
       connection_id: connectionId,
       body: 'Hola',
       template_key: 'welcome_v1',
-    }, actor);
+    });
 
     const [after] = await db.select().from(leads).where(eq(leads.id, leadId));
     expect(after?.stage).toBe('contacted');
@@ -236,6 +235,27 @@ describe('message.send', () => {
         body: 'Hola',
       }, actor)).rejects.toMatchObject({ code: 'send_blocked', message: 'opted_out' });
     }
+  });
+
+  it('blocks an assistant send to a trashed lead but lets a human send', async () => {
+    await db.update(leads).set({ stage: 'trash' }).where(eq(leads.id, leadId));
+    await seedConversation(db, { leadId, connectionId, lastInboundAt: new Date() });
+    const input = {
+      lead_id: leadId,
+      channel: 'whatsapp' as const,
+      connection_id: connectionId,
+      body: 'Hola',
+    };
+
+    await expect(send(db, input, assistantActor)).rejects.toMatchObject({
+      code: 'send_blocked',
+      message: 'lead_trashed',
+    });
+    await expect(send(db, input, userActor)).resolves.toMatchObject({
+      output: { message_id: expect.any(String) },
+    });
+    const [lead] = await db.select().from(leads).where(eq(leads.id, leadId));
+    expect(lead?.stage).toBe('trash');
   });
 
   it('enforces intent before pause and template for the assistant in message.send', async () => {

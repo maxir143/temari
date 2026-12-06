@@ -10,6 +10,7 @@ import {
   leadQualify,
   modelCallRecord,
 } from './commands/assistant.ts';
+import { laneResume } from './commands/lane.ts';
 import { apikeyIssue, apikeyRevoke } from './commands/apikey.ts';
 import { authLogout, authOtpRequest, authOtpVerify } from './commands/auth.ts';
 import {
@@ -22,16 +23,18 @@ import {
   connectionReleaseLease,
   connectionSetCursor,
 } from './commands/connection.ts';
-import { inboundAccept, inboundMap, inboundReplay } from './commands/inbound.ts';
+import { inboundAccept, inboundLoad, inboundReplay, inboundTransform } from './commands/inbound.ts';
 import { leadImportCsv } from './commands/lead-import.ts';
-import { leadOptOut, leadOptOutResolve } from './commands/lead-opt-out.ts';
-import { leadIngest } from './commands/lead.ts';
+import { leadOptIn, leadOptOut, leadOptOutResolve } from './commands/lead-opt-out.ts';
+import { leadIngest, leadReopen, leadTrash } from './commands/lead.ts';
 import { waitlistJoin } from './commands/waitlist.ts';
 import { webhookCreate, webhookDelete, webhookFanout } from './commands/webhook.ts';
 import {
   messageDispatch,
   messageReceive,
+  messageReceiveSimulated,
   messageRequeue,
+  messageRetry,
   messageSend,
   messageStatus,
 } from './commands/message.ts';
@@ -41,6 +44,7 @@ import { propertyGet, propertyList } from './queries/property.ts';
 import { secretGet, secretList } from './queries/secret.ts';
 import { availabilityList } from './queries/availability.ts';
 import { connectionList } from './queries/connection.ts';
+import { laneList } from './queries/lane-list.ts';
 import { eventList } from './queries/event-list.ts';
 import { leadGet } from './queries/lead-get.ts';
 import { leadList } from './queries/lead-list.ts';
@@ -48,18 +52,21 @@ import { leadMessages } from './queries/lead-messages.ts';
 import { webhookList } from './queries/webhook-list.ts';
 import { accountCreatedV1 } from './events/account.ts';
 import { appointmentBookedV1, appointmentCancelledV1 } from './events/activity.ts';
+import { laneClosedV1, laneOpenedV1 } from './events/lane.ts';
 import { authOtpRequestedV1 } from './events/auth.ts';
 import { connectionMetaPageLinkedV1 } from './events/connection.ts';
-import { inboundBlockedV1, inboundReceivedV1 } from './events/inbound.ts';
+import { inboundBlockedV1, inboundReceivedV1, inboundTransformedV1 } from './events/inbound.ts';
 import {
   leadAssistantResumedV1,
   leadHandedOffV1,
   leadIngestedV1,
+  leadOptedInV1,
   leadOptedOutV1,
   leadOptOutRequestedV1,
   leadOptOutResolvedV1,
   leadQualifiedV1,
   leadReinquiredV1,
+  leadStageChangedV1,
 } from './events/lead.ts';
 import {
   propertyIngestedV1, propertyMergedV1, propertyUpdatedV1,
@@ -89,7 +96,10 @@ export const commands = {
   [apikeyRevoke.name]: apikeyRevoke,
   [leadIngest.name]: leadIngest,
   [leadImportCsv.name]: leadImportCsv,
+  [leadTrash.name]: leadTrash,
+  [leadReopen.name]: leadReopen,
   [leadOptOut.name]: leadOptOut,
+  [leadOptIn.name]: leadOptIn,
   [leadOptOutResolve.name]: leadOptOutResolve,
   [leadQualify.name]: leadQualify,
   [leadAssistantClaim.name]: leadAssistantClaim,
@@ -100,7 +110,9 @@ export const commands = {
   [messageSend.name]: messageSend,
   [messageDispatch.name]: messageDispatch,
   [messageReceive.name]: messageReceive,
+  [messageReceiveSimulated.name]: messageReceiveSimulated,
   [messageRequeue.name]: messageRequeue,
+  [messageRetry.name]: messageRetry,
   [messageStatus.name]: messageStatus,
   [connectionCreate.name]: connectionCreate,
   [connectionLinkMetaPage.name]: connectionLinkMetaPage,
@@ -111,12 +123,14 @@ export const commands = {
   [connectionDisable.name]: connectionDisable,
   [connectionConnectTwilio.name]: connectionConnectTwilio,
   [inboundAccept.name]: inboundAccept,
-  [inboundMap.name]: inboundMap,
+  [inboundTransform.name]: inboundTransform,
+  [inboundLoad.name]: inboundLoad,
   [inboundReplay.name]: inboundReplay,
   [waitlistJoin.name]: waitlistJoin,
   [webhookCreate.name]: webhookCreate,
   [webhookDelete.name]: webhookDelete,
   [webhookFanout.name]: webhookFanout,
+  [laneResume.name]: laneResume,
 };
 export const queries = {
   [accountMe.name]: accountMe,
@@ -132,6 +146,7 @@ export const queries = {
   [leadGet.name]: leadGet,
   [leadMessages.name]: leadMessages,
   [webhookList.name]: webhookList,
+  [laneList.name]: laneList,
 };
 
 export const events = {
@@ -142,21 +157,26 @@ export const events = {
   [leadReinquiredV1.type]: leadReinquiredV1,
   [leadOptOutRequestedV1.type]: leadOptOutRequestedV1,
   [leadOptedOutV1.type]: leadOptedOutV1,
+  [leadOptedInV1.type]: leadOptedInV1,
   [leadOptOutResolvedV1.type]: leadOptOutResolvedV1,
   [leadQualifiedV1.type]: leadQualifiedV1,
   [leadHandedOffV1.type]: leadHandedOffV1,
   [leadAssistantResumedV1.type]: leadAssistantResumedV1,
+  [leadStageChangedV1.type]: leadStageChangedV1,
   [messageOutboundRequestedV1.type]: messageOutboundRequestedV1,
   [messageReceivedV1.type]: messageReceivedV1,
   [messageStatusChangedV1.type]: messageStatusChangedV1,
   [authOtpRequestedV1.type]: authOtpRequestedV1,
   [connectionMetaPageLinkedV1.type]: connectionMetaPageLinkedV1,
   [inboundReceivedV1.type]: inboundReceivedV1,
+  [inboundTransformedV1.type]: inboundTransformedV1,
   [inboundBlockedV1.type]: inboundBlockedV1,
   [propertyIngestedV1.type]: propertyIngestedV1,
   [propertyUpdatedV1.type]: propertyUpdatedV1,
   [propertyMergedV1.type]: propertyMergedV1,
   [webhookDeliveryRequestedV1.type]: webhookDeliveryRequestedV1,
+  [laneOpenedV1.type]: laneOpenedV1,
+  [laneClosedV1.type]: laneClosedV1,
 };
 
 export type CommandName = keyof typeof commands;

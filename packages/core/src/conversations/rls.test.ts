@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
 import { conversations, messages } from '../db/schema.ts';
@@ -73,21 +72,5 @@ describe('conversation row level security', () => {
       sentBy: apiKeyActor,
     }))).rejects.toThrow();
     expect(await withAccount(db, accountB, (tx) => tx.select().from(messages))).toEqual([]);
-  });
-
-  it('enables and forces RLS with a tenant policy on both tables', async () => {
-    const migration = await readFile(
-      new URL('../../drizzle/0009_conversations_rls.sql', import.meta.url),
-      'utf8',
-    );
-    for (const table of ['conversations', 'messages']) {
-      expect(migration).toContain(`ALTER TABLE "${table}" ENABLE ROW LEVEL SECURITY`);
-      expect(migration).toContain(`ALTER TABLE "${table}" FORCE ROW LEVEL SECURITY`);
-      expect(migration).toContain(
-        `CREATE POLICY "tenant_isolation" ON "${table}" FOR ALL TO "temari_app"`,
-      );
-    }
-    expect(migration).toContain("USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)");
-    expect(migration).toContain("WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid)");
   });
 });

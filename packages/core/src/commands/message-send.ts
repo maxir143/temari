@@ -7,7 +7,9 @@ import {
   primaryLeadAddress,
 } from '../conversations/conversation.ts';
 import { canSend } from '../conversations/policy.ts';
+import { isSimulatedAddress } from '../conversations/simulated.ts';
 import { accounts, connections, leads, messages } from '../db/schema.ts';
+import { moveLeadStage, type Stage } from '../leads/stage.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { Handler } from '../pipeline.ts';
@@ -35,8 +37,10 @@ export const messageSendHandler: Handler = async (tx, input, ctx) => {
     .limit(1);
   if (!lead || !account || !connection) throw new CommandError('forbidden');
 
+  // `simulated` is a connection source, not a fourth channel: a human operator
+  // plays the lead on a reserved test contact across the existing channels.
   const sources = parsed.channel === 'email' ? ['gmail', 'outlook'] : ['twilio'];
-  if (!sources.includes(connection.source)) {
+  if (connection.source !== 'simulated' && !sources.includes(connection.source)) {
     throw new CommandError('invalid_input', 'connection does not support channel');
   }
   if (connection.status !== 'active') throw new CommandError('invalid_input', 'connection disabled');
@@ -49,6 +53,12 @@ export const messageSendHandler: Handler = async (tx, input, ctx) => {
       channel: parsed.channel,
       country: account.country,
     });
+  if (connection.source === 'simulated' && !isSimulatedAddress(address, parsed.channel, account.country)) {
+    throw new CommandError(
+      'invalid_input',
+      'Solo se puede enviar al contacto de prueba reservado',
+    );
+  }
   const conversation = await findOrCreateConversation(tx, {
     accountId: ctx.accountId,
     leadId: lead.id,
@@ -61,12 +71,14 @@ export const messageSendHandler: Handler = async (tx, input, ctx) => {
     channel: parsed.channel,
     actor: ctx.actor,
     assistantState: lead.assistantState as 'active' | 'paused' | 'handoff' | 'opted_out',
+    leadStage: lead.stage as Stage,
     optOutRequestedAt: await latestOptOutRequestedAt(tx, {
       accountId: ctx.accountId,
       leadId: lead.id,
     }),
     lastInboundAt: conversation.lastInboundAt,
     templateKey: parsed.template_key ?? null,
+    windowExempt: connection.source === 'simulated',
     now: new Date(),
   });
   if (!decision.ok) throw new CommandError('send_blocked', decision.reason);
@@ -86,30 +98,31 @@ export const messageSendHandler: Handler = async (tx, input, ctx) => {
     status: 'queued',
     sentBy: ctx.actor,
   });
-  // The lead row is locked above, so one statement both applies the stage change
-  // and bumps updated_at: active conversations rise to the top of lead.list.
-  await tx.update(leads)
-    .set({
-      ...(lead.stage === 'new' ? { stage: 'contacted' as const } : {}),
-      updatedAt: new Date(),
-    })
-    .where(and(
-      eq(leads.id, lead.id),
-      eq(leads.accountId, ctx.accountId),
-    ));
+  // The lead row is locked above, so the guarded move and the updated_at touch
+  // take one statement: active conversations rise to the top of lead.list.
+  const stageEvents = await moveLeadStage(tx, {
+    accountId: ctx.accountId,
+    leadId: lead.id,
+    from: lead.stage as Stage,
+    to: lead.stage === 'new' ? 'contacted' : lead.stage as Stage,
+  });
 
   return {
     output: { message_id: messageId },
-    events: [{
-      type: 'temari.message.outbound_requested.v1',
-      accountId: ctx.accountId,
-      subject: `message/${messageId}`,
-      data: {
-        message_id: messageId,
-        conversation_id: conversation.id,
-        channel: parsed.channel,
-        connection_id: connection.id,
+    events: [
+      {
+        type: 'temari.message.outbound_requested.v1',
+        accountId: ctx.accountId,
+        subject: `message/${messageId}`,
+        data: {
+          message_id: messageId,
+          conversation_id: conversation.id,
+          channel: parsed.channel,
+          connection_id: connection.id,
+        },
+        lane: `send:${connection.id}`,
       },
-    }],
+      ...stageEvents,
+    ],
   };
 };

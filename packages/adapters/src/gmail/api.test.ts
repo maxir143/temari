@@ -27,6 +27,11 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
+/** Headers arrive, then the body stream aborts (the 60s timeout firing mid-read). */
+function brokenBody(status = 200): Response {
+  return new Response(new ReadableStream({ pull: (c) => c.error(new Error('aborted')) }), { status });
+}
+
 function fixture(name: string): unknown {
   return JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), 'utf8'));
 }
@@ -97,13 +102,16 @@ describe('Gmail API', () => {
     await expect(refreshGmailToken('refresh', APP, revoked))
       .rejects.toBeInstanceOf(GmailInvalidGrantError);
 
-    for (const fetchImpl of [
-      async () => json({}, 500),
-      async () => json({}, 429),
-      async () => { throw new Error(`socket broke for ${SECRET}`); },
-    ] as unknown as typeof fetch[]) {
-      await expect(fetchGmailProfile(SECRET, fetchImpl))
-        .rejects.toBeInstanceOf(GmailRetryableError);
+    for (const [fetchImpl, definite] of [
+      [async () => json({}, 500), false],
+      [async () => json({}, 503), false],
+      [async () => json({}, 429), true],
+      [async () => { throw new Error(`socket broke for ${SECRET}`); }, false],
+    ] as const) {
+      const error = await fetchGmailProfile(SECRET, fetchImpl as unknown as typeof fetch)
+        .catch((cause: unknown) => cause);
+      expect(error).toBeInstanceOf(GmailRetryableError);
+      expect((error as GmailRetryableError).definiteNonAcceptance).toBe(definite);
     }
 
     const bad = (async () => json({ error: 'invalid_request', error_description: SECRET }, 400)) as unknown as typeof fetch;
@@ -131,5 +139,25 @@ describe('Gmail API', () => {
     expect(JSON.parse(String(mock.mock.calls[1]![1]?.body))).toEqual({
       raw: 'cmF3', threadId: 'gmail-thread-1',
     });
+  });
+
+  it('treats a body-read failure on a send as ambiguous, a malformed 2xx body as invalid', async () => {
+    const stalled = (async () => brokenBody()) as unknown as typeof fetch;
+    const error = await sendGmailMessage({ raw: 'cmF3' }, SECRET, stalled).catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(GmailRetryableError);
+    expect((error as GmailRetryableError).definiteNonAcceptance).toBe(false);
+
+    const malformed = (async () => new Response('not json', { status: 200 })) as unknown as typeof fetch;
+    const invalid = await sendGmailMessage({ raw: 'cmF3' }, SECRET, malformed).catch((cause: unknown) => cause);
+    expect(invalid).not.toBeInstanceOf(GmailRetryableError);
+    expect((invalid as Error).message).toBe('invalid gmail response');
+  });
+
+  it('bounds the token refresh with a timeout signal', async () => {
+    const mock = vi.fn(async (_input: string | URL | Request, _init?: RequestInit) => json({
+      access_token: 't', expires_in: 3600,
+    }));
+    await refreshGmailToken('refresh', APP, mock as unknown as typeof fetch);
+    expect(mock.mock.calls[0]![1]?.signal).toBeInstanceOf(AbortSignal);
   });
 });

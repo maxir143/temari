@@ -1,0 +1,67 @@
+import { inboundLoad, leadIngest } from '@temari/contracts';
+import { and, eq } from 'drizzle-orm';
+import { inboundRecords } from '../db/schema.ts';
+import { CommandError } from '../errors.ts';
+import { ingestLead } from '../leads/ingest.ts';
+import type { Handler } from '../pipeline.ts';
+
+export const inboundLoadHandler: Handler = async (tx, input, ctx) => {
+  const parsed = inboundLoad.input.parse(input);
+  if (!ctx.accountId) throw new CommandError('forbidden');
+
+  const [record] = await tx
+    .select()
+    .from(inboundRecords)
+    .where(and(
+      eq(inboundRecords.id, parsed.inbound_record_id),
+      eq(inboundRecords.accountId, ctx.accountId),
+      eq(inboundRecords.status, 'transformed'),
+    ))
+    .limit(1);
+  if (!record) throw new CommandError('invalid_input', 'inbound record is not transformed');
+
+  const base = {
+    accountId: ctx.accountId,
+    subject: `inbound_record/${record.id}`,
+    data: { inbound_record_id: record.id, connection_id: record.connectionId, source: record.source },
+  };
+
+  let result;
+  try {
+    const lead = leadIngest.input.safeParse(record.transformed);
+    if (!lead.success) throw new CommandError('invalid_input', 'stored transformed lead is invalid');
+    result = await ingestLead(tx, { ...lead.data, inbound_record_id: record.id }, ctx);
+  } catch (error) {
+    if (!(error instanceof CommandError) || error.code !== 'invalid_input') throw error;
+    await tx
+      .update(inboundRecords)
+      .set({
+        status: 'blocked',
+        reason: error.message,
+        blockedPhase: 'load',
+        updatedAt: new Date(),
+      })
+      .where(eq(inboundRecords.id, record.id));
+    return {
+      output: { status: 'blocked' },
+      events: [{
+        type: 'temari.inbound.blocked.v1',
+        ...base,
+        data: { ...base.data, reason: error.message, phase: 'load' },
+      }],
+    };
+  }
+
+  await tx
+    .update(inboundRecords)
+    .set({
+      status: 'loaded',
+      leadId: result.output.lead_id,
+      reason: null,
+      blockedPhase: null,
+      updatedAt: new Date(),
+    })
+    .where(eq(inboundRecords.id, record.id));
+
+  return { output: { status: 'loaded', lead_id: result.output.lead_id }, events: result.events };
+};

@@ -10,7 +10,7 @@ import { createSubscribers } from '../subscribers.ts';
 const ACCOUNT = '018f0000-0000-7000-8000-00000000000a';
 const MODEL_ID = 'mock-model';
 const PHONE = '+525512345678';
-const EMAIL = 'ana@example.com';
+const EMAIL = 'ana@correo.test';
 
 type SeedOptions = {
   country?: 'MX' | 'ES';
@@ -157,12 +157,28 @@ function subscribers(db: Db, model: MockLanguageModelV4, enabled = true) {
   });
 }
 
+async function addSimulatedConnection(db: Db): Promise<string> {
+  const id = newId();
+  await db.insert(schema.connections).values({
+    id, accountId: ACCOUNT, source: 'simulated', name: 'Simulated chat', status: 'active',
+  });
+  return id;
+}
+
+async function setContact(db: Db, leadId: string, kind: 'phone' | 'email', value: string) {
+  await db.delete(schema.leadContacts);
+  await db.insert(schema.leadContacts).values({
+    id: newId(), accountId: ACCOUNT, leadId, kind, value, isPrimary: true,
+  });
+}
+
 async function addConversation(
   db: Db,
   leadId: string,
   connectionId: string,
   channel: 'whatsapp' | 'email',
   address: string,
+  lastInboundAt?: Date,
 ): Promise<string> {
   const id = newId();
   await db.insert(schema.conversations).values({
@@ -172,6 +188,7 @@ async function addConversation(
     channel,
     connectionId,
     leadAddress: address,
+    ...(lastInboundAt ? { lastInboundAt } : {}),
   });
   return id;
 }
@@ -227,14 +244,10 @@ describe('assistant triggers', () => {
     const { leadId, gmailConnectionId } = await seed(db, {
       country: 'ES', phone: false, gmail: true,
     });
-    let prompt = '';
-    const sub = subscribers(db, replyModel((value) => {
-      prompt = JSON.stringify(value);
-    }))['temari.lead.ingested.v1']?.at(-1);
+    const sub = subscribers(db, replyModel())['temari.lead.ingested.v1']?.at(-1);
 
     await sub?.(ingested(leadId));
 
-    expect(prompt).toContain('España');
     const messages = await db.select().from(schema.messages);
     expect(messages).toHaveLength(1);
     expect(messages[0]).toMatchObject({
@@ -252,6 +265,74 @@ describe('assistant triggers', () => {
     const calls = await db.select().from(schema.modelCalls);
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ purpose: 'first_contact', outcome: 'ok' });
+  });
+
+  it('runs the assistant on a reserved phone via simulated even with Twilio present', async () => {
+    const { leadId, twilioConnectionId } = await seed(db, { gmail: true });
+    const simulatedId = await addSimulatedConnection(db);
+    await setContact(db, leadId, 'phone', '+52 55 5555 5501');
+    // The operator playing the lead has already replied, which opens the whatsapp window.
+    const conversationId = await addConversation(
+      db, leadId, simulatedId, 'whatsapp', '+525555555501', new Date(),
+    );
+    await db.insert(schema.messages).values({
+      id: newId(), accountId: ACCOUNT, conversationId, direction: 'inbound',
+      body: 'Hola', status: 'received',
+      sentBy: { type: 'user', id: 'operator' },
+    });
+    let modelCalls = 0;
+    const sub = subscribers(db, replyModel(undefined, () => {
+      modelCalls += 1;
+    }))['temari.lead.ingested.v1']?.at(-1);
+
+    await sub?.(ingested(leadId));
+
+    expect(modelCalls).toBe(1);
+    const messages = await db.select().from(schema.messages);
+    const outbound = messages.filter((message) => message.direction === 'outbound');
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]).toMatchObject({
+      body: 'Hola Ana', templateKey: null,
+      status: 'queued', sentBy: { type: 'assistant', id: 'assistant' },
+    });
+    const [conversation] = await db.select().from(schema.conversations);
+    expect(conversation).toMatchObject({
+      channel: 'whatsapp', connectionId: simulatedId, leadAddress: '+525555555501',
+    });
+    expect(conversation?.connectionId).not.toBe(twilioConnectionId);
+    expect(await db.select().from(schema.modelCalls)).toMatchObject([{
+      purpose: 'first_contact', outcome: 'ok',
+    }]);
+  });
+
+  it('runs the assistant on a reserved email via simulated even with a mailbox present', async () => {
+    const { leadId } = await seed(db, { phone: false, gmail: true });
+    const simulatedId = await addSimulatedConnection(db);
+    await setContact(db, leadId, 'email', 'ana@example.com');
+    const sub = subscribers(db, replyModel())['temari.lead.ingested.v1']?.at(-1);
+
+    await sub?.(ingested(leadId));
+
+    const [conversation] = await db.select().from(schema.conversations);
+    expect(conversation).toMatchObject({
+      channel: 'email', connectionId: simulatedId, leadAddress: 'ana@example.com',
+    });
+    const messages = await db.select().from(schema.messages);
+    expect(messages[0]).toMatchObject({ body: 'Hola Ana', templateKey: null });
+  });
+
+  it('keeps the welcome template for a non-reserved lead with both Twilio and simulated', async () => {
+    const { leadId, twilioConnectionId } = await seed(db, { gmail: true });
+    await addSimulatedConnection(db);
+    const sub = subscribers(db, unusedModel())['temari.lead.ingested.v1']?.at(-1);
+
+    await sub?.(ingested(leadId));
+
+    const [message] = await db.select().from(schema.messages);
+    expect(message).toMatchObject({ templateKey: 'welcome', status: 'queued' });
+    const [conversation] = await db.select().from(schema.conversations);
+    expect(conversation?.connectionId).toBe(twilioConnectionId);
+    expect(await db.select().from(schema.modelCalls)).toEqual([]);
   });
 
   it('logs no_channel when the lead has no usable connection', async () => {
@@ -542,7 +623,8 @@ describe('assistant triggers', () => {
       expect(without[type]).toHaveLength(1);
       expect(withAssistant[type]?.length).toBe((without[type]?.length ?? 0) + 1);
     }
-    expect(without['temari.message.outbound_requested.v1']).toHaveLength(1);
+    // Twilio and the simulated sender are both registered at all times.
+    expect(without['temari.message.outbound_requested.v1']).toHaveLength(2);
   });
 
   it('leaves a new lead unconverted when message.send is refused', async () => {

@@ -153,7 +153,7 @@ export async function loadAssistantContext(
 
 export type AssistantChannel = {
   connectionId: string;
-  source: 'twilio' | 'gmail' | 'outlook';
+  source: 'twilio' | 'gmail' | 'outlook' | 'simulated';
 };
 export type AssistantChannels = {
   country: 'MX' | 'ES';
@@ -179,7 +179,7 @@ export async function findAssistantChannels(
       .where(and(
         eq(connections.accountId, accountId),
         eq(connections.status, 'active'),
-        inArray(connections.source, ['twilio', 'gmail', 'outlook']),
+        inArray(connections.source, ['twilio', 'gmail', 'outlook', 'simulated']),
       ))
       .orderBy(asc(connections.createdAt), asc(connections.id));
 

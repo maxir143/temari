@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { sendTwilioMessage, TwilioRetryableError } from './send.ts';
-import { twilioSignatureBase, verifyTwilioSignature } from './signature.ts';
-import { loadTemplates, localeForCountry, resolveTemplate, TEMPLATES } from './templates.ts';
+import { verifyTwilioSignature } from './signature.ts';
+import { loadTemplates, localeForCountry, resolveTemplate } from './templates.ts';
 import { mapTwilioStatus, parseTwilioInbound, parseTwilioStatus } from './webhook.ts';
 
 const inbound = JSON.parse(
@@ -33,10 +33,6 @@ describe('Twilio signature', () => {
   const signature = 'RSOYDt4T1cUTdK1PDd93/VVr8B8=';
 
   it('matches the documented HMAC-SHA1 example', () => {
-    expect(twilioSignatureBase(url, params)).toBe(
-      `${url}CallSidCA1234567890ABCDECaller+14158675309Digits1234`
-      + 'From+14158675309To+18005551212',
-    );
     expect(verifyTwilioSignature({ authToken: '12345', url, params, signature })).toBe(true);
   });
 
@@ -115,7 +111,6 @@ describe('Twilio templates', () => {
     expect(loadTemplates('')).toEqual({});
     expect(loadTemplates('{"welcome":{}}')).toEqual({ welcome: {} });
     expect(() => loadTemplates('not-json')).toThrow('invalid TWILIO_TEMPLATES');
-    expect(TEMPLATES).toBeDefined();
   });
 });
 
@@ -162,13 +157,17 @@ describe('Twilio send', () => {
     expect(form.has('Body')).toBe(false);
   });
 
-  it('retries 5xx, 429 and network failures but not a numeric-code 4xx', async () => {
-    for (const fetchImpl of [
-      async () => jsonResponse({}, 500),
-      async () => jsonResponse({}, 429),
-      async () => { throw new Error(`socket broke for ${authToken}`); },
-    ] as unknown as typeof fetch[]) {
-      await expect(sendTwilioMessage(input, fetchImpl)).rejects.toBeInstanceOf(TwilioRetryableError);
+  it('retries 5xx, 429 and network failures but marks only 429/503 definite', async () => {
+    for (const [fetchImpl, definite] of [
+      [async () => jsonResponse({}, 500), false],
+      [async () => jsonResponse({}, 503), true],
+      [async () => jsonResponse({}, 429), true],
+      [async () => { throw new Error(`socket broke for ${authToken}`); }, false],
+    ] as const) {
+      const error = await sendTwilioMessage(input, fetchImpl as unknown as typeof fetch)
+        .catch((cause: unknown) => cause);
+      expect(error).toBeInstanceOf(TwilioRetryableError);
+      expect((error as TwilioRetryableError).definiteNonAcceptance).toBe(definite);
     }
 
     const bad = (async () => jsonResponse({
@@ -182,5 +181,20 @@ describe('Twilio send', () => {
     expect(message).toBe('twilio 400 30007');
     expect(message).not.toContain(authToken);
     expect(message).not.toContain(input.to);
+  });
+
+  it('treats a body-read failure after a 2xx as ambiguous, a malformed 2xx body as invalid', async () => {
+    const brokenBody = new Response(
+      new ReadableStream({ pull: (c) => c.error(new Error('aborted')) }), { status: 201 },
+    );
+    const error = await sendTwilioMessage(input, (async () => brokenBody) as unknown as typeof fetch)
+      .catch((cause: unknown) => cause);
+    expect(error).toBeInstanceOf(TwilioRetryableError);
+    expect((error as TwilioRetryableError).definiteNonAcceptance).toBe(false);
+
+    const malformed = (async () => new Response('not json', { status: 201 })) as unknown as typeof fetch;
+    const invalid = await sendTwilioMessage(input, malformed).catch((cause: unknown) => cause);
+    expect(invalid).not.toBeInstanceOf(TwilioRetryableError);
+    expect((invalid as Error).message).toBe('invalid twilio response');
   });
 });

@@ -281,6 +281,62 @@
       "when": 1796454238872,
       "tag": "0039_giant_midnight",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796499295768,
+      "tag": "0040_aromatic_nuke",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796525376617,
+      "tag": "0041_spicy_sandman",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1796525974415,
+      "tag": "0042_safe_mole_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796525981840,
+      "tag": "0043_inbound_mapped_to_loaded",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1796526606340,
+      "tag": "0044_icy_lady_bullseye",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1796529390434,
+      "tag": "0045_legal_vertigo",
+      "breakpoints": true
+    },
+    {
+      "idx": 46,
+      "version": "7",
+      "when": 1796529394675,
+      "tag": "0046_backfill_outbox_lanes",
+      "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1796529794975,
+      "tag": "0047_panoramic_night_thrasher",
+      "breakpoints": true
     }
   ]
 }

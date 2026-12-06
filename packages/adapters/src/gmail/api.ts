@@ -6,7 +6,8 @@ const GMAIL_URL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 export const GMAIL_INBOX = 'INBOX';
 
 export class GmailRetryableError extends Error {
-  constructor(message = 'gmail retryable') {
+  /** True only for 429: other retries, including 503, may hide a message Gmail accepted. */
+  constructor(message = 'gmail retryable', readonly definiteNonAcceptance = false) {
     super(message);
     this.name = 'GmailRetryableError';
   }
@@ -119,7 +120,7 @@ async function gmailFetch(url: string, init: RequestInit, fetchImpl: typeof fetc
 
 async function gmailJson(response: Response): Promise<unknown> {
   if (response.status === 429 || response.status >= 500) {
-    throw new GmailRetryableError(`gmail status ${response.status}`);
+    throw new GmailRetryableError(`gmail status ${response.status}`, response.status === 429);
   }
   if (!response.ok) {
     let body: unknown;
@@ -132,8 +133,15 @@ async function gmailJson(response: Response): Promise<unknown> {
     if (code === 'invalid_grant') throw new GmailInvalidGrantError();
     throw new GmailStatusError(response.status, code);
   }
+  let text: string;
   try {
-    return await response.json();
+    text = await response.text();
+  } catch {
+    // The body read can abort after Gmail accepted a send: ambiguous, never a definite failure.
+    throw new GmailRetryableError('gmail response unreadable');
+  }
+  try {
+    return JSON.parse(text);
   } catch {
     throw new Error('invalid gmail response');
   }
@@ -175,12 +183,16 @@ export async function refreshGmailToken(
   app: GmailOAuthApp,
   fetchImpl: typeof fetch = fetch,
 ): Promise<GmailTokens> {
-  const response = await gmailFetch(TOKEN_URL, form({
-    refresh_token: refreshToken,
-    client_id: app.clientId,
-    client_secret: app.clientSecret,
-    grant_type: 'refresh_token',
-  }), fetchImpl);
+  // Same 60s cap as the send: the refresh and the send together stay inside the message.retry gate.
+  const response = await gmailFetch(TOKEN_URL, {
+    ...form({
+      refresh_token: refreshToken,
+      client_id: app.clientId,
+      client_secret: app.clientSecret,
+      grant_type: 'refresh_token',
+    }),
+    signal: AbortSignal.timeout(60_000),
+  }, fetchImpl);
   const parsed = tokenResponse.safeParse(await gmailJson(response));
   if (!parsed.success) throw new Error('invalid gmail token response');
   return parsed.data;
@@ -251,6 +263,8 @@ export async function sendGmailMessage(
     method: 'POST',
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
+    // A timeout may fire after Gmail accepted the request: it surfaces as ambiguous, never definite.
+    signal: AbortSignal.timeout(60_000),
   }, fetchImpl);
   const body = await gmailJson(response);
   const parsed = z.object({ id: z.string().min(1) }).safeParse(body);

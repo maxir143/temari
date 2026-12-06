@@ -13,4 +13,5 @@ plan/
 .impeccable/
 .agents/
 .claude/
+.pi/
 skills-lock.json

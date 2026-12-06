@@ -24,6 +24,8 @@ wait_http() {
 
 # With an external stack the caller owns the services (and the browser path).
 if [[ -n "${E2E_BASE_URL:-}" ]]; then
+  export E2E_API_URL="${E2E_API_URL:-http://localhost:3000}"
+  export PUBLIC_URL="$E2E_API_URL"
   status=0
   bun test --timeout 60000 apps/panel/e2e || status=$?
   exit "$status"
@@ -36,14 +38,15 @@ source ./.env
 : "${POSTGRES_DB:?POSTGRES_DB is required in .env}"
 # W1 needs a non-empty gate. The panel login flows use fixed accounts so they
 # stay allowed; the last address is the allowlisted control in the waitlist walk.
-export SIGNUP_ALLOWLIST=e2e-login@ejemplo.test,e2e-inbox@ejemplo.test,e2e-inbox-channel@ejemplo.test,e2e-settings@ejemplo.test,e2e-allowed@ejemplo.test
+export SIGNUP_ALLOWLIST=e2e-login@ejemplo.test,e2e-inbox@ejemplo.test,e2e-inbox-channel@ejemplo.test,e2e-settings@ejemplo.test,e2e-allowed@ejemplo.test,e2e-simulator@ejemplo.test
 # The dev-only private-URL permission must not leak in from a local .env.
 export WEBHOOK_ALLOW_PRIVATE=
 # Dev mail is printed by the worker; tests read the code from its log.
 export EMAIL_PROVIDER=console
-# The signed Twilio inbound in inbox.e2e.test.ts signs localhost:3000; a user
-# .env override (e.g. a tunnel) would make its signature mismatch and 403.
-export PUBLIC_URL=http://localhost:3000
+# The API origin used by the tests; callers with a tunnel or shifted ports can override.
+export E2E_API_URL="${E2E_API_URL:-http://localhost:3000}"
+# Twilio signatures must use the same origin the API verifies against.
+export PUBLIC_URL="$E2E_API_URL"
 
 docker compose -p "$P" up --build -d --wait \
   postgres migrate api worker panel landing

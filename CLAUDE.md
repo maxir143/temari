@@ -11,16 +11,15 @@ Temari is a headless real-estate CRM for Mexico and Spain. Its core is an autono
 pnpm 12 via corepack (`corepack enable`). Node 24.
 
 - `pnpm install --frozen-lockfile` — install. pnpm blocks packages younger than its minimum release age: pin the previous version, never add `minimumReleaseAgeExclude`. Build scripts need an `allowBuilds` entry in `pnpm-workspace.yaml`.
-- `pnpm typecheck` / `pnpm test` / `pnpm check:docs` — the same checks CI runs. Tests run one package at a time: parallel PGlite suites time out.
-- `pnpm --filter @temari/core test` — one package. `pnpm --filter @temari/core exec vitest run src/outbox.test.ts -t "claims"` — one file or test.
+- `pnpm test` / `pnpm typecheck` — the only gates agents run, once at the end of a task (see Testing below). Packages test in parallel; CI runs one job per package, core and worker split in shards.
 - `pnpm --filter @temari/core db:generate` — create a migration after changing `packages/core/src/db/schema.ts`. Never hand-edit the generated SQL.
 - `cp .env.example .env` once, set fresh database passwords and `SECRETS_KEY` (`openssl rand -base64 32`), then `pnpm dev` — dev mode: Postgres + migrations + hot reload on api `:3000` (`/openapi.json`), panel `:8080`, landing `:8081`, Postgres `:5432`. OTP codes print in the worker output.
 - `pnpm main` — promote current `main` to those same ports. Cron does this every minute from the commit on `main`, not from the checked-out branch.
 - `pnpm stack status` / `pnpm dev:stop` — see active mode, SHA and health, or stop dev and free the ports.
 - One `.env` serves both modes. URLs are identical; scripts own the two differences: dev uses `EMAIL_PROVIDER=console` and empty `SIGNUP_ALLOWLIST`, main uses `EMAIL_PROVIDER=resend` and `STAGING_SIGNUP_ALLOWLIST`. `scripts/dev.sh` derives `DATABASE_URL`; do not put it in `.env`.
 - `CORS_ORIGINS` — comma-separated origins allowed to use the session cookie; panel and API must be same-site for `SameSite=Strict`.
-- `WEBHOOK_ALLOW_PRIVATE` — `1` only for local tests/smoke: allows http and private webhook URLs at save and fetch time.
-- `bash scripts/smoke.sh` — end-to-end proof on real Postgres (API → outbox → worker). It owns ports `3000/8080/8081`, so stop dev or main first. CI runs it too.
+- `WEBHOOK_ALLOW_PRIVATE` — `1` only for local e2e: allows http and private webhook URLs at save and fetch time.
+- `pnpm e2e` — the single local E2E surface: real Postgres, API, worker and panel driven by Bun.WebView. Runs only locally; CI runs typecheck and unit tests. It owns ports `3000/8080/8081`, so stop dev or main first.
 
 ## Layout
 
@@ -36,8 +35,10 @@ pnpm 12 via corepack (`corepack enable`). Node 24.
 ## Read before working
 
 - local, gitignored `plan/PLAN.md` — current milestone, assumptions, open decisions. This is task memory: update it as work moves; absent in a fresh clone.
+- `docs/testing.md` — mandatory unit-test and e2e rules.
 - `docs/vision.md` — product, market, phases, legal ground rules.
 - `docs/architecture.md` — system shape, module interfaces, command pipeline, event envelope, decisions D1–D6.
+- `docs/model.md` — concept map, state machines and cross-domain invariants; update it in the same change as a new entity, relation or transition.
 - `docs/heuristics.md` — rules for recurring problems, each with its why.
 - `docs/glossary.md` — the only place terms are defined. Use these words in code, UI and docs.
 - `docs/recon/` — frozen recon (2026-12-03) of nolab-marketplace, nolab-lambdas and axia-v2. It is evidence for reusing patterns, not rules. Clones live in `~/repos/_recon/`.
@@ -52,6 +53,11 @@ pnpm 12 via corepack (`corepack enable`). Node 24.
 - "Event" means an outbox/outbound event. Calls, appointments and notifications are **activities**.
 - Every tenant row has `account_id`, and access goes through the scoped helper.
 - Never add a feature without naming the phase metric it moves.
+
+## Testing
+
+- A test encodes documented behavior; undocumented behavior → ask for the rule or a doc update, never infer it from source. Test through public interfaces only. A test earns its place only if it can fail on a documented-behavior violation; see `docs/testing.md` for the full policy and anti-pattern list.
+- Agents run `pnpm test` + `pnpm typecheck` once, at end of task; never build/lint/format. E2E is report-only: no `src/` edits, no commit, no fixes; caller fixes and re-walks, three rounds max.
 
 ## Docs system
 

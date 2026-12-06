@@ -39,6 +39,8 @@ export type EmittedEvent = {
   accountId: string | null;
   subject: string;
   data: unknown;
+  /** Outbox lane for the circuit breaker. Omitted: no breaker. */
+  lane?: string;
 };
 
 /**
@@ -54,6 +56,29 @@ export type Handler = (
 
 class CommitThenFail {
   constructor(readonly error: CommandError) {}
+}
+
+export function outboxRow(event: EmittedEvent, actor: Actor, correlationId: string) {
+  const data = (events[event.type].data as { parse(value: unknown): unknown }).parse(event.data);
+  const envelope = EventEnvelope.parse({
+    specversion: '1.0',
+    id: newId(),
+    type: event.type,
+    source: event.accountId === null ? 'temari/system' : `temari/accounts/${event.accountId}`,
+    subject: event.subject,
+    time: new Date().toISOString(),
+    data,
+    temariactor: actor,
+    temaricorrelation: correlationId,
+  });
+  return {
+    id: envelope.id,
+    accountId: event.accountId,
+    type: envelope.type,
+    subject: envelope.subject,
+    lane: event.lane ?? null,
+    envelope,
+  };
 }
 
 async function executeOnce(
@@ -113,27 +138,7 @@ async function executeOnce(
     const result = await handler(tx, parsedInput.data, ctx);
     if (result.fail) return new CommitThenFail(result.fail);
 
-    const envelopes = result.events.map((event) => {
-      const data = (events[event.type].data as { parse(value: unknown): unknown }).parse(event.data);
-      const envelope = EventEnvelope.parse({
-        specversion: '1.0',
-        id: newId(),
-        type: event.type,
-        source: event.accountId === null ? 'temari/system' : `temari/accounts/${event.accountId}`,
-        subject: event.subject,
-        time: new Date().toISOString(),
-        data,
-        temariactor: ctx.actor,
-        temaricorrelation: ctx.correlationId,
-      });
-      return {
-        id: envelope.id,
-        accountId: event.accountId,
-        type: envelope.type,
-        subject: envelope.subject,
-        envelope,
-      };
-    });
+    const envelopes = result.events.map((event) => outboxRow(event, ctx.actor, ctx.correlationId));
     for (const batch of chunks(envelopes, 500)) {
       await tx.insert(outbox).values(batch);
     }

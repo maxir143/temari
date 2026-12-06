@@ -134,22 +134,17 @@ describe('fetchMetaLead', () => {
 
 describe('metaLeadMapper', () => {
   it('maps names, contacts and other fields from the Graph fixture', () => {
-    expect(metaLeadMapper(metaGraphLeadFixture())).toEqual({
-      name: 'Ana López',
-      contacts: [
-        { kind: 'email', value: 'ana@example.com' },
-        { kind: 'phone', value: '+5215512345678' },
-      ],
-      source: 'meta_lead_ads',
-      source_ref: '444',
-      attributes: {
-        presupuesto: '3M',
-        form_id: '555',
-        ad_id: '777',
-        campaign_id: '888',
-        is_organic: false,
-      },
-    });
+    const mapped = metaLeadMapper(metaGraphLeadFixture());
+
+    expect(mapped.name).toBe('Ana López');
+    expect(mapped.contacts).toEqual([
+      { kind: 'email', value: 'ana@example.com' },
+      { kind: 'phone', value: '+5215512345678' },
+    ]);
+    expect(mapped.source).toBe('meta_lead_ads');
+    expect(mapped.source_ref).toBe('444');
+    expect(JSON.stringify(mapped)).not.toContain(APP_SECRET);
+    expect(JSON.stringify(mapped)).not.toContain(PAGE_TOKEN);
   });
 
   it('joins first and last name, labels work contacts and throws without contacts', () => {

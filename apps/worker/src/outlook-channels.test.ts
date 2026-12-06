@@ -4,6 +4,7 @@ import { decryptSecret, encryptSecret, schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createOutlookOutbound } from './channels.ts';
+import { drainOnce } from './drain.ts';
 
 const ACCOUNT = '018f0000-0000-7000-8000-00000000000a';
 const OTHER = '018f0000-0000-7000-8000-00000000000b';
@@ -141,15 +142,77 @@ describe('Outlook outbound channel', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it('requeues a retryable failure and sends on the outbox retry', async () => {
-    const failing = vi.fn(async () => response({ error: { code: 'activityLimitReached' } }, 429));
-    await expect(sender(failing as unknown as typeof fetch)(envelope(row)))
-      .rejects.toMatchObject({ name: 'OutlookRetryableError' });
-    expect((await message()).status).toBe('queued');
+  it('leaves a 503 send in sending and acks the outbox event', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    await db.insert(schema.outbox).values({
+      id: newId(), accountId: ACCOUNT,
+      type: 'temari.message.outbound_requested.v1',
+      subject: `message/${row.messageId}`,
+      envelope: envelope(row),
+    });
+    const failing = vi.fn(async () => response({ error: { code: 'activityLimitReached' } }, 503));
 
-    const retry = vi.fn(async () => response({}));
-    await sender(retry as unknown as typeof fetch)(envelope(row));
-    expect((await message()).status).toBe('sent');
+    await expect(drainOnce(db, {
+      'temari.message.outbound_requested.v1': [sender(failing as unknown as typeof fetch)],
+    })).resolves.toBe(1);
+
+    expect((await message()).status).toBe('sending');
+    const queued = (await db.select().from(schema.outbox))
+      .find((item) => item.type === 'temari.message.outbound_requested.v1');
+    expect(queued?.status).toBe('done');
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+      event: 'send.ambiguous', message_id: row.messageId, error_code: 'outlook 503',
+    });
+    log.mockRestore();
+  });
+
+  it('requeues and rethrows a retryable token refresh failure before any send', async () => {
+    await db.update(schema.connections).set({
+      credentials: encryptSecret(JSON.stringify({
+        access_token: ACCESS_TOKEN_SECRET, refresh_token: 'refresh-token',
+        expires_at: Date.now() - 1000,
+      }), SECRETS_KEY),
+    });
+
+    for (const failing of [
+      vi.fn(async () => response({}, 503)),
+      vi.fn(async () => { throw new Error(`socket broke for ${ACCESS_TOKEN_SECRET}`); }),
+    ]) {
+      const fetchImpl = failing as unknown as typeof fetch;
+      await expect(sender(fetchImpl)(envelope(row))).rejects.toMatchObject({
+        name: 'OutlookRetryableError',
+      });
+      expect((await message()).status).toBe('queued');
+      expect(failing).toHaveBeenCalledTimes(1);
+    }
+  });
+
+  it('leaves a network-failed send in sending and acks the outbox event', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const event = envelope(row);
+    await db.insert(schema.outbox).values({
+      id: newId(), accountId: ACCOUNT,
+      type: 'temari.message.outbound_requested.v1',
+      subject: `message/${row.messageId}`,
+      envelope: event,
+    });
+    const failing = vi.fn(async () => {
+      throw new Error(`socket broke for ${ACCESS_TOKEN_SECRET}`);
+    }) as unknown as typeof fetch;
+
+    await expect(drainOnce(db, {
+      'temari.message.outbound_requested.v1': [sender(failing)],
+    })).resolves.toBe(1);
+
+    expect((await message()).status).toBe('sending');
+    const queued = (await db.select().from(schema.outbox))
+      .find((item) => item.type === 'temari.message.outbound_requested.v1');
+    expect(queued?.status).toBe('done');
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+      event: 'send.ambiguous', message_id: row.messageId, error_code: 'outlook 0',
+    });
+    expect(String(log.mock.calls[0]![0])).not.toContain(ACCESS_TOKEN_SECRET);
+    log.mockRestore();
   });
 
   it('persists the rotated refresh token before the send, even when Graph rejects it', async () => {

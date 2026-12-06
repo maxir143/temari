@@ -46,6 +46,12 @@ export const messageRequeue = {
   output: z.object({ requeued: z.boolean() }),
 } as const;
 
+export const messageRetry = {
+  name: 'message.retry',
+  input: z.object({ message_id: z.uuid() }),
+  output: z.object({ retried: z.boolean() }),
+} as const;
+
 export const messageReceive = {
   name: 'message.receive',
   input: z.object({
@@ -60,6 +66,20 @@ export const messageReceive = {
   output: z.object({ message_id: z.uuid(), duplicate: z.boolean() }),
 } as const;
 
+/**
+ * A human operator in the panel plays the lead on a reserved test contact.
+ * Agent and assistant use the same command/outbox path as real inbound messages.
+ */
+export const messageReceiveSimulated = {
+  name: 'message.receive_simulated',
+  input: z.object({
+    lead_id: z.uuid(),
+    channel: MessageChannel,
+    body: z.string().max(10_000),
+  }),
+  output: z.object({ message_id: z.uuid(), duplicate: z.boolean() }),
+} as const;
+
 export const messageStatus = {
   name: 'message.status',
   input: z
@@ -69,6 +89,8 @@ export const messageStatus = {
       provider_message_id: z.string().trim().min(1).max(200).optional(),
       status: MessageStatus,
       error: z.string().max(500).optional(),
+      /** Apply only while the message still has this status; otherwise change nothing. */
+      expected_from: MessageStatus.optional(),
     })
     .refine(
       (value) => {

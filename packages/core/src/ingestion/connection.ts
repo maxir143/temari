@@ -35,6 +35,22 @@ export async function loadConnectionForSource(
   return row ?? null;
 }
 
+/** True when the account owns a non-active connection of one of these sources. */
+export async function isConnectionInactive(
+  db: Db,
+  connectionId: string,
+  accountId: string,
+  sources: string[],
+): Promise<boolean> {
+  if (!z.uuid().safeParse(connectionId).success) return false;
+  const [row] = await db
+    .select({ status: connections.status, source: connections.source })
+    .from(connections)
+    .where(and(eq(connections.id, connectionId), eq(connections.accountId, accountId)))
+    .limit(1);
+  return Boolean(row && row.status !== 'active' && sources.includes(row.source));
+}
+
 export type MailboxConnection = {
   connectionId: string;
   accountId: string;

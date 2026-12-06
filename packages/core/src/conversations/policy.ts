@@ -1,4 +1,5 @@
 import type { Actor, MessageChannel } from '@temari/contracts';
+import type { Stage } from '../leads/stage.ts';
 
 const OPT_OUT_PATTERN = /^(?:darme de baja|baja|alto|stop|cancelar|unsubscribe)(?![\p{L}\p{N}])/u;
 
@@ -10,15 +11,18 @@ export type CanSendInput = {
   channel: MessageChannel;
   actor: Actor;
   assistantState: AssistantState;
+  leadStage: Stage;
   optOutRequestedAt: Date | null;
   lastInboundAt: Date | null;
   templateKey?: string | null;
+  // Reserved simulated contacts are operator-driven, so no provider window applies.
+  windowExempt?: boolean;
   now: Date;
 };
 
 export type CanSendResult =
   | { ok: true }
-  | { ok: false; reason: 'opted_out' | 'opt_out_pending' | 'assistant_paused' | 'template_required' };
+  | { ok: false; reason: 'opted_out' | 'lead_trashed' | 'opt_out_pending' | 'assistant_paused' | 'template_required' };
 
 function fold(text: string): string {
   return text
@@ -44,12 +48,14 @@ export function canSend(input: CanSendInput): CanSendResult {
   const automated = input.actor.type === 'assistant';
 
   if (input.assistantState === 'opted_out') return { ok: false, reason: 'opted_out' };
+  if (automated && input.leadStage === 'trash') return { ok: false, reason: 'lead_trashed' };
   if (automated && input.optOutRequestedAt) return { ok: false, reason: 'opt_out_pending' };
   if (automated && (input.assistantState === 'handoff' || input.assistantState === 'paused')) {
     return { ok: false, reason: 'assistant_paused' };
   }
   if (
     input.channel === 'whatsapp' &&
+    !input.windowExempt &&
     !inWindow(input.lastInboundAt, input.now) &&
     !input.templateKey
   ) {

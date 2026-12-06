@@ -17,6 +17,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 
@@ -308,9 +309,12 @@ export const connections = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    check('connections_source_check', sql`${t.source} in ('meta_lead_ads', 'google_ads', 'csv', 'api', 'twilio', 'gmail', 'outlook', 'easybroker')`),
+    check('connections_source_check', sql`${t.source} in ('meta_lead_ads', 'google_ads', 'csv', 'api', 'twilio', 'gmail', 'outlook', 'easybroker', 'simulated')`),
     check('connections_status_check', sql`${t.status} in ('active', 'disabled')`),
     unique('connections_source_external_ref_key').on(t.source, t.externalRef),
+    uniqueIndex('connections_account_active_simulated_key')
+      .on(t.accountId)
+      .where(sql`${t.source} = 'simulated' and ${t.status} = 'active'`),
   ],
 );
 
@@ -391,7 +395,9 @@ export const inboundRecords = pgTable(
     dedupKey: text('dedup_key').notNull(),
     payload: jsonb('payload').notNull(),
     status: text('status').notNull().default('received'),
+    transformed: jsonb('transformed'),
     reason: text('reason'),
+    blockedPhase: text('blocked_phase'),
     leadId: uuid('lead_id').references(() => leads.id),
     attempts: integer('attempts').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -399,8 +405,31 @@ export const inboundRecords = pgTable(
   },
   (t) => [
     check('inbound_records_source_check', sql`${t.source} in ('meta_lead_ads', 'google_ads', 'csv', 'api', 'easybroker')`),
-    check('inbound_records_status_check', sql`${t.status} in ('received', 'mapped', 'blocked')`),
+    // shortcut: mapped stays in the CHECK for one deploy; drop it in the next migration once no running build writes it.
+    check('inbound_records_status_check', sql`${t.status} in ('received', 'mapped', 'transformed', 'loaded', 'blocked')`),
+    check('inbound_records_blocked_phase_check', sql`${t.blockedPhase} in ('transform', 'load')`),
     unique('inbound_records_connection_dedup_key_key').on(t.connectionId, t.dedupKey),
+  ],
+);
+
+// shortcut: no retention purge and no operator UI, add both before onboarding external accounts.
+// Platform-level: no account_id and no tenant RLS — the account is unknown until the body parses.
+export const inboundQuarantine = pgTable(
+  'inbound_quarantine',
+  {
+    id: uuid('id').primaryKey(),
+    source: text('source').notNull(),
+    connectionHint: text('connection_hint'),
+    bodyHash: text('body_hash').notNull(),
+    bodyCiphertext: text('body_ciphertext').notNull(),
+    attempts: integer('attempts').notNull().default(1),
+    firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    reason: text('reason').notNull(),
+  },
+  (t) => [
+    unique('inbound_quarantine_source_body_hash_key').on(t.source, t.bodyHash),
+    check('inbound_quarantine_reason_check', sql`length(${t.reason}) <= 200`),
   ],
 );
 
@@ -537,9 +566,29 @@ export const outbox = pgTable('outbox', {
   availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
   lockedAt: timestamp('locked_at', { withTimezone: true }),
   lastError: text('last_error'),
+  lane: text('lane'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   processedAt: timestamp('processed_at', { withTimezone: true }),
 }, (t) => [
   check('outbox_status_check', sql`${t.status} in ('queued', 'processing', 'done', 'failed')`),
   index('outbox_status_available_at_idx').on(t.status, t.availableAt),
+  index('outbox_lane_idx').on(t.accountId, t.lane).where(sql`${t.lane} is not null`),
+]);
+
+/** Circuit breaker per outbox lane. Written by the claim path, which has no tenant scope, so no RLS. */
+export const outboxLanes = pgTable('outbox_lanes', {
+  accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'restrict' }),
+  lane: text('lane').notNull(),
+  state: text('state').notNull().default('closed'),
+  consecutiveFailures: integer('consecutive_failures').notNull().default(0),
+  openedAt: timestamp('opened_at', { withTimezone: true }),
+  probeAt: timestamp('probe_at', { withTimezone: true }),
+  cooldownSeconds: integer('cooldown_seconds').notNull().default(900),
+  lastError: text('last_error'),
+  probeOutboxId: uuid('probe_outbox_id'),
+  probeLockedAt: timestamp('probe_locked_at', { withTimezone: true }),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.accountId, t.lane] }),
+  check('outbox_lanes_state_check', sql`${t.state} in ('closed', 'open', 'half_open')`),
 ]);

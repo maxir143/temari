@@ -2,8 +2,9 @@ import type { EventEnvelope } from '@temari/contracts';
 import { executeCommand, newId, type CommandContext, type Db } from '@temari/core';
 import { outbox, schema, type Tx } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { drainOnce } from './drain.ts';
+import { OutcomeUnknown } from './outbound.ts';
 import type { Subscriber } from './subscribers.ts';
 
 const ctx: CommandContext = {
@@ -95,12 +96,35 @@ describe('drainOnce', () => {
     expect(created?.envelope.data).toMatchObject({ account_id: accountId, name: 'Kept broker' });
   });
 
-  it('processes claimed rows without re-querying the outbox', async () => {
-    await seedEvent(db, 'Claimed broker');
-    const findFirst = vi.spyOn(db.query.outbox, 'findFirst');
+  it('counts only retryable errors toward opening a lane', async () => {
+    await seedEvent(db, 'Laned broker');
+    await db.update(outbox).set({ lane: 'send:c1' });
+    let error: Error = new Error('plain');
+    const subscriber: Subscriber = async () => { throw error; };
+    const run = async () => {
+      await db.update(outbox).set({ availableAt: new Date(Date.now() - 1) });
+      await drainOnce(db, { 'temari.account.created.v1': [subscriber] });
+    };
+    const lanes = () => db.select().from(schema.outboxLanes);
 
-    expect(await drainOnce(db, {})).toBe(1);
-    expect(findFirst).not.toHaveBeenCalled();
+    for (let i = 0; i < 5; i++) await run();
+    expect(await lanes()).toEqual([]);
+
+    error = Object.assign(new Error('flagged'), { retryable: true });
+    for (let i = 0; i < 5; i++) await run();
+    expect(await lanes()).toMatchObject([{ lane: 'send:c1', state: 'open', consecutiveFailures: 5 }]);
+  });
+
+  it('acks an unknown outcome as done but counts it as a lane failure, never a success', async () => {
+    await seedEvent(db, 'Ambiguous broker');
+    await db.update(outbox).set({ lane: 'send:c1' });
+    const subscriber: Subscriber = async () => { throw new OutcomeUnknown(); };
+    await drainOnce(db, { 'temari.account.created.v1': [subscriber] });
+
+    expect((await db.select().from(outbox))[0]?.status).toBe('done');
+    expect(await db.select().from(schema.outboxLanes)).toMatchObject([
+      { lane: 'send:c1', state: 'closed', consecutiveFailures: 1 },
+    ]);
   });
 
   it('returns 0 for an empty outbox', async () => {

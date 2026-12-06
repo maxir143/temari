@@ -4,7 +4,9 @@ import {
   executeCommand,
   findConnectionByRef,
   newId,
+  quarantineInbound,
   type Db,
+  type SecretKey,
 } from '@temari/core';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import { bodyLimit } from 'hono/body-limit';
@@ -14,6 +16,7 @@ const META_MAX_BODY = 256 * 1024;
 export type MetaInboundConfig = {
   appSecret?: string;
   verifyToken?: string;
+  secretsKey?: SecretKey;
 };
 
 function tokensMatch(left: string, right: string): boolean {
@@ -28,7 +31,7 @@ export function registerMetaLeadAdsInbound(
   db: Db,
   config: MetaInboundConfig = {},
 ): void {
-  const { appSecret, verifyToken } = config;
+  const { appSecret, verifyToken, secretsKey } = config;
   const configured = Boolean(appSecret && verifyToken);
 
   app.get('/v1/inbound/meta_lead_ads', (c) => {
@@ -60,8 +63,17 @@ export function registerMetaLeadAdsInbound(
       try {
         changes = parseMetaWebhook(JSON.parse(raw.toString('utf8')));
       } catch {
-        console.log(JSON.stringify({ event: 'meta_invalid_webhook' }));
-        return c.json({}, 200);
+        if (secretsKey) {
+          await quarantineInbound(db, {
+            source: 'meta_lead_ads',
+            body: raw,
+            reason: 'parse_failed',
+            secretsKey,
+          });
+        } else {
+          console.log(JSON.stringify({ event: 'quarantine_unconfigured', source: 'meta_lead_ads' }));
+        }
+        return c.json({ error: 'parse_failed' }, 500);
       }
 
       let unrouted = 0;

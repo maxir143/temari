@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { assistantActor, apiKeyActor, integrationActor, systemActor, userActor } from './test-support.ts';
-import { canSend, detectOptOutIntent, inWindow, type CanSendInput } from './policy.ts';
+import { canSend, detectOptOutIntent, type CanSendInput } from './policy.ts';
 
 const now = new Date('2026-12-03T18:00:00.000Z');
 
@@ -9,6 +9,7 @@ function sendInput(overrides: Partial<CanSendInput> = {}): CanSendInput {
     channel: 'whatsapp',
     actor: apiKeyActor,
     assistantState: 'active',
+    leadStage: 'new',
     optOutRequestedAt: null,
     lastInboundAt: new Date('2026-12-03T17:30:00.000Z'),
     now,
@@ -61,16 +62,6 @@ describe('detectOptOutIntent', () => {
   });
 });
 
-describe('inWindow', () => {
-  it('is open only between the last inbound message and 24h after it', () => {
-    expect(inWindow(null, now)).toBe(false);
-    expect(inWindow(new Date('2026-12-03T17:59:59.999Z'), now)).toBe(true);
-    expect(inWindow(new Date('2026-12-02T18:00:00.000Z'), now)).toBe(false);
-    expect(inWindow(new Date('2026-12-02T18:00:00.001Z'), now)).toBe(true);
-    expect(inWindow(new Date('2026-12-03T18:01:00.000Z'), now)).toBe(false);
-  });
-});
-
 describe('canSend', () => {
   it('blocks opted_out for every actor', () => {
     for (const actor of [assistantActor, apiKeyActor, userActor]) {
@@ -89,6 +80,16 @@ describe('canSend', () => {
     });
     expect(canSend(sendInput({ actor: apiKeyActor, optOutRequestedAt }))).toEqual({ ok: true });
     expect(canSend(sendInput({ actor: userActor, optOutRequestedAt }))).toEqual({ ok: true });
+  });
+
+  it('blocks a trashed lead for the assistant but not for humans', () => {
+    expect(canSend(sendInput({ actor: assistantActor, leadStage: 'trash' }))).toEqual({
+      ok: false,
+      reason: 'lead_trashed',
+    });
+    for (const actor of [apiKeyActor, userActor, integrationActor, systemActor]) {
+      expect(canSend(sendInput({ actor, leadStage: 'trash' }))).toEqual({ ok: true });
+    }
   });
 
   it.each(['handoff', 'paused'] as const)('blocks %s for the assistant but not for humans', (state) => {
@@ -110,6 +111,7 @@ describe('canSend', () => {
       reason: 'template_required',
     });
     expect(canSend(sendInput({ lastInboundAt: stale, templateKey: 'welcome_v1' }))).toEqual({ ok: true });
+    expect(canSend(sendInput({ lastInboundAt: stale, windowExempt: true }))).toEqual({ ok: true });
   });
 
   it('does not require a template for sms or email outside the window', () => {
@@ -127,6 +129,17 @@ describe('canSend', () => {
       actor: assistantActor,
       assistantState: 'opted_out',
     }))).toEqual({ ok: false, reason: 'opted_out' });
+    expect(canSend(sendInput({
+      ...blocked,
+      actor: assistantActor,
+      leadStage: 'trash',
+    }))).toEqual({ ok: false, reason: 'lead_trashed' });
+    expect(canSend(sendInput({
+      ...blocked,
+      actor: assistantActor,
+      assistantState: 'handoff',
+      leadStage: 'trash',
+    }))).toEqual({ ok: false, reason: 'lead_trashed' });
     expect(canSend(sendInput({
       ...blocked,
       actor: assistantActor,

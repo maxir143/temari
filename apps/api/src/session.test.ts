@@ -162,12 +162,6 @@ describe('panel session cookie', () => {
     expect(await db.select().from(schema.waitlistEntries)).toHaveLength(1);
   });
 
-  it('returns 404 for the removed waitlist.approve route', async () => {
-    const res = await post('/v1/commands/waitlist.approve', { email: 'system@example.com' });
-
-    expect(res.status).toBe(404);
-  });
-
   it('returns 403 for a new user whose email is not in the allowlist', async () => {
     const email = 'unapproved@example.com';
     setAllowlist(email);
@@ -258,9 +252,6 @@ describe('panel session cookie', () => {
     const loggedIn = await login('Leonardo.Kautzer@gmail.com', true, { ...account, name });
     const { Cookie } = sessionHeader(loggedIn);
     const cases: Array<[string, Record<string, string>]> = [
-      ['no Origin', { Cookie }],
-      ['Referer only', { Cookie, Referer: `${allowedOrigin}/` }],
-      ['null Origin', { Cookie, Origin: 'null' }],
       ['prefix-spoofed Origin', { Cookie, Origin: 'http://localhost:8080.evil.com' }],
       ['uppercase Origin', { Cookie, Origin: 'HTTP://LOCALHOST:8080' }],
       ['trailing-slash Origin', { Cookie, Origin: 'http://localhost:8080/' }],

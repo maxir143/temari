@@ -13,6 +13,7 @@ import {
 import {
   executeCommand,
   findAssistantChannels,
+  isSimulatedAddress,
   loadAssistantContext,
   type CommandContext,
   type Db,
@@ -85,6 +86,41 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     const twilio = phone
       ? available.channels.find((channel) => channel.source === 'twilio')
       : undefined;
+
+    // Reserved test contacts are routed to the simulated connection, even when Twilio
+    // or a mailbox is configured. The assistant still runs for real to produce the body.
+    const simulated = available.channels.find((channel) => channel.source === 'simulated');
+    if (simulated && phone && isSimulatedAddress(phone.value, 'whatsapp', available.country)) {
+      const resolved = await accountModel(accountId, 'chat');
+      if (!resolved) return;
+      const result = await runAssistant({ db, ...resolved, locale, handlers }, {
+        accountId,
+        leadId: lead_id,
+        purpose: 'first_contact',
+        target: { channel: 'whatsapp', connectionId: simulated.connectionId, to: phone.value },
+        correlationId: envelope.id,
+      });
+      if (result.status === 'busy') throw new Error('assistant busy');
+      logRun(lead_id, result);
+      return;
+    }
+    if (simulated) {
+      const emailContact = context.contacts.find((contact) => contact.kind === 'email');
+      if (emailContact && isSimulatedAddress(emailContact.value, 'email', available.country)) {
+        const resolved = await accountModel(accountId, 'chat');
+        if (!resolved) return;
+        const result = await runAssistant({ db, ...resolved, locale, handlers }, {
+          accountId,
+          leadId: lead_id,
+          purpose: 'first_contact',
+          target: { channel: 'email', connectionId: simulated.connectionId, to: emailContact.value },
+          correlationId: envelope.id,
+        });
+        if (result.status === 'busy') throw new Error('assistant busy');
+        logRun(lead_id, result);
+        return;
+      }
+    }
 
     if (phone && twilio) {
       const claim = await executeCommand(

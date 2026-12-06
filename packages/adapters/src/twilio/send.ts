@@ -1,7 +1,8 @@
 import { z } from 'zod';
 
 export class TwilioRetryableError extends Error {
-  constructor(message: string = 'twilio retryable') {
+  /** True only for 429/503: other retries may hide a message Twilio accepted. */
+  constructor(message: string = 'twilio retryable', readonly definiteNonAcceptance = false) {
     super(message);
     this.name = 'TwilioRetryableError';
   }
@@ -34,7 +35,9 @@ async function errorCode(response: Response): Promise<string> {
   }
 }
 
-/** Send one message with basic auth and a form body. Network/5xx/429 failures are retryable. */
+const SEND_TIMEOUT_MS = 60_000;
+
+/** Send one message with basic auth and a form body. Network/5xx/429 failures are retryable; only 429/503 prove non-acceptance. */
 export async function sendTwilioMessage(
   input: TwilioSendInput,
   fetchImpl: typeof fetch = fetch,
@@ -62,21 +65,32 @@ export async function sendTwilioMessage(
         'Content-Type': 'application/x-www-form-urlencoded',
       },
       body: form.toString(),
+      // A timeout may fire after Twilio accepted the request: it surfaces as ambiguous, never definite.
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     });
   } catch {
     throw new TwilioRetryableError('twilio unavailable');
   }
 
   if (response.status === 429 || response.status >= 500) {
-    throw new TwilioRetryableError(`twilio status ${response.status}`);
+    throw new TwilioRetryableError(
+      `twilio status ${response.status}`, response.status === 429 || response.status === 503,
+    );
   }
   if (!response.ok) {
     throw new Error(`twilio ${response.status} ${await errorCode(response)}`);
   }
 
+  let text: string;
+  try {
+    text = await response.text();
+  } catch {
+    // The body read can abort after Twilio accepted the send: ambiguous, never a definite failure.
+    throw new TwilioRetryableError('twilio response unreadable');
+  }
   let body: unknown;
   try {
-    body = await response.json();
+    body = JSON.parse(text);
   } catch {
     throw new Error('invalid twilio response');
   }

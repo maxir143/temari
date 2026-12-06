@@ -9,11 +9,10 @@
   "scripts": {
     "dev": "bash scripts/dev.sh",
     "dev:stop": "bash scripts/stack.sh dev:stop",
-    "proof": "bash scripts/proof.sh",
     "main": "bash scripts/deploy.sh takeover",
     "stack": "bash scripts/stack.sh",
     "typecheck": "pnpm -r --if-present typecheck",
-    "test": "pnpm -r --workspace-concurrency=1 --if-present test",
+    "test": "pnpm -r --no-sort --if-present test",
     "check:docs": "node scripts/check-doc-lines.mjs",
     "e2e": "bash scripts/e2e.sh"
   },

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { accountA, apiKeyActor } from '../conversations/test-support.ts';
+import { accountA, apiKeyActor, freshDb } from '../conversations/test-support.ts';
+import { connections } from '../db/schema.ts';
 import { executeCommand } from '../index.ts';
 
 describe('connection.create sources', () => {
@@ -14,11 +15,25 @@ describe('connection.create sources', () => {
       actor: apiKeyActor,
       correlationId: 'connection_test',
       scopes: ['connections:write'],
-    }) as { connection_id: string };
-
-    const row = await db.query.connections.findFirst({
-      where: (fields, { eq }) => eq(fields.id, created.connection_id),
     });
-    expect(row?.source).toBe('easybroker');
+  });
+
+  it('reuses the existing active simulated connection on a second create', async () => {
+    const db = await freshDb();
+    const create = () => executeCommand(db, 'connection.create', {
+      source: 'simulated',
+      name: 'Canal simulado',
+    }, {
+      accountId: accountA,
+      actor: apiKeyActor,
+      correlationId: 'connection_test',
+      scopes: ['connections:write'],
+    }) as Promise<{ connection_id: string; secret: string }>;
+
+    const first = await create();
+    const second = await create();
+
+    expect(second.connection_id).toBe(first.connection_id);
+    expect(await db.select().from(connections)).toHaveLength(1);
   });
 });

@@ -31,11 +31,15 @@ export function MessageBubble({
       >
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] uppercase tracking-[0.06em] text-muted-foreground">
           <ChannelIcon channel={channel} />
-          <span>{channelLabel(channel)}</span>
+          <span>{channel ? channelLabel(channel) : 'Canal desconocido'}</span>
           {who && <span>· {who}</span>}
           <time dateTime={message.created_at}>{messageTime(message.created_at)}</time>
         </div>
-        <p className="mt-1 whitespace-pre-wrap break-words">{message.body}</p>
+        {message.body ? (
+          <p className="mt-1 whitespace-pre-wrap break-words">{message.body}</p>
+        ) : (
+          <p className="mt-1 text-xs italic text-muted-foreground">Mensaje sin texto</p>
+        )}
         {status && <p className="mt-1 text-right font-mono text-[11px] uppercase tracking-[0.06em] text-muted-foreground">{status}</p>}
       </div>
     </article>

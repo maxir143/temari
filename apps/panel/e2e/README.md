@@ -2,7 +2,7 @@
 
 Agent-run flows against the real compose stack (Postgres, API, worker, panel).
 No Playwright/Puppeteer dependency (Chrome still required): `Bun.WebView` drives Chrome over CDP.
-CI runs it; the runner's Chrome is found by Bun via PATH.
+It runs locally only; the runner's Chrome is found by Bun via PATH. The simulator flow (`simulator.e2e.test.ts`) is part of this single E2E suite.
 
 ## Run
 
@@ -11,19 +11,24 @@ export BUN_CHROME_PATH=$HOME/.local/chrome-deps/chrome  # host-specific wrapper
 pnpm e2e                    # boots project temari-e2e, runs, tears it down
 E2E_KEEP=1 pnpm e2e         # leave the stack up for debugging
 E2E_BASE_URL=http://localhost:8080 pnpm e2e  # use an existing stack; no compose
+E2E_BASE_URL=http://localhost:8080 E2E_API_URL=http://localhost:3000 pnpm e2e  # external stack, explicit API
 ```
 
-With `E2E_BASE_URL` set, the API is still expected on port 3000, and the worker must run
-with `EMAIL_PROVIDER=console` in a compose project named `temari-e2e` (override with
-`E2E_COMPOSE_PROJECT`). The exit code of `pnpm e2e` is the exit code of `bun test`.
+`E2E_API_URL` is the API origin the tests call (webhook signatures, injected commands).
+It defaults to `http://localhost:3000` when unset. External stacks must set **both**
+`E2E_BASE_URL` (panel origin) and `E2E_API_URL` (API origin), since their ports are not
+fixed. The worker must run with `EMAIL_PROVIDER=console` in a compose project named
+`temari-e2e` (override with `E2E_COMPOSE_PROJECT`). The exit code of `pnpm e2e` is the
+exit code of `bun test`.
 
 ## Selector rule
 
 Find controls only by accessible role + name (`byRole`, `click`, `fill`). `byRole`
 queries Chrome's accessibility tree and marks the one match with a temporary
 `data-e2e` attribute so Bun can click it. Zero or several matches is a failure:
-a missing accessible name is an a11y bug in the panel — fix the component, never
-add CSS classes, ids or test ids to make a test pass. Use `byRole(view, role,
+a missing accessible name is an a11y bug in the panel — report it as `app bug`;
+the caller fixes the component, never add CSS classes, ids or test ids to make a
+test pass. Use `byRole(view, role,
 name, { exact: false })` when the accessible name contains more text than the
 label you are looking for. Read status regions with `statusTexts(view)`: their
 accessible name is usually empty, so their text content is what a screen reader
@@ -43,8 +48,33 @@ distinct UI state a flow reaches. No rule is disabled by default; pass
 
 ## Failures
 
-Wrap each stage in `step(view, name, fn)`. On failure it writes
-`apps/panel/e2e/artifacts/<name>.png` and `<name>.html` (git-ignored), then rethrows.
+Wrap each stage in `step(view, name, fn)`. Every step writes
+`apps/panel/e2e/artifacts/<name>-<n>.png` and `<name>-<n>.html` (git-ignored);
+failures write `<name>-<n>-failure.png` / `.html` alongside them, then rethrow.
+The incrementing suffix keeps repeated step names from clobbering each other.
+
+## Gate (report-only)
+
+Zero edits to `src/`, no commit or push, no tests/build/lint/format while driving. The caller fixes and re-walks; cap at 3 rounds, then report what still fails.
+
+- Use the ports of record — `E2E_BASE_URL` and `E2E_API_URL` when set, otherwise the ports `scripts/e2e.sh` boots; never assume a literal `localhost:3000` (parallel stacks own their ports).
+- OTP comes from the worker log (`EMAIL_PROVIDER=console`), never from the DB or a bypass.
+- Plan branches before driving. An assertion is the contract: never loosen one to make a run pass — a wrong assertion is a finding.
+- Create data through the UI; insert rows directly only when the UI cannot produce the shape, and never touch a row you did not create.
+- Confirm persistence in the DB, not just the toast. `step()` leaves a screenshot and HTML for every step (success or failure); that plus the DB read is the evidence.
+- Flows are improvised per task; a flow earns a committed file only when other flows depend on it (login, picker). One-off flows rot.
+
+Triage every failure with exactly one label, backed by evidence:
+
+- **app bug** — tape shows the app doing the wrong thing, or DB disagrees with UI; caller fixes `src/`.
+- **bad flow** — wrong step: label, order, missing wait, stale-render assert; fix the flow, re-drive that branch.
+- **fixture trap** — data missing/malformed, or found row ≠ made row; fix the seed, re-drive.
+- **environment** — stack down, port mismatch, expired session; fix prep, re-drive.
+- **unlabeled** — cannot label; report what you ruled out.
+
+Severity floor: blocking and major are bugs; minor, UX, UI, copy, i18n, a11y and perf go to deferred findings.
+
+Report sections, in order: Scope tested / Passed / Bugs / Unlabeled / Deferred findings / Artifacts. Write `None` when empty. Each bug carries severity, one-line repro, evidence and suspected `file:line`; root cause stays with the caller.
 
 ## Adding a flow
 
@@ -55,3 +85,4 @@ Wrap each stage in `step(view, name, fn)`. On failure it writes
    flow file in `beforeAll`; each test seeds its own unique data and starts from
    the inbox. The public OTP commands allow ten requests and ten verifications
    per minute per client IP; `login` retries their 429s for up to 70 seconds.
+   The OTP 429 retry in `lib.ts` is fixture prep, not a loosened assertion.

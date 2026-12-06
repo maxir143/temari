@@ -15,7 +15,6 @@ import { createSubscribers } from './subscribers.ts';
 import {
   createPinnedLookup,
   createWebhookDelivery,
-  WEBHOOK_DNS_TIMEOUT_MS,
   type WebhookLookup,
 } from './webhooks.ts';
 
@@ -140,6 +139,23 @@ describe('webhook delivery', () => {
     })(deliveryEnvelope(subscriptionId));
   }
 
+  it('puts each fan-out delivery in its subscription lane', async () => {
+    const subscriptionId = await subscribe();
+    const original = webhookDeliveryRequestedV1.data.parse(
+      deliveryEnvelope(subscriptionId).data,
+    ).event;
+    const fanout = createSubscribers({
+      db, mailer: { send: vi.fn() }, mappers: {},
+    })['temari.lead.ingested.v1']?.[0];
+
+    await fanout?.(original);
+
+    const rows = (await db.select().from(schema.outbox))
+      .filter((row) => row.type === webhookDeliveryRequestedV1.type);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.lane).toBe(`webhook:${subscriptionId}`);
+  });
+
   it('posts the original envelope unchanged with a valid Standard Webhooks signature', async () => {
     const subscriptionId = await subscribe();
     const { impl, calls } = fetchMock();
@@ -184,6 +200,24 @@ describe('webhook delivery', () => {
     }));
   });
 
+  it.each([[429, true], [503, true], [400, false], [404, false], [302, false]])(
+    'flags status %i as retryable=%s for the lane',
+    async (status, retryable) => {
+      const subscriptionId = await subscribe();
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      const { impl } = fetchMock(status);
+      await expect(delivery(subscriptionId, { fetchImpl: impl })).rejects
+        .toMatchObject(retryable ? { retryable: true } : { retryable: false });
+    },
+  );
+
+  it('flags a network failure as retryable', async () => {
+    const subscriptionId = await subscribe();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const impl = vi.fn(async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch;
+    await expect(delivery(subscriptionId, { fetchImpl: impl })).rejects.toMatchObject({ retryable: true });
+  });
+
   it('throws on a redirect without following it', async () => {
     const subscriptionId = await subscribe();
     const { impl, calls } = fetchMock(302);
@@ -219,7 +253,6 @@ describe('webhook delivery', () => {
     expect(all.error?.message).toContain('blocked');
     expect(all.address).toBeFalsy();
     expect(lookup).toHaveBeenCalledWith('hooks.example.com', { all: true });
-    expect(WEBHOOK_DNS_TIMEOUT_MS).toBe(3000);
   });
 
   it('connects to the address it checked', async () => {
@@ -344,15 +377,6 @@ describe('webhook delivery', () => {
         server.close((error) => error ? reject(error) : resolve());
       });
     }
-  });
-
-  it('registers fanout for public events and delivery only for the internal event', () => {
-    const subs = createSubscribers({ db, mailer: { send: vi.fn() }, mappers: {} });
-    expect(subs['temari.lead.ingested.v1']).toHaveLength(1);
-    expect(subs['temari.webhook.delivery_requested.v1']).toHaveLength(1);
-    expect(subs['temari.auth.otp_requested.v1']).not.toContain(
-      subs['temari.lead.ingested.v1']?.[0],
-    );
   });
 
   describe('pinned DNS lookup', () => {

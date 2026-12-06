@@ -53,7 +53,8 @@ logs. Rotate by creating a new subscription and deleting the old one.
 
 - The worker signs and posts each delivery independently. A failing endpoint
   does not delay the other subscriptions; the outbox retries with capped
-  exponential backoff (about 13 hours) on non-2xx, timeout and network errors.
+  exponential backoff (about 9 hours, up to about 11 hours with jitter) on
+  non-2xx, timeout and network errors.
 - Delivery is **at least once**: a retry can reuse the same `webhook-id`.
   Dedupe on `webhook-id` and make handlers idempotent.
 - **Ordering is not guaranteed.** Events can arrive late or out of order; use
@@ -62,8 +63,8 @@ logs. Rotate by creating a new subscription and deleting the old one.
   time and again at delivery: if any DNS answer is in a private, loopback,
   link-local, CGNAT, documentation, reserved or multicast range, no address from
   that answer is used. The connected address comes from the checked answer.
-  `WEBHOOK_ALLOW_PRIVATE=1` allows http and private addresses for local tests
-  and smoke only.
+  `WEBHOOK_ALLOW_PRIVATE=1` allows http and private addresses for local e2e
+  only.
 - DNS resolution is capped at 3s and the POST at 10s (at most 15s per
   delivery) so a hostile endpoint cannot hold the shared outbox batch past its
   five-minute lease. A timed-out delivery is retried like a failed one.

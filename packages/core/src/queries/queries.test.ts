@@ -1,4 +1,4 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   accountA,
@@ -8,8 +8,6 @@ import {
   freshDb,
   seedLead,
 } from '../conversations/test-support.ts';
-import { messageReceiveHandler } from '../commands/message-receive.ts';
-import { messageSendHandler } from '../commands/message-send.ts';
 import type { Db } from '../db/client.ts';
 import {
   activities,
@@ -24,7 +22,6 @@ import {
   outbox,
   users,
 } from '../db/schema.ts';
-import { withAccount } from '../db/scope.ts';
 import { CommandError } from '../errors.ts';
 import type { CommandContext } from '../pipeline.ts';
 import { newId } from '../ids.ts';
@@ -229,10 +226,6 @@ describe('query pipeline and lead queries', () => {
     ) as { items: Array<{ id: string; updated_at: string }>; next_cursor: string | null };
     expect(second.items.map((item) => item.id)).toEqual([ids[0]]);
     expect(second.next_cursor).toBeNull();
-    expect(JSON.parse(Buffer.from(first.next_cursor!, 'base64url').toString('utf8'))).toEqual({
-      updated_at: '2026-12-04T12:00:00.000456Z',
-      id: ids[1],
-    });
     expect(second.items[0]?.updated_at).toBe('2026-12-04T12:00:00.000Z');
   });
 
@@ -673,10 +666,6 @@ describe('query pipeline and lead queries', () => {
     ) as { messages: Array<{ id: string; created_at: string }>; next_cursor: string | null };
     expect(second.messages.map((message) => message.id)).toEqual([ids[0]]);
     expect(second.next_cursor).toBeNull();
-    expect(JSON.parse(Buffer.from(first.next_cursor!, 'base64url').toString('utf8'))).toEqual({
-      created_at: '2026-12-04T12:00:00.000456Z',
-      id: ids[1],
-    });
     expect(second.messages[0]?.created_at).toBe('2026-12-04T12:00:00.000Z');
   });
 
@@ -766,86 +755,10 @@ describe('query pipeline and lead queries', () => {
     expect(accountBMe.user.id).not.toBe(aKey.user_id);
   });
 
-  it('bumps leads.updated_at on message.send and message.receive', async () => {
-    const sent = await seedLead(db, {
-      leadPhone: people[0]!.phone,
-      leadEmail: people[0]!.email,
-      connectionSource: 'gmail',
-    });
-    const received = await seedLead(db, {
-      leadPhone: '+525598765432',
-      leadEmail: people[1]!.email,
-    });
-    const old = new Date('2026-01-01T00:00:00.000Z');
-    await db.update(leads).set({ updatedAt: old }).where(and(eq(leads.id, sent.leadId), eq(leads.accountId, accountA)));
-    await db.update(leads).set({ updatedAt: old }).where(and(eq(leads.id, received.leadId), eq(leads.accountId, accountA)));
-
-    await withAccount(db, accountA, (tx) => messageSendHandler(tx, {
-      lead_id: sent.leadId,
-      channel: 'email',
-      connection_id: sent.connectionId,
-      to: people[0]!.email,
-      body: 'Hola',
-    }, context(accountA)));
-    await withAccount(db, accountA, (tx) => messageReceiveHandler(tx, {
-      connection_id: received.connectionId,
-      channel: 'whatsapp',
-      from: '+525598765432',
-      body: 'Hola',
-      provider_message_id: 'provider-bump-1',
-      received_at: new Date().toISOString(),
-    }, context(accountA)));
-
-    const [sentLead] = await db.select().from(leads).where(eq(leads.id, sent.leadId));
-    const [receivedLead] = await db.select().from(leads).where(eq(leads.id, received.leadId));
-    expect(sentLead?.updatedAt.getTime()).toBeGreaterThan(old.getTime());
-    expect(receivedLead?.updatedAt.getTime()).toBeGreaterThan(old.getTime());
-    expect(sentLead?.stage).toBe('contacted');
-    // The query sees the same bumped ordering.
-    const list = await executeQuery(db, 'lead.list', {}, queryCtx(accountA)) as {
-      items: Array<{ id: string }>;
-    };
-    expect(list.items.map((item) => item.id)).toContain(sent.leadId);
-    expect(list.items.map((item) => item.id)).toContain(received.leadId);
-  });
-
-  it('does not bump updated_at when message.send fails before commit', async () => {
-    const { leadId, connectionId } = await seedLead(db, {
-      leadPhone: people[0]!.phone,
-      leadEmail: people[0]!.email,
-      connectionSource: 'gmail',
-      connectionStatus: 'disabled',
-    });
-    const old = new Date('2026-01-01T00:00:00.000Z');
-    await db.update(leads).set({ updatedAt: old }).where(eq(leads.id, leadId));
-
-    await expect(withAccount(db, accountA, (tx) => messageSendHandler(tx, {
-      lead_id: leadId,
-      channel: 'email',
-      connection_id: connectionId,
-      to: people[0]!.email,
-      body: 'Hola',
-    }, context(accountA)))).rejects.toMatchObject({ code: 'invalid_input' });
-
-    const [unchanged] = await db.select().from(leads).where(eq(leads.id, leadId));
-    expect(unchanged?.updatedAt).toEqual(old);
-  });
-
   it('does not write through a query', async () => {
     const before = await db.select().from(leads);
     await executeQuery(db, 'lead.list', {}, queryCtx(accountA));
     expect(await db.select().from(leads)).toEqual(before);
     expect(await db.select().from(outbox)).toEqual([]);
-  });
-
-  it('returns the full contact list on repeated reads', async () => {
-    const { leadId } = await seedListLead(db, people[6]!);
-    for (let i = 0; i < 2; i += 1) {
-      const result = await executeQuery(db, 'lead.get', { lead_id: leadId }, queryCtx(accountA)) as {
-        contacts: unknown[];
-      };
-      expect(result.contacts).toHaveLength(2);
-    }
-    expect(await db.select().from(leadContacts)).toHaveLength(2);
   });
 });

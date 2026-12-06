@@ -16,17 +16,38 @@ export const connectionCreateHandler: Handler = async (tx, input, ctx) => {
   const parsed = connectionCreate.input.parse(input);
   if (!ctx.accountId) throw new CommandError('forbidden');
 
-  const id = newId();
   const secret = newSecret();
-  await tx.insert(connections).values({
-    id,
+  const values = {
+    id: newId(),
     accountId: ctx.accountId,
     source: parsed.source,
     name: parsed.name,
     secretHash: sha256Hex(secret),
-  });
+  };
+  const inserted = await (parsed.source === 'simulated'
+    ? tx.insert(connections).values(values).onConflictDoNothing()
+    : tx.insert(connections).values(values)
+  ).returning({ id: connections.id });
 
-  return { output: { connection_id: id, secret }, events: [] };
+  if (parsed.source === 'simulated' && inserted.length === 0) {
+    const [existing] = await tx
+      .select({ id: connections.id })
+      .from(connections)
+      .where(and(
+        eq(connections.accountId, ctx.accountId),
+        eq(connections.source, 'simulated'),
+        eq(connections.status, 'active'),
+      ))
+      .limit(1);
+    if (!existing) throw new CommandError('invalid_input', 'No hay una conexión simulada activa');
+    // The returned one-time secret must match the already-stored connection.
+    await tx.update(connections)
+      .set({ secretHash: sha256Hex(secret) })
+      .where(eq(connections.id, existing.id));
+    return { output: { connection_id: existing.id, secret }, events: [] };
+  }
+
+  return { output: { connection_id: inserted[0]!.id, secret }, events: [] };
 };
 
 export async function verifyConnectionSecret(

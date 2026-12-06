@@ -8,7 +8,7 @@ Terms are defined in `docs/glossary.md`. This doc sets out the system shape and 
  sources (Meta, Google, portal email, CSV, API)        channels (WhatsApp, email, SMS, Telegram)
         │ webhook / pull / inbound mail                        ▲ send            │ inbound msg
         ▼                                                      │                 ▼
-  [ingestion] raw inbound record → mapping ──┐        [delivery adapters] ◄── outbox ──► webhooks / MCP clients
+  [ingestion] raw inbound record → mapping ──┐        [delivery adapters] ◄── outbox ──► webhooks / MCP clients (planned)
                                              ▼                                  ▲
    panel ─┐                             ┌──────────┐                            │
    API  ──┼──── commands ─────────────► │   core   │ ── state + events (1 tx) ──┘
@@ -16,9 +16,9 @@ Terms are defined in `docs/glossary.md`. This doc sets out the system shape and 
 assistant ┘  (the assistant is just another actor)
 ```
 
-- **Apps (planned):** `api` (HTTP, MCP and webhook receivers), `worker` (outbox drainer and schedules), `panel` (SPA), `landing` (static site).
+- **Apps:** `api` (HTTP and webhook receivers; MCP planned), `worker` (outbox drainer and schedules), `panel` (SPA), `landing` (static site).
 - **Packages:** `core` (domain modules and commands), `contracts` (zod schemas for commands, queries and events; the only code panel and backend share), `adapters/*`.
-- **Decoupling:** the panel talks to the public API only. Anything the panel can do, an API key or MCP client can do too. Headless is proven by the panel itself.
+- **Decoupling:** the panel talks to the public API only. Anything the panel can do, an API key or MCP client (planned) can do too. Headless is proven by the panel itself.
 - **The panel authenticates with an httpOnly session cookie trusted only with an allowlisted same-site Origin** — browser script cannot read a Bearer key, and a cross-site request must not ride the cookie; panel and API stay same-site.
 
 ## Core modules (deep: small interface, hidden side effects)
@@ -26,14 +26,14 @@ assistant ┘  (the assistant is just another actor)
 | Module | Interface (examples) | Hides |
 | --- | --- | --- |
 | identity | `member.invite`, `apikey.issue` | roles, key ∩ creator rights, session handling |
-| leads | `lead.ingest`, `lead.contact`, `lead.book`, `lead.trash`, `lead.reopen` | dedup, stage rules, assignment, assistant trigger |
-| deals | `deal.open`, `deal.advance`, `deal.lose` | stage rules, loss reason, activity creation |
-| activities | `activity.schedule`, `activity.log`, `activity.complete` | reminders, calendar sync, notifications |
+| leads | `lead.ingest`, `lead.trash`, `lead.reopen`, `lead.handoff`, `lead.opt_out`, `lead.opt_in` | dedup, guarded stage, assignment, assistant trigger |
+| deals (planned) | `deal.open`, `deal.advance`, `deal.lose` | stage rules, loss reason, activity creation |
+| activities | `appointment.book`, `appointment.cancel`, `availability.set`; `activity.schedule`, `activity.log`, `activity.complete` (planned) | reminders, calendar sync, notifications |
 | inventory | `property.upsert`, `property.merge`, `property.get`, `property.list` | external-ref dedupe, parent/unit rules, operations, specs, location labels, media/document/party side effects |
 | conversations | `message.send`, `message.receive`, `conversation.handoff` | channel choice, 24h window, templates, opt-out, rate limits, provider IDs |
-| assistant | `assistant.run(lead)`, `assistant.ask(prompt, scope)` | prompts, model routing, tools, guardrails, evals |
+| assistant | `assistant.run(lead)`, `assistant.ask(prompt, scope)` (planned) | prompts, model routing, tools, guardrails, evals |
 | ingestion | `source.connect`, `inbound.accept(raw)` | raw storage, hash dedup, mapping, replay |
-| delivery | (no commands; consumes the outbox) | one outbound send pipeline, retries, backoff, HMAC signing, per-lane limits |
+| delivery | (no commands; consumes the outbox) | one outbound send pipeline, retries, backoff, HMAC signing |
 
 Rule: a caller sends one command and gets back a result plus the IDs it touched. A caller never sends a WhatsApp message, writes an event or calls a vendor directly.
 
@@ -50,7 +50,7 @@ An idempotency key is accepted on every command. Inbound webhooks derive it from
 
 ## Queries
 
-Reads go through `executeQuery` in `core`, never raw from apps — one catalog, one scope check and one scoped transaction keep the panel, API and MCP clients on the same read path.
+Reads go through `executeQuery` in `core`, never raw from apps — one catalog, one scope check and one scoped transaction keep the panel, API and MCP clients (planned) on the same read path.
 
 ## Event envelope (public contract)
 
@@ -59,14 +59,14 @@ The envelope follows CloudEvents 1.0 field names, so consumers can use standard 
 ```json
 {
   "specversion": "1.0",
-  "id": "evt_01J...",
+  "id": "018f7f10-7c1e-7000-8000-000000000001",
   "type": "temari.lead.stage_changed.v1",
-  "source": "temari/accounts/<account_id>",
-  "subject": "lead/<lead_id>",
+  "source": "temari/accounts/018f7f10-7c1e-7000-8000-000000000002",
+  "subject": "lead/018f7f10-7c1e-7000-8000-000000000003",
   "time": "2026-12-03T18:00:00Z",
-  "data": { "from": "new", "to": "contacted" },
-  "temariactor": { "type": "assistant", "id": "..." },
-  "temaricorrelation": "cmd_01J..."
+  "data": { "lead_id": "018f7f10-7c1e-7000-8000-000000000003", "from": "new", "to": "contacted" },
+  "temariactor": { "type": "assistant", "id": "assistant" },
+  "temaricorrelation": "018f7f10-7c1e-7000-8000-000000000004"
 }
 ```
 
@@ -84,18 +84,18 @@ The envelope follows CloudEvents 1.0 field names, so consumers can use standard 
 ## Assistant
 
 - **It is an actor, not a subsystem with private access.** Its tools are the same commands with narrower schemas. Closed vocabularies live in the tool schema, not in the prompt.
-- **A deterministic policy layer sits above the LLM:** opt-out, quiet hours, handoff state, a per-lead lease (one reply in flight), loop breaker, message budget per lead per day, 24h-window check.
+- **A deterministic policy layer sits above the LLM:** opt-out, quiet hours (planned), handoff state, a per-lead lease (one reply in flight), loop breaker, message budget per lead per day, 24h-window check.
 - **The model never authors IDs.** IDs come from tool results. Unknown facts produce "I'll confirm with an agent", never invented data.
 - **Triggers are events:** `lead.ingested` → first contact; `message.received` → reply; `activity.due` → reminder.
 - **Everything is recorded:** prompts are versioned in the repo, every model call is logged (model, tokens, latency), and golden-conversation evals run in CI before any prompt or model change.
-- **On-demand mode:** `assistant.ask` lets a user ask anything about their account. It runs with the user's rights, and writes need confirmation.
+- **On-demand mode (planned):** `assistant.ask` lets a user ask anything about their account. It runs with the user's rights, and writes need confirmation.
 
 ## Data
 
 - Postgres is the only stateful dependency in phase 0–1. The queue is the outbox table, not a broker. PostGIS waits until map search exists.
-- Every tenant row has `account_id`. Access goes through one scoped transaction helper that sets `app.account_id`; RLS policies are the backstop. Tested: a query without scope fails.
+- Every tenant row has `account_id`. Access goes through one scoped transaction helper that sets `app.account_id`; RLS policies are the backstop. Tested: a query without scope fails ([RLS test](../../packages/core/src/conversations/rls.test.ts)).
 - IDs: UUIDv7 in the DB; prefixed IDs (`lead_…`) only at the API edge if wanted. `text + CHECK` for editable taxonomies, enums for machine states, jsonb + zod for flexible attributes (property features).
-- Soft delete on commercial rows. Migrations are forward-only and expand/contract. Schema changes must be backward compatible with the running build.
+- Soft delete on commercial rows (planned). Migrations are forward-only and expand/contract. Schema changes must be backward compatible with the running build.
 
 ## Decisions
 
@@ -121,10 +121,15 @@ Each decision states the problem, the choice and what must stay aligned.
   - Problem: docs drifted from code in all 3 repos.
   - Choice: OpenAPI, MCP tool schemas and the webhook catalog are generated from `contracts`.
   - Keep aligned: none of them are hand-written.
+- **D6. No user code execution.**
+  - Problem: a sandbox for user-supplied transforms is a security product of its own.
+  - Choice: declarative mappings, or bring your own ETL through the API.
 - **D7. Docker-only, cloud-agnostic.**
   - Problem: nolab was tied to AWS (SSM, SES, Lambda layers, ECS) and axia to Supabase.
   - Choice: each app ships as a Docker image; S3-API storage; vendor services only through adapters.
   - Keep aligned: `docker compose up` runs the whole system locally.
-- **D6. No user code execution.**
-  - Problem: a sandbox for user-supplied transforms is a security product of its own.
-  - Choice: declarative mappings, or bring your own ETL through the API.
+- **D8. Queue lanes with a circuit breaker.**
+  - Problem: one shared outbox retries each event alone; a vendor outage burns every event's 20 attempts, and the work then sits with no live event and no alert (axia needed orphan and zombie cleaners for the same reason).
+  - Choice: every outbox row may carry a lane (`ingest:<connection_id>`, `send:<connection_id>`, `webhook:<subscription_id>`). A lane opens after 5 consecutive retryable failures; its rows are not claimed while open, so they keep their attempts. After a cooldown (15 min, doubling per failed probe, max 6 h) one row per due lane with a claimable row is claimed as a probe; success closes the lane. A claim batch never exceeds its limit: probes come first and the regular claim only uses the remaining capacity; due lanes that did not fit stay open for a later batch. The lane records the probe's row id and lock time: only that row closes the lane or reopens it with a doubled cooldown, whether its failure is retryable or not. A regular row finishing on a non-closed lane changes nothing, and an ordinary non-retryable failure never counts toward opening a lane. A send whose outcome is unknown (the row stays `sending`) is acked but is never a success: it counts as a lane failure, so an ambiguous probe reopens the lane. A webhook delivery that fails with 429, 5xx, timeout or network error counts toward its lane; other 4xx do not. Public lane events carry no error text, and `outbox_lanes.last_error` keeps only a code such as `twilio 503`, else `error`. A claim re-derives lanes for null-lane queued rows, so old-build writes during cutover or a rollback still hit the breaker; a null-lane row of a laned type is never claimed before it has a lane. An account owner or admin can resume a lane at any time. Opening and closing emit public events and email the account's owners and admins.
+  - Keep aligned: `packages/core/src/outbox.ts` (claim/done/fail), `packages/core/src/commands/lane-resume.ts`, `packages/core/src/queries/lane-list.ts`, `apps/worker/src/lanes.ts` (probe and alert subscriber).
+  - `outbox_lanes`, like `outbox`, has no RLS: the worker claims across accounts; `lane.list` and `lane.resume` filter by account in the scoped helper.

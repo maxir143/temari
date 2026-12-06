@@ -39,7 +39,10 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'appointment.cancel': 'leads:write',
   'lead.ingest': 'leads:write',
   'lead.import_csv': 'leads:write',
+  'lead.trash': 'leads:write',
+  'lead.reopen': 'leads:write',
   'lead.opt_out': 'leads:write',
+  'lead.opt_in': 'leads:write',
   'lead.opt_out_resolve': 'leads:write',
   'lead.qualify': 'leads:write',
   'lead.assistant_claim': 'internal',
@@ -50,7 +53,9 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'message.send': 'leads:write',
   'message.dispatch': 'internal',
   'message.receive': 'internal',
+  'message.receive_simulated': 'leads:write',
   'message.requeue': 'internal',
+  'message.retry': 'leads:write',
   'message.status': 'internal',
   'connection.create': 'connections:write',
   'connection.connect_twilio': 'connections:write',
@@ -61,12 +66,14 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'connection.release_lease': 'internal',
   'connection.disable': 'connections:write',
   'inbound.accept': 'internal',
-  'inbound.map': 'internal',
+  'inbound.transform': 'internal',
+  'inbound.load': 'internal',
   'inbound.replay': 'connections:write',
   'waitlist.join': 'public',
   'webhook.create': 'webhooks:write',
   'webhook.delete': 'webhooks:write',
   'webhook.fanout': 'internal',
+  'lane.resume': 'connections:write',
 };
 
 export const QUERY_ACCESS: Record<QueryName, Scope> = {
@@ -83,6 +90,7 @@ export const QUERY_ACCESS: Record<QueryName, Scope> = {
   'lead.get': 'leads:read',
   'lead.messages': 'leads:read',
   'webhook.list': 'webhooks:write',
+  'lane.list': 'connections:write',
 };
 
 export function authorize(ctx: CommandContext, name: CommandName): void {

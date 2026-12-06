@@ -71,15 +71,22 @@ function receivedEnvelope(connectionId: string, inboundRecordId: string) {
   });
 }
 
-function subscriber(db: Db, fetchImpl: typeof fetch) {
-  const subs = createSubscribers({
+function subscribers(db: Db, fetchImpl: typeof fetch) {
+  return createSubscribers({
     db,
     mailer: { send: vi.fn() },
     mappers: createMappers({ db, secretsKey: SECRETS_KEY, fetchImpl }),
     secretsKey: SECRETS_KEY,
     fetchImpl,
   });
-  return subs['temari.inbound.received.v1']?.[0];
+}
+
+function subscriber(db: Db, fetchImpl: typeof fetch) {
+  return subscribers(db, fetchImpl)['temari.inbound.received.v1']?.[0];
+}
+
+function loadSubscriber(db: Db, fetchImpl: typeof fetch) {
+  return subscribers(db, fetchImpl)['temari.inbound.transformed.v1']?.[0];
 }
 
 function respond(body: string, status: number): typeof fetch {
@@ -98,9 +105,16 @@ describe('meta lead ads worker mapping', () => {
     const fetchImpl = respond(fixture, 200);
 
     await subscriber(db, fetchImpl)?.(receivedEnvelope(connectionId, inboundRecordId));
+    await loadSubscriber(db, fetchImpl)?.(
+      EventEnvelope.parse({
+        ...receivedEnvelope(connectionId, inboundRecordId),
+        id: newId(),
+        type: 'temari.inbound.transformed.v1',
+      }),
+    );
 
     const [record] = await db.select().from(schema.inboundRecords);
-    expect(record).toMatchObject({ status: 'mapped', leadId: expect.any(String) });
+    expect(record).toMatchObject({ status: 'loaded', leadId: expect.any(String) });
     const [lead] = await db.select().from(schema.leads);
     expect(lead?.name).toBe('Ana López');
     const [contact] = await db.select().from(schema.leadContacts);
@@ -149,12 +163,18 @@ describe('meta lead ads worker mapping', () => {
       (row) => row.type === 'temari.inbound.received.v1' && row.status === 'queued',
     )).toHaveLength(1);
 
-    expect(await drainOnce(db, {
-      'temari.inbound.received.v1': [subscriber(db, respond(fixture, 200))!],
-    })).toBe(1);
+    const subs = subscribers(db, respond(fixture, 200));
+    await drainOnce(db, {
+      'temari.inbound.received.v1': subs['temari.inbound.received.v1'],
+      'temari.inbound.transformed.v1': subs['temari.inbound.transformed.v1'],
+    });
+    await drainOnce(db, {
+      'temari.inbound.received.v1': subs['temari.inbound.received.v1'],
+      'temari.inbound.transformed.v1': subs['temari.inbound.transformed.v1'],
+    });
 
     const [mapped] = await db.select().from(schema.inboundRecords);
-    expect(mapped).toMatchObject({ status: 'mapped', leadId: expect.any(String) });
+    expect(mapped).toMatchObject({ status: 'loaded', leadId: expect.any(String) });
     expect(await db.select().from(schema.leads)).toHaveLength(1);
     expect(await db.select().from(schema.outbox))
       .toContainEqual(expect.objectContaining({ type: 'temari.lead.ingested.v1' }));
@@ -171,6 +191,7 @@ describe('meta lead ads worker mapping', () => {
     const [record] = await db.select().from(schema.inboundRecords);
     expect(record).toMatchObject({
       status: 'blocked',
+      blockedPhase: 'transform',
       reason: expect.stringMatching(/^graph error 400/),
     });
     expect(await db.select().from(schema.leads)).toEqual([]);
@@ -232,6 +253,6 @@ describe('CSV mapping fixes through the worker', () => {
     expect(await db.select().from(schema.leads)).toHaveLength(1);
     const records = await db.select().from(schema.inboundRecords);
     expect(records.filter((row) => row.status === 'blocked')).toHaveLength(1);
-    expect(records.filter((row) => row.status === 'mapped')).toHaveLength(1);
+    expect(records.filter((row) => row.status === 'loaded')).toHaveLength(1);
   });
 });
