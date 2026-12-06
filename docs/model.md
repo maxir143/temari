@@ -108,7 +108,7 @@ stateDiagram-v2
     queued --> sending : message.dispatch · integration · atomic claim on queued only
     queued --> failed : lead.opt_out · user|api_key|assistant · queued sends of that lead
     queued --> failed : message.dispatch · integration · opted_out or pending assistant intent
-    sending --> queued : message.requeue · integration · explicit; automatic only on 429, or 503 for Twilio
+    sending --> queued : message.requeue · integration · explicit; automatic only on 429, 503 for Twilio, or a retryable email OAuth token refresh before any provider call
     sending --> queued : message.retry · user|api_key · human confirmed not delivered
     sending --> sent : message.status · integration · provider accepted, forward-only
     sent --> delivered : message.status · integration · provider callback, forward-only

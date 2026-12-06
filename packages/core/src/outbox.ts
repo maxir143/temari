@@ -14,6 +14,18 @@ const COOLDOWN_SECONDS = 900;
 const MAX_COOLDOWN_SECONDS = 21600;
 const LANE_ACTOR = { type: 'system', id: 'outbox_lanes' } as const;
 
+const LANED_TYPES = [
+  { type: 'temari.message.outbound_requested.v1', prefix: 'send', id: 'connection_id' },
+  { type: 'temari.webhook.delivery_requested.v1', prefix: 'webhook', id: 'subscription_id' },
+  { type: 'temari.inbound.received.v1', prefix: 'ingest', id: 'connection_id' },
+  { type: 'temari.inbound.transformed.v1', prefix: 'ingest', id: 'connection_id' },
+] as const;
+const lanedTypeNames = sql.join(LANED_TYPES.map(({ type }) => sql`${type}`), sql`, `);
+const laneSourceId = sql`case ${outbox.type} ${sql.join(
+  LANED_TYPES.map(({ type, id }) => sql`when ${type} then (${outbox.envelope}->'data'->>${id})`),
+  sql` `,
+)} end`;
+
 const claimable = or(
   and(eq(outbox.status, 'queued'), lte(outbox.availableAt, sql`now()`)),
   and(eq(outbox.status, 'processing'), lt(outbox.lockedAt, sql`now() - interval '5 minutes'`)),
@@ -53,24 +65,19 @@ export async function claimBatch(db: Db, limit: number): Promise<ClaimedEvent[]>
     // Migration 0046 runs once; old-build writes during cutover or rollback still need the breaker.
     await tx.execute(sql`
       UPDATE ${outbox} SET lane = CASE ${outbox.type}
-        WHEN 'temari.message.outbound_requested.v1' THEN 'send:' || (${outbox.envelope}->'data'->>'connection_id')
-        WHEN 'temari.webhook.delivery_requested.v1' THEN 'webhook:' || (${outbox.envelope}->'data'->>'subscription_id')
-        ELSE 'ingest:' || (${outbox.envelope}->'data'->>'connection_id')
+        ${sql.join(
+          LANED_TYPES.map(({ type, prefix, id }) =>
+            sql`when ${type} then ${`${prefix}:`}::text || (${outbox.envelope}->'data'->>${id})`),
+          sql` `,
+        )}
       END
       WHERE ${outbox.lane} IS NULL
         AND (
           ${outbox.status} = 'queued'
           OR (${outbox.status} = 'processing' AND ${outbox.lockedAt} < now() - interval '5 minutes')
         )
-        AND ${outbox.type} IN (
-          'temari.message.outbound_requested.v1',
-          'temari.webhook.delivery_requested.v1',
-          'temari.inbound.received.v1',
-          'temari.inbound.transformed.v1'
-        )
-        AND ${outbox.envelope}->'data'->>(CASE ${outbox.type}
-          WHEN 'temari.webhook.delivery_requested.v1' THEN 'subscription_id'
-          ELSE 'connection_id' END) IS NOT NULL
+        AND ${outbox.type} IN (${lanedTypeNames})
+        AND ${laneSourceId} IS NOT NULL
     `);
 
     const due = tx.$with('due_lanes').as(
@@ -122,12 +129,15 @@ export async function claimBatch(db: Db, limit: number): Promise<ClaimedEvent[]>
       }
     }
 
-    const closedOrNoLane = sql`(${outbox.lane} is null or not exists (
+    // A null-lane laned row may have been written after the backfill; let the next batch lane it.
+    const closedOrNoLane = sql`((${outbox.lane} is not null and not exists (
       select 1 from ${outboxLanes}
       where ${outboxLanes.accountId} = ${outbox.accountId}
         and ${outboxLanes.lane} = ${outbox.lane}
         and ${outboxLanes.state} <> 'closed'
-    ))`;
+    )) or (${outbox.lane} is null and (
+      ${outbox.type} not in (${lanedTypeNames}) or ${laneSourceId} is null
+    )))`;
     const remaining = limit - probes.length;
     if (remaining <= 0) return probes;
     return [...probes, ...await claimWhere(tx, and(claimable, closedOrNoLane), remaining)];

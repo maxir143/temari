@@ -42,6 +42,27 @@ async function eventRow(db: Db) {
   return row;
 }
 
+// Simulate an old-build writer committing just after the backfill statement ran.
+async function claimWithLateRow(db: Db, insert: (tx: Db) => Promise<unknown>) {
+  // tx.execute lives on PgDatabase.prototype, one level above the PGlite driver class.
+  const proto = Object.getPrototypeOf(Object.getPrototypeOf(db)) as Db;
+  const execute = proto.execute;
+  let inserted = false;
+  proto.execute = (async function (this: Db, ...args: Parameters<Db['execute']>) {
+    const result = await Reflect.apply(execute, this, args);
+    if (!inserted) {
+      inserted = true;
+      await insert(this);
+    }
+    return result;
+  }) as Db['execute'];
+  try {
+    return await claimBatch(db, 10);
+  } finally {
+    proto.execute = execute;
+  }
+}
+
 describe('outbox', () => {
   let db: Db;
 
@@ -340,6 +361,52 @@ describe('outbox', () => {
     expect(claimed.map((row) => row.id)).not.toContain(id);
     const [row] = await db.select().from(outbox).where(eq(outbox.id, id));
     expect(row).toMatchObject({ lane, status: 'queued' });
+  });
+
+  it('does not claim a null-lane laned row written after the backfill while its lane is open', async () => {
+    await db.update(outbox).set({ status: 'done' }).where(eq(outbox.id, eventId));
+    const connectionId = crypto.randomUUID();
+    const lane = `send:${connectionId}`;
+    await db.insert(outboxLanes).values({
+      accountId, lane, state: 'open', probeAt: new Date(Date.now() + 60_000),
+    });
+    const id = crypto.randomUUID();
+    const type = 'temari.message.outbound_requested.v1';
+
+    const claimed = await claimWithLateRow(db, (tx) => tx.insert(outbox).values({
+      id, accountId, type, subject: 'late',
+      envelope: { ...envelope, id, type, data: { connection_id: connectionId } } as never,
+    }));
+    expect(claimed.map((row) => row.id)).toEqual([]);
+
+    // The next batch's backfill gives it a lane; the open lane still gates the claim.
+    expect(await claimBatch(db, 10)).toEqual([]);
+    const [row] = await db.select().from(outbox).where(eq(outbox.id, id));
+    expect(row).toMatchObject({ lane, status: 'queued' });
+  });
+
+  it('claims a null-lane row of a non-laned internal type', async () => {
+    await db.update(outbox).set({ status: 'done' }).where(eq(outbox.id, eventId));
+    const id = crypto.randomUUID();
+    const type = 'temari.auth.otp_requested.v1';
+
+    const claimed = await claimWithLateRow(db, (tx) => tx.insert(outbox).values({
+      id, accountId, type, subject: 'internal',
+      envelope: { ...envelope, id, type, data: { email: 'broker@temari.local', code: '123456' } } as never,
+    }));
+    expect(claimed.map((row) => row.id)).toEqual([id]);
+  });
+
+  it('claims a laned type whose envelope lacks the id the backfill needs', async () => {
+    await db.update(outbox).set({ status: 'done' }).where(eq(outbox.id, eventId));
+    const id = crypto.randomUUID();
+    const type = 'temari.message.outbound_requested.v1';
+
+    const claimed = await claimWithLateRow(db, (tx) => tx.insert(outbox).values({
+      id, accountId, type, subject: 'no-connection',
+      envelope: { ...envelope, id, type, data: {} } as never,
+    }));
+    expect(claimed.map((row) => row.id)).toEqual([id]);
   });
 
   it('backfills a null-lane stale processing row on claim so an open send lane still gates it', async () => {
