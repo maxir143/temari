@@ -235,6 +235,11 @@ async function sendEmail(
       fetchImpl,
     });
   } catch (error) {
+    // No send happened yet, so a retryable token error cannot hide an accepted message.
+    if (isMailboxRetryable(error)) {
+      await ops.requeue();
+      throw error;
+    }
     await handleEmailError(error, source, ops, record.message.id);
     return 'failed';
   }

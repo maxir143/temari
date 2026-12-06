@@ -157,7 +157,7 @@ describe('Outlook Graph API', () => {
 
     for (const [fetchImpl, definite] of [
       [async () => response({}, 429), true],
-      [async () => response({}, 503), true],
+      [async () => response({}, 503), false],
       [async () => response({}, 500), false],
       [async () => { throw new Error(`socket broke for ${TOKEN}`); }, false],
     ] as const) {

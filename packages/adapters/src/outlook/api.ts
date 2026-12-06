@@ -8,7 +8,7 @@ const PREFER = 'outlook.body-content-type="text"';
 const TOKEN_SCOPE = 'offline_access Mail.Read Mail.Send User.Read';
 
 export class OutlookRetryableError extends Error {
-  /** True only for 429/503: other retries may hide a message Graph accepted. */
+  /** True only for 429: other retries, including 503, may hide a message Graph accepted. */
   constructor(message = 'outlook retryable', readonly definiteNonAcceptance = false) {
     super(message);
     this.name = 'OutlookRetryableError';
@@ -111,7 +111,7 @@ async function outlookFetch(url: string, init: RequestInit, fetchImpl: typeof fe
 async function outlookJson(response: Response): Promise<unknown> {
   if (response.status === 429 || response.status >= 500) {
     throw new OutlookRetryableError(
-      `outlook status ${response.status}`, response.status === 429 || response.status === 503,
+      `outlook status ${response.status}`, response.status === 429,
     );
   }
   if (!response.ok) {

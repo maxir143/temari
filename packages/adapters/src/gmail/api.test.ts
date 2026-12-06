@@ -99,7 +99,7 @@ describe('Gmail API', () => {
 
     for (const [fetchImpl, definite] of [
       [async () => json({}, 500), false],
-      [async () => json({}, 503), true],
+      [async () => json({}, 503), false],
       [async () => json({}, 429), true],
       [async () => { throw new Error(`socket broke for ${SECRET}`); }, false],
     ] as const) {
