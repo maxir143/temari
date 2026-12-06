@@ -157,13 +157,17 @@ describe('Twilio send', () => {
     expect(form.has('Body')).toBe(false);
   });
 
-  it('retries 5xx, 429 and network failures but not a numeric-code 4xx', async () => {
-    for (const fetchImpl of [
-      async () => jsonResponse({}, 500),
-      async () => jsonResponse({}, 429),
-      async () => { throw new Error(`socket broke for ${authToken}`); },
-    ] as unknown as typeof fetch[]) {
-      await expect(sendTwilioMessage(input, fetchImpl)).rejects.toBeInstanceOf(TwilioRetryableError);
+  it('retries 5xx, 429 and network failures but marks only 429/503 definite', async () => {
+    for (const [fetchImpl, definite] of [
+      [async () => jsonResponse({}, 500), false],
+      [async () => jsonResponse({}, 503), true],
+      [async () => jsonResponse({}, 429), true],
+      [async () => { throw new Error(`socket broke for ${authToken}`); }, false],
+    ] as const) {
+      const error = await sendTwilioMessage(input, fetchImpl as unknown as typeof fetch)
+        .catch((cause: unknown) => cause);
+      expect(error).toBeInstanceOf(TwilioRetryableError);
+      expect((error as TwilioRetryableError).definiteNonAcceptance).toBe(definite);
     }
 
     const bad = (async () => jsonResponse({

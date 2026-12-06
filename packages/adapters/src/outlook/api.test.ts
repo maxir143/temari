@@ -155,14 +155,16 @@ describe('Outlook Graph API', () => {
     await expect(refreshOutlookToken('refresh', APP, revoked))
       .rejects.toBeInstanceOf(OutlookInvalidGrantError);
 
-    for (const fetchImpl of [
-      async () => response({}, 429),
-      async () => response({}, 503),
-      async () => response({}, 500),
-      async () => { throw new Error(`socket broke for ${TOKEN}`); },
-    ] as unknown as typeof fetch[]) {
-      await expect(fetchOutlookMailbox(TOKEN, fetchImpl))
-        .rejects.toBeInstanceOf(OutlookRetryableError);
+    for (const [fetchImpl, definite] of [
+      [async () => response({}, 429), true],
+      [async () => response({}, 503), true],
+      [async () => response({}, 500), false],
+      [async () => { throw new Error(`socket broke for ${TOKEN}`); }, false],
+    ] as const) {
+      const error = await fetchOutlookMailbox(TOKEN, fetchImpl as unknown as typeof fetch)
+        .catch((cause: unknown) => cause);
+      expect(error).toBeInstanceOf(OutlookRetryableError);
+      expect((error as OutlookRetryableError).definiteNonAcceptance).toBe(definite);
     }
 
     const bad = (async () => response({

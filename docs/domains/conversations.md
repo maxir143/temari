@@ -14,6 +14,7 @@ Terms are defined in [glossary](../glossary.md).
 - **A WhatsApp reply outside 24 hours needs an approved template** — the window is Twilio's customer-service rule, not our own timer.
 - **Only one dispatch claim may move a message from `queued` to `sending`** — two workers must never send the same message.
 - **A message already in `sending` is never resent automatically** — a crash after the provider call is ambiguous; a duplicate is worse than a missing reply.
+- **A send is retried automatically only when the provider answered 429 or 503** — those answers prove the message was not accepted; a network error or any other 5xx may hide an accepted message, so it stays `sending` until a human or operator runs `message.requeue`.
 - **One fenced per-lead [assistant lease](assistant.md) keeps one reply in flight across channels** — the run spans a model call, so a row lock would block its own commands; a busy claim retries later.
 - **A mailbox poll stores only messages from known lead senders** — an inbox also holds unrelated private mail that must never become a lead record.
 - **A mailbox lease is bounded and every cursor write is fenced by owner and expected cursor** — two workers must not read or advance the same inbox.
