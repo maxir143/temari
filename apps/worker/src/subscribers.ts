@@ -5,6 +5,7 @@ import {
   connectionMetaPageLinkedV1,
   events,
   inboundReceivedV1,
+  inboundTransformedV1,
   isInternalEvent,
   webhookDeliveryRequestedV1,
   type CommandName,
@@ -125,12 +126,12 @@ export function createSubscribers({
           actor: { type: 'system', id: 'worker' },
           correlationId: envelope.id,
         };
-        const map = (input: Record<string, unknown>) =>
-          executeCommand(db, 'inbound.map', { inbound_record_id, ...input }, ctx, handlers);
+        const transform = (input: Record<string, unknown>) =>
+          executeCommand(db, 'inbound.transform', { inbound_record_id, ...input }, ctx, handlers);
 
         const mapper = mappers[source];
         if (!mapper) {
-          await map({ error: `no mapper for ${source}` });
+          await transform({ error: `no mapper for ${source}` });
           return;
         }
 
@@ -141,18 +142,34 @@ export function createSubscribers({
           // The outbox retries with backoff; do not block a transient provider failure.
           if (error instanceof RetryableError) throw error;
           const reason = error instanceof Error ? error.message : String(error);
-          await map({ error: reason.slice(0, 500) });
+          await transform({ error: reason.slice(0, 500) });
           return;
         }
         try {
-          await map({ lead });
+          await transform({ lead });
         } catch (error) {
           if (error instanceof CommandError && error.code === 'invalid_input') {
-            await map({ error: error.message.slice(0, 500) });
+            await transform({ error: error.message.slice(0, 500) });
             return;
           }
           throw error;
         }
+      },
+    ],
+    'temari.inbound.transformed.v1': [
+      async (envelope) => {
+        const { inbound_record_id } = inboundTransformedV1.data.parse(envelope.data);
+        const accountId = accountFromSource(envelope.source);
+        if (!accountId) throw new Error('inbound event has no account');
+
+        const record = await loadInboundRecord(db, accountId, inbound_record_id);
+        if (!record || record.status !== 'transformed') return;
+
+        await executeCommand(db, 'inbound.load', { inbound_record_id }, {
+          accountId,
+          actor: { type: 'system', id: 'worker' },
+          correlationId: envelope.id,
+        }, handlers);
       },
     ],
   };

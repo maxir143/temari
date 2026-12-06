@@ -16,8 +16,9 @@ import { connectionReleaseLeaseHandler } from './connection-release-lease.ts';
 import { connectionLinkMetaPageHandler } from './connection-link-meta-page.ts';
 import { connectionSetCursorHandler } from './connection-set-cursor.ts';
 import { inboundAcceptHandler } from './inbound-accept.ts';
-import { inboundMapHandler } from './inbound-map.ts';
+import { inboundLoadHandler } from './inbound-load.ts';
 import { inboundReplayHandler } from './inbound-replay.ts';
+import { inboundTransformHandler } from './inbound-transform.ts';
 import { laneResumeHandler } from './lane-resume.ts';
 import { leadImportCsvHandler } from './lead-import-csv.ts';
 import { leadOptInHandler } from './lead-opt-in.ts';
@@ -106,7 +107,8 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'connection.disable': connectionDisableHandler,
     'connection.connect_twilio': createConnectionConnectTwilioHandler(config),
     'inbound.accept': inboundAcceptHandler,
-    'inbound.map': inboundMapHandler,
+    'inbound.transform': inboundTransformHandler,
+    'inbound.load': inboundLoadHandler,
     'inbound.replay': inboundReplayHandler,
     'waitlist.join': waitlistJoinHandler,
     'webhook.create': createWebhookCreateHandler({

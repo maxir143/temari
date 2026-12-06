@@ -167,13 +167,14 @@ describe('google ads inbound webhook', () => {
     expect(await db.select().from(schema.inboundRecords)).toEqual([]);
   });
 
-  it('drains the received event into a mapped lead', async () => {
+  it('drains the received event through transform and load into a lead', async () => {
     expect((await post(withSecret('lead.json'))).status).toBe(200);
 
     expect(await drainOnce(db, subscribers(), 100)).toBeGreaterThan(0);
+    expect(await drainOnce(db, subscribers(), 100)).toBeGreaterThan(0);
 
     const [record] = await db.select().from(schema.inboundRecords);
-    expect(record).toMatchObject({ status: 'mapped', leadId: expect.any(String) });
+    expect(record).toMatchObject({ status: 'loaded', leadId: expect.any(String) });
     const leads = await db.select().from(schema.leads);
     expect(leads).toHaveLength(1);
     expect(leads[0]?.name).toBe('Ana López');
@@ -189,7 +190,7 @@ describe('google ads inbound webhook', () => {
     expect(await drainOnce(db, subscribers(), 100)).toBeGreaterThan(0);
 
     const [record] = await db.select().from(schema.inboundRecords);
-    expect(record).toMatchObject({ status: 'blocked', reason: 'no phone or email' });
+    expect(record).toMatchObject({ status: 'blocked', blockedPhase: 'transform', reason: 'no phone or email' });
     expect(await db.select().from(schema.leads)).toEqual([]);
     const events = await db.select().from(schema.outbox);
     expect(events.map((row) => row.type)).toContain('temari.inbound.blocked.v1');

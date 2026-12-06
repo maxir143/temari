@@ -391,7 +391,9 @@ export const inboundRecords = pgTable(
     dedupKey: text('dedup_key').notNull(),
     payload: jsonb('payload').notNull(),
     status: text('status').notNull().default('received'),
+    transformed: jsonb('transformed'),
     reason: text('reason'),
+    blockedPhase: text('blocked_phase'),
     leadId: uuid('lead_id').references(() => leads.id),
     attempts: integer('attempts').notNull().default(0),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -399,7 +401,9 @@ export const inboundRecords = pgTable(
   },
   (t) => [
     check('inbound_records_source_check', sql`${t.source} in ('meta_lead_ads', 'google_ads', 'csv', 'api', 'easybroker')`),
-    check('inbound_records_status_check', sql`${t.status} in ('received', 'mapped', 'blocked')`),
+    // shortcut: mapped stays in the CHECK for one deploy; drop it in the next migration once no running build writes it.
+    check('inbound_records_status_check', sql`${t.status} in ('received', 'mapped', 'transformed', 'loaded', 'blocked')`),
+    check('inbound_records_blocked_phase_check', sql`${t.blockedPhase} in ('transform', 'load')`),
     unique('inbound_records_connection_dedup_key_key').on(t.connectionId, t.dedupKey),
   ],
 );

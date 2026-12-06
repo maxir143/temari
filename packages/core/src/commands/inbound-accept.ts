@@ -53,6 +53,7 @@ export const inboundAcceptHandler: Handler = async (tx, input, ctx) => {
       type: 'temari.inbound.received.v1',
       accountId: ctx.accountId,
       subject: `inbound_record/${inserted.id}`,
+      lane: `ingest:${connection.id}`,
       data: { inbound_record_id: inserted.id, connection_id: connection.id, source: connection.source },
     }],
   };

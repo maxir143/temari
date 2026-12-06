@@ -23,7 +23,7 @@ import {
   connectionReleaseLease,
   connectionSetCursor,
 } from './commands/connection.ts';
-import { inboundAccept, inboundMap, inboundReplay } from './commands/inbound.ts';
+import { inboundAccept, inboundLoad, inboundReplay, inboundTransform } from './commands/inbound.ts';
 import { leadImportCsv } from './commands/lead-import.ts';
 import { leadOptIn, leadOptOut, leadOptOutResolve } from './commands/lead-opt-out.ts';
 import { leadIngest, leadReopen, leadTrash } from './commands/lead.ts';
@@ -54,7 +54,7 @@ import { appointmentBookedV1, appointmentCancelledV1 } from './events/activity.t
 import { laneClosedV1, laneOpenedV1 } from './events/lane.ts';
 import { authOtpRequestedV1 } from './events/auth.ts';
 import { connectionMetaPageLinkedV1 } from './events/connection.ts';
-import { inboundBlockedV1, inboundReceivedV1 } from './events/inbound.ts';
+import { inboundBlockedV1, inboundReceivedV1, inboundTransformedV1 } from './events/inbound.ts';
 import {
   leadAssistantResumedV1,
   leadHandedOffV1,
@@ -121,7 +121,8 @@ export const commands = {
   [connectionDisable.name]: connectionDisable,
   [connectionConnectTwilio.name]: connectionConnectTwilio,
   [inboundAccept.name]: inboundAccept,
-  [inboundMap.name]: inboundMap,
+  [inboundTransform.name]: inboundTransform,
+  [inboundLoad.name]: inboundLoad,
   [inboundReplay.name]: inboundReplay,
   [waitlistJoin.name]: waitlistJoin,
   [webhookCreate.name]: webhookCreate,
@@ -166,6 +167,7 @@ export const events = {
   [authOtpRequestedV1.type]: authOtpRequestedV1,
   [connectionMetaPageLinkedV1.type]: connectionMetaPageLinkedV1,
   [inboundReceivedV1.type]: inboundReceivedV1,
+  [inboundTransformedV1.type]: inboundTransformedV1,
   [inboundBlockedV1.type]: inboundBlockedV1,
   [propertyIngestedV1.type]: propertyIngestedV1,
   [propertyUpdatedV1.type]: propertyUpdatedV1,

@@ -55,7 +55,7 @@ describe('CSV import through the worker', () => {
 
     expect(await db.select().from(schema.leads)).toHaveLength(2);
     const records = await db.select().from(schema.inboundRecords);
-    expect(records.filter((row) => row.status === 'mapped')).toHaveLength(2);
+    expect(records.filter((row) => row.status === 'loaded')).toHaveLength(2);
     expect(records.filter((row) => row.status === 'blocked')).toHaveLength(1);
     expect(records.find((row) => row.status === 'blocked')?.reason).toBe('no phone or email');
 

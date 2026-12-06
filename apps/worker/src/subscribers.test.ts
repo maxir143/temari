@@ -1,9 +1,11 @@
+import { RetryableError } from '@temari/adapters';
 import {
   EventEnvelope,
   events,
   isInternalEvent,
   type EventType,
 } from '@temari/contracts';
+import { drainOnce } from './drain.ts';
 import { executeCommand, newId, type CommandContext, type Db, type SecretKey } from '@temari/core';
 import { encryptSecret, schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
@@ -92,6 +94,18 @@ async function seedInbound(
   return { connectionId: connection.connection_id, inboundRecordId: accepted.inbound_record_id };
 }
 
+function transformedEnvelope(
+  connectionId: string,
+  inboundRecordId: string,
+  sourceAccount = accountId,
+) {
+  return EventEnvelope.parse({
+    ...receivedEnvelope(connectionId, inboundRecordId, sourceAccount),
+    id: newId(),
+    type: 'temari.inbound.transformed.v1',
+  });
+}
+
 function receivedEnvelope(
   connectionId: string,
   inboundRecordId: string,
@@ -135,18 +149,20 @@ describe('createSubscribers', () => {
     expect(send.mock.calls[0]?.[0].text).toContain(expiresAt);
   });
 
-  it('maps a received event with a fake mapper', async () => {
+  it('transforms then loads a received event with a fake mapper', async () => {
     const { connectionId, inboundRecordId } = await seedInbound(db);
-    const mapper = vi.fn(async () => ({
+    const lead = {
       contacts: [{ kind: 'phone' as const, value: '55 1234 5678' }],
       source: 'api' as const,
-    }));
+    };
+    const mapper = vi.fn(async () => lead);
     const subscribers = createSubscribers({
       db,
       mailer: { send: vi.fn() },
       mappers: { ...createMappers(), api: mapper },
     });
     const received = subscribers['temari.inbound.received.v1']?.[0];
+    const load = subscribers['temari.inbound.transformed.v1']?.[0];
 
     await received?.(receivedEnvelope(connectionId, inboundRecordId));
 
@@ -154,8 +170,15 @@ describe('createSubscribers', () => {
       { form_id: 'lead-form' },
       { id: connectionId, accountId },
     );
-    const [record] = await db.select().from(schema.inboundRecords);
-    expect(record).toMatchObject({ status: 'mapped', leadId: expect.any(String) });
+    let [record] = await db.select().from(schema.inboundRecords);
+    expect(record).toMatchObject({ status: 'transformed', leadId: null });
+    expect(record?.transformed).toMatchObject(lead);
+    expect(await db.select().from(schema.leads)).toEqual([]);
+
+    await load?.(transformedEnvelope(connectionId, inboundRecordId));
+    expect(mapper).toHaveBeenCalledTimes(1);
+    [record] = await db.select().from(schema.inboundRecords);
+    expect(record).toMatchObject({ status: 'loaded', leadId: expect.any(String) });
     expect(await db.select().from(schema.leads)).toHaveLength(1);
     const events = await db.select().from(schema.outbox);
     expect(events.map((row) => row.type)).toContain('temari.lead.ingested.v1');
@@ -210,7 +233,7 @@ describe('createSubscribers', () => {
       .join(' ');
     expect(logged).not.toContain(secret);
     const [record] = await db.select().from(schema.inboundRecords);
-    expect(record).toMatchObject({ status: 'mapped' });
+    expect(record).toMatchObject({ status: 'transformed' });
   });
 
   it('blocks a record when the mapper throws', async () => {
@@ -228,9 +251,33 @@ describe('createSubscribers', () => {
     await received?.(receivedEnvelope(connectionId, inboundRecordId));
 
     const [record] = await db.select().from(schema.inboundRecords);
-    expect(record).toMatchObject({ status: 'blocked', reason: 'x'.repeat(500) });
+    expect(record).toMatchObject({
+      status: 'blocked', reason: 'x'.repeat(500), blockedPhase: 'transform',
+    });
     const events = await db.select().from(schema.outbox);
     expect(events.map((row) => row.type)).toContain('temari.inbound.blocked.v1');
+    expect(events.find((row) => row.type === 'temari.inbound.blocked.v1')?.envelope.data)
+      .toMatchObject({ phase: 'transform' });
+  });
+
+  it('retries a retryable mapper error without blocking the record', async () => {
+    const { inboundRecordId } = await seedInbound(db);
+    const mapper = vi.fn(async () => { throw new RetryableError('vendor unavailable'); });
+    const subscribers = createSubscribers({
+      db,
+      mailer: { send: vi.fn() },
+      mappers: { ...createMappers(), api: mapper },
+    });
+
+    expect(await drainOnce(db, subscribers)).toBeGreaterThan(0);
+
+    const [record] = await db.select().from(schema.inboundRecords);
+    expect(record).toMatchObject({ status: 'received', reason: null, blockedPhase: null });
+    const received = (await db.select().from(schema.outbox))
+      .filter((row) => row.type === 'temari.inbound.received.v1');
+    expect(received).toHaveLength(1);
+    expect(received[0]).toMatchObject({ status: 'queued', attempts: 1 });
+    expect(mapper).toHaveBeenCalledTimes(1);
   });
 
   it('skips a redelivered event after the record was handled', async () => {
@@ -245,7 +292,7 @@ describe('createSubscribers', () => {
       mappers: { ...createMappers(), api: mapper },
     });
     const received = subscribers['temari.inbound.received.v1']?.[0];
-    await executeCommand(db, 'inbound.map', {
+    await executeCommand(db, 'inbound.transform', {
       inbound_record_id: inboundRecordId,
       error: 'already handled',
     }, { ...context(accountId), actor: { type: 'system', id: 'worker' } });
@@ -259,7 +306,7 @@ describe('createSubscribers', () => {
     expect(await db.select().from(schema.outbox)).toHaveLength(eventsBefore.length);
   });
 
-  it('blocks a record when the mapped lead has no valid contact', async () => {
+  it('blocks at load when the transformed lead has no valid contact', async () => {
     const { connectionId, inboundRecordId } = await seedInbound(db);
     const mapper = vi.fn(async () => ({
       contacts: [{ kind: 'phone' as const, value: 'not-a-phone' }],
@@ -271,15 +318,85 @@ describe('createSubscribers', () => {
       mappers: { ...createMappers(), api: mapper },
     });
     const received = subscribers['temari.inbound.received.v1']?.[0];
+    const load = subscribers['temari.inbound.transformed.v1']?.[0];
 
     await received?.(receivedEnvelope(connectionId, inboundRecordId));
+    await load?.(transformedEnvelope(connectionId, inboundRecordId));
 
     expect(mapper).toHaveBeenCalledTimes(1);
     const [record] = await db.select().from(schema.inboundRecords);
-    expect(record).toMatchObject({ status: 'blocked', reason: 'no valid contact' });
+    expect(record).toMatchObject({
+      status: 'blocked', reason: 'no valid contact', blockedPhase: 'load',
+    });
     expect(await db.select().from(schema.leads)).toEqual([]);
     const events = await db.select().from(schema.outbox);
     expect(events.map((row) => row.type)).toContain('temari.inbound.blocked.v1');
+    expect(events.find((row) => row.type === 'temari.inbound.blocked.v1')?.envelope.data)
+      .toMatchObject({ phase: 'load' });
+  });
+
+  it('replays a load block without calling the mapper again', async () => {
+    const { connectionId, inboundRecordId } = await seedInbound(db);
+    const mapper = vi.fn(async () => ({
+      contacts: [{ kind: 'phone' as const, value: 'not-a-phone' }],
+      source: 'api' as const,
+    }));
+    const subscribers = createSubscribers({
+      db,
+      mailer: { send: vi.fn() },
+      mappers: { ...createMappers(), api: mapper },
+    });
+    const received = subscribers['temari.inbound.received.v1']?.[0];
+    const load = subscribers['temari.inbound.transformed.v1']?.[0];
+    await received?.(receivedEnvelope(connectionId, inboundRecordId));
+    await load?.(transformedEnvelope(connectionId, inboundRecordId));
+    await db.update(schema.outbox).set({ status: 'done', processedAt: new Date() });
+    // The mapping is fixed by editing the stored neutral lead, not by re-running the vendor.
+    await db.update(schema.inboundRecords).set({
+      transformed: { contacts: [{ kind: 'email', value: 'ana@example.com' }], source: 'api' },
+    });
+
+    expect(await executeCommand(db, 'inbound.replay', {
+      inbound_record_id: inboundRecordId,
+    }, { ...context(accountId), scopes: ['connections:write'] })).toEqual({ status: 'transformed' });
+    await load?.(transformedEnvelope(connectionId, inboundRecordId));
+
+    expect(mapper).toHaveBeenCalledTimes(1);
+    const [record] = await db.select().from(schema.inboundRecords);
+    expect(record).toMatchObject({ status: 'loaded', leadId: expect.any(String) });
+    expect(await db.select().from(schema.leads)).toHaveLength(1);
+  });
+
+  it('replays a transform block through the mapper', async () => {
+    const { connectionId, inboundRecordId } = await seedInbound(db);
+    const mapper = vi.fn()
+      .mockRejectedValueOnce(new Error('mapping is broken'))
+      .mockResolvedValueOnce({
+        contacts: [{ kind: 'phone' as const, value: '55 1234 5678' }],
+        source: 'api' as const,
+      });
+    const subscribers = createSubscribers({
+      db,
+      mailer: { send: vi.fn() },
+      mappers: { ...createMappers(), api: mapper },
+    });
+    const received = subscribers['temari.inbound.received.v1']?.[0];
+    const load = subscribers['temari.inbound.transformed.v1']?.[0];
+    await received?.(receivedEnvelope(connectionId, inboundRecordId));
+    expect((await db.select().from(schema.inboundRecords))[0])
+      .toMatchObject({ status: 'blocked', blockedPhase: 'transform' });
+    await db.update(schema.outbox).set({ status: 'done', processedAt: new Date() });
+
+    expect(await executeCommand(db, 'inbound.replay', {
+      inbound_record_id: inboundRecordId,
+    }, { ...context(accountId), scopes: ['connections:write'] })).toEqual({ status: 'received' });
+    await received?.(receivedEnvelope(connectionId, inboundRecordId));
+    expect((await db.select().from(schema.inboundRecords))[0]?.status).toBe('transformed');
+    await load?.(transformedEnvelope(connectionId, inboundRecordId));
+
+    expect(mapper).toHaveBeenCalledTimes(2);
+    expect((await db.select().from(schema.inboundRecords))[0]?.status).toBe('loaded');
+    expect(await db.select().from(schema.leads)).toHaveLength(1);
   });
 
   describe('webhook fan-out', () => {
