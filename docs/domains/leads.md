@@ -18,6 +18,8 @@ One [Lead](../glossary.md) per [Account](../glossary.md), found by any of its ph
 - **A reinquiry appends an inquiry only; it does not rewrite Lead fields or contacts** — filling or replacing details later needs its own explicit Command.
 - **Lead stage and assistant state stay separate fields** — a person can be contacted while the assistant is paused or handed off.
 - **An invalid contact set is rejected, not stored as a contactless Lead** — a Lead without a reachable contact cannot move the first-contact metric.
+- **`lead.ingest` accepts at most 10 contacts** — why: TODO(owner).
+- **Invalid contacts are skipped; the call is rejected only when none remain** — a Lead without a reachable contact cannot move the first-contact metric.
 - **Lead search uses trigram GIN indexes on name and contact value** — `ILIKE '%q%'` cannot use a btree.
 
 ## Lead stage

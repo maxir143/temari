@@ -20,6 +20,7 @@ Get every inbound payload into the system before trying to understand it, so a b
 - **Replay emits only when no received event is queued or processing** — re-emitting over a live event would map the same record twice.
 - **A transient provider failure is retryable and stays queued with backoff** — blocking on a timeout would turn a network blip into lost work.
 - **Never log payloads, keys or code** — raw personal data belongs in the Inbound record only.
+- **CSV import accepts at most 5,000 data rows** — why: TODO(owner).
 
 ## Decisions
 

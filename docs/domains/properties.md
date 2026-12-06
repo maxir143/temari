@@ -14,6 +14,8 @@ Give every other module one narrow way to store and find inventory. Domain rules
 
 - **A property is terrain, house, building or unit** — a closed kind vocabulary keeps matching and UI copy stable.
 - **A unit may point at a building; a standalone unit has no parent** — one table covers grouped and independent inventory.
+- **Only a unit may have a parent, and that parent must be a building** — one table covers grouped and independent inventory.
+- **A property has at most 4 operations and 100 specs, and a price of at most 1e9** — why: TODO(owner).
 - **A property's kind cannot change after creation** — downstream matching assumes a stable construction type.
 - **An external ref is unique per account and source** — two feeds can reuse the same id for different things.
 - **Several refs can point to one property only after a user merge** — cross-source identity is an explicit human decision.

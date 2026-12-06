@@ -37,7 +37,7 @@ These rules are for problems that kept recurring in nolab-marketplace, nolab-lam
 - **Wedge first: the assistant must convert leads before the CRM grows features** — axia built flows, voice, RAG and billing around an unproven core.
 - **A new feature must name the phase metric it moves** (`docs/vision.md`) — otherwise it waits.
 - **One queue primitive** — axia had 4 queues (`message_queue`, `step_executions`, `bulk_send_jobs`, `notifications`).
-- **A package index exports capabilities, not storage internals** — Temari's 82-name core index let apps import tables, transactions and crypto directly; capability folders make the small surface enforceable.
+- **A package index exports capabilities, not storage internals** — Temari's core index let apps import tables, transactions and crypto directly; capability folders make the small surface enforceable.
 - **One rule lives in one helper** — event source parsing, locale mapping and cursor encoding were copied across modules; a second copy drifts the moment the rule changes.
 - **Configuration enters through one handler factory** — secrets key, allowlist and private-URL flag were read in scattered handlers; apps now build one configured handler map.
 - **Large writes go in bounded batches** — CSV import inserted one row and one event per statement, holding locks and parameter slots for the whole file.
@@ -54,6 +54,7 @@ These rules are for problems that kept recurring in nolab-marketplace, nolab-lam
 ## Docs and memory
 
 - **Docs hold rules and decisions; code holds facts** — versions, counts and paths in prose went stale in all 3 repos.
+- **A new entity, relation or transition updates model.md in the same change** — a diagram that drifts is worse than none.
 - **Generated over written** — API reference, event catalog and MCP tools come from `contracts`.
 - **Contract docs live next to the code they govern; concept docs live in `docs/`** — lambdas READMEs stayed useful because they sat beside their handlers.
 - **200-line cap per doc, checked by a script** — the marketplace rule held only where nothing violated it, and four docs exceeded it.

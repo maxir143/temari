@@ -38,6 +38,7 @@ pnpm 12 via corepack (`corepack enable`). Node 24.
 - `docs/testing.md` — mandatory unit-test and e2e rules.
 - `docs/vision.md` — product, market, phases, legal ground rules.
 - `docs/architecture.md` — system shape, module interfaces, command pipeline, event envelope, decisions D1–D6.
+- `docs/model.md` — concept map, state machines and cross-domain invariants; update it in the same change as a new entity, relation or transition.
 - `docs/heuristics.md` — rules for recurring problems, each with its why.
 - `docs/glossary.md` — the only place terms are defined. Use these words in code, UI and docs.
 - `docs/recon/` — frozen recon (2026-12-03) of nolab-marketplace, nolab-lambdas and axia-v2. It is evidence for reusing patterns, not rules. Clones live in `~/repos/_recon/`.
