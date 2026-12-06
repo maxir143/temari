@@ -11,7 +11,7 @@ Temari is a headless real-estate CRM for Mexico and Spain. Its core is an autono
 pnpm 12 via corepack (`corepack enable`). Node 24.
 
 - `pnpm install --frozen-lockfile` — install. pnpm blocks packages younger than its minimum release age: pin the previous version, never add `minimumReleaseAgeExclude`. Build scripts need an `allowBuilds` entry in `pnpm-workspace.yaml`.
-- `pnpm test` / `pnpm typecheck` — the only gates agents run, once at the end of a task (see Testing below). Tests run one package at a time: parallel PGlite suites time out.
+- `pnpm test` / `pnpm typecheck` — the only gates agents run, once at the end of a task (see Testing below). Packages test in parallel; CI runs one job per package, core and worker split in shards.
 - `pnpm --filter @temari/core db:generate` — create a migration after changing `packages/core/src/db/schema.ts`. Never hand-edit the generated SQL.
 - `cp .env.example .env` once, set fresh database passwords and `SECRETS_KEY` (`openssl rand -base64 32`), then `pnpm dev` — dev mode: Postgres + migrations + hot reload on api `:3000` (`/openapi.json`), panel `:8080`, landing `:8081`, Postgres `:5432`. OTP codes print in the worker output.
 - `pnpm main` — promote current `main` to those same ports. Cron does this every minute from the commit on `main`, not from the checked-out branch.

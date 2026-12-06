@@ -6,7 +6,7 @@
     "dev": "tsx watch src/server.ts",
     "build": "esbuild src/server.ts --bundle --platform=node --target=node24 --format=esm --outfile=dist/server.js --banner:js=\"import{createRequire}from'module';const require=createRequire(import.meta.url);\"",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run --hookTimeout 60000"
+    "test": "vitest run --testTimeout 20000 --hookTimeout 60000"
   },
   "dependencies": {
     "@hono/node-server": "^2.1.11",
