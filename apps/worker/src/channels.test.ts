@@ -5,6 +5,7 @@ import { createTestDb } from '@temari/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createTwilioOutbound } from './channels.ts';
 import { drainOnce } from './drain.ts';
+import { OutcomeUnknown } from './outbound.ts';
 import { createSubscribers } from './subscribers.ts';
 
 const accountId = '018f0000-0000-7000-8000-00000000000a';
@@ -212,7 +213,9 @@ describe('Twilio outbound channel', () => {
     row = await seed(db);
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const ambiguous = async () => response({}, 500);
-    await sender(ambiguous as unknown as typeof fetch)(envelope(row));
+    // Drain acks the event and counts a lane failure on OutcomeUnknown (docs/architecture.md D8).
+    await expect(sender(ambiguous as unknown as typeof fetch)(envelope(row)))
+      .rejects.toBeInstanceOf(OutcomeUnknown);
     expect((await db.select().from(schema.messages))[0]?.status).toBe('sending');
     expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
       event: 'send.ambiguous', message_id: row.messageId, error_code: 'twilio 500',
