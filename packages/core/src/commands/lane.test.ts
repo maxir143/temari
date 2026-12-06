@@ -123,6 +123,19 @@ describe('outbox lanes', () => {
     expect(await claimLaned(db, 10)).toEqual([]);
   });
 
+  // PGlite serializes transactions; this still guards the one-probe-per-lane path.
+  it('gives two concurrent claim calls only one probe for a lane', async () => {
+    await seedRow(db, LANE);
+    await seedRow(db, LANE);
+    await openLane(db);
+    await db.update(outbox).set({ availableAt: new Date(Date.now() - 1) }).where(eq(outbox.status, 'queued'));
+    await elapseCooldown(db);
+
+    const [first, second] = await Promise.all([claimLaned(db, 10), claimLaned(db, 10)]);
+    expect([...first, ...second].filter((row) => row.lane === LANE)).toHaveLength(1);
+    expect((await laneRow(db))?.state).toBe('half_open');
+  });
+
   it('re-probes a half_open lane whose probe worker crashed', async () => {
     await seedRow(db, LANE);
     await openLane(db);
