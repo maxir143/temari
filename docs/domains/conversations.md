@@ -7,7 +7,7 @@ Terms are defined in [glossary](../glossary.md).
 - **WhatsApp, SMS and email share one conversations module** — a lead can switch channels, and one `canSend` gate plus one fenced per-lead [assistant lease](assistant.md) must decide every automated reply.
 - **A Conversation is unique per channel, address and connection, and an address belongs to one lead** — contacts are unique per account and value, so the key identifies one lead without repeating it.
 - **A Message is deduplicated by provider id inside its conversation** — a provider retry must not store the same inbound twice.
-- **canSend checks in order: opted-out state, pending intent for automated sends, paused or handoff for automated sends, then the WhatsApp window and template rule** — the first failing check gives one predictable refusal, and a human is not blocked by an intent meant for the assistant.
+- **canSend checks in order: opted-out state, trashed lead for automated sends, pending intent for automated sends, paused or handoff for automated sends, then the WhatsApp window and template rule** — the first failing check gives one predictable refusal, and a human is not blocked by an intent or a discarded stage meant for the assistant.
 - **An opt-out keyword is an intent, not an opt-out** — the lead may be confirming a request, so only a human or the agent executes `lead.opt_out`.
 - **While an intent is open, automated sends stop and human sends continue** — silence must be safe without losing the ability to resolve the request.
 - **`assistantState: opted_out` blocks every send until a human runs `lead.opt_in`** — a final opt-out is a lead-level fact, not a per-channel setting.

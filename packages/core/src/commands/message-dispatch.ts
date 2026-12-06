@@ -12,6 +12,7 @@ export const messageDispatchHandler: Handler = async (tx, input, ctx) => {
   const [candidate] = await tx
     .select({
       assistantState: leads.assistantState,
+      stage: leads.stage,
       sentBy: messages.sentBy,
       optOutPending: sql<boolean>`exists (
         select 1 from "conversations" c
@@ -28,13 +29,16 @@ export const messageDispatchHandler: Handler = async (tx, input, ctx) => {
       eq(leads.accountId, ctx.accountId),
     ))
     .limit(1);
-  const assistantOptOut = candidate?.optOutPending
-    && (candidate.sentBy as { type?: string } | null)?.type === 'assistant';
-  if (candidate?.assistantState === 'opted_out' || assistantOptOut) {
+  const assistantSent = (candidate?.sentBy as { type?: string } | null)?.type === 'assistant';
+  const assistantOptOut = candidate?.optOutPending && assistantSent;
+  const assistantTrash = candidate?.stage === 'trash' && assistantSent;
+  if (candidate?.assistantState === 'opted_out' || assistantOptOut || assistantTrash) {
     await tx.update(messages)
       .set({
         status: 'failed',
-        error: assistantOptOut ? 'opt out pending' : 'lead opted out',
+        error: assistantOptOut
+          ? 'opt out pending'
+          : assistantTrash ? 'lead trashed' : 'lead opted out',
         updatedAt: new Date(),
       })
       .where(and(

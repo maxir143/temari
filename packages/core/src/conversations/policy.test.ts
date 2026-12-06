@@ -9,6 +9,7 @@ function sendInput(overrides: Partial<CanSendInput> = {}): CanSendInput {
     channel: 'whatsapp',
     actor: apiKeyActor,
     assistantState: 'active',
+    leadStage: 'new',
     optOutRequestedAt: null,
     lastInboundAt: new Date('2026-12-03T17:30:00.000Z'),
     now,
@@ -81,6 +82,16 @@ describe('canSend', () => {
     expect(canSend(sendInput({ actor: userActor, optOutRequestedAt }))).toEqual({ ok: true });
   });
 
+  it('blocks a trashed lead for the assistant but not for humans', () => {
+    expect(canSend(sendInput({ actor: assistantActor, leadStage: 'trash' }))).toEqual({
+      ok: false,
+      reason: 'lead_trashed',
+    });
+    for (const actor of [apiKeyActor, userActor, integrationActor, systemActor]) {
+      expect(canSend(sendInput({ actor, leadStage: 'trash' }))).toEqual({ ok: true });
+    }
+  });
+
   it.each(['handoff', 'paused'] as const)('blocks %s for the assistant but not for humans', (state) => {
     expect(canSend(sendInput({ actor: assistantActor, assistantState: state }))).toEqual({
       ok: false,
@@ -118,6 +129,17 @@ describe('canSend', () => {
       actor: assistantActor,
       assistantState: 'opted_out',
     }))).toEqual({ ok: false, reason: 'opted_out' });
+    expect(canSend(sendInput({
+      ...blocked,
+      actor: assistantActor,
+      leadStage: 'trash',
+    }))).toEqual({ ok: false, reason: 'lead_trashed' });
+    expect(canSend(sendInput({
+      ...blocked,
+      actor: assistantActor,
+      assistantState: 'handoff',
+      leadStage: 'trash',
+    }))).toEqual({ ok: false, reason: 'lead_trashed' });
     expect(canSend(sendInput({
       ...blocked,
       actor: assistantActor,

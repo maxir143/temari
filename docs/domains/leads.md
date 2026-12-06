@@ -29,7 +29,9 @@ One [Lead](../glossary.md) per [Account](../glossary.md), found by any of its ph
 - **lead.trash requires a non-empty reason of at most 500 characters and accepts user and api_key actors only** — discarding a lead is a human decision, not an assistant one.
 - **lead.reopen accepts user and api_key actors only and returns the lead to new** — reopening is a human decision too.
 - **Every stage change emits `temari.lead.stage_changed.v1` with `{ lead_id, from, to, reason? }` in the same transaction** — funnel consumers and metrics read stage changes from events.
-- **Booking on a trashed lead records the visit without moving the stage; sending on a later stage does not move it back** — recorded activity is not permission to reopen.
+- **Booking on a trashed lead is refused; reopen it first** — a discarded lead must not get a visit on an agent's calendar without a human decision.
+- **Sending on a later stage does not move it back** — a message is not a funnel step.
+- **A trashed lead gets no automated sends; human sends still work** — discarding a lead stops the assistant without merging stage into assistant state (D4).
 - **Trashing does not change assistant state** — D4 keeps stage and assistant state separate.
 
 ## Decisions

@@ -71,6 +71,7 @@ export const messageSendHandler: Handler = async (tx, input, ctx) => {
     channel: parsed.channel,
     actor: ctx.actor,
     assistantState: lead.assistantState as 'active' | 'paused' | 'handoff' | 'opted_out',
+    leadStage: lead.stage as Stage,
     optOutRequestedAt: await latestOptOutRequestedAt(tx, {
       accountId: ctx.accountId,
       leadId: lead.id,

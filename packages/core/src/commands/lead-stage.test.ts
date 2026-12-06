@@ -7,13 +7,15 @@ import {
   context,
   freshDb,
   integrationActor,
+  phone,
   seedLead,
   systemActor,
   userActor,
 } from '../conversations/test-support.ts';
 import type { Db } from '../db/client.ts';
-import { leads, outbox } from '../db/schema.ts';
+import { conversations, leads, messages, outbox } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
+import { newId } from '../ids.ts';
 import { moveLeadStage, type Stage } from '../leads/stage.ts';
 import { executeCommand, type Handler } from '../pipeline.ts';
 
@@ -157,6 +159,37 @@ describe('lead stage', () => {
     expect(await stageChanges(db)).toEqual([
       { lead_id: leadId, from: 'new', to: 'contacted' },
     ]);
+  });
+
+  it('fails a queued assistant message when the lead was trashed before dispatch', async () => {
+    const conversationId = newId();
+    const messageId = newId();
+    await db.insert(conversations).values({
+      id: conversationId,
+      accountId: accountA,
+      leadId,
+      channel: 'whatsapp',
+      connectionId,
+      leadAddress: phone,
+    });
+    await db.insert(messages).values({
+      id: messageId,
+      accountId: accountA,
+      conversationId,
+      direction: 'outbound',
+      body: 'Hola',
+      status: 'queued',
+      sentBy: assistantActor,
+    });
+    await executeCommand(
+      db, 'lead.trash', { lead_id: leadId, reason: 'duplicado' }, context(accountA, userActor),
+    );
+
+    await expect(executeCommand(
+      db, 'message.dispatch', { message_id: messageId }, context(accountA, integrationActor),
+    )).resolves.toEqual({ claimed: false });
+    const [message] = await db.select().from(messages);
+    expect(message).toMatchObject({ status: 'failed', error: 'lead trashed' });
   });
 
   it('leaves assistant state alone when a lead is trashed', async () => {

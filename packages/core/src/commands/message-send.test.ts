@@ -236,6 +236,27 @@ describe('message.send', () => {
     }
   });
 
+  it('blocks an assistant send to a trashed lead but lets a human send', async () => {
+    await db.update(leads).set({ stage: 'trash' }).where(eq(leads.id, leadId));
+    await seedConversation(db, { leadId, connectionId, lastInboundAt: new Date() });
+    const input = {
+      lead_id: leadId,
+      channel: 'whatsapp' as const,
+      connection_id: connectionId,
+      body: 'Hola',
+    };
+
+    await expect(send(db, input, assistantActor)).rejects.toMatchObject({
+      code: 'send_blocked',
+      message: 'lead_trashed',
+    });
+    await expect(send(db, input, userActor)).resolves.toMatchObject({
+      output: { message_id: expect.any(String) },
+    });
+    const [lead] = await db.select().from(leads).where(eq(leads.id, leadId));
+    expect(lead?.stage).toBe('trash');
+  });
+
   it('enforces intent before pause and template for the assistant in message.send', async () => {
     const paused = await seedLead(db, {
       assistantState: 'paused',

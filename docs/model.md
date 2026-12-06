@@ -85,7 +85,7 @@ stateDiagram-v2
     appointment --> trash : lead.trash · user|api_key · reason required
     trash --> new : lead.reopen · user|api_key · stage was trash
 ```
-Booking on `trash` records the activity without a stage edge; sending at a later stage does not move it back ([appointment-book.ts:110](../packages/core/src/commands/appointment-book.ts#L110), [message-send.ts:102](../packages/core/src/commands/message-send.ts#L102)).
+Booking on `trash` is refused — reopen first; sending at a later stage does not move it back ([appointment-book.ts](../packages/core/src/commands/appointment-book.ts), [message-send.ts](../packages/core/src/commands/message-send.ts)).
 
 ### 3.2 Assistant state and opt-out intent — [assistant](domains/assistant.md), [conversations](domains/conversations.md)
 ```mermaid
@@ -99,7 +99,7 @@ stateDiagram-v2
     handoff --> opted_out : lead.opt_out · user|api_key|assistant · lead exists
     opted_out --> active : lead.opt_in · user|api_key · reason required
 ```
-`paused`: no command sets it yet; it is a legal CHECK value only. The opt-out intent on a [Conversation](glossary.md) is orthogonal to this field: `message.receive · integration · keyword sets optOutRequestedAt` ([message-receive.ts:105](../packages/core/src/commands/message-receive.ts#L105)); `lead.opt_out · user|api_key|assistant · clears intent, fails queued sends` and `lead.opt_out_resolve · user|api_key · clears intent` clear it ([lead-opt-out.ts:24](../packages/core/src/commands/lead-opt-out.ts#L24), [lead-opt-out-resolve.ts:20](../packages/core/src/commands/lead-opt-out-resolve.ts#L20)). A pending intent blocks assistant sends, not human sends ([policy.ts:49](../packages/core/src/conversations/policy.ts#L49)).
+`paused`: no command sets it yet; it is a legal CHECK value only. The opt-out intent on a [Conversation](glossary.md) is orthogonal to this field: `message.receive · integration · keyword sets optOutRequestedAt` ([message-receive.ts:105](../packages/core/src/commands/message-receive.ts#L105)); `lead.opt_out · user|api_key|assistant · clears intent, fails queued sends` and `lead.opt_out_resolve · user|api_key · clears intent` clear it ([lead-opt-out.ts:24](../packages/core/src/commands/lead-opt-out.ts#L24), [lead-opt-out-resolve.ts:20](../packages/core/src/commands/lead-opt-out-resolve.ts#L20)). A pending intent and a trashed lead block assistant sends, not human sends ([policy.ts](../packages/core/src/conversations/policy.ts)).
 
 ### 3.3 Message status — [conversations](domains/conversations.md)
 ```mermaid
