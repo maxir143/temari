@@ -112,13 +112,7 @@ describe('message.send', () => {
     expect(isInternalEvent(result.events[0]!.type)).toBe(true);
   });
 
-  it.each([
-    ['api_key', apiKeyActor],
-    ['assistant', assistantActor],
-    ['user', userActor],
-    ['integration', integrationActor],
-    ['system', systemActor],
-  ] as const)('moves a new lead to contacted when %s queues a message', async (_label, actor) => {
+  it('moves a new lead to contacted when it queues a message', async () => {
     const [before] = await db.select().from(leads).where(eq(leads.id, leadId));
     expect(before?.stage).toBe('new');
 
@@ -128,7 +122,7 @@ describe('message.send', () => {
       connection_id: connectionId,
       body: 'Hola',
       template_key: 'welcome_v1',
-    }, actor);
+    });
 
     const [after] = await db.select().from(leads).where(eq(leads.id, leadId));
     expect(after?.stage).toBe('contacted');

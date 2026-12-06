@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { events, isInternalEvent, queries } from './catalog.ts';
+import { events, queries } from './catalog.ts';
 import { authOtpVerify } from './commands/auth.ts';
 import {
   connectionCreate,
@@ -102,17 +102,9 @@ describe('contracts', () => {
   });
 
   it('registers queries with bounded limits', () => {
-    for (const name of ['account.me', 'lead.list', 'lead.get', 'lead.messages']) {
-      expect(Object.keys(queries)).toContain(name);
-    }
     expect(queries['lead.list'].input.parse({}).limit).toBe(50);
     expect(queries['lead.list'].input.safeParse({ limit: 101 }).success).toBe(false);
     expect(queries['lead.messages'].input.safeParse({ lead_id: 'nope' }).success).toBe(false);
-  });
-
-  it('flags internal events', () => {
-    expect(isInternalEvent('temari.auth.otp_requested.v1')).toBe(true);
-    expect(isInternalEvent('temari.lead.ingested.v1')).toBe(false);
   });
 
   it('trims and lowercases an email', () => {

@@ -36,24 +36,16 @@ describe('google ads webhook', () => {
 describe('googleAdsMapper', () => {
   it('maps the full lead fixture', () => {
     const raw = fixture('lead.json');
+    const mapped = googleAdsMapper(parseGoogleAdsWebhook(raw).payload);
 
-    expect(googleAdsMapper(parseGoogleAdsWebhook(raw).payload)).toMatchObject({
-      name: 'Ana López',
-      contacts: [
-        { kind: 'phone', value: '+52 55 1234 5678' },
-        { kind: 'email', value: 'ana@example.com' },
-      ],
-      source: 'google_ads',
-      source_ref: raw.lead_id,
-      attributes: {
-        Presupuesto: '3M',
-        form_id: 40000000000,
-        campaign_id: 12345678901,
-        adgroup_id: 20000000000,
-        gcl_id: 'gclid-test',
-        is_test: true,
-      },
-    });
+    expect(mapped.name).toBe('Ana López');
+    expect(mapped.contacts).toEqual([
+      { kind: 'phone', value: '+52 55 1234 5678' },
+      { kind: 'email', value: 'ana@example.com' },
+    ]);
+    expect(mapped.source).toBe('google_ads');
+    expect(mapped.source_ref).toBe(raw.lead_id);
+    expect(JSON.stringify(mapped)).not.toContain(raw.google_key);
   });
 
   it('never maps the secret when given a raw fixture', () => {

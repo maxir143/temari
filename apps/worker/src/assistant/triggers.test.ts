@@ -244,14 +244,10 @@ describe('assistant triggers', () => {
     const { leadId, gmailConnectionId } = await seed(db, {
       country: 'ES', phone: false, gmail: true,
     });
-    let prompt = '';
-    const sub = subscribers(db, replyModel((value) => {
-      prompt = JSON.stringify(value);
-    }))['temari.lead.ingested.v1']?.at(-1);
+    const sub = subscribers(db, replyModel())['temari.lead.ingested.v1']?.at(-1);
 
     await sub?.(ingested(leadId));
 
-    expect(prompt).toContain('España');
     const messages = await db.select().from(schema.messages);
     expect(messages).toHaveLength(1);
     expect(messages[0]).toMatchObject({

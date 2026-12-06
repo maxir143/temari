@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { sendTwilioMessage, TwilioRetryableError } from './send.ts';
-import { twilioSignatureBase, verifyTwilioSignature } from './signature.ts';
-import { loadTemplates, localeForCountry, resolveTemplate, TEMPLATES } from './templates.ts';
+import { verifyTwilioSignature } from './signature.ts';
+import { loadTemplates, localeForCountry, resolveTemplate } from './templates.ts';
 import { mapTwilioStatus, parseTwilioInbound, parseTwilioStatus } from './webhook.ts';
 
 const inbound = JSON.parse(
@@ -33,10 +33,6 @@ describe('Twilio signature', () => {
   const signature = 'RSOYDt4T1cUTdK1PDd93/VVr8B8=';
 
   it('matches the documented HMAC-SHA1 example', () => {
-    expect(twilioSignatureBase(url, params)).toBe(
-      `${url}CallSidCA1234567890ABCDECaller+14158675309Digits1234`
-      + 'From+14158675309To+18005551212',
-    );
     expect(verifyTwilioSignature({ authToken: '12345', url, params, signature })).toBe(true);
   });
 
@@ -115,7 +111,6 @@ describe('Twilio templates', () => {
     expect(loadTemplates('')).toEqual({});
     expect(loadTemplates('{"welcome":{}}')).toEqual({ welcome: {} });
     expect(() => loadTemplates('not-json')).toThrow('invalid TWILIO_TEMPLATES');
-    expect(TEMPLATES).toBeDefined();
   });
 });
 

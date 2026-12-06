@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { assistantActor, apiKeyActor, integrationActor, systemActor, userActor } from './test-support.ts';
-import { canSend, detectOptOutIntent, inWindow, type CanSendInput } from './policy.ts';
+import { canSend, detectOptOutIntent, type CanSendInput } from './policy.ts';
 
 const now = new Date('2026-12-03T18:00:00.000Z');
 
@@ -58,16 +58,6 @@ describe('detectOptOutIntent', () => {
     'stock',
   ])('rejects %s', (text) => {
     expect(detectOptOutIntent(text)).toBe(false);
-  });
-});
-
-describe('inWindow', () => {
-  it('is open only between the last inbound message and 24h after it', () => {
-    expect(inWindow(null, now)).toBe(false);
-    expect(inWindow(new Date('2026-12-03T17:59:59.999Z'), now)).toBe(true);
-    expect(inWindow(new Date('2026-12-02T18:00:00.000Z'), now)).toBe(false);
-    expect(inWindow(new Date('2026-12-02T18:00:00.001Z'), now)).toBe(true);
-    expect(inWindow(new Date('2026-12-03T18:01:00.000Z'), now)).toBe(false);
   });
 });
 

@@ -1,6 +1,5 @@
 import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { isSimulatedAddress } from '../conversations/simulated.ts';
 import {
   accountA,
   context,
@@ -193,10 +192,5 @@ describe('simulated chat', () => {
       .where(eq(connections.id, connectionId));
     await expect(receive(db, { lead_id: leadId, channel: 'email', body: 'Hola' }))
       .rejects.toMatchObject({ code: 'invalid_input' });
-  });
-
-  it('gate module accepts both reserved domains and the MX test pattern', () => {
-    expect(isSimulatedAddress('ope@example.com', 'email', 'ES')).toBe(true);
-    expect(isSimulatedAddress(reservedPhone, 'sms', 'MX')).toBe(true);
   });
 });

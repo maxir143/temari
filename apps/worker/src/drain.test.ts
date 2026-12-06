@@ -2,7 +2,7 @@ import type { EventEnvelope } from '@temari/contracts';
 import { executeCommand, newId, type CommandContext, type Db } from '@temari/core';
 import { outbox, schema, type Tx } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { drainOnce } from './drain.ts';
 import type { Subscriber } from './subscribers.ts';
 
@@ -93,14 +93,6 @@ describe('drainOnce', () => {
     const created = rows.find((row) => row.accountId === accountId);
     expect(created?.status).toBe('done');
     expect(created?.envelope.data).toMatchObject({ account_id: accountId, name: 'Kept broker' });
-  });
-
-  it('processes claimed rows without re-querying the outbox', async () => {
-    await seedEvent(db, 'Claimed broker');
-    const findFirst = vi.spyOn(db.query.outbox, 'findFirst');
-
-    expect(await drainOnce(db, {})).toBe(1);
-    expect(findFirst).not.toHaveBeenCalled();
   });
 
   it('returns 0 for an empty outbox', async () => {

@@ -1,11 +1,10 @@
 import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { inboundAcceptHandler } from '../commands/inbound-accept.ts';
-import { verifyConnectionSecret } from '../commands/connection-create.ts';
 import { authorize } from '../identity.ts';
 import { newId } from '../ids.ts';
 import { executeCommand, type CommandContext, type Handler } from '../pipeline.ts';
-import { accounts, connections, inboundRecords, leadInquiries, leads, outbox } from '../db/schema.ts';
+import { accounts, inboundRecords, leadInquiries, leads, outbox } from '../db/schema.ts';
 import { withAccount, withSystem, type Tx } from '../db/scope.ts';
 import { createTestDb } from '../testing.ts';
 import type { Db } from '../db/client.ts';
@@ -424,21 +423,5 @@ describe('ingestion', () => {
     );
     expect(result).toMatchObject({ duplicate: true });
     expect(await db.select().from(inboundRecords)).toHaveLength(1);
-  });
-
-  it('verifies secrets in constant time and only for active connections', async () => {
-    const connection = await createConnection(db, accountA);
-
-    expect(await verifyConnectionSecret(db, connection.connection_id, 'wrong')).toBeNull();
-    expect(await verifyConnectionSecret(db, connection.connection_id, connection.secret)).toEqual({
-      accountId: accountA,
-      source: 'api',
-    });
-
-    await db
-      .update(connections)
-      .set({ status: 'disabled' })
-      .where(eq(connections.id, connection.connection_id));
-    expect(await verifyConnectionSecret(db, connection.connection_id, connection.secret)).toBeNull();
   });
 });

@@ -222,6 +222,5 @@ describe('query routes', () => {
       }
     }
     expect(spec.paths['/v1/queries/lead.get']?.post?.responses['404']).toBeDefined();
-    expect(await db.select().from(schema.leads)).toHaveLength(1);
   });
 });

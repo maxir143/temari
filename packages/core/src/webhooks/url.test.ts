@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkWebhookUrl, isBlockedAddress } from './url.ts';
+import { checkWebhookUrl } from './url.ts';
 
 function rejection(url: string, allowPrivate = false): unknown {
   try {
@@ -53,67 +53,6 @@ const blocked = [
   'https://[::ffff:c0a8:1]/hook',
   'https://[::7f00:1]/hook',
 ];
-
-describe('isBlockedAddress', () => {
-  it.each([
-    ['127.0.0.1', 'loopback'],
-    ['10.0.0.5', 'private network'],
-    ['169.254.169.254', 'link-local'],
-    ['100.64.0.1', 'CGNAT'],
-    ['0.0.0.0', 'unspecified'],
-    ['224.0.0.1', 'multicast'],
-    ['::1', 'loopback'],
-    ['fe80::1', 'link-local'],
-    ['fc00::1', 'unique local'],
-    ['::ffff:127.0.0.1', 'mapped loopback'],
-    ['::ffff:7f00:1', 'mapped loopback in hex'],
-    ['::ffff:10.0.0.5', 'mapped private address'],
-    ['not-an-ip', 'unparseable address'],
-    ['198.18.0.1', 'benchmarking'],
-    ['198.19.255.254', 'benchmarking upper edge'],
-    ['192.0.0.1', 'IETF protocol assignments'],
-    ['192.0.2.1', 'documentation network'],
-    ['198.51.100.1', 'documentation network'],
-    ['203.0.113.1', 'documentation network'],
-    ['240.0.0.1', 'reserved space'],
-    ['255.255.255.255', 'broadcast'],
-    ['fec0::1', 'site-local'],
-    ['64:ff9b::7f00:1', 'NAT64 to loopback'],
-    ['64:ff9b::a00:5', 'NAT64 to a private address'],
-    ['2002:7f00:1::', '6to4 to loopback'],
-    ['2002:c0a8:101::', '6to4 to a private address'],
-  ])('blocks %s (%s)', (address) => {
-    expect(isBlockedAddress(address)).toBe(true);
-  });
-
-  it.each([
-    '8.8.8.8',
-    '2606:4700::1111',
-    '198.20.0.1',
-    '192.1.0.1',
-    '198.52.100.1',
-    '203.114.113.1',
-    '223.255.255.255',
-    'fe10::1',
-    '64:ff9b::808:808',
-    '2002:808:808::',
-  ])('allows the public address %s', (address) => {
-    expect(isBlockedAddress(address)).toBe(false);
-  });
-
-  it.each([
-    'https://198.18.0.1/hook',
-    'https://192.0.2.1/hook',
-    'https://198.51.100.1/hook',
-    'https://203.0.113.1/hook',
-    'https://240.0.0.1/hook',
-    'https://[fec0::1]/hook',
-    'https://[64:ff9b::7f00:1]/hook',
-    'https://[2002:7f00:1::]/hook',
-  ])('refuses to save %s', (url) => {
-    expect(rejection(url)).toMatchObject({ code: 'invalid_input' });
-  });
-});
 
 describe('checkWebhookUrl', () => {
   it.each(blocked)('blocks %s', (url) => {

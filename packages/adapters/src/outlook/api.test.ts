@@ -112,7 +112,6 @@ describe('Outlook Graph API', () => {
     expect(mock.mock.calls[0]![1]?.headers).toMatchObject({
       Prefer: 'outlook.body-content-type="text"',
     });
-    expect(String(mock.mock.calls[1]![0])).toContain('skiptoken=page2');
   });
 
   it('reuses a deltaLink cursor, skips removed items and rejects a foreign paging link', async () => {

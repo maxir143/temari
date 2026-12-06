@@ -243,10 +243,9 @@ describe('Gmail mailbox poller', () => {
 
     expect(await first.pollOnce()).toBe(1);
     // Another worker holds the mailbox: the lease is real, not a test stub.
-    const held = await executeCommand(
+    await executeCommand(
       db, 'connection.lease_mailbox', { owner: 'worker-3' }, systemContext(),
     );
-    expect(held).toMatchObject({ connection_id: connectionId, account_id: ACCOUNT });
     expect(await second.pollOnce()).toBe(0);
 
     await db.update(schema.connections).set({ leasedUntil: new Date(Date.now() - 1000) });

@@ -10,9 +10,11 @@ describe('createMailer', () => {
 
     await mailer.send(mail);
 
-    expect(log).toHaveBeenCalledWith(
-      'MAIL> {"to":"user@example.com","subject":"code","text":"123456"}',
-    );
+    expect(log).toHaveBeenCalledOnce();
+    const printed = JSON.parse(String(log.mock.calls[0]?.[0]).replace(/^MAIL> /, ''));
+    expect(printed).toEqual({
+      to: 'user@example.com', subject: 'code', text: '123456',
+    });
   });
 
   it('uses Resend when configured', async () => {

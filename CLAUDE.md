@@ -11,8 +11,7 @@ Temari is a headless real-estate CRM for Mexico and Spain. Its core is an autono
 pnpm 12 via corepack (`corepack enable`). Node 24.
 
 - `pnpm install --frozen-lockfile` — install. pnpm blocks packages younger than its minimum release age: pin the previous version, never add `minimumReleaseAgeExclude`. Build scripts need an `allowBuilds` entry in `pnpm-workspace.yaml`.
-- `pnpm typecheck` / `pnpm test` / `pnpm check:docs` — the same checks CI runs. Tests run one package at a time: parallel PGlite suites time out.
-- `pnpm --filter @temari/core test` — one package. `pnpm --filter @temari/core exec vitest run src/outbox.test.ts -t "claims"` — one file or test.
+- `pnpm test` / `pnpm typecheck` — the only gates agents run, once at the end of a task (see Testing below). Tests run one package at a time: parallel PGlite suites time out.
 - `pnpm --filter @temari/core db:generate` — create a migration after changing `packages/core/src/db/schema.ts`. Never hand-edit the generated SQL.
 - `cp .env.example .env` once, set fresh database passwords and `SECRETS_KEY` (`openssl rand -base64 32`), then `pnpm dev` — dev mode: Postgres + migrations + hot reload on api `:3000` (`/openapi.json`), panel `:8080`, landing `:8081`, Postgres `:5432`. OTP codes print in the worker output.
 - `pnpm main` — promote current `main` to those same ports. Cron does this every minute from the commit on `main`, not from the checked-out branch.
@@ -36,6 +35,7 @@ pnpm 12 via corepack (`corepack enable`). Node 24.
 ## Read before working
 
 - local, gitignored `plan/PLAN.md` — current milestone, assumptions, open decisions. This is task memory: update it as work moves; absent in a fresh clone.
+- `docs/testing.md` — mandatory unit-test and e2e rules.
 - `docs/vision.md` — product, market, phases, legal ground rules.
 - `docs/architecture.md` — system shape, module interfaces, command pipeline, event envelope, decisions D1–D6.
 - `docs/heuristics.md` — rules for recurring problems, each with its why.
@@ -52,6 +52,11 @@ pnpm 12 via corepack (`corepack enable`). Node 24.
 - "Event" means an outbox/outbound event. Calls, appointments and notifications are **activities**.
 - Every tenant row has `account_id`, and access goes through the scoped helper.
 - Never add a feature without naming the phase metric it moves.
+
+## Testing
+
+- A test encodes documented behavior; undocumented behavior → ask for the rule or a doc update, never infer it from source. Test through public interfaces only. A test earns its place only if it can fail on a documented-behavior violation; see `docs/testing.md` for the full policy and anti-pattern list.
+- Agents run `pnpm test` + `pnpm typecheck` once, at end of task; never build/lint/format. E2E is report-only: no `src/` edits, no commit, no fixes; caller fixes and re-walks, three rounds max.
 
 ## Docs system
 

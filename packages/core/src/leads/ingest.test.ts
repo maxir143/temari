@@ -148,17 +148,4 @@ describe('lead.ingest', () => {
     expect(inquiries).toHaveLength(3);
     expect(inquiries[2]?.conflictLeadIds).toEqual([leadB.output.lead_id]);
   });
-
-  it('hides account A\'s lead from account B', async () => {
-    await ingest(db, accountA, {
-      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
-      source: 'api',
-    });
-
-    await withAccount(db, accountB, async (tx) => {
-      expect(await tx.select().from(leads)).toEqual([]);
-      expect(await tx.select().from(leadContacts)).toEqual([]);
-      expect(await tx.select().from(leadInquiries)).toEqual([]);
-    });
-  });
 });

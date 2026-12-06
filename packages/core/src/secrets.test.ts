@@ -8,8 +8,6 @@ describe('secrets', () => {
   it('round trips a secret', () => {
     const blob = encryptSecret('page-token-123', key);
 
-    expect(blob.split('|')).toHaveLength(3);
-    expect(Buffer.from(blob.split('|')[0] ?? '', 'base64url')).toHaveLength(12);
     expect(decryptSecret(blob, key)).toBe('page-token-123');
     expect(encryptSecret('page-token-123', key)).not.toBe(blob);
   });

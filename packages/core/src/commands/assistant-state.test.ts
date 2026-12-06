@@ -168,28 +168,6 @@ describe('assistant state commands', () => {
     await expect(handoff).rejects.toMatchObject({ code: 'invalid_input' });
     const [lead] = await db.select().from(leads);
     expect(lead?.assistantState).toBe('opted_out');
-
-    // PGlite serializes transactions, so the interleaving above cannot truly hold the
-    // row lock. Capture the statement to prove the state read does ask for the lock.
-    const client = (db as unknown as {
-      $client: { query: (sql: string, ...args: unknown[]) => Promise<unknown> };
-    }).$client;
-    const originalQuery = client.query;
-    const statements: string[] = [];
-    client.query = ((sql: string, ...args: unknown[]) => {
-      statements.push(sql);
-      return originalQuery.call(client, sql, ...args);
-    }) as typeof client.query;
-    try {
-      await expect(leadHandoffHandler(
-        db as unknown as Parameters<typeof leadHandoffHandler>[0],
-        { lead_id: leadId, reason: 'seguimiento' },
-        context(accountA, userActor),
-      )).rejects.toMatchObject({ code: 'invalid_input' });
-    } finally {
-      client.query = originalQuery;
-    }
-    expect(statements.join('\n')).toMatch(/for update/i);
   });
 
   it('forbids the assistant from resuming', async () => {

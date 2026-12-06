@@ -53,12 +53,13 @@ export async function expectAccessible(
 }
 
 export const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:8080';
-export const API = 'http://localhost:3000';
+export const API = process.env.E2E_API_URL ?? 'http://localhost:3000';
 const COMPOSE_PROJECT = process.env.E2E_COMPOSE_PROJECT ?? 'temari-e2e';
 
 const artifacts = `${import.meta.dir}/artifacts`;
 const defaultTimeout = 10_000;
 let marker = 0;
+let stepMarker = 0;
 
 /** Runs SQL as the compose Postgres superuser; returns stripped stdout. */
 export async function dbScalar(sql: string): Promise<string> {
@@ -74,7 +75,7 @@ export async function dbScalar(sql: string): Promise<string> {
   return out.trim();
 }
 
-/** Success screenshots are explicit; `step` only writes artifacts on failure. */
+/** Explicit screenshot (optionally full page); `step` also writes one for every stage. */
 export async function saveScreenshot(
   view: Bun.WebView,
   name: string,
@@ -303,15 +304,24 @@ export async function otpCode(email: string): Promise<string> {
 }
 
 export async function step<T>(view: Bun.WebView, name: string, fn: () => Promise<T>): Promise<T> {
+  const prefix = `${name}-${++stepMarker}`;
   try {
-    return await fn();
+    const result = await fn();
+    try {
+      mkdirSync(artifacts, { recursive: true });
+      await Bun.write(`${artifacts}/${prefix}.png`, await view.screenshot());
+      await Bun.write(`${artifacts}/${prefix}.html`, await view.evaluate('document.documentElement.outerHTML'));
+    } catch (artifactError) {
+      console.error(`Could not write e2e artifacts for ${prefix}:`, artifactError);
+    }
+    return result;
   } catch (error) {
     try {
       mkdirSync(artifacts, { recursive: true });
-      await Bun.write(`${artifacts}/${name}.png`, await view.screenshot());
-      await Bun.write(`${artifacts}/${name}.html`, await view.evaluate('document.documentElement.outerHTML'));
+      await Bun.write(`${artifacts}/${prefix}-failure.png`, await view.screenshot());
+      await Bun.write(`${artifacts}/${prefix}-failure.html`, await view.evaluate('document.documentElement.outerHTML'));
     } catch (artifactError) {
-      console.error(`Could not write e2e artifacts for ${name}:`, artifactError);
+      console.error(`Could not write e2e artifacts for ${prefix}-failure:`, artifactError);
     }
     throw error;
   }

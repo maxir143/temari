@@ -85,12 +85,13 @@ async function seed(golden: GoldenCase): Promise<Seed> {
     const agentId = newId();
     await db.insert(schema.users).values({ id: agentId, email: `agente-${agentId}@example.com` });
     await db.insert(schema.memberships).values({ accountId, userId: agentId, role: 'agent' });
-    await db.insert(schema.agentAvailability).values({
-      id: newId(), accountId, userId: agentId,
-      // find_slots enforces a two-hour notice; cover the day the window falls in.
-      weekday: new Date(Date.now() + 2 * 3600_000).getUTCDay(),
-      startMinute: 0, endMinute: 1440, timezone: 'UTC',
-    });
+    await db.insert(schema.agentAvailability).values(
+      // find_slots enforces a two-hour notice; every weekday keeps the fixture clock-independent.
+      Array.from({ length: 7 }, (_, weekday) => ({
+        id: newId(), accountId, userId: agentId,
+        weekday, startMinute: 0, endMinute: 1440, timezone: 'UTC',
+      })),
+    );
   }
   return { db, accountId, leadId, connectionId, leadEmail, messageIds };
 }

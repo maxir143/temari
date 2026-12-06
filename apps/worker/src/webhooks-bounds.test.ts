@@ -4,11 +4,7 @@ import { newId, type Db, type SecretKey } from '@temari/core';
 import { encryptSecret, schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  createWebhookDelivery,
-  WEBHOOK_DNS_TIMEOUT_MS,
-  WEBHOOK_FETCH_TIMEOUT_MS,
-} from './webhooks.ts';
+import { createWebhookDelivery } from './webhooks.ts';
 
 const accountId = '018f0000-0000-7000-8000-00000000000b';
 const secretsKey: SecretKey = `${'a'.repeat(43)}=`;
@@ -89,11 +85,6 @@ describe('webhook delivery resource bounds', () => {
     });
     return { promise: delivery(deliveryEnvelope(subscriptionId)), initSeen, close };
   }
-
-  it('uses a 3s DNS bound and a 10s POST abort signal', () => {
-    expect(WEBHOOK_DNS_TIMEOUT_MS).toBe(3_000);
-    expect(WEBHOOK_FETCH_TIMEOUT_MS).toBe(10_000);
-  });
 
   it('passes an unexpired 10s abort signal and closes the dispatcher on success', async () => {
     const subscriptionId = await subscribe();

@@ -24,6 +24,7 @@ wait_http() {
 
 # With an external stack the caller owns the services (and the browser path).
 if [[ -n "${E2E_BASE_URL:-}" ]]; then
+  export E2E_API_URL="${E2E_API_URL:-http://localhost:3000}"
   status=0
   bun test --timeout 60000 apps/panel/e2e || status=$?
   exit "$status"
@@ -44,6 +45,8 @@ export EMAIL_PROVIDER=console
 # The signed Twilio inbound in inbox.e2e.test.ts signs localhost:3000; a user
 # .env override (e.g. a tunnel) would make its signature mismatch and 403.
 export PUBLIC_URL=http://localhost:3000
+# The API origin used by the tests; callers with a tunnel or shifted ports can override.
+export E2E_API_URL="${E2E_API_URL:-http://localhost:3000}"
 
 docker compose -p "$P" up --build -d --wait \
   postgres migrate api worker panel landing

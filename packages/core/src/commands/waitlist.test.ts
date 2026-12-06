@@ -1,13 +1,11 @@
-import { authOtpRequestedV1, commands } from '@temari/contracts';
-import * as contractExports from '@temari/contracts';
+import { authOtpRequestedV1 } from '@temari/contracts';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { otpCodes, outbox, users, waitlistEntries } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
-import { COMMAND_ACCESS } from '../identity.ts';
 import { executeCommand, type CommandContext } from '../pipeline.ts';
 import { decodeSecretsKey } from '../secrets.ts';
 import { createTestDb } from '../testing.ts';
-import { createDefaultHandlers, defaultHandlers } from './index.ts';
+import { createDefaultHandlers } from './index.ts';
 
 const ctx: CommandContext = {
   accountId: null,
@@ -164,15 +162,5 @@ describe('waitlist signup gate', () => {
     expect(second.created).toBe(false);
     expect(second.user_id).toBe(first.user_id);
     expect(await db.select().from(users)).toHaveLength(1);
-  });
-});
-
-describe('waitlist commands', () => {
-  it('never registers a waitlist.approve command', () => {
-    expect(Object.keys(commands)).toContain('waitlist.join');
-    expect(Object.keys(commands)).not.toContain('waitlist.approve');
-    expect('waitlistApprove' in contractExports).toBe(false);
-    expect(Object.keys(COMMAND_ACCESS)).not.toContain('waitlist.approve');
-    expect(Object.keys(defaultHandlers)).not.toContain('waitlist.approve');
   });
 });

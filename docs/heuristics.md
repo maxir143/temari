@@ -43,7 +43,7 @@ These rules are for problems that kept recurring in nolab-marketplace, nolab-lam
 - **Large writes go in bounded batches** — CSV import inserted one row and one event per statement, holding locks and parameter slots for the whole file.
 - **A file over about 400 lines is a design smell** — axia's `whatsapp-webhook` (1,862 lines) and orchestrator (2,010) hid all their bugs.
 - **PGlite unit tests do not prove driver behavior; the real-stack panel e2e does** — in M0, `claimBatch` passed every PGlite test but returned no rows on postgres-js, because the result shapes differ. Prefer the query builder over raw `execute`.
-- **Tests run in CI or they do not exist** — axia's ~62 Deno tests were outside the test glob, so they never ran.
+- **A test encodes documented behavior and runs once at task end** — axia's ~62 Deno tests were outside the test glob and never ran; a test written from code only confirms the code.
 
 ## Panel UI
 

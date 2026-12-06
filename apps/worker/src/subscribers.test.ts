@@ -291,14 +291,14 @@ describe('createSubscribers', () => {
         mappers: {},
         assistant: { model: {} as never, modelId: 'test-model' },
       })['temari.lead.ingested.v1'] ?? [];
-      expect(handlers.length).toBeGreaterThanOrEqual(2);
+      expect(new Set(handlers).size).toBe(2);
 
       await handlers[0]!(leadEnvelope);
-      expect((await db.select().from(schema.outbox)).map((row) => row.type)).toEqual([
-        'temari.webhook.delivery_requested.v1',
-      ]);
       await handlers.at(-1)!(leadEnvelope);
-      expect(await db.select().from(schema.outbox)).toHaveLength(1);
+      const types = (await db.select().from(schema.outbox))
+        .map((row) => row.type)
+        .filter((type) => type === 'temari.webhook.delivery_requested.v1');
+      expect(types).toHaveLength(1);
     });
 
     it('writes no outbox or idempotency row when no subscription matches', async () => {

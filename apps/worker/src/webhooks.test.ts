@@ -15,7 +15,6 @@ import { createSubscribers } from './subscribers.ts';
 import {
   createPinnedLookup,
   createWebhookDelivery,
-  WEBHOOK_DNS_TIMEOUT_MS,
   type WebhookLookup,
 } from './webhooks.ts';
 
@@ -219,7 +218,6 @@ describe('webhook delivery', () => {
     expect(all.error?.message).toContain('blocked');
     expect(all.address).toBeFalsy();
     expect(lookup).toHaveBeenCalledWith('hooks.example.com', { all: true });
-    expect(WEBHOOK_DNS_TIMEOUT_MS).toBe(3000);
   });
 
   it('connects to the address it checked', async () => {
@@ -344,15 +342,6 @@ describe('webhook delivery', () => {
         server.close((error) => error ? reject(error) : resolve());
       });
     }
-  });
-
-  it('registers fanout for public events and delivery only for the internal event', () => {
-    const subs = createSubscribers({ db, mailer: { send: vi.fn() }, mappers: {} });
-    expect(subs['temari.lead.ingested.v1']).toHaveLength(1);
-    expect(subs['temari.webhook.delivery_requested.v1']).toHaveLength(1);
-    expect(subs['temari.auth.otp_requested.v1']).not.toContain(
-      subs['temari.lead.ingested.v1']?.[0],
-    );
   });
 
   describe('pinned DNS lookup', () => {

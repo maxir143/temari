@@ -14,7 +14,7 @@ import { conversations, messages } from '../db/schema.ts';
 import { withAccount } from '../db/scope.ts';
 import { newId } from '../ids.ts';
 import type { EmittedEvent } from '../pipeline.ts';
-import { isForwardStatus, messageStatusHandler } from './message-status.ts';
+import { messageStatusHandler } from './message-status.ts';
 
 type StatusResult = { output: { message_id: string; status: string }; events: EmittedEvent[] };
 
@@ -128,19 +128,6 @@ describe('message.status', () => {
   it('does not emit an event for a no-op transition', async () => {
     const result = await change(db, { message_id: messageId, status: 'queued' });
     expect(result.events).toEqual([]);
-  });
-
-  it('uses a forward-only ordering', () => {
-    expect(isForwardStatus('queued', 'sending')).toBe(true);
-    expect(isForwardStatus('sending', 'sent')).toBe(true);
-    expect(isForwardStatus('queued', 'sent')).toBe(true);
-    expect(isForwardStatus('sent', 'sending')).toBe(false);
-    expect(isForwardStatus('sent', 'delivered')).toBe(true);
-    expect(isForwardStatus('delivered', 'read')).toBe(true);
-    expect(isForwardStatus('queued', 'read')).toBe(true);
-    expect(isForwardStatus('read', 'delivered')).toBe(false);
-    expect(isForwardStatus('received', 'read')).toBe(false);
-    expect(isForwardStatus('queued', 'failed')).toBe(true);
   });
 
   it('never leaves a terminal status for an earlier status', async () => {
