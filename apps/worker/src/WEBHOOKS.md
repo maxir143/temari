@@ -53,7 +53,8 @@ logs. Rotate by creating a new subscription and deleting the old one.
 
 - The worker signs and posts each delivery independently. A failing endpoint
   does not delay the other subscriptions; the outbox retries with capped
-  exponential backoff (about 13 hours) on non-2xx, timeout and network errors.
+  exponential backoff (about 9 hours, up to about 11 hours with jitter) on
+  non-2xx, timeout and network errors.
 - Delivery is **at least once**: a retry can reuse the same `webhook-id`.
   Dedupe on `webhook-id` and make handlers idempotent.
 - **Ordering is not guaranteed.** Events can arrive late or out of order; use

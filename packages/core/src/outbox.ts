@@ -52,7 +52,7 @@ export async function markDone(db: Db, id: string, lockedAt: Date): Promise<void
   `);
 }
 
-// Retry with capped exponential backoff (~13h) before giving up on an event.
+// Retry with capped exponential backoff (~9 h, up to ~11 h with jitter) before giving up on an event.
 export async function markFailed(
   db: Db,
   id: string,
@@ -70,6 +70,7 @@ export async function markFailed(
       last_error = ${error},
       locked_at = NULL,
       envelope = CASE WHEN ${inArray(outbox.type, internalEventTypes)}
+        AND attempts >= ${maxAttempts}
         THEN jsonb_set(envelope, '{data}', 'null'::jsonb) ELSE envelope END
     WHERE id = ${id} AND status = 'processing' AND locked_at = ${lockedAt.toISOString()}::timestamptz
   `);

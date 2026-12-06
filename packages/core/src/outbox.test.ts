@@ -162,6 +162,34 @@ describe('outbox', () => {
     expect(row?.lockedAt?.getTime()).toBe(second!.lockedAt!.getTime());
   });
 
+  it('reclaims an internal event with its data intact after a non-final failure', async () => {
+    const internal = EventEnvelope.parse({
+      specversion: '1.0',
+      id: eventId,
+      type: 'temari.auth.otp_requested.v1',
+      source: 'temari/system',
+      subject: `otp/${eventId}`,
+      time: '2026-12-03T18:00:00Z',
+      data: { email: 'broker@temari.local', code: '123456' },
+      temariactor: { type: 'system', id: 'test_runner' },
+      temaricorrelation: 'cmd_test_correlation',
+    });
+    await db.update(outbox).set({ type: internal.type, envelope: internal });
+
+    const [claimed] = await claimBatch(db, 10);
+    await markFailed(db, eventId, 'delivery exploded', claimed!.lockedAt!);
+
+    // Skip the backoff wait: the row is queued a few seconds from now.
+    await db
+      .update(outbox)
+      .set({ availableAt: new Date(Date.now() - 1) })
+      .where(eq(outbox.id, eventId));
+
+    const [reclaimed] = await claimBatch(db, 10);
+    expect(reclaimed?.attempts).toBe(2);
+    expect(reclaimed?.envelope.data).toEqual(internal.data);
+  });
+
   it('scrubs internal payloads when a delivery terminally fails', async () => {
     const internal = EventEnvelope.parse({
       specversion: '1.0',
