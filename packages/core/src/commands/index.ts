@@ -36,6 +36,7 @@ import { messageDispatchHandler } from './message-dispatch.ts';
 import { messageReceiveHandler } from './message-receive.ts';
 import { messageReceiveSimulatedHandler } from './message-receive-simulated.ts';
 import { messageRequeueHandler } from './message-requeue.ts';
+import { messageRetryHandler } from './message-retry.ts';
 import { messageSendHandler } from './message-send.ts';
 import { messageStatusHandler } from './message-status.ts';
 import { modelCallRecordHandler } from './model-call-record.ts';
@@ -97,6 +98,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'message.receive': messageReceiveHandler,
     'message.receive_simulated': messageReceiveSimulatedHandler,
     'message.requeue': messageRequeueHandler,
+    'message.retry': messageRetryHandler,
     'message.status': messageStatusHandler,
     'connection.create': connectionCreateHandler,
     'connection.link_meta_page': connectionLinkMetaPageHandler,

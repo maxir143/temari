@@ -46,6 +46,12 @@ export const messageRequeue = {
   output: z.object({ requeued: z.boolean() }),
 } as const;
 
+export const messageRetry = {
+  name: 'message.retry',
+  input: z.object({ message_id: z.uuid() }),
+  output: z.object({ retried: z.boolean() }),
+} as const;
+
 export const messageReceive = {
   name: 'message.receive',
   input: z.object({

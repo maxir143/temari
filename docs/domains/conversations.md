@@ -16,7 +16,7 @@ Terms are defined in [glossary](../glossary.md).
 - **A WhatsApp reply outside 24 hours needs an approved template** — the window is Twilio's customer-service rule, not our own timer.
 - **Only one dispatch claim may move a message from `queued` to `sending`** — two workers must never send the same message.
 - **A message already in `sending` is never resent automatically** — a crash after the provider call is ambiguous; a duplicate is worse than a missing reply.
-- **A send is retried automatically only when the provider answered 429 or 503** — those answers prove the message was not accepted; a network error or any other 5xx may hide an accepted message, so it stays `sending` until a human or operator runs `message.requeue`.
+- **A send is retried automatically only when the provider answered 429, or 503 for Twilio** — those answers prove the message was not accepted (Twilio documents 503 as not completed; Gmail and Graph do not); a network error or any other 5xx may hide an accepted message, so it stays `sending` until a human checks the provider and runs `message.retry`.
 - **One fenced per-lead [assistant lease](assistant.md) keeps one reply in flight across channels** — the run spans a model call, so a row lock would block its own commands; a busy claim retries later.
 - **A mailbox poll stores only messages from known lead senders** — an inbox also holds unrelated private mail that must never become a lead record.
 - **A mailbox lease is bounded and every cursor write is fenced by owner and expected cursor** — two workers must not read or advance the same inbox.
@@ -47,8 +47,8 @@ Terms are defined in [glossary](../glossary.md).
 ### At-most-once send
 
 - **Problem:** a worker can crash between the provider call and the status write, and an automatic retry would duplicate a message to the lead.
-- **Choice:** `message.dispatch` claims the row once, `sending` is terminal for automatic retries, and `message.requeue` is an explicit recovery path.
-- **Keep aligned:** [dispatch handler](../../packages/core/src/commands/message-dispatch.ts), [outbound pipeline](../../apps/worker/src/outbound.ts), [provider subscribers](../../apps/worker/src/channels.ts), [requeue handler](../../packages/core/src/commands/message-requeue.ts).
+- **Choice:** `message.dispatch` claims the row once, `sending` is terminal for automatic retries, and a human who confirms the provider did not deliver the message runs `message.retry` to requeue it and emit `temari.message.outbound_requested.v1` for dispatch.
+- **Keep aligned:** [dispatch handler](../../packages/core/src/commands/message-dispatch.ts), [outbound pipeline](../../apps/worker/src/outbound.ts), [provider subscribers](../../apps/worker/src/channels.ts), [retry handler](../../packages/core/src/commands/message-retry.ts).
 
 ### One outbound pipeline
 

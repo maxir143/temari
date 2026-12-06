@@ -55,6 +55,7 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'message.receive': 'internal',
   'message.receive_simulated': 'leads:write',
   'message.requeue': 'internal',
+  'message.retry': 'leads:write',
   'message.status': 'internal',
   'connection.create': 'connections:write',
   'connection.connect_twilio': 'connections:write',

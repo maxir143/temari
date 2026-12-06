@@ -34,6 +34,7 @@ import {
   messageReceive,
   messageReceiveSimulated,
   messageRequeue,
+  messageRetry,
   messageSend,
   messageStatus,
 } from './commands/message.ts';
@@ -111,6 +112,7 @@ export const commands = {
   [messageReceive.name]: messageReceive,
   [messageReceiveSimulated.name]: messageReceiveSimulated,
   [messageRequeue.name]: messageRequeue,
+  [messageRetry.name]: messageRetry,
   [messageStatus.name]: messageStatus,
   [connectionCreate.name]: connectionCreate,
   [connectionLinkMetaPage.name]: connectionLinkMetaPage,
