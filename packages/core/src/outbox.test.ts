@@ -105,7 +105,7 @@ describe('outbox', () => {
       .set({ attempts: 12, status: 'processing', lockedAt: laterLock })
       .where(eq(outbox.id, eventId));
     const laterClaimAt = Date.now();
-    await markFailed(db, eventId, 'delivery exploded', laterLock, 13);
+    await markFailed(db, eventId, 'delivery exploded', laterLock, {}, 13);
     const laterRow = await eventRow(db);
     const laterDelay = laterRow!.availableAt.getTime() - laterClaimAt;
     expect(laterDelay).toBeGreaterThanOrEqual(3590_000);
@@ -114,7 +114,7 @@ describe('outbox', () => {
 
   it('terminalizes a row once the attempt limit is reached', async () => {
     const [claimed] = await claimBatch(db, 10);
-    await markFailed(db, eventId, 'delivery exploded', claimed!.lockedAt!, 1);
+    await markFailed(db, eventId, 'delivery exploded', claimed!.lockedAt!, {}, 1);
 
     const row = await eventRow(db);
     expect(row?.status).toBe('failed');
@@ -205,7 +205,7 @@ describe('outbox', () => {
     await db.update(outbox).set({ type: internal.type, envelope: internal });
 
     const [claimed] = await claimBatch(db, 10);
-    await markFailed(db, eventId, 'delivery exploded', claimed!.lockedAt!, 1);
+    await markFailed(db, eventId, 'delivery exploded', claimed!.lockedAt!, {}, 1);
 
     const row = await eventRow(db);
     expect(row?.status).toBe('failed');

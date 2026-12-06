@@ -18,6 +18,7 @@ import { connectionSetCursorHandler } from './connection-set-cursor.ts';
 import { inboundAcceptHandler } from './inbound-accept.ts';
 import { inboundMapHandler } from './inbound-map.ts';
 import { inboundReplayHandler } from './inbound-replay.ts';
+import { laneResumeHandler } from './lane-resume.ts';
 import { leadImportCsvHandler } from './lead-import-csv.ts';
 import { leadOptInHandler } from './lead-opt-in.ts';
 import { leadOptOutHandler } from './lead-opt-out.ts';
@@ -114,6 +115,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     }),
     'webhook.delete': webhookDeleteHandler,
     'webhook.fanout': webhookFanoutHandler,
+    'lane.resume': laneResumeHandler,
   } satisfies Record<CommandName, Handler>;
 }
 

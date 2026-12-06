@@ -10,6 +10,7 @@ import {
   leadQualify,
   modelCallRecord,
 } from './commands/assistant.ts';
+import { laneResume } from './commands/lane.ts';
 import { apikeyIssue, apikeyRevoke } from './commands/apikey.ts';
 import { authLogout, authOtpRequest, authOtpVerify } from './commands/auth.ts';
 import {
@@ -42,6 +43,7 @@ import { propertyGet, propertyList } from './queries/property.ts';
 import { secretGet, secretList } from './queries/secret.ts';
 import { availabilityList } from './queries/availability.ts';
 import { connectionList } from './queries/connection.ts';
+import { laneList } from './queries/lane-list.ts';
 import { eventList } from './queries/event-list.ts';
 import { leadGet } from './queries/lead-get.ts';
 import { leadList } from './queries/lead-list.ts';
@@ -49,6 +51,7 @@ import { leadMessages } from './queries/lead-messages.ts';
 import { webhookList } from './queries/webhook-list.ts';
 import { accountCreatedV1 } from './events/account.ts';
 import { appointmentBookedV1, appointmentCancelledV1 } from './events/activity.ts';
+import { laneClosedV1, laneOpenedV1 } from './events/lane.ts';
 import { authOtpRequestedV1 } from './events/auth.ts';
 import { connectionMetaPageLinkedV1 } from './events/connection.ts';
 import { inboundBlockedV1, inboundReceivedV1 } from './events/inbound.ts';
@@ -124,6 +127,7 @@ export const commands = {
   [webhookCreate.name]: webhookCreate,
   [webhookDelete.name]: webhookDelete,
   [webhookFanout.name]: webhookFanout,
+  [laneResume.name]: laneResume,
 };
 export const queries = {
   [accountMe.name]: accountMe,
@@ -139,6 +143,7 @@ export const queries = {
   [leadGet.name]: leadGet,
   [leadMessages.name]: leadMessages,
   [webhookList.name]: webhookList,
+  [laneList.name]: laneList,
 };
 
 export const events = {
@@ -166,6 +171,8 @@ export const events = {
   [propertyUpdatedV1.type]: propertyUpdatedV1,
   [propertyMergedV1.type]: propertyMergedV1,
   [webhookDeliveryRequestedV1.type]: webhookDeliveryRequestedV1,
+  [laneOpenedV1.type]: laneOpenedV1,
+  [laneClosedV1.type]: laneClosedV1,
 };
 
 export type CommandName = keyof typeof commands;

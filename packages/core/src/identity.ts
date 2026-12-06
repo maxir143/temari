@@ -71,6 +71,7 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'webhook.create': 'webhooks:write',
   'webhook.delete': 'webhooks:write',
   'webhook.fanout': 'internal',
+  'lane.resume': 'connections:write',
 };
 
 export const QUERY_ACCESS: Record<QueryName, Scope> = {
@@ -87,6 +88,7 @@ export const QUERY_ACCESS: Record<QueryName, Scope> = {
   'lead.get': 'leads:read',
   'lead.messages': 'leads:read',
   'webhook.list': 'webhooks:write',
+  'lane.list': 'connections:write',
 };
 
 export function authorize(ctx: CommandContext, name: CommandName): void {

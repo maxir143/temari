@@ -95,6 +95,25 @@ describe('drainOnce', () => {
     expect(created?.envelope.data).toMatchObject({ account_id: accountId, name: 'Kept broker' });
   });
 
+  it('counts only retryable errors toward opening a lane', async () => {
+    await seedEvent(db, 'Laned broker');
+    await db.update(outbox).set({ lane: 'send:c1' });
+    let error: Error = new Error('plain');
+    const subscriber: Subscriber = async () => { throw error; };
+    const run = async () => {
+      await db.update(outbox).set({ availableAt: new Date(Date.now() - 1) });
+      await drainOnce(db, { 'temari.account.created.v1': [subscriber] });
+    };
+    const lanes = () => db.select().from(schema.outboxLanes);
+
+    for (let i = 0; i < 5; i++) await run();
+    expect(await lanes()).toEqual([]);
+
+    error = Object.assign(new Error('flagged'), { retryable: true });
+    for (let i = 0; i < 5; i++) await run();
+    expect(await lanes()).toMatchObject([{ lane: 'send:c1', state: 'open', consecutiveFailures: 5 }]);
+  });
+
   it('returns 0 for an empty outbox', async () => {
     expect(await drainOnce(db)).toBe(0);
   });

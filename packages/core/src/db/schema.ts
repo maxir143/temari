@@ -537,9 +537,27 @@ export const outbox = pgTable('outbox', {
   availableAt: timestamp('available_at', { withTimezone: true }).notNull().defaultNow(),
   lockedAt: timestamp('locked_at', { withTimezone: true }),
   lastError: text('last_error'),
+  lane: text('lane'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   processedAt: timestamp('processed_at', { withTimezone: true }),
 }, (t) => [
   check('outbox_status_check', sql`${t.status} in ('queued', 'processing', 'done', 'failed')`),
   index('outbox_status_available_at_idx').on(t.status, t.availableAt),
+  index('outbox_lane_idx').on(t.accountId, t.lane).where(sql`${t.lane} is not null`),
+]);
+
+/** Circuit breaker per outbox lane. Written by the claim path, which has no tenant scope, so no RLS. */
+export const outboxLanes = pgTable('outbox_lanes', {
+  accountId: uuid('account_id').notNull().references(() => accounts.id, { onDelete: 'restrict' }),
+  lane: text('lane').notNull(),
+  state: text('state').notNull().default('closed'),
+  consecutiveFailures: integer('consecutive_failures').notNull().default(0),
+  openedAt: timestamp('opened_at', { withTimezone: true }),
+  probeAt: timestamp('probe_at', { withTimezone: true }),
+  cooldownSeconds: integer('cooldown_seconds').notNull().default(900),
+  lastError: text('last_error'),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.accountId, t.lane] }),
+  check('outbox_lanes_state_check', sql`${t.state} in ('closed', 'open', 'half_open')`),
 ]);
