@@ -50,14 +50,43 @@ function claimWhere(tx: Tx, where: SQL | undefined, limit: number): Promise<Clai
 // the flip and the claim share one transaction, so a lane with nothing to probe reverts to open.
 export async function claimBatch(db: Db, limit: number): Promise<ClaimedEvent[]> {
   return db.transaction(async (tx) => {
+    // Migration 0046 runs once; old-build writes during cutover or rollback still need the breaker.
+    await tx.execute(sql`
+      UPDATE ${outbox} SET lane = CASE ${outbox.type}
+        WHEN 'temari.message.outbound_requested.v1' THEN 'send:' || (${outbox.envelope}->'data'->>'connection_id')
+        WHEN 'temari.webhook.delivery_requested.v1' THEN 'webhook:' || (${outbox.envelope}->'data'->>'subscription_id')
+        ELSE 'ingest:' || (${outbox.envelope}->'data'->>'connection_id')
+      END
+      WHERE ${outbox.lane} IS NULL
+        AND ${outbox.status} = 'queued'
+        AND ${outbox.type} IN (
+          'temari.message.outbound_requested.v1',
+          'temari.webhook.delivery_requested.v1',
+          'temari.inbound.received.v1',
+          'temari.inbound.transformed.v1'
+        )
+        AND ${outbox.envelope}->'data'->>(CASE ${outbox.type}
+          WHEN 'temari.webhook.delivery_requested.v1' THEN 'subscription_id'
+          ELSE 'connection_id' END) IS NOT NULL
+    `);
+
     const due = tx.$with('due_lanes').as(
       tx
         .select({ accountId: outboxLanes.accountId, lane: outboxLanes.lane })
         .from(outboxLanes)
-        .where(or(
-          and(eq(outboxLanes.state, 'open'), lte(outboxLanes.probeAt, sql`now()`)),
-          // A probe worker that crashed leaves the lane half_open: probe again after the stale-lock window.
-          and(eq(outboxLanes.state, 'half_open'), lt(outboxLanes.updatedAt, sql`now() - interval '5 minutes'`)),
+        .where(and(
+          or(
+            and(eq(outboxLanes.state, 'open'), lte(outboxLanes.probeAt, sql`now()`)),
+            // A probe worker that crashed leaves the lane half_open: probe again after the stale-lock window.
+            and(eq(outboxLanes.state, 'half_open'), lt(outboxLanes.updatedAt, sql`now() - interval '5 minutes'`)),
+          ),
+          // An empty due lane must not take a probe slot away from a lane with work.
+          sql`exists (
+            select 1 from ${outbox}
+            where ${outbox.accountId} = ${outboxLanes.accountId}
+              and ${outbox.lane} = ${outboxLanes.lane}
+              and ${claimable}
+          )`,
         ))
         .limit(limit)
         .for('update', { skipLocked: true }),
@@ -275,10 +304,12 @@ export async function markFailed(
       ))
       .returning({ accountId: outbox.accountId, lane: outbox.lane });
     const { accountId, lane } = failed[0] ?? {};
-    if (!retryable || !accountId || !lane) return;
+    if (!accountId || !lane) return;
 
-    const current = await lockLane(tx, accountId, lane, true);
+    const current = await lockLane(tx, accountId, lane, retryable);
     if (!current) return;
-    await countLaneFailure(tx, current, error, isProbeRow(current, id, lockedAt));
+    const probe = isProbeRow(current, id, lockedAt);
+    if (!retryable && !probe) return;
+    await countLaneFailure(tx, current, error, probe);
   });
 }

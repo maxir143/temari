@@ -1,9 +1,9 @@
 import { EventEnvelope } from '@temari/contracts';
 import { readFileSync } from 'node:fs';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from './db/client.ts';
-import { accounts, outbox } from './db/schema.ts';
+import { accounts, outbox, outboxLanes } from './db/schema.ts';
 import { claimBatch, markDone, markFailed } from './outbox.ts';
 import { createTestDb } from './testing.ts';
 
@@ -242,5 +242,103 @@ describe('outbox', () => {
       `send:${connectionId}`, `webhook:${subscriptionId}`,
       `ingest:${connectionId}`, `ingest:${connectionId}`, null,
     ]);
+  });
+
+  it('skips a due lane with no claimable row so the only probe slot goes to a ready lane', async () => {
+    await db.update(outbox).set({ status: 'done' }).where(eq(outbox.id, eventId));
+    await db.insert(outboxLanes).values([
+      { accountId, lane: 'send:empty', state: 'open', probeAt: new Date(Date.now() - 1000) },
+      { accountId, lane: 'send:ready', state: 'open', probeAt: new Date(Date.now() - 1000) },
+    ]);
+    const readyId = crypto.randomUUID();
+    await db.insert(outbox).values({
+      id: readyId, accountId, type: envelope.type, subject: 'ready',
+      envelope: { ...envelope, id: readyId }, lane: 'send:ready',
+    });
+
+    expect((await claimBatch(db, 1)).map((row) => row.id)).toEqual([readyId]);
+    const lanes = await db.select().from(outboxLanes);
+    expect(lanes.find((row) => row.lane === 'send:empty')?.state).toBe('open');
+    expect(lanes.find((row) => row.lane === 'send:ready')?.state).toBe('half_open');
+  });
+
+  it('reopens a half_open lane with doubled cooldown when the recorded probe fails non-retryably', async () => {
+    await db.update(outbox).set({ status: 'done' }).where(eq(outbox.id, eventId));
+    const probeId = crypto.randomUUID();
+    await db.insert(outbox).values({
+      id: probeId, accountId, type: envelope.type, subject: 'probe',
+      envelope: { ...envelope, id: probeId }, lane: 'send:probe',
+    });
+    const [claimed] = await claimBatch(db, 1);
+    expect(claimed?.id).toBe(probeId);
+    await db.insert(outboxLanes).values({
+      accountId, lane: 'send:probe', state: 'half_open', cooldownSeconds: 900,
+      probeOutboxId: probeId, probeLockedAt: claimed!.lockedAt,
+    });
+
+    await markFailed(db, probeId, 'permanent rejection', claimed!.lockedAt!);
+
+    const [lane] = await db.select().from(outboxLanes)
+      .where(and(eq(outboxLanes.accountId, accountId), eq(outboxLanes.lane, 'send:probe')));
+    expect(lane).toMatchObject({
+      state: 'open', cooldownSeconds: 1800, lastError: 'error',
+      probeOutboxId: null, probeLockedAt: null,
+    });
+  });
+
+  it('keeps a non-retryable regular failure during half_open out of lane accounting', async () => {
+    await db.update(outbox).set({ status: 'done' }).where(eq(outbox.id, eventId));
+    const regularId = crypto.randomUUID();
+    await db.insert(outbox).values({
+      id: regularId, accountId, type: envelope.type, subject: 'regular',
+      envelope: { ...envelope, id: regularId }, lane: 'send:regular',
+    });
+    const [claimed] = await claimBatch(db, 1);
+    expect(claimed?.id).toBe(regularId);
+    const lockedAt = new Date(Date.now() - 1000);
+    await db.insert(outboxLanes).values({
+      accountId, lane: 'send:regular', state: 'half_open', cooldownSeconds: 900,
+      probeOutboxId: crypto.randomUUID(), probeLockedAt: lockedAt,
+    });
+
+    await markFailed(db, regularId, 'permanent rejection', claimed!.lockedAt!);
+
+    const [lane] = await db.select().from(outboxLanes)
+      .where(and(eq(outboxLanes.accountId, accountId), eq(outboxLanes.lane, 'send:regular')));
+    expect(lane).toMatchObject({
+      state: 'half_open', cooldownSeconds: 900, consecutiveFailures: 0, probeLockedAt: lockedAt,
+    });
+  });
+
+  it('does not create a lane row for a non-retryable failure', async () => {
+    await db.update(outbox).set({ status: 'done' }).where(eq(outbox.id, eventId));
+    const id = crypto.randomUUID();
+    await db.insert(outbox).values({
+      id, accountId, type: envelope.type, subject: 'regular',
+      envelope: { ...envelope, id }, lane: 'send:missing',
+    });
+    const [claimed] = await claimBatch(db, 1);
+
+    await markFailed(db, id, 'permanent rejection', claimed!.lockedAt!);
+    expect(await db.select().from(outboxLanes)).toEqual([]);
+  });
+
+  it('backfills a null-lane queued row on claim so an open send lane still gates it', async () => {
+    const connectionId = crypto.randomUUID();
+    const lane = `send:${connectionId}`;
+    await db.insert(outboxLanes).values({
+      accountId, lane, state: 'open', probeAt: new Date(Date.now() + 60_000),
+    });
+    const id = crypto.randomUUID();
+    const type = 'temari.message.outbound_requested.v1';
+    await db.insert(outbox).values({
+      id, accountId, type, subject: 'send',
+      envelope: { ...envelope, id, type, data: { connection_id: connectionId } } as never,
+    });
+
+    const claimed = await claimBatch(db, 10);
+    expect(claimed.map((row) => row.id)).not.toContain(id);
+    const [row] = await db.select().from(outbox).where(eq(outbox.id, id));
+    expect(row).toMatchObject({ lane, status: 'queued' });
   });
 });

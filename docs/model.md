@@ -136,7 +136,7 @@ stateDiagram-v2
     closed --> open : 5 consecutive retryable failures
     open --> half_open : cooldown elapsed, one probe claimed (batch limit applies)
     half_open --> closed : the recorded probe row done
-    half_open --> open : the recorded probe row failed or ended unknown, cooldown doubles
+    half_open --> open : the recorded probe row failed (any error) or ended unknown, cooldown doubles
     open --> closed : lane.resume · user|api_key · owner/admin
     half_open --> closed : lane.resume · user|api_key · owner/admin
 ```
