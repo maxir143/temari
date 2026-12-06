@@ -13,10 +13,18 @@ through its normal channels.
 
 - **`simulated` is a connection source, not a product flag** — it uses `connection.create` and
   `connection.list` like any other source, and the command pipeline is unchanged.
-- **One simulated connection per account** — `connection.list` is the source of truth; the panel
-  only creates one when none is present.
+- **At most one active simulated connection per account** — a partial unique index on active
+  simulated rows is the source of truth; concurrent creates and replies that pick any active
+  connection would otherwise split one conversation across two ids. `connection.create` returns
+  the existing id on conflict.
 - **Only reserved identities are accepted** — an email on the reserved `@example.com` domain,
-  or an MX phone `+52 55 5555 xxxx`. A lead with no matching contact is refused.
+  or an MX phone `+52 55 5555 xxxx` on a lead in an MX account. A lead with no matching reserved
+  contact is refused; phone contacts require an MX account.
+- **Known limit: a simulated row written during a failed deploy's health window breaks
+  `connection.list` on the restored older build** — rollback keeps the database but restores the
+  old output schema, which rejects `simulated`; disabling the row does not help. Fix forward by
+  redeploying a build that accepts `simulated`. Accepted because the window is one-time: later
+  rollbacks target builds that already accept it, and deploys are single-instance.
 - **Every inbound goes through `message.receive_simulated`** — it is a normal command, deduped and
   written in the open conversation, so assistant and human messages share one transcript.
 - **The operator only supplies a body and a channel** — the command derives the conversation from

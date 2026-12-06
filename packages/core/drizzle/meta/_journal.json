@@ -330,6 +330,13 @@
       "when": 1796529394675,
       "tag": "0046_backfill_outbox_lanes",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1796529794975,
+      "tag": "0047_panoramic_night_thrasher",
+      "breakpoints": true
     }
   ]
 }

@@ -79,7 +79,7 @@ export function SimulatorComposer({ leadId }: { leadId: string }) {
       />
       {error && <p role="alert" id="sim-error" className="text-sm text-destructive">{error}</p>}
       <p id="sim-hint" className="text-xs text-muted-foreground">
-        Solo funcionan los contactos reservados: @example.com o +52 55 5555 xxxx.
+        Solo funcionan los contactos reservados: @example.com o +52 55 5555 xxxx (teléfono solo en cuentas MX).
       </p>
 
       <div className="flex flex-wrap items-center justify-between gap-2">

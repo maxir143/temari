@@ -17,6 +17,7 @@ import {
   text,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 
@@ -311,6 +312,9 @@ export const connections = pgTable(
     check('connections_source_check', sql`${t.source} in ('meta_lead_ads', 'google_ads', 'csv', 'api', 'twilio', 'gmail', 'outlook', 'easybroker', 'simulated')`),
     check('connections_status_check', sql`${t.status} in ('active', 'disabled')`),
     unique('connections_source_external_ref_key').on(t.source, t.externalRef),
+    uniqueIndex('connections_account_active_simulated_key')
+      .on(t.accountId)
+      .where(sql`${t.source} = 'simulated' and ${t.status} = 'active'`),
   ],
 );
 

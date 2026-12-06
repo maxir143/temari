@@ -36,7 +36,11 @@ function send(db: Db, input: unknown): Promise<{ output: { message_id: string };
     messageSendHandler(tx, input, context(accountA, userActor))) as Promise<{ output: { message_id: string }; events: EmittedEvent[] }>;
 }
 
-async function seed(db: Db, contact: { phone?: string | null; email?: string | null } = {}) {
+async function seed(
+  db: Db,
+  contact: { phone?: string | null; email?: string | null } = {},
+  connectionStatus: 'active' | 'disabled' = 'active',
+) {
   const leadId = newId();
   const connectionId = newId();
   await db.insert(leads).values({
@@ -67,7 +71,7 @@ async function seed(db: Db, contact: { phone?: string | null; email?: string | n
     accountId: accountA,
     source: 'simulated',
     name: 'Simulated chat',
-    status: 'active',
+    status: connectionStatus,
   });
   return { leadId, connectionId };
 }
@@ -128,7 +132,7 @@ describe('simulated chat', () => {
     const { leadId: secondLeadId } = await seed(db, {
       email: 'operator2@example.com',
       phone: null,
-    });
+    }, 'disabled');
     await executeCommand(
       db,
       'message.receive_simulated',

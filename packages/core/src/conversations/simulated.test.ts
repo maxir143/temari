@@ -22,6 +22,7 @@ describe('isSimulatedAddress', () => {
     ['ana@test.temari.com', 'email', 'MX'],
     ['operator@example.com.mx', 'email', 'MX'],
     ['+52 55 1234 5678', 'whatsapp', 'MX'],
+    ['+52 55 5512 3456', 'whatsapp', 'MX'],
     ['+52 55 5555 5501', 'sms', 'ES'],
   ] as const)('rejects ordinary contact %s on %s in %s', (value, channel, country) => {
     expect(isSimulatedAddress(value, channel, country)).toBe(false);

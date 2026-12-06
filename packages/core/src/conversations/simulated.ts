@@ -8,7 +8,7 @@ import { normalizeEmail, normalizePhone } from '../leads/normalize.ts';
  * example.com is the globally reserved documentation/test email domain.
  */
 const TEST_EMAIL_DOMAIN = 'example.com';
-const TEST_MX_NATIONAL_NUMBER = /^5555\d{6}$/;
+const TEST_MX_NATIONAL_NUMBER = /^555555\d{4}$/;
 
 export function isSimulatedAddress(
   raw: string,
