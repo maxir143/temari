@@ -120,6 +120,7 @@ export const messageSendHandler: Handler = async (tx, input, ctx) => {
           channel: parsed.channel,
           connection_id: connection.id,
         },
+        lane: `send:${connection.id}`,
       },
       ...stageEvents,
     ],

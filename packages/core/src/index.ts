@@ -3,6 +3,7 @@ export { createDb, type Db } from './db/client.ts';
 export { executeCommand, type CommandContext, type Handler } from './pipeline.ts';
 export { createDefaultHandlers, type DefaultHandlersConfig } from './commands/index.ts';
 export { executeQuery } from './queries/pipeline.ts';
+export { loadAlertRecipients } from './queries/alert-recipients.ts';
 export { CommandError } from './errors.ts';
 export { newId } from './ids.ts';
 

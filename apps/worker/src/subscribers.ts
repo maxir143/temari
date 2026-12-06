@@ -31,6 +31,7 @@ import {
 } from './assistant/triggers.ts';
 import { createSimulatedOutbound, createTwilioOutbound } from './channels.ts';
 import type { Mailer } from './email.ts';
+import { createLaneSubscribers } from './lanes.ts';
 import type { Mapper, Mappers } from './mappers.ts';
 import {
   createWebhookDelivery,
@@ -183,6 +184,14 @@ export function createSubscribers({
 
   if (assistant) {
     const extra = createAssistantSubscribers({ ...assistant, db, templates, handlers });
+    for (const [type, handlers] of Object.entries(extra)) {
+      const key = type as EventType;
+      subscribers[key] = [...(subscribers[key] ?? []), ...handlers];
+    }
+  }
+
+  if (mailer) {
+    const extra = createLaneSubscribers({ db, mailer });
     for (const [type, handlers] of Object.entries(extra)) {
       const key = type as EventType;
       subscribers[key] = [...(subscribers[key] ?? []), ...handlers];

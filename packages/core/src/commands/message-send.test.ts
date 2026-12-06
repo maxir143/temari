@@ -109,6 +109,7 @@ describe('message.send', () => {
       'conversation_id',
       'message_id',
     ]);
+    expect(result.events[0]!.lane).toBe(`send:${connectionId}`);
     expect(isInternalEvent(result.events[0]!.type)).toBe(true);
     expect(result.events[1]).toMatchObject({
       type: 'temari.lead.stage_changed.v1',

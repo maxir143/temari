@@ -139,6 +139,23 @@ describe('webhook delivery', () => {
     })(deliveryEnvelope(subscriptionId));
   }
 
+  it('puts each fan-out delivery in its subscription lane', async () => {
+    const subscriptionId = await subscribe();
+    const original = webhookDeliveryRequestedV1.data.parse(
+      deliveryEnvelope(subscriptionId).data,
+    ).event;
+    const fanout = createSubscribers({
+      db, mailer: { send: vi.fn() }, mappers: {},
+    })['temari.lead.ingested.v1']?.[0];
+
+    await fanout?.(original);
+
+    const rows = (await db.select().from(schema.outbox))
+      .filter((row) => row.type === webhookDeliveryRequestedV1.type);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.lane).toBe(`webhook:${subscriptionId}`);
+  });
+
   it('posts the original envelope unchanged with a valid Standard Webhooks signature', async () => {
     const subscriptionId = await subscribe();
     const { impl, calls } = fetchMock();
