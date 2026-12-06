@@ -581,6 +581,8 @@ export const outboxLanes = pgTable('outbox_lanes', {
   probeAt: timestamp('probe_at', { withTimezone: true }),
   cooldownSeconds: integer('cooldown_seconds').notNull().default(900),
   lastError: text('last_error'),
+  probeOutboxId: uuid('probe_outbox_id'),
+  probeLockedAt: timestamp('probe_locked_at', { withTimezone: true }),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   primaryKey({ columns: [t.accountId, t.lane] }),

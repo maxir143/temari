@@ -59,6 +59,7 @@ export async function claimBatch(db: Db, limit: number): Promise<ClaimedEvent[]>
           // A probe worker that crashed leaves the lane half_open: probe again after the stale-lock window.
           and(eq(outboxLanes.state, 'half_open'), lt(outboxLanes.updatedAt, sql`now() - interval '5 minutes'`)),
         ))
+        .limit(limit)
         .for('update', { skipLocked: true }),
     );
     const probeLanes = await tx
@@ -77,6 +78,10 @@ export async function claimBatch(db: Db, limit: number): Promise<ClaimedEvent[]>
       );
       if (row) {
         probes.push(row);
+        await tx
+          .update(outboxLanes)
+          .set({ probeOutboxId: row.id, probeLockedAt: row.lockedAt })
+          .where(and(eq(outboxLanes.accountId, accountId), eq(outboxLanes.lane, lane)));
       } else {
         await tx
           .update(outboxLanes)
@@ -91,7 +96,9 @@ export async function claimBatch(db: Db, limit: number): Promise<ClaimedEvent[]>
         and ${outboxLanes.lane} = ${outbox.lane}
         and ${outboxLanes.state} <> 'closed'
     ))`;
-    return [...probes, ...await claimWhere(tx, and(claimable, closedOrNoLane), limit)];
+    const remaining = limit - probes.length;
+    if (remaining <= 0) return probes;
+    return [...probes, ...await claimWhere(tx, and(claimable, closedOrNoLane), remaining)];
   });
 }
 
@@ -99,7 +106,83 @@ async function emitLaneEvent(tx: Tx, event: EmittedEvent): Promise<void> {
   await tx.insert(outbox).values(outboxRow(event, LANE_ACTOR, `lane_${event.subject}`));
 }
 
-export async function markDone(db: Db, id: string, lockedAt: Date): Promise<void> {
+type LaneRow = typeof outboxLanes.$inferSelect;
+
+async function lockLane(tx: Tx, accountId: string, lane: string, create: boolean): Promise<LaneRow | undefined> {
+  if (create) await tx.insert(outboxLanes).values({ accountId, lane }).onConflictDoNothing();
+  const [row] = await tx
+    .select()
+    .from(outboxLanes)
+    .where(and(eq(outboxLanes.accountId, accountId), eq(outboxLanes.lane, lane)))
+    .for('update');
+  return row;
+}
+
+// The recorded probe is the only row whose outcome moves a half_open lane.
+function isProbeRow(lane: LaneRow, id: string, lockedAt: Date): boolean {
+  return lane.state === 'half_open'
+    && lane.probeOutboxId === id
+    && lane.probeLockedAt?.getTime() === lockedAt.getTime();
+}
+
+// Keep a code such as `twilio 503`; vendor text can carry tokens or addresses.
+const reduceError = (error: string): string => /^[a-z_]+ \d{3}\b/.exec(error)?.[0] ?? 'error';
+
+// A regular row only counts while the lane is closed; the probe reopens the lane with a doubled cooldown.
+async function countLaneFailure(
+  tx: Tx,
+  current: LaneRow,
+  error: string,
+  probe: boolean,
+): Promise<void> {
+  if (!probe && current.state !== 'closed') return;
+  const { accountId, lane } = current;
+  const failures = current.consecutiveFailures + 1;
+  if (!probe && failures < FAILURES_TO_OPEN) {
+    await tx
+      .update(outboxLanes)
+      .set({ consecutiveFailures: failures, updatedAt: sql`now()` })
+      .where(and(eq(outboxLanes.accountId, accountId), eq(outboxLanes.lane, lane)));
+    return;
+  }
+
+  const cooldown = probe
+    ? Math.min(current.cooldownSeconds * 2, MAX_COOLDOWN_SECONDS)
+    : current.cooldownSeconds;
+  const [opened] = await tx
+    .update(outboxLanes)
+    .set({
+      state: 'open',
+      consecutiveFailures: failures,
+      cooldownSeconds: cooldown,
+      openedAt: sql`now()`,
+      probeAt: sql`now() + ${cooldown} * interval '1 second'`,
+      lastError: reduceError(error),
+      probeOutboxId: null,
+      probeLockedAt: null,
+      updatedAt: sql`now()`,
+    })
+    .where(and(eq(outboxLanes.accountId, accountId), eq(outboxLanes.lane, lane)))
+    .returning({ openedAt: outboxLanes.openedAt, probeAt: outboxLanes.probeAt });
+  await emitLaneEvent(tx, {
+    type: 'temari.lane.opened.v1',
+    accountId,
+    subject: `lane/${lane}`,
+    data: {
+      lane,
+      opened_at: opened!.openedAt!.toISOString(),
+      probe_at: opened!.probeAt!.toISOString(),
+    },
+  });
+}
+
+/** `unknown`: the work may have happened (ambiguous send). Ack the row, but never as a lane success. */
+export async function markDone(
+  db: Db,
+  id: string,
+  lockedAt: Date,
+  { unknown = false }: { unknown?: boolean } = {},
+): Promise<void> {
   await db.transaction(async (tx) => {
     // postgres-js rejects Date params in raw sql; PGlite does not.
     const done = await tx
@@ -120,30 +203,43 @@ export async function markDone(db: Db, id: string, lockedAt: Date): Promise<void
     const { accountId, lane } = done[0] ?? {};
     if (!accountId || !lane) return;
 
-    const [before] = await tx
-      .select({ state: outboxLanes.state })
-      .from(outboxLanes)
-      .where(and(eq(outboxLanes.accountId, accountId), eq(outboxLanes.lane, lane)))
-      .for('update');
+    const before = await lockLane(tx, accountId, lane, unknown);
     if (!before) return;
+    const probe = isProbeRow(before, id, lockedAt);
 
-    const closing = before.state === 'half_open';
+    if (unknown) {
+      await countLaneFailure(tx, before, 'error', probe);
+      return;
+    }
+    if (!probe) {
+      if (before.state === 'closed') {
+        await tx
+          .update(outboxLanes)
+          .set({ consecutiveFailures: 0, updatedAt: sql`now()` })
+          .where(and(eq(outboxLanes.accountId, accountId), eq(outboxLanes.lane, lane)));
+      }
+      return;
+    }
+
     await tx
       .update(outboxLanes)
       .set({
+        state: 'closed',
         consecutiveFailures: 0,
+        cooldownSeconds: COOLDOWN_SECONDS,
+        openedAt: null,
+        probeAt: null,
+        probeOutboxId: null,
+        probeLockedAt: null,
         updatedAt: sql`now()`,
-        ...(closing ? { state: 'closed', cooldownSeconds: COOLDOWN_SECONDS, openedAt: null, probeAt: null } : {}),
       })
       .where(and(eq(outboxLanes.accountId, accountId), eq(outboxLanes.lane, lane)));
-    if (closing) {
-      await emitLaneEvent(tx, {
-        type: 'temari.lane.closed.v1',
-        accountId,
-        subject: `lane/${lane}`,
-        data: { lane, closed_by: 'probe' },
-      });
-    }
+    await emitLaneEvent(tx, {
+      type: 'temari.lane.closed.v1',
+      accountId,
+      subject: `lane/${lane}`,
+      data: { lane, closed_by: 'probe' },
+    });
   });
 }
 
@@ -181,54 +277,8 @@ export async function markFailed(
     const { accountId, lane } = failed[0] ?? {};
     if (!retryable || !accountId || !lane) return;
 
-    await tx
-      .insert(outboxLanes)
-      .values({ accountId, lane })
-      .onConflictDoNothing();
-    const [current] = await tx
-      .select()
-      .from(outboxLanes)
-      .where(and(eq(outboxLanes.accountId, accountId), eq(outboxLanes.lane, lane)))
-      .for('update');
-    if (!current || current.state === 'open') return;
-
-    const failures = current.consecutiveFailures + 1;
-    const probeFailed = current.state === 'half_open';
-    if (!probeFailed && failures < FAILURES_TO_OPEN) {
-      await tx
-        .update(outboxLanes)
-        .set({ consecutiveFailures: failures, updatedAt: sql`now()` })
-        .where(and(eq(outboxLanes.accountId, accountId), eq(outboxLanes.lane, lane)));
-      return;
-    }
-
-    const cooldown = probeFailed
-      ? Math.min(current.cooldownSeconds * 2, MAX_COOLDOWN_SECONDS)
-      : current.cooldownSeconds;
-    const reduced = error.replace(/\s+/g, ' ').trim().slice(0, 500);
-    const [opened] = await tx
-      .update(outboxLanes)
-      .set({
-        state: 'open',
-        consecutiveFailures: failures,
-        cooldownSeconds: cooldown,
-        openedAt: sql`now()`,
-        probeAt: sql`now() + ${cooldown} * interval '1 second'`,
-        lastError: reduced,
-        updatedAt: sql`now()`,
-      })
-      .where(and(eq(outboxLanes.accountId, accountId), eq(outboxLanes.lane, lane)))
-      .returning({ openedAt: outboxLanes.openedAt, probeAt: outboxLanes.probeAt });
-    await emitLaneEvent(tx, {
-      type: 'temari.lane.opened.v1',
-      accountId,
-      subject: `lane/${lane}`,
-      data: {
-        lane,
-        opened_at: opened!.openedAt!.toISOString(),
-        probe_at: opened!.probeAt!.toISOString(),
-        last_error: reduced,
-      },
-    });
+    const current = await lockLane(tx, accountId, lane, true);
+    if (!current) return;
+    await countLaneFailure(tx, current, error, isProbeRow(current, id, lockedAt));
   });
 }

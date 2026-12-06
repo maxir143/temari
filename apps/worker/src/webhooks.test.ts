@@ -200,6 +200,24 @@ describe('webhook delivery', () => {
     }));
   });
 
+  it.each([[429, true], [503, true], [400, false], [404, false], [302, false]])(
+    'flags status %i as retryable=%s for the lane',
+    async (status, retryable) => {
+      const subscriptionId = await subscribe();
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      const { impl } = fetchMock(status);
+      await expect(delivery(subscriptionId, { fetchImpl: impl })).rejects
+        .toMatchObject(retryable ? { retryable: true } : { retryable: false });
+    },
+  );
+
+  it('flags a network failure as retryable', async () => {
+    const subscriptionId = await subscribe();
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    const impl = vi.fn(async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch;
+    await expect(delivery(subscriptionId, { fetchImpl: impl })).rejects.toMatchObject({ retryable: true });
+  });
+
   it('throws on a redirect without following it', async () => {
     const subscriptionId = await subscribe();
     const { impl, calls } = fetchMock(302);

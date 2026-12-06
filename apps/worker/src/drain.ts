@@ -6,6 +6,7 @@ import {
   TwilioRetryableError,
 } from '@temari/adapters';
 import { claimBatch, markDone, markFailed, type Db } from '@temari/core';
+import { OutcomeUnknown } from './outbound.ts';
 import type { Subscriber } from './subscribers.ts';
 
 /** Adapter retryable classes, or any error that says `retryable: true`, count toward opening a lane. */
@@ -34,6 +35,10 @@ export async function drainOnce(
       }
       await markDone(db, row.id, row.lockedAt!);
     } catch (error) {
+      if (error instanceof OutcomeUnknown) {
+        await markDone(db, row.id, row.lockedAt!, { unknown: true });
+        continue;
+      }
       await markFailed(
         db,
         row.id,

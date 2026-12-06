@@ -175,13 +175,20 @@ export function createWebhookDelivery(config: WebhookDeliveryConfig): Subscriber
       if (response.status < 200 || response.status >= 300) {
         failureStatus = response.status;
         await response.body?.cancel().catch(() => undefined);
-        throw new Error(`webhook delivery failed with status ${response.status}`);
+        throw Object.assign(
+          new Error(`webhook delivery failed with status ${response.status}`),
+          { retryable: response.status === 429 || response.status >= 500 },
+        );
       }
       // Release the connection without buffering an attacker-controlled body.
       // An unread body keeps a socket and its TLS session open.
       await response.body?.cancel().catch(() => undefined);
     } catch (error) {
       failed(subscription_id, failureStatus);
+      // No HTTP status: timeout or network failure, which counts toward the webhook lane.
+      if (failureStatus === 0 && error instanceof Error) {
+        throw Object.assign(error, { retryable: true });
+      }
       throw error;
     } finally {
       await dispatcher.close();

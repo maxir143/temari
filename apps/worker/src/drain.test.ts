@@ -4,6 +4,7 @@ import { outbox, schema, type Tx } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { drainOnce } from './drain.ts';
+import { OutcomeUnknown } from './outbound.ts';
 import type { Subscriber } from './subscribers.ts';
 
 const ctx: CommandContext = {
@@ -112,6 +113,18 @@ describe('drainOnce', () => {
     error = Object.assign(new Error('flagged'), { retryable: true });
     for (let i = 0; i < 5; i++) await run();
     expect(await lanes()).toMatchObject([{ lane: 'send:c1', state: 'open', consecutiveFailures: 5 }]);
+  });
+
+  it('acks an unknown outcome as done but counts it as a lane failure, never a success', async () => {
+    await seedEvent(db, 'Ambiguous broker');
+    await db.update(outbox).set({ lane: 'send:c1' });
+    const subscriber: Subscriber = async () => { throw new OutcomeUnknown(); };
+    await drainOnce(db, { 'temari.account.created.v1': [subscriber] });
+
+    expect((await db.select().from(outbox))[0]?.status).toBe('done');
+    expect(await db.select().from(schema.outboxLanes)).toMatchObject([
+      { lane: 'send:c1', state: 'closed', consecutiveFailures: 1 },
+    ]);
   });
 
   it('returns 0 for an empty outbox', async () => {

@@ -86,7 +86,10 @@ describe('outbox lanes', () => {
     await openLane(db);
 
     expect((await laneRow(db))?.state).toBe('open');
-    expect(await laneEvents(db, 'temari.lane.opened.v1')).toMatchObject([{ lane: LANE, last_error: 'vendor down' }]);
+    const opened = await laneEvents(db, 'temari.lane.opened.v1');
+    expect(opened).toMatchObject([{ lane: LANE }]);
+    expect(opened[0]).not.toHaveProperty('last_error');
+    expect((await laneRow(db))?.lastError).toBe('error');
     await db.update(outbox).set({ availableAt: new Date(Date.now() - 1) }).where(eq(outbox.status, 'queued'));
     const [before] = await db.select().from(outbox).where(eq(outbox.id, first));
     expect(await claimLaned(db, 10)).toEqual([]);
@@ -172,8 +175,98 @@ describe('outbox lanes', () => {
     const [probe] = await claimLaned(db, 10);
     await markFailed(db, probe!.id, 'still down', probe!.lockedAt!, retryable);
 
-    expect(await laneRow(db)).toMatchObject({ state: 'open', cooldownSeconds: 1800, lastError: 'still down' });
+    expect(await laneRow(db)).toMatchObject({ state: 'open', cooldownSeconds: 1800, lastError: 'error' });
     expect(await laneEvents(db, 'temari.lane.opened.v1')).toHaveLength(2);
+  });
+
+  it('keeps a vendor status code as the lane error and drops the text', async () => {
+    await seedRow(db, LANE);
+    for (let i = 0; i < 5; i++) {
+      await db.update(outbox).set({ availableAt: new Date(Date.now() - 1) }).where(eq(outbox.status, 'queued'));
+      const [row] = await claimLaned(db, 1);
+      await markFailed(db, row!.id, 'twilio 503 Bearer secret', row!.lockedAt!, retryable);
+    }
+    expect((await laneRow(db))?.lastError).toBe('twilio 503');
+  });
+
+  it('caps probes and the regular claim at the batch limit and leaves other due lanes open', async () => {
+    const lanes = ['send:a', 'send:b', 'send:c'];
+    for (const lane of lanes) {
+      await seedRow(db, lane);
+      await db.insert(outboxLanes).values({
+        accountId, lane, state: 'open', probeAt: new Date(Date.now() - 1000),
+      });
+    }
+    await seedRow(db, null);
+    await db.update(outbox).set({ status: 'done' }).where(eq(outbox.type, 'temari.lane.opened.v1'));
+
+    const claimed = await claimBatch(db, 2);
+    expect(claimed).toHaveLength(2);
+    expect(claimed.every((row) => row.lane !== null)).toBe(true);
+    const states = (await db.select().from(outboxLanes)).map((row) => row.state).sort();
+    expect(states).toEqual(['half_open', 'half_open', 'open']);
+  });
+
+  it('claims only remaining capacity for regular rows after probes', async () => {
+    await seedRow(db, LANE);
+    await openLane(db);
+    await db.update(outbox).set({ availableAt: new Date(Date.now() - 1) }).where(eq(outbox.status, 'queued'));
+    await elapseCooldown(db);
+    await db.update(outbox).set({ status: 'done' }).where(isNull(outbox.lane));
+    await seedRow(db, null);
+    await seedRow(db, null);
+
+    expect(await claimBatch(db, 2)).toHaveLength(2);
+  });
+
+  it('ignores a regular row finishing while the lane is half_open', async () => {
+    const regular = await seedRow(db, LANE);
+    const [regularClaim] = await claimLaned(db, 1);
+    expect(regularClaim?.id).toBe(regular);
+    await seedRow(db, LANE);
+    await db.insert(outboxLanes).values({
+      accountId, lane: LANE, state: 'half_open', cooldownSeconds: 900,
+      probeOutboxId: newId(), probeLockedAt: new Date(),
+    });
+
+    await markDone(db, regularClaim!.id, regularClaim!.lockedAt!);
+    expect(await laneRow(db)).toMatchObject({ state: 'half_open', cooldownSeconds: 900 });
+    expect(await laneEvents(db, 'temari.lane.closed.v1')).toEqual([]);
+  });
+
+  it('does not double the cooldown when a regular row fails during half_open', async () => {
+    await seedRow(db, LANE);
+    const [regularClaim] = await claimLaned(db, 1);
+    await db.insert(outboxLanes).values({
+      accountId, lane: LANE, state: 'half_open', cooldownSeconds: 900,
+      probeOutboxId: newId(), probeLockedAt: new Date(),
+    });
+
+    await markFailed(db, regularClaim!.id, 'x', regularClaim!.lockedAt!, retryable);
+    expect(await laneRow(db)).toMatchObject({ state: 'half_open', cooldownSeconds: 900 });
+  });
+
+  it('counts an unknown outcome as a lane failure and reopens a probe', async () => {
+    await seedRow(db, LANE);
+    await openLane(db);
+    await db.update(outbox).set({ availableAt: new Date(Date.now() - 1) }).where(eq(outbox.status, 'queued'));
+    await elapseCooldown(db);
+    const [probe] = await claimLaned(db, 10);
+    await markDone(db, probe!.id, probe!.lockedAt!, { unknown: true });
+
+    expect(await laneRow(db)).toMatchObject({ state: 'open', cooldownSeconds: 1800 });
+    expect(await laneEvents(db, 'temari.lane.closed.v1')).toEqual([]);
+    const [row] = await db.select().from(outbox).where(eq(outbox.id, probe!.id));
+    expect(row?.status).toBe('done');
+  });
+
+  it('does not reset failures on an unknown outcome in a closed lane', async () => {
+    await seedRow(db, LANE);
+    await failOnce(db);
+    await db.update(outbox).set({ availableAt: new Date(Date.now() - 1) }).where(eq(outbox.status, 'queued'));
+    const [row] = await claimLaned(db, 1);
+    await markDone(db, row!.id, row!.lockedAt!, { unknown: true });
+    expect((await laneRow(db))?.consecutiveFailures).toBe(2);
   });
 
   it('reverts a probe with no claimable row to open', async () => {
@@ -236,7 +329,7 @@ describe('lane.resume and lane.list', () => {
 
     const { items } = await executeQuery(db, 'lane.list', {}, ctx('user')) as { items: Record<string, unknown>[] };
     expect(items).toMatchObject([{
-      lane: LANE, state: 'open', consecutive_failures: 5, queued: 2, last_error: 'vendor down',
+      lane: LANE, state: 'open', consecutive_failures: 5, queued: 2, last_error: 'error',
     }]);
     expect(items[0]?.oldest_queued_at).toEqual(expect.any(String));
     await expect(executeQuery(db, 'lane.list', {}, ctx('user', ['leads:read'])))

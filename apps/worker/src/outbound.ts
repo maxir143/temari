@@ -40,6 +40,13 @@ export type OutboundProvider<TConnection> = {
   send(input: OutboundSendInput<TConnection>): Promise<string | undefined | 'failed'>;
 };
 
+/** The provider may have accepted the send: the event is acked, but the lane must not count it as success. */
+export class OutcomeUnknown extends Error {
+  constructor() {
+    super('outbound outcome unknown');
+  }
+}
+
 export type OutboundSender = (envelope: EventEnvelope) => Promise<void>;
 
 /**
@@ -103,7 +110,14 @@ export function createOutboundSender<TConnection>(config: {
     const providerMessageId = await provider.send({
       event, accountId, connection, record, ctx, ops,
     });
-    if (providerMessageId === 'failed') return;
+    if (providerMessageId === 'failed') {
+      // 'failed' with the row still sending is an ambiguous send; a recorded failure moved it on.
+      const after = await loadOutboundMessage(
+        db, accountId, event.message_id, event.conversation_id,
+      );
+      if (after?.message.status === 'sending') throw new OutcomeUnknown();
+      return;
+    }
     await executeCommand(db, 'message.status', {
       message_id: message.id,
       status: 'sent',

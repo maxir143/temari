@@ -8,7 +8,8 @@ export const laneOpenedV1 = {
     lane: z.string(),
     opened_at: z.iso.datetime(),
     probe_at: z.iso.datetime(),
-    last_error: z.string(),
+    // Deprecated: no longer emitted; raw error text never leaves the worker.
+    last_error: z.string().optional(),
   }),
 } as const;
 
