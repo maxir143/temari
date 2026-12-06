@@ -2,6 +2,7 @@ import { authOtpRequestedV1 } from '@temari/contracts';
 import { executeCommand, type Db } from '@temari/core';
 import { schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from './app.ts';
@@ -17,6 +18,7 @@ type Raw = {
 };
 
 const EMAIL = 'broker@temari.local';
+const SECRETS_KEY = `${'a'.repeat(43)}=`;
 const json = { 'Content-Type': 'application/json' };
 const account = { name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City' };
 const systemCtx = { accountId: null, actor: { type: 'system', id: 'test_runner' }, correlationId: 'setup' } as const;
@@ -38,7 +40,7 @@ describe('google ads inbound webhook', () => {
 
   beforeEach(async () => {
     db = await createTestDb();
-    app = createApp({ db });
+    app = createApp({ db, googleAds: { secretsKey: SECRETS_KEY } });
 
     await executeCommand(db, 'waitlist.join', { email: EMAIL }, systemCtx);
     expect((await app.request('/v1/commands/auth.otp_request', {
@@ -147,7 +149,7 @@ describe('google ads inbound webhook', () => {
     expect(await db.select().from(schema.inboundRecords)).toEqual([]);
   });
 
-  it('rejects invalid, non-JSON and oversized bodies', async () => {
+  it('quarantines an invalid body and rejects non-JSON and oversized bodies', async () => {
     const invalid = await post({ google_key: connection.secret, user_column_data: [] });
     const nonJson = await app.request(`/v1/inbound/google_ads/${connection.connection_id}`, {
       method: 'POST',
@@ -161,9 +163,42 @@ describe('google ads inbound webhook', () => {
       body: oversized,
     });
 
-    expect(invalid.status).toBe(400);
+    expect(invalid.status).toBe(500);
     expect(nonJson.status).toBe(415);
     expect(tooBig.status).toBe(413);
+    expect(await db.select().from(schema.inboundRecords)).toEqual([]);
+    expect(await db.select().from(schema.inboundQuarantine)).toHaveLength(1);
+  });
+
+  it('quarantines an unparseable body for a known connection only', async () => {
+    const body = JSON.stringify({ google_key: connection.secret, user_column_data: [] });
+    const url = `/v1/inbound/google_ads/${connection.connection_id}`;
+    const known = await app.request(url, { method: 'POST', headers: json, body });
+
+    expect(known.status).toBe(500);
+    expect(await known.json()).toEqual({ error: 'parse_failed' });
+    const rows = await db.select().from(schema.inboundQuarantine);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      source: 'google_ads',
+      connectionHint: connection.connection_id,
+      bodyHash: createHash('sha256').update(body).digest('hex'),
+      attempts: 1,
+      reason: 'parse_failed',
+    });
+    expect(rows[0]?.bodyCiphertext).not.toContain(body);
+
+    const unknown = await app.request(
+      '/v1/inbound/google_ads/018f0000-0000-7000-8000-000000000099',
+      { method: 'POST', headers: json, body },
+    );
+    const wrongType = await app.request(url, {
+      method: 'POST', headers: { 'Content-Type': 'text/plain' }, body,
+    });
+
+    expect(unknown.status).toBe(400);
+    expect(wrongType.status).toBe(415);
+    expect(await db.select().from(schema.inboundQuarantine)).toHaveLength(1);
     expect(await db.select().from(schema.inboundRecords)).toEqual([]);
   });
 

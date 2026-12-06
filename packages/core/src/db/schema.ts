@@ -408,6 +408,27 @@ export const inboundRecords = pgTable(
   ],
 );
 
+// shortcut: no retention purge and no operator UI, add both before onboarding external accounts.
+// Platform-level: no account_id and no tenant RLS — the account is unknown until the body parses.
+export const inboundQuarantine = pgTable(
+  'inbound_quarantine',
+  {
+    id: uuid('id').primaryKey(),
+    source: text('source').notNull(),
+    connectionHint: text('connection_hint'),
+    bodyHash: text('body_hash').notNull(),
+    bodyCiphertext: text('body_ciphertext').notNull(),
+    attempts: integer('attempts').notNull().default(1),
+    firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
+    reason: text('reason').notNull(),
+  },
+  (t) => [
+    unique('inbound_quarantine_source_body_hash_key').on(t.source, t.bodyHash),
+    check('inbound_quarantine_reason_check', sql`length(${t.reason}) <= 200`),
+  ],
+);
+
 export const properties = pgTable(
   'properties',
   {

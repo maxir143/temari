@@ -30,6 +30,7 @@ export {
 } from './connections/index.ts';
 
 export {
+  quarantineInbound,
   findMessageForStatusCallback,
   findLeadIdByEmail,
   loadInboundRecord,
