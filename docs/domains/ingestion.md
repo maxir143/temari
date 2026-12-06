@@ -45,7 +45,7 @@ Move every inbound payload through the three [ETL phases](../glossary.md) — ex
 ### Transformed event across a failed deploy
 
 - **Problem:** an old worker restored by a failed deploy acknowledges `temari.inbound.transformed.v1` without loading; the record stays `transformed` and `inbound.replay` resumes it at load.
-- **Choice:** treat this as a known limit: deploy the load subscriber before any producer emits the event; after a rollback that acknowledged a pending load event, an operator replays the record.
+- **Choice:** treat this as a known limit: deploy the load subscriber before any producer emits the event; after a rollback that acknowledged a pending load event, roll forward to the new build and then replay the record with `inbound.replay` — the old build rejects `transformed` records as not replayable, so replaying on it leaves the record unloaded.
 - **Keep aligned:** [inbound events](../../packages/contracts/src/events/inbound.ts), [replay handler](../../packages/core/src/commands/inbound-replay.ts), [subscriber](../../apps/worker/src/subscribers.ts), [deploy script](../../scripts/deploy.sh).
 
 ### Retryable errors versus blocking errors

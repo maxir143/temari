@@ -66,7 +66,7 @@ export function SimulatorPage() {
         </p>
       )}
 
-      {lead.isPending && (
+      {leadId && lead.isPending && (
         <p role="status" className="p-6 text-sm text-muted-foreground">Cargando lead…</p>
       )}
       {lead.isError && (
