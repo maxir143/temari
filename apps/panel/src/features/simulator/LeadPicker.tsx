@@ -1,4 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import { Input } from '../../components/ui/input';
 import { query } from '../../lib/api';
 type LeadContact = {
   name: string | null;
@@ -29,14 +31,31 @@ export function LeadPicker({
   selectedId: string;
   onSelect: (leadId: string) => void;
 }) {
+  const [search, setSearch] = useState('');
+  const [term, setTerm] = useState('');
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setTerm(search.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  // Distinct from the inbox's leadKeys.list({}): that query stores pages, not items.
   const leads = useQuery({
-    queryKey: ['lead.list', {}],
-    queryFn: () => query('lead.list', { limit: 100 }),
+    queryKey: ['lead.list', 'simulator', { limit: 100, q: term }],
+    queryFn: () => query('lead.list', { limit: 100, q: term || undefined }),
   });
   const items = leads.data?.items ?? [];
 
   return (
     <section className="shrink-0 space-y-2 border-b border-border bg-card p-3" aria-label="Elegir lead">
+      <Input
+        type="search"
+        className="h-9"
+        aria-label="Buscar leads"
+        placeholder="Buscar por nombre, teléfono o correo"
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+      />
       <label htmlFor="sim-lead" className="text-sm font-medium">Lead</label>
       <select
         id="sim-lead"
@@ -67,7 +86,7 @@ export function LeadPicker({
       )}
       {!leads.isPending && !leads.isError && items.length === 0 && (
         <p role="status" className="text-xs text-muted-foreground">
-          Aún no hay leads. Créalos en la bandeja antes de simular.
+          {term ? 'No hay leads que coincidan con la búsqueda.' : 'Aún no hay leads. Créalos en la bandeja antes de simular.'}
         </p>
       )}
     </section>

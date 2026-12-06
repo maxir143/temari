@@ -66,8 +66,14 @@ export function SimulatorPage() {
         </p>
       )}
 
-      {leadId && (lead.isPending || !lead.data) && (
+      {lead.isPending && (
         <p role="status" className="p-6 text-sm text-muted-foreground">Cargando lead…</p>
+      )}
+      {lead.isError && (
+        <div className="space-y-2 p-6">
+          <p role="alert" className="text-sm text-destructive">No pudimos cargar el lead.</p>
+          <Button variant="outline" onClick={() => void lead.refetch()}>Reintentar</Button>
+        </div>
       )}
       {lead.data && (
         <div className="flex min-h-0 flex-1 flex-col gap-2">

@@ -19,6 +19,13 @@ function escaped(value: string): string {
   return value.replaceAll("'", "''");
 }
 
+async function hasSimulatedConnection(view: Bun.WebView): Promise<boolean> {
+  const { status, body } = await api(view, '/v1/queries/connection.list', {});
+  if (status !== 200) throw new Error(`connection.list devolvió ${status}`);
+  const items = (body as { items?: { kind?: string; status?: string }[] }).items ?? [];
+  return items.some((item) => item.kind === 'simulated' && item.status === 'active');
+}
+
 describe('simulador de lead', () => {
   let view!: Bun.WebView;
 
@@ -48,25 +55,21 @@ describe('simulador de lead', () => {
 
     await step(view, 'simulator-open', async () => {
       await view.navigate(`${BASE}/simulador`);
-      const { status, body } = await api(view, '/v1/commands/connection.list', {});
-      expect(status).toBe(200);
-      const items = (body as { items?: { kind?: string }[] }).items ?? [];
-      if (!items.some((item) => item.kind === 'simulated')) {
+      if (!(await hasSimulatedConnection(view))) {
         await click(view, 'button', 'Crear canal simulado');
-        await view.evaluate(`(async () => {
-          const deadline = Date.now() + 10_000;
-          while (Date.now() < deadline) {
-            if (!Array.from(document.querySelectorAll('button')).some(
-              (button) => button.textContent?.trim() === 'Crear canal simulado',
-            )) return true;
-            await new Promise((resolve) => setTimeout(resolve, 100));
-          }
-          throw new Error('Crear canal simulado did not disappear');
-        })()`);
+        const deadline = Date.now() + 15_000;
+        let ready = false;
+        while (Date.now() < deadline) {
+          ready = await hasSimulatedConnection(view);
+          if (ready) break;
+          await Bun.sleep(100);
+        }
+        if (!ready) throw new Error('El canal simulado no apareció en connection.list');
       }
     });
 
     const body = `Respuesta simulada ${crypto.randomUUID()}`;
+    let conversation = '';
     await step(view, 'simulator-reply', async () => {
       const select = await byRole(view, 'combobox', 'Lead');
       await view.evaluate(`(async () => {
@@ -86,7 +89,7 @@ describe('simulador de lead', () => {
 
       await fill(view, 'Respuesta del lead', body);
       await click(view, 'button', 'Responder como el lead');
-      await byRole(view, 'region', 'Conversación');
+      conversation = await byRole(view, 'region', 'Conversación');
     });
 
     await step(view, 'simulator-db', async () => {
@@ -113,10 +116,16 @@ describe('simulador de lead', () => {
     });
 
     await step(view, 'simulator-transcript', async () => {
-      const transcript = await view.evaluate(
-        `document.body.innerText.includes(${JSON.stringify(body)})`,
-      );
-      expect(transcript).toBe(true);
+      let seen = false;
+      const deadline = Date.now() + 10_000;
+      while (Date.now() < deadline) {
+        seen = await view.evaluate(
+          `(document.querySelector(${JSON.stringify(conversation)})?.innerText ?? '').includes(${JSON.stringify(body)})`,
+        );
+        if (seen) break;
+        await Bun.sleep(100);
+      }
+      expect(seen).toBe(true);
     });
 
     await step(view, 'simulator-a11y', () => expectAccessible(view, 'simulador'));

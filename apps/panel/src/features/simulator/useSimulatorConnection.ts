@@ -15,7 +15,9 @@ export function useSimulatorConnection() {
     queryFn: () => query('connection.list', {}),
   });
 
-  const simulated = connections.data?.items.find((item) => item.kind === SIMULATED_SOURCE);
+  const simulated = connections.data?.items.find(
+    (item) => item.kind === SIMULATED_SOURCE && item.status === 'active',
+  );
 
   const create = useMutation({
     mutationFn: () => command('connection.create', {

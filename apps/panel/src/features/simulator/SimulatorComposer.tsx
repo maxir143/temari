@@ -72,6 +72,7 @@ export function SimulatorComposer({ leadId }: { leadId: string }) {
         aria-describedby={error ? 'sim-error' : 'sim-hint'}
         placeholder="Escribe lo que respondería el lead…"
         maxLength={10_000}
+        disabled={receive.isPending}
         value={body}
         onChange={(event) => setBody(event.target.value)}
         onKeyDown={onKeyDown}
