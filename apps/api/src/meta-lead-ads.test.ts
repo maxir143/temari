@@ -125,6 +125,7 @@ describe('meta lead ads inbound', () => {
   });
 
   it('quarantines an unparseable signed body and dedupes retries', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const body = '{not json';
     const first = await post(body);
 
@@ -150,6 +151,7 @@ describe('meta lead ads inbound', () => {
     expect(retried).toHaveLength(1);
     expect(retried[0]?.attempts).toBe(2);
     expect(await db.select().from(schema.inboundRecords)).toEqual([]);
+    expect(log.mock.calls.flat().join(' ')).not.toContain(body);
   });
 
   it('quarantines signed JSON that fails the webhook parser', async () => {

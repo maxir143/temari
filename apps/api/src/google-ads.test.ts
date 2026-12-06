@@ -1,6 +1,6 @@
 import { authOtpRequestedV1 } from '@temari/contracts';
 import { executeCommand, type Db } from '@temari/core';
-import { schema } from '@temari/core/testing';;
+import { decryptSecret, schema } from '@temari/core/testing';
 import { createTestDb } from '@temari/core/testing';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
@@ -171,6 +171,7 @@ describe('google ads inbound webhook', () => {
   });
 
   it('quarantines an unparseable body for a known connection only', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const body = JSON.stringify({ google_key: connection.secret, user_column_data: [] });
     const url = `/v1/inbound/google_ads/${connection.connection_id}`;
     const known = await app.request(url, { method: 'POST', headers: json, body });
@@ -187,6 +188,12 @@ describe('google ads inbound webhook', () => {
       reason: 'parse_failed',
     });
     expect(rows[0]?.bodyCiphertext).not.toContain(body);
+    expect(decryptSecret(rows[0]!.bodyCiphertext, SECRETS_KEY)).toBe(
+      Buffer.from(body).toString('base64url'),
+    );
+
+    const retry = await app.request(url, { method: 'POST', headers: json, body });
+    expect(retry.status).toBe(500);
 
     const unknown = await app.request(
       '/v1/inbound/google_ads/018f0000-0000-7000-8000-000000000099',
@@ -198,8 +205,28 @@ describe('google ads inbound webhook', () => {
 
     expect(unknown.status).toBe(400);
     expect(wrongType.status).toBe(415);
-    expect(await db.select().from(schema.inboundQuarantine)).toHaveLength(1);
+    const retried = await db.select().from(schema.inboundQuarantine);
+    expect(retried).toHaveLength(1);
+    expect(retried[0]?.attempts).toBe(2);
     expect(await db.select().from(schema.inboundRecords)).toEqual([]);
+    expect(log.mock.calls.flat().join(' ')).not.toContain(body);
+  });
+
+  it('answers 500 and logs once without storing when no quarantine key is configured', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const unconfigured = createApp({ db });
+    const body = JSON.stringify({ google_key: connection.secret, user_column_data: [] });
+
+    const response = await unconfigured.request(
+      `/v1/inbound/google_ads/${connection.connection_id}`,
+      { method: 'POST', headers: json, body },
+    );
+
+    expect(response.status).toBe(500);
+    expect(log).toHaveBeenCalledWith(
+      JSON.stringify({ event: 'quarantine_unconfigured', source: 'google_ads' }),
+    );
+    expect(await db.select().from(schema.inboundQuarantine)).toEqual([]);
   });
 
   it('drains the received event through transform and load into a lead', async () => {
