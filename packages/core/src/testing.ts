@@ -3,6 +3,7 @@ import { PGlite } from '@electric-sql/pglite';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
+import { afterEach } from 'vitest';
 import type { Db } from './db/client.ts';
 import * as schema from './db/schema.ts';
 
@@ -27,8 +28,15 @@ export async function createTestDb(): Promise<Db> {
   process.env.SECRETS_KEY ??= Buffer.alloc(32, 7).toString('base64');
   template ??= migratedTemplate();
   const client = await PGlite.create({ loadDataDir: await template, extensions: { pg_trgm } });
+  open.push(client);
   return drizzle(client, { schema });
 }
+
+// Every test builds its own database; free each one's WASM memory once its test ends.
+const open: PGlite[] = [];
+afterEach(async () => {
+  await Promise.all(open.splice(0).map((client) => client.close()));
+});
 
 /** Test-only access to storage internals. Production code must use core capabilities. */
 export * as schema from './db/schema.ts';
