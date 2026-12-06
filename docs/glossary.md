@@ -53,12 +53,17 @@ Structure (relations, state machines) lives in model.md.
 - **Command** — a named, validated request to change state (for example `lead.contact`, `deal.advance`). It is the only write path for UI, API, MCP and assistant alike.
 - **Event** — an immutable fact emitted by a command (for example `lead.stage_changed`). It uses the standard envelope (CloudEvents-shaped) and is written to the outbox in the command's transaction.
 - **Outbox** — the database table of pending events and side effects. A worker drains it with `FOR UPDATE SKIP LOCKED`.
+- **Lane** — a queue key on an outbox row (`ingest:<connection_id>`, `send:<connection_id>`, `webhook:<subscription_id>`); a null lane is the default, with no breaker.
+- **Circuit breaker** — a per-lane guard with states `closed | open | half_open`: after 5 consecutive retryable failures it stops claiming the lane's rows.
+- **Probe** — one row claimed from an open lane after cooldown to test recovery; success closes the lane, failure reopens it with a doubled cooldown.
 - **Subscription** — a consumer of events: webhook, channel sender, notifier or assistant trigger.
 - **Webhook subscription** — an account's registered HTTPS endpoint for a chosen set of public events, with a delivery secret shown once.
 - **Source** — an inbound integration: `meta_lead_ads | google_ads | csv | api | inbound_message | manual | easybroker` (LeadSource); connections also use `twilio | gmail | outlook | simulated`; `portal_email` is planned (phase 1).
 - **Connection** — one account's provider link (source plus credentials), the tenant boundary for inbound routing and outbound sends.
 - **Simulated channel** — an account connection that lets an operator reply as a reserved test lead, gated by identity rather than by an environment flag.
-- **Inbound record** — a raw payload stored verbatim before any mapping, deduplicated by the provider dedup key per connection (a canonical payload hash is the fallback when no key is supplied).
+- **Inbound record** — a raw payload stored verbatim before any mapping, deduplicated by the provider dedup key per connection (a canonical payload hash is the fallback when no key is supplied); states `received → transformed → loaded`, or `blocked` at the failed phase, where replay resumes.
+- **ETL phase** — one of `extract | transform | load`; the record carries the phase that failed so replay resumes there.
+- **Quarantined inbound** — an unparseable body kept encrypted under `SECRETS_KEY`, deduped by body hash and readable only by the platform operator; it has no `account_id` because the account is unknown until the body parses.
 - **Mapping** — a per-account declarative transform from an inbound record to a command. (planned, phase 1) Today only the built-in default mappers exist.
 - **Mailbox lease** — a bounded claim of one mailbox by one poller; cursor writes are fenced by owner and expected cursor.
 - **Cursor** — the provider position of the last read mailbox item: a Gmail history id, a Graph deltaLink or a first-sync date.

@@ -10,6 +10,7 @@ consumers is in [apps/worker/src/WEBHOOKS.md](../../apps/worker/src/WEBHOOKS.md)
 - **The body is the original event envelope and `webhook-id` is its `id`** — a consumer must be able to correlate a delivery with the event that caused it, not with an internal delivery job.
 - **Signing follows Standard Webhooks: `v1,<base64 HMAC-SHA256>` over `id.timestamp.rawBody`** — a portable scheme lets consumers verify with a standard library and keeps replay within a timestamp tolerance.
 - **Fan-out runs in a separate worker command (`webhook.fanout`, idempotency key `webhook.fanout:<event id>`) and emits one delivery event per matching active subscription** — one failing endpoint must never cause the same source event to be re-sent to the other subscribers.
+- **Delivery to a subscription runs in its own [lane](../glossary.md)** — a failing endpoint opens only its own lane, not every account's deliveries.
 - **An account keeps at most 10 active subscriptions** — why: TODO(owner).
 - **A delivery is retried with capped exponential backoff for about 9 hours (up to about 11 hours with jitter) and stops after 20 attempts** — why: TODO(owner).
 - **Delivery is at least once and out of order** — retries on timeouts and non-2xx responses can repeat an id, so consumers dedupe on `webhook-id` and read `time` instead of arrival order.

@@ -33,7 +33,7 @@ assistant ┘  (the assistant is just another actor)
 | conversations | `message.send`, `message.receive`, `conversation.handoff` | channel choice, 24h window, templates, opt-out, rate limits, provider IDs |
 | assistant | `assistant.run(lead)`, `assistant.ask(prompt, scope)` (planned) | prompts, model routing, tools, guardrails, evals |
 | ingestion | `source.connect`, `inbound.accept(raw)` | raw storage, hash dedup, mapping, replay |
-| delivery | (no commands; consumes the outbox) | one outbound send pipeline, retries, backoff, HMAC signing, per-lane limits (planned) |
+| delivery | (no commands; consumes the outbox) | one outbound send pipeline, retries, backoff, HMAC signing |
 
 Rule: a caller sends one command and gets back a result plus the IDs it touched. A caller never sends a WhatsApp message, writes an event or calls a vendor directly.
 
@@ -128,3 +128,7 @@ Each decision states the problem, the choice and what must stay aligned.
   - Problem: nolab was tied to AWS (SSM, SES, Lambda layers, ECS) and axia to Supabase.
   - Choice: each app ships as a Docker image; S3-API storage; vendor services only through adapters.
   - Keep aligned: `docker compose up` runs the whole system locally.
+- **D8. Queue lanes with a circuit breaker.**
+  - Problem: one shared outbox retries each event alone; a vendor outage burns every event's 20 attempts, and the work then sits with no live event and no alert (axia needed orphan and zombie cleaners for the same reason).
+  - Choice: every outbox row may carry a lane (`ingest:<connection_id>`, `send:<connection_id>`, `webhook:<subscription_id>`). A lane opens after 5 consecutive retryable failures; its rows are not claimed while open, so they keep their attempts. After a cooldown (15 min, doubling per failed probe, max 6 h) one row is claimed as a probe; success closes the lane. An account owner or admin can resume a lane at any time. Opening and closing emit public events and email the account's owners and admins.
+  - Keep aligned: `packages/core/src/outbox.ts` (claim/done/fail), `packages/core/src/commands/lane-resume.ts`, `packages/core/src/queries/lane-list.ts`, `apps/worker/src/lanes.ts` (probe and alert subscriber).

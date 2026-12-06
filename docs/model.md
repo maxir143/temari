@@ -1,10 +1,6 @@
 # Model
-How Temari's concepts relate and which state changes are legal. Terms: [glossary](glossary.md). Single-domain rules: [docs/domains/](domains/). This doc owns structure and cross-domain invariants.
-
 ## 1. Legend
-- Solid = built: tables in [schema.ts](../packages/core/src/db/schema.ts), handlers in [commands/](../packages/core/src/commands/), commands in [catalog.ts](../packages/contracts/src/catalog.ts).
-- Dashed = planned, with phase from [vision](vision.md). Phase 1: [Deal](glossary.md), deal stage, [Owner](glossary.md), lead assignment, MCP, per-account declarative mapping, activity on a deal, activity `call`/`notification` kinds. `paused` is a built state with no command setting it yet; activity `done`, `assistant.ask`, quiet hours, send rate limits, commercial soft delete and Telegram are planned too (§5).
-- Mermaid ER entities cannot be dashed: planned entities carry `(planned P1)` in the relationship label and are listed in §5. Single-domain rules are linked, never copied here.
+How Temari's concepts relate and which state changes are legal. Terms: [glossary](glossary.md). Single-domain rules: [docs/domains/](domains/). This doc owns structure and cross-domain invariants. Solid = built: tables in [schema.ts](../packages/core/src/db/schema.ts), handlers in [commands/](../packages/core/src/commands/), commands in [catalog.ts](../packages/contracts/src/catalog.ts); dashed = planned with phase from [vision](vision.md). Phase 1: [Deal](glossary.md), deal stage, [Owner](glossary.md), lead assignment, MCP, per-account declarative mapping, activity on a deal, activity `call`/`notification` kinds; `paused` is a built state with no command setting it, and activity `done`, `assistant.ask`, quiet hours, send rate limits, commercial soft delete and Telegram are planned (§5). Mermaid ER entities cannot be dashed: planned entities carry `(planned P1)` in the relationship label and are listed in §5; single-domain rules are linked, never copied here.
 
 ## 2. Concept map
 Relations and cardinality only; columns live in the schema. [Deal](glossary.md) and [Owner](glossary.md) are target shapes, not tables.
@@ -33,6 +29,8 @@ erDiagram
   MODEL_SLOT["Model slot"]
   MODEL_CALL["Model call"]
   OUTBOX_EVENT["Outbox event"]
+  OUTBOX_LANE["Outbox lane"]
+  QUARANTINED_INBOUND["Quarantined inbound (platform, no account)"]
   DEAL["Deal"]
   OWNER["Owner"]
 
@@ -65,6 +63,8 @@ erDiagram
   ACCOUNT ||--o{ MODEL_CALL : logs
   LEAD |o--o{ MODEL_CALL : attributed_to
   ACCOUNT |o--o{ OUTBOX_EVENT : queues
+  ACCOUNT ||--o{ OUTBOX_LANE : queues
+  OUTBOX_LANE ||--o{ OUTBOX_EVENT : groups
   LEAD ||--o{ DEAL : "wins (planned P1)"
   PROPERTY ||--o{ DEAL : "offered in (planned P1)"
   OWNER ||--o{ PROPERTY : "owns (planned P1)"
@@ -129,17 +129,31 @@ stateDiagram-v2
 ```
 Retries null internal event data only on final failure ([outbox.ts:58](../packages/core/src/outbox.ts#L58)).
 
-### 3.5 Inbound record — [ingestion](domains/ingestion.md)
+### 3.5 Outbox lane — [architecture](architecture.md)
+```mermaid
+stateDiagram-v2
+    closed --> open : 5 consecutive retryable failures
+    open --> half_open : cooldown elapsed, one probe claimed
+    half_open --> closed : probe done
+    half_open --> open : probe failed, cooldown doubles
+    open --> closed : lane.resume · user|api_key · owner/admin
+    half_open --> closed : lane.resume · user|api_key · owner/admin
+```
+
+### 3.6 Inbound record — [ingestion](domains/ingestion.md)
 ```mermaid
 stateDiagram-v2
     [*] --> received : inbound.accept · integration · raw payload stored before mapping
-    received --> mapped : inbound.map · system · lead accepted
-    received --> blocked : inbound.map · system · error provided
-    blocked --> received : inbound.replay · user|api_key · no live received event
+    received --> transformed : inbound.transform · system · neutral lead stored
+    transformed --> loaded : inbound.load · system · lead.ingest from stored lead
+    received --> blocked : inbound.transform · system · error provided, phase recorded
+    transformed --> blocked : inbound.load · system · error provided, phase recorded
+    blocked --> received : inbound.replay · user|api_key · transform failed, no live received event
+    blocked --> transformed : inbound.replay · user|api_key · load failed, no live received event
 ```
-Replay of `received` re-emits only when no received event is queued or processing ([inbound-replay.ts:27](../packages/core/src/commands/inbound-replay.ts#L27)).
+Replay re-emits only when no received event is queued or processing ([inbound-replay.ts:27](../packages/core/src/commands/inbound-replay.ts#L27)).
 
-### 3.6 Connection
+### 3.7 Connection
 ```mermaid
 stateDiagram-v2
     [*] --> active : connection.create · user|api_key · insert only
@@ -150,7 +164,7 @@ stateDiagram-v2
 ```
 `connection.create` inserts `active` and cannot re-enable a disabled row; only the three OAuth/credential commands above do ([connection-create.ts:22](../packages/core/src/commands/connection-create.ts#L22)). Invalid grant disables with an `integration` actor ([outbound.ts:99](../apps/worker/src/outbound.ts#L99)).
 
-### 3.7 Deal stage — planned P1
+### 3.8 Deal stage — planned P1; no table or handler, command names are target labels
 ```mermaid
 stateDiagram-v2
     classDef planned stroke-dasharray: 5 5
@@ -158,12 +172,8 @@ stateDiagram-v2
     proposal --> legal : deal.advance · user|api_key · planned P1
     legal --> win : deal.win · user|api_key · planned P1
     legal --> lost : deal.lose · user|api_key · reason required, planned P1
-    class proposal planned
-    class legal planned
-    class win planned
-    class lost planned
+    class proposal,legal,win,lost planned
 ```
-No deal table or handler exists; command names above are target labels, not contracts.
 
 ## 4. Cross-domain invariants
 | Rule | Why | Enforced in |
@@ -177,21 +187,13 @@ No deal table or handler exists; command names above are target labels, not cont
 | `sending` is never resent automatically | Provider may have accepted the message; a duplicate is worse than a missing reply | [outbound.ts:77](../apps/worker/src/outbound.ts#L77), [message-requeue.ts](../packages/core/src/commands/message-requeue.ts) |
 | One address belongs to one lead (`lead_contacts` unique on account + kind + value), so channel + address + connection identifies one lead | Dedup and delivery must not split one person across conversations | [schema.ts:266](../packages/core/src/db/schema.ts#L266), [conversation.ts:57](../packages/core/src/conversations/conversation.ts#L57), [conversations.md](domains/conversations.md) |
 | Raw inbound is stored before mapping | A mapper bug must never lose the payload | [inbound-accept.ts](../packages/core/src/commands/inbound-accept.ts), [ingestion.md](domains/ingestion.md) |
+| A paused lane loses nothing — rows wait unclaimed | A vendor outage must not burn attempts or hide work | [outbox.ts](../packages/core/src/outbox.ts), [lanes.ts](../apps/worker/src/lanes.ts), [architecture.md](architecture.md) |
+| Quarantine is the only row without `account_id` | The account is unknown until the body parses; an operator must still see unparseable leads | [ingestion.md](domains/ingestion.md) |
 
 ## 5. Planned (not built)
-- Phase 1 — [Deal](glossary.md): no deal table yet.
-- Phase 1 — [Deal stage](glossary.md): target machine in §3.7; no transition config.
-- Phase 1 — [Owner](glossary.md): no owner table or property FK.
-- Phase 1 — Lead assignment: no assignee field or assignment command on a lead.
-- Phase 1 — Activity on a [Deal](glossary.md): activities are lead-only (`lead_id NOT NULL`).
-- Phase 1 — Activity `call` and `notification` kinds: the CHECK allows them, only `appointment` is written.
-- Phase 1 — Activity `done`/complete: the CHECK allows `done`, no command sets it.
-- Phase 1 — Per-account declarative mapping (JSONata): adapters map in code today.
-- Phase 1 — MCP server: commands and queries exist; no MCP surface.
-- Phase 1 — Telegram channel: the CHECK has `whatsapp | sms | email` only ([Channel](glossary.md)).
-- Phase not set in vision — `assistant.ask`: no read-only assistant query command.
-- Phase 0 — Quiet hours: availability governs booking, not send times.
-- Phase 0 — Send rate limits: the 8-replies-per-24h stop is in the worker, not a send policy.
-- Phase not set in vision — Soft delete on commercial rows: webhook subscriptions have `deleted_at`; inventory rows do not.
+- Phase 1 — [Deal](glossary.md): no deal table; [Deal stage](glossary.md): target machine in §3.8, no transition config; [Owner](glossary.md): no owner table or property FK.
+- Phase 1 — Lead assignment: no assignee field or command on a lead; Activity on a [Deal](glossary.md): activities are lead-only (`lead_id NOT NULL`); Activity `done`/complete: CHECK allows `done`, no command sets it.
+- Phase 1 — Activity `call` and `notification` kinds: CHECK allows them, only `appointment` is written; per-account declarative mapping (JSONata): adapters map in code today; MCP server: no surface; Telegram channel: CHECK has `whatsapp | sms | email` only ([Channel](glossary.md)).
+- Phase 0 — Quiet hours: availability governs booking, not send times; Send rate limits: the 8-replies-per-24h stop is in the worker, not a send policy. Phase not set — `assistant.ask`: no read-only query command; Soft delete on commercial rows: webhook subscriptions have `deleted_at`, inventory rows do not.
 
 shortcut: diagrams are hand-written; generate them from one transition config per state machine once every machine has one (D5).
