@@ -212,6 +212,24 @@ describe('google ads inbound webhook', () => {
     expect(log.mock.calls.flat().join(' ')).not.toContain(body);
   });
 
+  it('rejects malformed bodies that cannot be authenticated without quarantining them', async () => {
+    const url = `/v1/inbound/google_ads/${connection.connection_id}`;
+    const noKey = await app.request(url, {
+      method: 'POST', headers: json, body: JSON.stringify({ padding: 'one' }),
+    });
+    const wrongKey = await post({ google_key: 'wrong-secret', user_column_data: [] });
+    const unparseable = await app.request(url, {
+      method: 'POST', headers: json,
+      body: `{"lead_id":"x","google_key":"${connection.secret}",`,
+    });
+
+    expect(noKey.status).toBe(403);
+    expect(wrongKey.status).toBe(403);
+    expect(unparseable.status).toBe(400);
+    expect(await db.select().from(schema.inboundQuarantine)).toEqual([]);
+    expect(await db.select().from(schema.inboundRecords)).toEqual([]);
+  });
+
   it('answers 500 and logs once without storing when no quarantine key is configured', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const unconfigured = createApp({ db });

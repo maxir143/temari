@@ -9,7 +9,8 @@ Move every inbound payload through the three [ETL phases](../glossary.md) — ex
 ## Rules
 
 - **Extract stores the raw Inbound record verbatim before parsing for meaning** — a mapper or parser bug is fixable only if the original payload survives.
-- **A body that fails to parse is kept in the platform [quarantine](../glossary.md) and the provider gets a non-2xx answer** — the provider retries, and a parser bug stays visible instead of losing the lead.
+- **Only an authenticated body is quarantined** — storing unauthenticated bodies lets anyone who knows a connection id fill storage.
+- **A body that fails to parse after its secret verifies is kept in the platform [quarantine](../glossary.md) and the provider gets a non-2xx answer** — the provider retries, and a parser bug stays visible instead of losing the lead.
 - **The quarantine holds no `account_id`: the account is unknown until the body parses; it is encrypted and readable only by the platform operator** — the one documented exception to tenant rows.
 - **Answer a webhook before doing vendor work** — providers time out and retry; the response must not wait on a slow upstream call.
 - **Deduplicate by provider ID or payload hash, unique per connection** — providers retry, and a repeated webhook must not create another record or Event.
@@ -23,6 +24,7 @@ Move every inbound payload through the three [ETL phases](../glossary.md) — ex
 - **Load calls `lead.ingest` from the stored neutral lead and retries separately** — a load failure must never repeat the vendor call made in transform.
 - **Record states are `received → transformed → loaded`, or `blocked` with the phase that failed and a reason; replay resumes at that phase** — a human can repair the mapping or load without asking the provider to resend.
 - **Replay emits only when no received event is queued or processing** — re-emitting over a live event would map the same record twice.
+- **Replay of a `transformed` record resumes at load from the stored neutral lead** — a lost or terminally failed load event must not repeat the vendor call made in transform.
 - **Never log payloads, keys or code** — raw personal data belongs in the Inbound record only.
 - **CSV import accepts at most 5,000 data rows** — why: TODO(owner).
 
@@ -39,6 +41,12 @@ Move every inbound payload through the three [ETL phases](../glossary.md) — ex
 - **Problem:** a single Meta app receives every Account's page leads, and a Google Ads secret identifies one form.
 - **Choice:** create one connection per Account and Source; route Meta by `page_id` and verify Google Ads by the form's secret.
 - **Keep aligned:** [connection commands](../../packages/contracts/src/commands/connection.ts), [connection handler](../../packages/core/src/commands/connection-create.ts), [Google Ads receiver](../../apps/api/src/inbound/google-ads.ts), [Meta receiver](../../apps/api/src/inbound/meta-lead-ads.ts).
+
+### Transformed event across a failed deploy
+
+- **Problem:** an old worker restored by a failed deploy acknowledges `temari.inbound.transformed.v1` without loading; the record stays `transformed` and `inbound.replay` resumes it at load.
+- **Choice:** treat this as a known limit: deploy the load subscriber before any producer emits the event; after a rollback that acknowledged a pending load event, an operator replays the record.
+- **Keep aligned:** [inbound events](../../packages/contracts/src/events/inbound.ts), [replay handler](../../packages/core/src/commands/inbound-replay.ts), [subscriber](../../apps/worker/src/subscribers.ts), [deploy script](../../scripts/deploy.sh).
 
 ### Retryable errors versus blocking errors
 

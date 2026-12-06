@@ -39,30 +39,42 @@ export function registerGoogleAdsInbound(
 
       const connectionId = c.req.param('connection_id');
       const raw = Buffer.from(await c.req.arrayBuffer());
-      let parsed: ReturnType<typeof parseGoogleAdsWebhook>;
+      let body: unknown;
       try {
-        parsed = parseGoogleAdsWebhook(JSON.parse(raw.toString('utf8')));
+        body = JSON.parse(raw.toString('utf8'));
       } catch {
-        if (await loadConnectionForSource(db, connectionId, 'google_ads')) {
-          if (secretsKey) {
-            await quarantineInbound(db, {
-              source: 'google_ads',
-              body: raw,
-              reason: 'parse_failed',
-              connectionHint: connectionId,
-              secretsKey,
-            });
-          } else {
-            console.log(JSON.stringify({ event: 'quarantine_unconfigured', source: 'google_ads' }));
-          }
-          return c.json({ error: 'parse_failed' }, 500);
-        }
         return c.json({ error: 'invalid_input' }, 400);
       }
 
-      const verified = parsed.googleKey && z.uuid().safeParse(connectionId).success
-        ? await verifyConnectionSecret(db, connectionId, parsed.googleKey)
+      // Authenticate before any persistent write: a connection id alone is public.
+      const candidate = z.object({ google_key: z.string().min(1) }).safeParse(body);
+      const verified = candidate.success && z.uuid().safeParse(connectionId).success
+        ? await verifyConnectionSecret(db, connectionId, candidate.data.google_key)
         : null;
+      let parsed: ReturnType<typeof parseGoogleAdsWebhook>;
+      try {
+        parsed = parseGoogleAdsWebhook(body);
+      } catch {
+        if (!verified || verified.source !== 'google_ads') {
+          // Unauthenticated bodies are rejected, never stored.
+          return await loadConnectionForSource(db, connectionId, 'google_ads')
+            ? c.json({ error: 'forbidden' }, 403)
+            : c.json({ error: 'invalid_input' }, 400);
+        }
+        if (secretsKey) {
+          await quarantineInbound(db, {
+            source: 'google_ads',
+            body: raw,
+            reason: 'parse_failed',
+            connectionHint: connectionId,
+            secretsKey,
+          });
+        } else {
+          console.log(JSON.stringify({ event: 'quarantine_unconfigured', source: 'google_ads' }));
+        }
+        return c.json({ error: 'parse_failed' }, 500);
+      }
+
       if (!verified || verified.source !== 'google_ads') {
         return c.json({ error: 'forbidden' }, 403);
       }

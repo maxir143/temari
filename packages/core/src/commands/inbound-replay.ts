@@ -22,9 +22,10 @@ export const inboundReplayHandler: Handler = async (tx, input, ctx) => {
     .for('update');
   if (!record) throw new CommandError('invalid_input', 'inbound record is not replayable');
 
-  const resumeLoad = record.status === 'blocked'
-    && record.blockedPhase === 'load'
-    && record.transformed !== null;
+  const resumeLoad = record.status === 'transformed'
+    || (record.status === 'blocked'
+      && record.blockedPhase === 'load'
+      && record.transformed !== null);
   const type = resumeLoad ? inboundTransformedV1.type : inboundReceivedV1.type;
   const status = resumeLoad ? 'transformed' : 'received';
 

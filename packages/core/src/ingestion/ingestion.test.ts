@@ -293,6 +293,42 @@ describe('ingestion', () => {
     expect(events.filter((row) => row.type === 'temari.inbound.received.v1')).toHaveLength(1);
   });
 
+  it('replays a transformed record at load without re-emitting the mapper trigger', async () => {
+    const { connection_id: connectionId } = await createConnection(db, accountA);
+    const { inbound_record_id: inboundRecordId } = await accept(db, accountA, connectionId, {});
+    const lead = {
+      name: 'Ana',
+      contacts: [{ kind: 'phone' as const, value: '55 1234 5678' }],
+      source: 'api' as const,
+    };
+    await executeCommand(db, 'inbound.transform', {
+      inbound_record_id: inboundRecordId, lead,
+    }, systemContext(accountA));
+    // A terminally failed load event leaves the transformed record unloaded.
+    await db.update(outbox).set({
+      status: 'failed',
+      attempts: 20,
+      lastError: 'load event lost',
+    }).where(eq(outbox.type, 'temari.inbound.transformed.v1'));
+
+    expect(await executeCommand(
+      db,
+      'inbound.replay',
+      { inbound_record_id: inboundRecordId },
+      apiContext(accountA),
+    )).toEqual({ status: 'transformed' });
+
+    const [record] = await db.select().from(inboundRecords);
+    expect(record).toMatchObject({ status: 'transformed', reason: null, blockedPhase: null });
+    expect(record?.transformed).toMatchObject(lead);
+    const events = await db.select().from(outbox);
+    const transformed = events.filter((row) => row.type === 'temari.inbound.transformed.v1');
+    expect(transformed).toHaveLength(2);
+    expect(transformed.filter((row) => row.status === 'queued')).toHaveLength(1);
+    // The received event is what dispatches the mapper; it must not run again.
+    expect(events.filter((row) => row.type === 'temari.inbound.received.v1')).toHaveLength(1);
+  });
+
   it('refuses to replay a loaded record', async () => {
     const { connection_id: connectionId } = await createConnection(db, accountA);
     const { inbound_record_id: inboundRecordId } = await accept(db, accountA, connectionId, {});
