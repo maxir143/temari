@@ -3,6 +3,7 @@ import { accountMeHandler } from './account-me.ts';
 import { availabilityListHandler } from './availability-list.ts';
 import { connectionListHandler } from './connection-list.ts';
 import { eventListHandler } from './event-list.ts';
+import { laneListHandler } from './lane-list.ts';
 import { leadGetHandler } from './lead-get.ts';
 import { leadListHandler } from './lead-list.ts';
 import { leadMessagesHandler } from './lead-messages.ts';
@@ -26,4 +27,5 @@ export const defaultQueryHandlers = {
   'lead.get': leadGetHandler,
   'lead.messages': leadMessagesHandler,
   'webhook.list': webhookListHandler,
+  'lane.list': laneListHandler,
 } satisfies Record<QueryName, QueryHandler>;

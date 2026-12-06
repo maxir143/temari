@@ -5,15 +5,18 @@ Terms are defined in [glossary](../glossary.md).
 ## Rules
 
 - **WhatsApp, SMS and email share one conversations module** — a lead can switch channels, and one `canSend` gate plus one fenced per-lead [assistant lease](assistant.md) must decide every automated reply.
-- **A Conversation is unique per lead, channel, address and connection** — two numbers for one lead must not share a delivery window or provider identity.
+- **A Conversation is unique per channel, address and connection, and an address belongs to one lead** — contacts are unique per account and value, so the key identifies one lead without repeating it.
 - **A Message is deduplicated by provider id inside its conversation** — a provider retry must not store the same inbound twice.
-- **canSend checks in order: opted-out state, pending intent for automated sends, paused or handoff for automated sends, then the WhatsApp window and template rule** — the first failing check gives one predictable refusal, and a human is not blocked by an intent meant for the assistant.
+- **canSend checks in order: opted-out state, trashed lead for automated sends, pending intent for automated sends, paused or handoff for automated sends, then the WhatsApp window and template rule** — the first failing check gives one predictable refusal, and a human is not blocked by an intent or a discarded stage meant for the assistant.
 - **An opt-out keyword is an intent, not an opt-out** — the lead may be confirming a request, so only a human or the agent executes `lead.opt_out`.
 - **While an intent is open, automated sends stop and human sends continue** — silence must be safe without losing the ability to resolve the request.
-- **`assistantState: opted_out` blocks every send until it is explicitly resolved** — a final opt-out is a lead-level fact, not a per-channel setting.
+- **`assistantState: opted_out` blocks every send until a human runs `lead.opt_in`** — a final opt-out is a lead-level fact, not a per-channel setting.
+- **`lead.opt_in` moves `opted_out → active` only, accepts user and api_key actors only, and requires a reason** — reversing an opt-out is legal exposure in both markets; the reason records the lead's renewed consent.
+- **`lead.opt_out_resolve` accepts user and api_key actors only** — dismissing an opt-out request is a human decision, the assistant must not clear it.
 - **A WhatsApp reply outside 24 hours needs an approved template** — the window is Twilio's customer-service rule, not our own timer.
 - **Only one dispatch claim may move a message from `queued` to `sending`** — two workers must never send the same message.
 - **A message already in `sending` is never resent automatically** — a crash after the provider call is ambiguous; a duplicate is worse than a missing reply.
+- **A send is retried automatically only when the provider answered 429 or 503** — those answers prove the message was not accepted; a network error or any other 5xx may hide an accepted message, so it stays `sending` until a human or operator runs `message.requeue`.
 - **One fenced per-lead [assistant lease](assistant.md) keeps one reply in flight across channels** — the run spans a model call, so a row lock would block its own commands; a busy claim retries later.
 - **A mailbox poll stores only messages from known lead senders** — an inbox also holds unrelated private mail that must never become a lead record.
 - **A mailbox lease is bounded and every cursor write is fenced by owner and expected cursor** — two workers must not read or advance the same inbox.
@@ -34,6 +37,12 @@ Terms are defined in [glossary](../glossary.md).
 - **Problem:** `BAJA` in a reply is ambiguous between a request and a final decision, and an assistant must not answer it on its own.
 - **Choice:** the inbound detector only stamps `opt_out_requested_at` and emits `temari.lead.opt_out_requested.v1`; `lead.opt_out` or `lead.opt_out_resolve` closes the intent.
 - **Keep aligned:** [detector](../../packages/core/src/conversations/policy.ts), [receive handler](../../packages/core/src/commands/message-receive.ts), [opt-out commands](../../packages/core/src/commands/lead-opt-out.ts).
+
+### Opt-out is reversible only by a human
+
+- **Problem:** a final opt-out blocks every send, but a lead who contacts us again may renew consent; an assistant must not reverse its own opt-out.
+- **Choice:** `lead.opt_in` moves `opted_out` to `active` with a required reason and only for user or api_key actors; `lead.opt_out_resolve` uses the same actor restriction.
+- **Keep aligned:** [opt-in contract](../../packages/contracts/src/commands/lead-opt-out.ts), [opt-in handler](../../packages/core/src/commands/lead-opt-in.ts), [opt-out resolve handler](../../packages/core/src/commands/lead-opt-out-resolve.ts).
 
 ### At-most-once send
 

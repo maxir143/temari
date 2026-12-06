@@ -105,7 +105,7 @@ describe('outbox', () => {
       .set({ attempts: 12, status: 'processing', lockedAt: laterLock })
       .where(eq(outbox.id, eventId));
     const laterClaimAt = Date.now();
-    await markFailed(db, eventId, 'delivery exploded', laterLock, 13);
+    await markFailed(db, eventId, 'delivery exploded', laterLock, {}, 13);
     const laterRow = await eventRow(db);
     const laterDelay = laterRow!.availableAt.getTime() - laterClaimAt;
     expect(laterDelay).toBeGreaterThanOrEqual(3590_000);
@@ -114,7 +114,7 @@ describe('outbox', () => {
 
   it('terminalizes a row once the attempt limit is reached', async () => {
     const [claimed] = await claimBatch(db, 10);
-    await markFailed(db, eventId, 'delivery exploded', claimed!.lockedAt!, 1);
+    await markFailed(db, eventId, 'delivery exploded', claimed!.lockedAt!, {}, 1);
 
     const row = await eventRow(db);
     expect(row?.status).toBe('failed');
@@ -162,6 +162,34 @@ describe('outbox', () => {
     expect(row?.lockedAt?.getTime()).toBe(second!.lockedAt!.getTime());
   });
 
+  it('reclaims an internal event with its data intact after a non-final failure', async () => {
+    const internal = EventEnvelope.parse({
+      specversion: '1.0',
+      id: eventId,
+      type: 'temari.auth.otp_requested.v1',
+      source: 'temari/system',
+      subject: `otp/${eventId}`,
+      time: '2026-12-03T18:00:00Z',
+      data: { email: 'broker@temari.local', code: '123456' },
+      temariactor: { type: 'system', id: 'test_runner' },
+      temaricorrelation: 'cmd_test_correlation',
+    });
+    await db.update(outbox).set({ type: internal.type, envelope: internal });
+
+    const [claimed] = await claimBatch(db, 10);
+    await markFailed(db, eventId, 'delivery exploded', claimed!.lockedAt!);
+
+    // Skip the backoff wait: the row is queued a few seconds from now.
+    await db
+      .update(outbox)
+      .set({ availableAt: new Date(Date.now() - 1) })
+      .where(eq(outbox.id, eventId));
+
+    const [reclaimed] = await claimBatch(db, 10);
+    expect(reclaimed?.attempts).toBe(2);
+    expect(reclaimed?.envelope.data).toEqual(internal.data);
+  });
+
   it('scrubs internal payloads when a delivery terminally fails', async () => {
     const internal = EventEnvelope.parse({
       specversion: '1.0',
@@ -177,7 +205,7 @@ describe('outbox', () => {
     await db.update(outbox).set({ type: internal.type, envelope: internal });
 
     const [claimed] = await claimBatch(db, 10);
-    await markFailed(db, eventId, 'delivery exploded', claimed!.lockedAt!, 1);
+    await markFailed(db, eventId, 'delivery exploded', claimed!.lockedAt!, {}, 1);
 
     const row = await eventRow(db);
     expect(row?.status).toBe('failed');

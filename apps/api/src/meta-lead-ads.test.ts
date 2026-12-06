@@ -1,7 +1,7 @@
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { executeCommand } from '@temari/core';
-import { encryptSecret, schema } from '@temari/core/testing';;
+import { decryptSecret, encryptSecret, schema } from '@temari/core/testing';
 import { createTestDb } from '@temari/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from './app.ts';
@@ -27,7 +27,10 @@ describe('meta lead ads inbound', () => {
 
   beforeEach(async () => {
     db = await createTestDb();
-    app = createApp({ db, meta: { appSecret: APP_SECRET, verifyToken: VERIFY_TOKEN } });
+    app = createApp({
+      db,
+      meta: { appSecret: APP_SECRET, verifyToken: VERIFY_TOKEN, secretsKey: SECRETS_KEY },
+    });
     await db.insert(schema.accounts).values({
       id: ACCOUNT_ID,
       name: 'Test broker',
@@ -78,7 +81,10 @@ describe('meta lead ads inbound', () => {
 
   it('matches a URL-encoded verify token with URL-reserved characters', async () => {
     const token = 'page+token/with=chars';
-    const special = createApp({ db, meta: { appSecret: APP_SECRET, verifyToken: token } });
+    const special = createApp({
+      db,
+      meta: { appSecret: APP_SECRET, verifyToken: token, secretsKey: SECRETS_KEY },
+    });
 
     const ok = await special.request(
       '/v1/inbound/meta_lead_ads?hub.mode=subscribe'
@@ -118,6 +124,43 @@ describe('meta lead ads inbound', () => {
     expect(await db.select().from(schema.inboundRecords)).toHaveLength(1);
   });
 
+  it('quarantines an unparseable signed body and dedupes retries', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const body = '{not json';
+    const first = await post(body);
+
+    expect(first.status).toBe(500);
+    expect(await first.json()).toEqual({ error: 'parse_failed' });
+    const rows = await db.select().from(schema.inboundQuarantine);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      source: 'meta_lead_ads',
+      connectionHint: null,
+      bodyHash: createHash('sha256').update(body).digest('hex'),
+      attempts: 1,
+      reason: 'parse_failed',
+    });
+    expect(rows[0]?.bodyCiphertext).not.toContain(body);
+    expect(decryptSecret(rows[0]!.bodyCiphertext, SECRETS_KEY)).toBe(
+      Buffer.from(body).toString('base64url'),
+    );
+
+    const retry = await post(body);
+    expect(retry.status).toBe(500);
+    const retried = await db.select().from(schema.inboundQuarantine);
+    expect(retried).toHaveLength(1);
+    expect(retried[0]?.attempts).toBe(2);
+    expect(await db.select().from(schema.inboundRecords)).toEqual([]);
+    expect(log.mock.calls.flat().join(' ')).not.toContain(body);
+  });
+
+  it('quarantines signed JSON that fails the webhook parser', async () => {
+    const response = await post(JSON.stringify({ unexpected: true }));
+
+    expect(response.status).toBe(500);
+    expect(await db.select().from(schema.inboundQuarantine)).toHaveLength(1);
+  });
+
   it('returns 200 with no record for an unknown page and logs only a count', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const unknown = JSON.parse(raw) as typeof webhook;
@@ -137,6 +180,7 @@ describe('meta lead ads inbound', () => {
     expect(response.status).toBe(403);
     expect(await response.json()).toEqual({ error: 'forbidden' });
     expect(await db.select().from(schema.inboundRecords)).toEqual([]);
+    expect(await db.select().from(schema.inboundQuarantine)).toEqual([]);
   });
 
   it('rejects missing and malformed signature headers with 403, not 500', async () => {
@@ -166,6 +210,30 @@ describe('meta lead ads inbound', () => {
 
     expect(response.status).toBe(403);
     expect(await db.select().from(schema.inboundRecords)).toEqual([]);
+  });
+
+  it('answers 500 and logs once without storing when no quarantine key is configured', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    const unconfigured = createApp({
+      db,
+      meta: { appSecret: APP_SECRET, verifyToken: VERIFY_TOKEN },
+    });
+    const body = '{not json';
+
+    const response = await unconfigured.request('/v1/inbound/meta_lead_ads', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Hub-Signature-256': signature(body),
+      },
+      body,
+    });
+
+    expect(response.status).toBe(500);
+    expect(log).toHaveBeenCalledWith(
+      JSON.stringify({ event: 'quarantine_unconfigured', source: 'meta_lead_ads' }),
+    );
+    expect(await db.select().from(schema.inboundQuarantine)).toEqual([]);
   });
 
   it('answers 503 when Meta env is missing', async () => {

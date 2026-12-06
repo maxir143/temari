@@ -9,6 +9,7 @@ import {
   context,
   freshDb,
   seedLead,
+  userActor,
 } from '../conversations/test-support.ts';
 import type { Db } from '../db/client.ts';
 import { activities, agentAvailability, leads, memberships, outbox, users } from '../db/schema.ts';
@@ -143,7 +144,8 @@ describe('activities and agent availability', () => {
       const [lead] = await db.select().from(leads).where(eq(leads.id, leadId));
       expect(lead?.stage).toBe('appointment');
 
-      const [event] = await db.select().from(outbox);
+      const [event] = await db.select().from(outbox)
+        .where(eq(outbox.type, 'temari.appointment.booked.v1'));
       expect(event).toMatchObject({
         type: 'temari.appointment.booked.v1',
         accountId: accountA,
@@ -155,6 +157,12 @@ describe('activities and agent availability', () => {
         user_id: agentMx,
         starts_at: result.starts_at,
         ends_at: result.ends_at,
+      });
+
+      const [stageEvent] = await db.select().from(outbox)
+        .where(eq(outbox.type, 'temari.lead.stage_changed.v1'));
+      expect(stageEvent?.envelope.data).toEqual({
+        lead_id: leadId, from: 'new', to: 'appointment',
       });
     });
 
@@ -344,12 +352,14 @@ describe('activities and agent availability', () => {
       expect(await db.select().from(activities)).toEqual([]);
     });
 
-    it('keeps a trashed lead in trash', async () => {
+    it('refuses booking on a trashed lead for every actor', async () => {
       await db.update(leads).set({ stage: 'trash' }).where(eq(leads.id, leadId));
-      await book(db, { lead_id: leadId, user_id: agentMx, starts_at: MX_MONDAY });
-
-      const [lead] = await db.select().from(leads).where(eq(leads.id, leadId));
-      expect(lead?.stage).toBe('trash');
+      const input = { lead_id: leadId, user_id: agentMx, starts_at: MX_MONDAY };
+      for (const actor of [apiKeyActor, userActor, assistantActor]) {
+        await expect(executeCommand(db, 'appointment.book', input, context(accountA, actor)))
+          .rejects.toMatchObject({ code: 'invalid_input', message: 'lead is trashed' });
+      }
+      expect(await db.select().from(activities)).toEqual([]);
     });
 
     it('refuses a start in the past or less than 60 minutes away', async () => {

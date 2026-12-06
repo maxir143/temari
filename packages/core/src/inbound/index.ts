@@ -1,3 +1,5 @@
+export { quarantineInbound } from './quarantine.ts';
+
 export {
   findLeadIdByEmail,
   findMessageByProviderId,

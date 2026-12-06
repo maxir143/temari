@@ -21,7 +21,7 @@ import { DEFAULT_ORIGINS, requestKey, SESSION_COOKIE, sessionCookieOptions } fro
 import { registerGmailConnect, type GmailConnectConfig } from './connect/gmail.ts';
 import { registerMetaConnect, type MetaConnectConfig } from './connect/meta.ts';
 import { registerOutlookConnect, type OutlookConnectConfig } from './connect/outlook.ts';
-import { registerGoogleAdsInbound } from './inbound/google-ads.ts';
+import { registerGoogleAdsInbound, type GoogleAdsInboundConfig } from './inbound/google-ads.ts';
 import { registerMetaLeadAdsInbound, type MetaInboundConfig } from './inbound/meta-lead-ads.ts';
 import { registerTwilioInbound, type TwilioInboundConfig } from './inbound/twilio.ts';
 
@@ -36,6 +36,7 @@ export type CreateAppOptions = {
   db: Db;
   web?: { origins?: readonly string[]; secureCookie?: boolean };
   meta?: MetaInboundConfig & MetaConnectConfig;
+  googleAds?: GoogleAdsInboundConfig;
   gmail?: GmailConnectConfig;
   outlook?: OutlookConnectConfig;
   twilio?: TwilioInboundConfig;
@@ -73,7 +74,9 @@ function clientIp(env: unknown): string {
   return incomingEnv?.incoming?.socket?.remoteAddress ?? 'unknown';
 }
 
-export function createApp({ db, meta, gmail, outlook, twilio, web, handlers }: CreateAppOptions) {
+export function createApp({
+  db, meta, googleAds, gmail, outlook, twilio, web, handlers,
+}: CreateAppOptions) {
   const origins = web?.origins ?? DEFAULT_ORIGINS;
   const secureCookie = web?.secureCookie ?? false;
   const app = new OpenAPIHono({
@@ -271,7 +274,8 @@ export function createApp({ db, meta, gmail, outlook, twilio, web, handlers }: C
     });
   }
 
-  registerGoogleAdsInbound(app, db);
+  // The platform key already arrives with the Meta config in server.ts.
+  registerGoogleAdsInbound(app, db, { secretsKey: googleAds?.secretsKey ?? meta?.secretsKey });
   registerMetaLeadAdsInbound(app, db, meta);
   registerMetaConnect(app, db, { ...meta, origins });
   registerGmailConnect(app, db, { ...gmail, origins });

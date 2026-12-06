@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { QualificationField } from '../commands/assistant.ts';
 import { LeadSource } from '../common.ts';
+import { LeadStage } from '../queries/lead-list.ts';
 
 export const leadIngestedV1 = {
   type: 'temari.lead.ingested.v1',
@@ -47,6 +48,16 @@ export const leadOptedOutV1 = {
   }),
 } as const;
 
+export const leadOptedInV1 = {
+  type: 'temari.lead.opted_in.v1',
+  label: 'Lead dado de alta de nuevo',
+  group: 'Bajas',
+  data: z.object({
+    lead_id: z.uuid(),
+    reason: z.string().min(1).max(500),
+  }),
+} as const;
+
 export const leadOptOutResolvedV1 = {
   type: 'temari.lead.opt_out_resolved.v1',
   label: 'Solicitud de baja resuelta',
@@ -79,4 +90,16 @@ export const leadAssistantResumedV1 = {
   label: 'Asistente reanudado',
   group: 'Leads',
   data: z.object({ lead_id: z.uuid() }),
+} as const;
+
+export const leadStageChangedV1 = {
+  type: 'temari.lead.stage_changed.v1',
+  label: 'Etapa del lead cambiada',
+  group: 'Leads',
+  data: z.object({
+    lead_id: z.uuid(),
+    from: LeadStage,
+    to: LeadStage,
+    reason: z.string().min(1).max(500).optional(),
+  }),
 } as const;

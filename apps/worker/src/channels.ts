@@ -1,7 +1,9 @@
 import type { CommandName } from '@temari/contracts';
 import {
   buildRawMessage,
+  GmailRetryableError,
   localeForCountry,
+  OutlookRetryableError,
   resolveTemplate,
   sendGmailMessage,
   sendOutlookMessage,
@@ -42,6 +44,22 @@ export type TwilioChannelConfig = {
 };
 
 type Credentials = { authToken: string; whatsappFrom?: string; smsFrom?: string };
+
+function definiteSendFailure(error: unknown): boolean {
+  return (error instanceof GmailRetryableError || error instanceof OutlookRetryableError)
+    && error.definiteNonAcceptance;
+}
+
+/** Keep only the status/numeric code: provider text may echo tokens, numbers or addresses. */
+function logAmbiguousSend(source: string, messageId: string, error: unknown): void {
+  const text = error instanceof Error ? error.message : '';
+  const status = new RegExp(`^${source} (?:status )?(\\d{3})`).exec(text)?.[1] ?? '0';
+  console.log(JSON.stringify({
+    event: 'send.ambiguous',
+    message_id: messageId,
+    error_code: `${source} ${status}`,
+  }));
+}
 
 function readCredentials(blob: string | null, key: SecretKey): Credentials {
   if (!blob) throw new Error('twilio connection has no credentials');
@@ -115,8 +133,13 @@ export function createTwilioOutbound(config: TwilioChannelConfig) {
           return (await sendTwilioMessage(input, fetchImpl)).sid;
         } catch (error) {
           if (error instanceof TwilioRetryableError) {
-            await ops.requeue();
-            throw error;
+            if (error.definiteNonAcceptance) {
+              await ops.requeue();
+              throw error;
+            }
+            // The provider may have accepted it: ack the event, keep the row in sending.
+            logAmbiguousSend('twilio', record.message.id, error);
+            return 'failed';
           }
           const text = error instanceof Error ? error.message : '';
           await ops.fail(/^twilio \d{3} \d+$/.test(text) ? text : 'twilio 0 failed');
@@ -169,10 +192,15 @@ async function handleEmailError(
   error: unknown,
   source: EmailSource,
   ops: OutboundOps,
+  messageId: string,
 ): Promise<void> {
   if (isMailboxRetryable(error)) {
-    await ops.requeue();
-    throw error;
+    if (definiteSendFailure(error)) {
+      await ops.requeue();
+      throw error;
+    }
+    logAmbiguousSend(source, messageId, error);
+    return;
   }
   if (isMailboxInvalidGrant(error)) {
     await ops.disableConnection();
@@ -207,7 +235,7 @@ async function sendEmail(
       fetchImpl,
     });
   } catch (error) {
-    await handleEmailError(error, source, ops);
+    await handleEmailError(error, source, ops, record.message.id);
     return 'failed';
   }
   if (access.blob) {
@@ -242,7 +270,7 @@ async function sendEmail(
     }, access.token, fetchImpl);
     return undefined;
   } catch (error) {
-    await handleEmailError(error, source, ops);
+    await handleEmailError(error, source, ops, record.message.id);
     return 'failed';
   }
 }

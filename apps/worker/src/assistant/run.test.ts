@@ -22,6 +22,7 @@ type Seed = {
 
 async function seed(options: {
   assistantState?: string;
+  stage?: string;
   optOut?: boolean;
   lease?: boolean;
   agent?: boolean;
@@ -36,6 +37,7 @@ async function seed(options: {
   await db.insert(schema.leads).values({
     id: leadId,
     accountId: ACCOUNT,
+    stage: options.stage ?? 'new',
     assistantState: options.assistantState ?? 'active',
     ...(options.lease ? {
       assistantRunId: newId(),
@@ -271,6 +273,19 @@ describe('runAssistant', () => {
     expect(result).toEqual({ status: 'skipped', reason: 'lead not active' });
     expect(await skipped.db.select().from(schema.modelCalls)).toEqual([]);
     await assertLeaseReleased(skipped);
+  });
+
+  it('skips a trashed lead without a model call', async () => {
+    const trashed = await seed({ stage: 'trash' });
+    const result = await runAssistant({
+      db: trashed.db,
+      model: modelWith(),
+      modelId: MODEL_ID,
+    }, jobFor(trashed));
+
+    expect(result).toEqual({ status: 'skipped', reason: 'lead not active' });
+    expect(await trashed.db.select().from(schema.modelCalls)).toEqual([]);
+    await assertLeaseReleased(trashed);
   });
 
   it('returns busy without a model call while the lease is held', async () => {

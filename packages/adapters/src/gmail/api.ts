@@ -6,7 +6,8 @@ const GMAIL_URL = 'https://gmail.googleapis.com/gmail/v1/users/me';
 export const GMAIL_INBOX = 'INBOX';
 
 export class GmailRetryableError extends Error {
-  constructor(message = 'gmail retryable') {
+  /** True only for 429/503: other retries may hide a message Gmail accepted. */
+  constructor(message = 'gmail retryable', readonly definiteNonAcceptance = false) {
     super(message);
     this.name = 'GmailRetryableError';
   }
@@ -119,7 +120,9 @@ async function gmailFetch(url: string, init: RequestInit, fetchImpl: typeof fetc
 
 async function gmailJson(response: Response): Promise<unknown> {
   if (response.status === 429 || response.status >= 500) {
-    throw new GmailRetryableError(`gmail status ${response.status}`);
+    throw new GmailRetryableError(
+      `gmail status ${response.status}`, response.status === 429 || response.status === 503,
+    );
   }
   if (!response.ok) {
     let body: unknown;

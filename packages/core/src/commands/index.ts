@@ -16,12 +16,17 @@ import { connectionReleaseLeaseHandler } from './connection-release-lease.ts';
 import { connectionLinkMetaPageHandler } from './connection-link-meta-page.ts';
 import { connectionSetCursorHandler } from './connection-set-cursor.ts';
 import { inboundAcceptHandler } from './inbound-accept.ts';
-import { inboundMapHandler } from './inbound-map.ts';
+import { inboundLoadHandler } from './inbound-load.ts';
 import { inboundReplayHandler } from './inbound-replay.ts';
+import { inboundTransformHandler } from './inbound-transform.ts';
+import { laneResumeHandler } from './lane-resume.ts';
 import { leadImportCsvHandler } from './lead-import-csv.ts';
+import { leadOptInHandler } from './lead-opt-in.ts';
 import { leadOptOutHandler } from './lead-opt-out.ts';
 import { leadOptOutResolveHandler } from './lead-opt-out-resolve.ts';
 import { leadIngestHandler } from './lead-ingest.ts';
+import { leadReopenHandler } from './lead-reopen.ts';
+import { leadTrashHandler } from './lead-trash.ts';
 import { leadAssistantClaimHandler } from './lead-assistant-claim.ts';
 import { leadAssistantReleaseHandler } from './lead-assistant-release.ts';
 import { leadAssistantResumeHandler } from './lead-assistant-resume.ts';
@@ -76,7 +81,10 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'appointment.cancel': appointmentCancelHandler,
     'lead.ingest': leadIngestHandler,
     'lead.import_csv': leadImportCsvHandler,
+    'lead.trash': leadTrashHandler,
+    'lead.reopen': leadReopenHandler,
     'lead.opt_out': leadOptOutHandler,
+    'lead.opt_in': leadOptInHandler,
     'lead.opt_out_resolve': leadOptOutResolveHandler,
     'lead.qualify': leadQualifyHandler,
     'lead.assistant_claim': leadAssistantClaimHandler,
@@ -99,7 +107,8 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'connection.disable': connectionDisableHandler,
     'connection.connect_twilio': createConnectionConnectTwilioHandler(config),
     'inbound.accept': inboundAcceptHandler,
-    'inbound.map': inboundMapHandler,
+    'inbound.transform': inboundTransformHandler,
+    'inbound.load': inboundLoadHandler,
     'inbound.replay': inboundReplayHandler,
     'waitlist.join': waitlistJoinHandler,
     'webhook.create': createWebhookCreateHandler({
@@ -108,6 +117,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     }),
     'webhook.delete': webhookDeleteHandler,
     'webhook.fanout': webhookFanoutHandler,
+    'lane.resume': laneResumeHandler,
   } satisfies Record<CommandName, Handler>;
 }
 

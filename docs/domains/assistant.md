@@ -14,6 +14,10 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **First WhatsApp contact uses the `welcome` template with no model call** — outside the 24h window a free-form reply is not deliverable, so the template is the only first message.
 - **A reply run skips when the newest inbound already has an outgoing reply by `reply_to_message_id`, or a human replied later** — dedupe lives under the lease, so one inbound cannot produce two answers.
 - **At most eight assistant replies per lead in 24 hours; the next run hands off** — a runaway loop stops without waiting for a human to notice.
+- **Assistant context carries the last 20 messages, each capped at 2000 characters** — why: TODO(owner).
+- **`find_slots` starts two hours out** — a visit booked minutes away cannot be honored.
+- **`find_slots` returns at most 10 slots but the prompt offers at most 3** — why: TODO(owner).
+- **An assistant lease lasts 180 seconds** — an expired lease is available again, so a stuck run does not block the lead forever.
 - **Tools map to commands except `find_slots`, which only reads availability** — the model cannot write state outside the command path, while a read needs no command.
 - **Stop tools are `send_reply`, `handoff` and `opt_out`; a run takes at most six steps** — the run ends on a terminal decision instead of drifting into more tool calls.
 - **A refused `message.send` or a run with no terminal tool hands the lead off** — a lead whose reply cannot be delivered, or that got no answer, needs a human.

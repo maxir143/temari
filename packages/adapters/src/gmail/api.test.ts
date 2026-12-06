@@ -97,13 +97,16 @@ describe('Gmail API', () => {
     await expect(refreshGmailToken('refresh', APP, revoked))
       .rejects.toBeInstanceOf(GmailInvalidGrantError);
 
-    for (const fetchImpl of [
-      async () => json({}, 500),
-      async () => json({}, 429),
-      async () => { throw new Error(`socket broke for ${SECRET}`); },
-    ] as unknown as typeof fetch[]) {
-      await expect(fetchGmailProfile(SECRET, fetchImpl))
-        .rejects.toBeInstanceOf(GmailRetryableError);
+    for (const [fetchImpl, definite] of [
+      [async () => json({}, 500), false],
+      [async () => json({}, 503), true],
+      [async () => json({}, 429), true],
+      [async () => { throw new Error(`socket broke for ${SECRET}`); }, false],
+    ] as const) {
+      const error = await fetchGmailProfile(SECRET, fetchImpl as unknown as typeof fetch)
+        .catch((cause: unknown) => cause);
+      expect(error).toBeInstanceOf(GmailRetryableError);
+      expect((error as GmailRetryableError).definiteNonAcceptance).toBe(definite);
     }
 
     const bad = (async () => json({ error: 'invalid_request', error_description: SECRET }, 400)) as unknown as typeof fetch;

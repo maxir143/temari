@@ -33,6 +33,7 @@ describe('event.list', () => {
       'temari.lead.qualified.v1',
       'temari.lead.handed_off.v1',
       'temari.lead.assistant_resumed.v1',
+      'temari.lead.stage_changed.v1',
     ]);
   });
 });

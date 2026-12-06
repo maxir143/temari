@@ -5,6 +5,8 @@ Terms are defined in [glossary](../glossary.md). An [Activity](../glossary.md) i
 ## Rules
 
 - **An activity is an item on a lead or deal, never an "event"** — "event" keeps its meaning as the outbox contract.
+- **An appointment lasts 15–240 minutes and defaults to 60** — why: TODO(owner).
+- **An agent has at most 50 availability slots and they may not overlap** — why: TODO(owner).
 - **An appointment must start and end inside one availability slot in that slot's timezone** — brokers think in local working hours, not UTC.
 - **Two scheduled appointments for one agent may not overlap** — a double-booked agent breaks the promise made to the lead.
 - **Booking serializes on the agent's membership row** — one row lock per agent is enough because both availability and appointments are scoped to the account.

@@ -4,6 +4,7 @@ import { encryptSecret, schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createGmailOutbound } from './channels.ts';
+import { drainOnce } from './drain.ts';
 
 const ACCOUNT = '018f0000-0000-7000-8000-00000000000a';
 const OTHER = '018f0000-0000-7000-8000-00000000000b';
@@ -127,8 +128,8 @@ describe('Gmail outbound channel', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
-  it('requeues a retryable failure and sends on the outbox retry', async () => {
-    const failing = vi.fn(async () => response({}, 500)) as unknown as typeof fetch;
+  it('requeues a 503 and sends on the outbox retry', async () => {
+    const failing = vi.fn(async () => response({}, 503)) as unknown as typeof fetch;
     await expect(sender(failing)(envelope(row))).rejects.toMatchObject({
       name: 'GmailRetryableError',
     });
@@ -137,6 +138,34 @@ describe('Gmail outbound channel', () => {
     const retry = vi.fn(async () => response({ id: 'gmail-sent-2' })) as unknown as typeof fetch;
     await sender(retry)(envelope(row));
     expect((await message()).providerMessageId).toBe('gmail-sent-2');
+  });
+
+  it('leaves a network-failed send in sending and acks the outbox event', async () => {
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const event = envelope(row);
+    await db.insert(schema.outbox).values({
+      id: newId(), accountId: ACCOUNT,
+      type: 'temari.message.outbound_requested.v1',
+      subject: `message/${row.messageId}`,
+      envelope: event,
+    });
+    const failing = vi.fn(async () => {
+      throw new Error(`socket broke for ${ACCESS_TOKEN_SECRET}`);
+    }) as unknown as typeof fetch;
+
+    await expect(drainOnce(db, {
+      'temari.message.outbound_requested.v1': [sender(failing)],
+    })).resolves.toBe(1);
+
+    expect((await message()).status).toBe('sending');
+    const queued = (await db.select().from(schema.outbox))
+      .find((item) => item.type === 'temari.message.outbound_requested.v1');
+    expect(queued?.status).toBe('done');
+    expect(JSON.parse(String(log.mock.calls[0]![0]))).toEqual({
+      event: 'send.ambiguous', message_id: row.messageId, error_code: 'gmail 0',
+    });
+    expect(String(log.mock.calls[0]![0])).not.toContain(ACCESS_TOKEN_SECRET);
+    log.mockRestore();
   });
 
   it('fails a 4xx without echoing the provider text or the token', async () => {

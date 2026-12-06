@@ -36,6 +36,8 @@ export const webhookFanoutHandler: Handler = async (tx, input) => {
       accountId,
       subject: `webhook_subscription/${subscription.id}`,
       data: { subscription_id: subscription.id, event },
+      // One failing endpoint pauses only its own deliveries, not every webhook.
+      lane: `webhook:${subscription.id}`,
     })),
   };
 };
