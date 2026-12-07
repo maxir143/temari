@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   EASYBROKER_PROD, EASYBROKER_STAGING, EasyBrokerAuthError, EasyBrokerClient,
+  type EasyBrokerPage,
 } from '@temari/adapters';
 import type { CommandName } from '@temari/contracts';
 import { z } from 'zod';
@@ -15,14 +16,9 @@ import {
   type SecretKey,
 } from '@temari/core';
 
-type Watermark = {
-  properties?: string;
-  statuses?: string;
-  contacts?: string;
-  contact_requests?: string;
-};
-
-type Stream = keyof Watermark;
+type Stream = 'properties' | 'statuses' | 'contacts' | 'contact_requests';
+type StreamState = { since?: string; page?: string };
+type Watermark = Partial<Record<Stream, StreamState>>;
 
 export type EasyBrokerPollerConfig = {
   db: Db;
@@ -46,6 +42,13 @@ type Lease = {
 const PROCESS_OWNER = randomUUID();
 const SOURCE = 'easybroker';
 const STREAMS: Stream[] = ['properties', 'statuses', 'contacts', 'contact_requests'];
+const RESOURCES: Record<Stream, 'properties' | 'listing_statuses' | 'contacts' | 'contact_requests'> = {
+  properties: 'properties',
+  statuses: 'listing_statuses',
+  contacts: 'contacts',
+  contact_requests: 'contact_requests',
+};
+const MAX_PAGES_PER_POLL = 200;
 const credentialsSchema = z.object({
   api_key: z.string().min(1),
   base_url: z.enum([EASYBROKER_PROD, EASYBROKER_STAGING]).optional(),
@@ -56,7 +59,18 @@ function parseCursor(raw: string | null): Watermark {
   try {
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== 'object') return {};
-    return parsed as Watermark;
+    const result: Watermark = {};
+    for (const stream of STREAMS) {
+      const value = (parsed as Record<string, unknown>)[stream];
+      if (typeof value === 'string') result[stream] = { since: value };
+      else if (isRecord(value)) {
+        result[stream] = {
+          ...(typeof value.since === 'string' ? { since: value.since } : {}),
+          ...(typeof value.page === 'string' ? { page: value.page } : {}),
+        };
+      }
+    }
+    return result;
   } catch {
     return {};
   }
@@ -69,6 +83,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function isEasyBrokerEnvelope(payload: unknown): boolean {
   return typeof payload === 'object' && payload !== null
     && 'kind' in payload && typeof (payload as { kind?: unknown }).kind === 'string';
+}
+
+/** Page links carry resumable progress; a finished stream goes back to a time cursor. */
+function nextState(page: EasyBrokerPage, completed: string): StreamState {
+  return page.nextUrl ? { page: page.nextUrl } : { since: completed };
 }
 
 export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
@@ -101,15 +120,11 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
     return result ?? null;
   }
 
-  async function release(connection: Lease): Promise<void> {
-    await executeCommand(db, 'connection.release_lease', {
-      connection_id: connection.connection_id, owner,
-    }, context(connection.connection_id, connection.account_id), config.handlers);
-  }
-
-  async function disable(connection: Lease): Promise<void> {
+  async function disable(connection: Lease, credentials: string): Promise<void> {
+    // A relink can happen mid-poll: only the credential that saw the 401 may be disabled.
     await executeCommand(db, 'connection.disable', {
       connection_id: connection.connection_id,
+      expected_credentials: credentials,
     }, context(connection.connection_id, connection.account_id), config.handlers);
   }
 
@@ -129,63 +144,75 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
     return cursor;
   }
 
-  async function accept(connection: Lease, payload: unknown): Promise<void> {
+  async function accept(
+    connection: Lease, payload: unknown, dedupKey?: string,
+  ): Promise<void> {
     if (!isEasyBrokerEnvelope(payload)) throw new Error('easybroker invalid inbound payload');
     await executeCommand(db, 'inbound.accept', {
       connection_id: connection.connection_id,
       payload,
+      ...(dedupKey ? { dedup_key: dedupKey } : {}),
     }, context(connection.connection_id, connection.account_id), config.handlers);
   }
 
   async function syncProperties(
-    client: EasyBrokerClient, connection: Lease, since: string | undefined,
-  ): Promise<void> {
-    const [properties, statuses] = await Promise.all([
-      client.list('properties', { 'search[updated_after]': since, limit: 50 }),
-      client.list('listing_statuses', { 'search[updated_after]': since, limit: 50 }),
-    ]);
-    const statusById = new Map<string, { status: string; updated_at: string }>();
-    for (const row of statuses) {
-      if (!isRecord(row)) continue;
-      if (typeof row.public_id === 'string' && typeof row.status === 'string'
-        && typeof row.updated_at === 'string') {
-        statusById.set(row.public_id, { status: row.status, updated_at: row.updated_at });
-      }
+    client: EasyBrokerClient, connection: Lease, state: StreamState,
+  ): Promise<EasyBrokerPage> {
+    const page = await client.page('properties', {
+      'search[updated_after]': state.since, limit: 50,
+    }, state.page);
+    for (const row of page.rows) {
+      if (!isRecord(row) || typeof row.public_id !== 'string') continue;
+      const property = await client.getProperty(row.public_id);
+      // Status arrives from its own stream; a detail-only row must not change lifecycle.
+      await accept(connection, { kind: 'property', property, listing_status: null });
     }
-    const ids = new Set<string>([
-      ...properties.map((row) => isRecord(row) ? row.public_id : undefined)
-        .filter((id): id is string => typeof id === 'string'),
-      ...statusById.keys(),
-    ]);
-    for (const id of ids) {
-      const property = await client.getProperty(id);
+    return page;
+  }
+
+  async function syncStatuses(
+    client: EasyBrokerClient, connection: Lease, state: StreamState,
+  ): Promise<EasyBrokerPage> {
+    const page = await client.page('listing_statuses', {
+      'search[updated_after]': state.since, limit: 50,
+    }, state.page);
+    for (const row of page.rows) {
+      if (!isRecord(row) || typeof row.public_id !== 'string'
+        || typeof row.status !== 'string' || typeof row.updated_at !== 'string') continue;
+      const property = await client.getProperty(row.public_id);
       await accept(connection, {
         kind: 'property',
         property,
-        listing_status: statusById.get(id) ?? null,
+        listing_status: { status: row.status, updated_at: row.updated_at },
       });
     }
+    return page;
   }
 
   async function syncContacts(
-    client: EasyBrokerClient, connection: Lease, since: string | undefined,
-  ): Promise<void> {
-    const rows = await client.list('contacts', { 'search[updated_after]': since, limit: 50 });
-    for (const row of rows) {
+    client: EasyBrokerClient, connection: Lease, state: StreamState,
+  ): Promise<EasyBrokerPage> {
+    const page = await client.page('contacts', {
+      'search[updated_after]': state.since, limit: 50,
+    }, state.page);
+    for (const row of page.rows) {
       if (!isRecord(row)) continue;
       if (!Number.isInteger(row.id) && typeof row.id !== 'string') continue;
       const contact = await client.getContact(row.id as number | string);
       await accept(connection, { kind: 'contact', contact });
     }
+    return page;
   }
 
   async function syncContactRequests(
-    client: EasyBrokerClient, connection: Lease, since: string | undefined,
-  ): Promise<void> {
-    const rows = await client.list('contact_requests', { happened_after: since, limit: 50 });
+    client: EasyBrokerClient, connection: Lease, state: StreamState,
+  ): Promise<EasyBrokerPage> {
+    const page = await client.page('contact_requests', {
+      happened_after: state.since, limit: 50,
+    }, state.page);
     const contacts = new Map<string, unknown>();
-    for (const row of rows) {
-      if (!isRecord(row)) continue;
+    for (const row of page.rows) {
+      if (!isRecord(row) || row.id === undefined || row.id === null) continue;
       let contact: unknown = null;
       const contactId = row.contact_id;
       if (typeof contactId === 'string' || typeof contactId === 'number') {
@@ -193,26 +220,32 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
         if (!contacts.has(key)) contacts.set(key, await client.getContact(contactId));
         contact = contacts.get(key) ?? null;
       }
-      await accept(connection, { kind: 'contact_request', request: row, contact });
+      // Stable request identity: a later contact edit must not create a second inquiry.
+      await accept(
+        connection, { kind: 'contact_request', request: row, contact },
+        `easybroker:contact_request:${String(row.id)}`,
+      );
     }
+    return page;
   }
 
-  async function pollOnce(now = Date.now()): Promise<void> {
+  async function pollOnce(now = Date.now()): Promise<boolean> {
     const connection = await lease();
-    if (!connection) return;
+    if (!connection) return false;
 
     const loaded = await loadConnectionForSource(db, connection.connection_id, SOURCE);
+    let credentials: string;
     let stored: z.infer<typeof credentialsSchema>;
     try {
       if (!loaded?.credentials) throw new Error('missing credentials');
-      stored = credentialsSchema.parse(JSON.parse(readConnectionCredential(loaded.credentials, secretsKey)));
+      credentials = loaded.credentials;
+      stored = credentialsSchema.parse(JSON.parse(readConnectionCredential(credentials, secretsKey)));
     } catch {
-      await release(connection);
       log(JSON.stringify({
         event: 'easybroker.sync_failed', connection_id: connection.connection_id,
         reason: 'invalid_credentials',
       }));
-      return;
+      return true;
     }
 
     const client = new EasyBrokerClient({
@@ -220,45 +253,46 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
       ...(stored.base_url ? { baseUrl: stored.base_url } : {}),
       fetchImpl,
     });
-    const cursor = parseCursor(connection.cursor);
+    let cursor = parseCursor(connection.cursor);
+    let expected = connection.cursor;
     const completed = new Date(now - overlapMs).toISOString();
 
     try {
       for (const stream of STREAMS) {
-        const since = cursor[stream];
-        if (stream === 'properties') {
-          await syncProperties(client, connection, since);
-        } else if (stream === 'contacts') {
-          await syncContacts(client, connection, since);
-        } else if (stream === 'contact_requests') {
-          await syncContactRequests(client, connection, since);
-        }
-        // Listing statuses are consumed inside syncProperties; no second pass.
+        let pages = 0;
+        let state = cursor[stream] ?? {};
+        do {
+          if (pages >= MAX_PAGES_PER_POLL) throw new Error('easybroker page limit exceeded');
+          const page = stream === 'properties'
+            ? await syncProperties(client, connection, state)
+            : stream === 'statuses'
+              ? await syncStatuses(client, connection, state)
+              : stream === 'contacts'
+                ? await syncContacts(client, connection, state)
+                : await syncContactRequests(client, connection, state);
+          state = nextState(page, completed);
+          cursor = { ...cursor, [stream]: state };
+          expected = await commitCursor(connection, expected, cursor);
+          pages += 1;
+        } while (state.page);
       }
-      // One commit: a failed stream must not advance any watermark and skip a backfill row.
-      await commitCursor(connection, connection.cursor, {
-        ...cursor,
-        properties: completed,
-        statuses: completed,
-        contacts: completed,
-        contact_requests: completed,
-      });
       log(JSON.stringify({ event: 'easybroker.sync', connection_id: connection.connection_id }));
     } catch (error) {
       if (error instanceof EasyBrokerAuthError) {
-        await disable(connection);
+        await disable(connection, credentials);
         log(JSON.stringify({
           event: 'easybroker.disabled', connection_id: connection.connection_id,
           reason: 'invalid_api_key',
         }));
       } else {
-        await release(connection);
         log(JSON.stringify({
           event: 'easybroker.sync_failed', connection_id: connection.connection_id,
           reason: (error instanceof Error ? error.message : String(error)).slice(0, 500),
         }));
       }
     }
+    // Keep the lease on failure too: a stuck account cannot starve the next one.
+    return true;
   }
 
   return { pollOnce };

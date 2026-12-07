@@ -85,7 +85,11 @@ export const connectionReleaseLease = {
 /** Disable a source or channel. The worker also disables a mailbox on an invalid grant. */
 export const connectionDisable = {
   name: 'connection.disable',
-  input: z.object({ connection_id: z.uuid() }),
+  input: z.object({
+    connection_id: z.uuid(),
+    // A worker only disables the credential that actually failed; relink races are benign.
+    expected_credentials: z.string().optional(),
+  }),
   output: z.object({ disabled: z.boolean() }),
 } as const;
 

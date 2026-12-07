@@ -67,6 +67,11 @@ async function main(): Promise<void> {
     console.error(`EASYBROKER_POLL_MS must be a positive integer, received ${JSON.stringify(configuredEasyBrokerPoll)}`);
     process.exit(1);
   }
+  const easyBrokerLeaseSeconds = Math.floor(easyBrokerPollMs / 1000);
+  if (easyBrokerLeaseSeconds < 1 || easyBrokerLeaseSeconds > 86_400) {
+    console.error(`EASYBROKER_POLL_MS must be from 1000 to 86400999, received ${JSON.stringify(configuredEasyBrokerPoll)}`);
+    process.exit(1);
+  }
 
   // Read once: a delivery uses the same decision as webhook.create in the API.
   const webhookAllowPrivate = process.env.WEBHOOK_ALLOW_PRIVATE === '1';
@@ -135,8 +140,7 @@ async function main(): Promise<void> {
     handlers,
   });
   const easyBroker = createEasyBrokerPoller({
-    db, secretsKey, fetchImpl: twilioFetch, handlers,
-    leaseSeconds: Math.floor(easyBrokerPollMs / 1000),
+    db, secretsKey, fetchImpl: twilioFetch, handlers, leaseSeconds: easyBrokerLeaseSeconds,
   });
 
   let stopping = false;
@@ -149,6 +153,8 @@ async function main(): Promise<void> {
 
   let lastMailPoll = 0;
   let lastEasyBrokerPoll = 0;
+  // Inventory polling runs beside the loop: a long backfill must not stop the outbox drain.
+  let easyBrokerWork: Promise<void> | undefined;
   while (!stopping) {
     try {
       const now = Date.now();
@@ -156,9 +162,19 @@ async function main(): Promise<void> {
         await mailbox.pollOnce(now);
         lastMailPoll = now;
       }
-      if (now - lastEasyBrokerPoll >= easyBrokerPollMs) {
-        await easyBroker.pollOnce(now);
+      if (now - lastEasyBrokerPoll >= easyBrokerPollMs && !easyBrokerWork) {
         lastEasyBrokerPoll = now;
+        easyBrokerWork = (async () => {
+          try {
+            for (let i = 0; i < 20; i += 1) {
+              if (!(await easyBroker.pollOnce(now))) break;
+            }
+          } catch (error) {
+            console.error(error);
+          } finally {
+            easyBrokerWork = undefined;
+          }
+        })();
       }
       const processed = await drainOnce(db, subs);
       if (processed === 0 && !stopping) {
@@ -169,6 +185,8 @@ async function main(): Promise<void> {
       if (!stopping) await sleep(pollMs);
     }
   }
+
+  if (easyBrokerWork) await easyBrokerWork;
 
   // shortcut: Db hides the driver client, which is where postgres-js exposes end()
   await (db as typeof db & { $client?: { end(): Promise<void> } }).$client?.end();

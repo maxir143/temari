@@ -12,14 +12,19 @@ export const connectionDisableHandler: Handler = async (tx, input, ctx) => {
   const parsed = connectionDisable.input.parse(input);
   if (!ctx.accountId) throw new CommandError('forbidden');
 
+  const conditions = [
+    eq(connections.id, parsed.connection_id),
+    eq(connections.accountId, ctx.accountId),
+    eq(connections.status, 'active'),
+  ];
+  if (parsed.expected_credentials !== undefined) {
+    conditions.push(eq(connections.credentials, parsed.expected_credentials));
+  }
+
   const updated = await tx
     .update(connections)
     .set({ status: 'disabled' })
-    .where(and(
-      eq(connections.id, parsed.connection_id),
-      eq(connections.accountId, ctx.accountId),
-      eq(connections.status, 'active'),
-    ))
+    .where(and(...conditions))
     .returning({ id: connections.id });
   if (updated.length > 0) return { output: { disabled: true }, events: [] };
 

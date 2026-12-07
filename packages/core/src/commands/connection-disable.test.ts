@@ -52,6 +52,22 @@ describe('connection.disable', () => {
     expect(await status(db, connectionId)).toBe('disabled');
   });
 
+  it('does not disable a credential replaced while the worker was polling', async () => {
+    const { db, connectionId } = await setup();
+    await db.update(schema.connections)
+      .set({ credentials: 'cipher-old' })
+      .where(eq(schema.connections.id, connectionId));
+    const worker = context(accountA, [], { type: 'integration', id: 'easybroker_poller' });
+
+    expect(await executeCommand(db, 'connection.disable', {
+      connection_id: connectionId, expected_credentials: 'cipher-new',
+    }, worker)).toEqual({ disabled: false });
+    expect(await status(db, connectionId)).toBe('active');
+    expect(await executeCommand(db, 'connection.disable', {
+      connection_id: connectionId, expected_credentials: 'cipher-old',
+    }, worker)).toEqual({ disabled: true });
+  });
+
   it('reports not_found for another account without touching the connection', async () => {
     const { db, connectionId } = await setup();
 

@@ -102,7 +102,7 @@ describe('EasyBroker poller', () => {
       .find((row) => row.id === connectionId);
     const cursor = JSON.parse(connection?.cursor ?? '{}') as Record<string, string>;
 
-    expect(records).toHaveLength(3);
+    expect(records).toHaveLength(4);
     expect(properties).toHaveLength(1);
     expect(leads).toHaveLength(1);
     expect(inquiries).toHaveLength(2);
@@ -121,7 +121,7 @@ describe('EasyBroker poller', () => {
     await poller.pollOnce(Date.now() + 3_700_000);
     await drain();
 
-    expect(await db.select().from(schema.inboundRecords)).toHaveLength(3);
+    expect(await db.select().from(schema.inboundRecords)).toHaveLength(4);
     expect(await db.select().from(schema.leads)).toHaveLength(1);
     expect(await db.select().from(schema.leadInquiries)).toHaveLength(2);
   });

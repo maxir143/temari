@@ -65,7 +65,12 @@ function mapProperty(
   const title = stringValue(property.title) || publicId;
   const kind = KINDS[stringValue(property.property_type)] ?? 'unit';
   const status = listingStatus ? STATUSES[listingStatus.status] : undefined;
-  const updatedAt = stringValue(listingStatus?.updated_at) || stringValue(property.updated_at);
+  const propertyTime = stringValue(property.updated_at);
+  const statusTime = stringValue(listingStatus?.updated_at);
+  // Never let an older listing timestamp hide a newer property edit.
+  const updatedAt = statusTime && propertyTime
+    ? (statusTime > propertyTime ? statusTime : propertyTime)
+    : statusTime || propertyTime;
 
   const operations: NonNullable<PropertyInput['operations']> = [];
   const seen = new Set<string>();
@@ -114,7 +119,8 @@ function mapProperty(
     kind,
     ...(stringValue(property.property_type) ? { subtype: stringValue(property.property_type) } : {}),
     name: title,
-    status: status ?? 'draft',
+    // No status row in this window: keep whatever the stored property already has.
+    ...(status ? { status } : {}),
     ...(latitude !== undefined ? { latitude } : {}),
     ...(longitude !== undefined ? { longitude } : {}),
     ...(location ? { location_labels: { location } } : {}),

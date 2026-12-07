@@ -6,9 +6,11 @@ base origin is rejected. The key goes only in `X-Authorization`; no request, res
 or error message ever contains it or a vendor payload.
 
 `list(resource, params)` accepts `properties`, `listing_statuses`, `contacts` and
-`contact_requests`. Page sizes above 50 are rejected. It follows `pagination.next_page`
-(an absolute vendor URL) only when the URL has the configured base origin, stops after
-200 pages and fails rather than silently truncating. Calls are spaced to at most 15/s by default (documented
+`contact_requests`. Page sizes above 50 are rejected. `page(resource, params, nextUrl?)`
+returns one page plus a validated continuation URL, so a caller can persist progress;
+`list` is the bounded convenience loop (200 pages). `next_page` is followed only when
+it keeps the configured origin, resource path and filters. Requests use `redirect: 'error'`
+so the key never follows a redirect. Calls are spaced to at most 15/s by default (documented
 quota is 20/s; no separate limiter above 15 is accepted). Fetch failures, 429 and
 5xx raise `EasyBrokerRetryableError` with bounded retries and `Retry-After`; 401/403
 raise the terminal `EasyBrokerAuthError`. Other statuses and malformed bodies raise

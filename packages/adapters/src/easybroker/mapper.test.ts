@@ -86,6 +86,27 @@ describe('easybrokerMapper', () => {
     }
   });
 
+  it('omits status when this window has no listing status row', () => {
+    const result = easybrokerMapper({
+      kind: 'property',
+      property: {
+        public_id: 'EB-NO-STATUS', title: 'Casa', property_type: 'Casa',
+        updated_at: '2026-01-01T00:00:00Z',
+      },
+      listing_status: null,
+    });
+    expect('property' in result && result.property).not.toHaveProperty('status');
+  });
+
+  it('never lets an older listing time hide a newer property edit', () => {
+    const result = easybrokerMapper({
+      kind: 'property',
+      property: { public_id: 'EB-1', title: 'Casa', updated_at: '2026-02-01T00:00:00Z' },
+      listing_status: { status: 'published', updated_at: '2026-01-01T00:00:00Z' },
+    });
+    expect('property' in result && result.property.external?.observed_at).toBe('2026-02-01T00:00:00Z');
+  });
+
   it('maps a contact to a lead with detail contacts and EB fields in attributes only', () => {
     const result = easybrokerMapper(contactFixture);
     expect('lead' in result).toBe(true);

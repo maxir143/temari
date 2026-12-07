@@ -18,6 +18,8 @@ export type EasyBrokerResource =
   | 'contacts'
   | 'contact_requests';
 
+export type EasyBrokerPage = { rows: unknown[]; nextUrl: string | null };
+
 export type EasyBrokerClientOptions = {
   apiKey: string;
   baseUrl?: string;
@@ -60,8 +62,12 @@ export class EasyBrokerClient {
     this.#now = options.now ?? Date.now;
   }
 
-  /** Follows vendor `next_page` links, but never changes resource, host or requested filters. */
-  async list(resource: EasyBrokerResource, params: Record<string, string | number | undefined> = {}): Promise<unknown[]> {
+  /** One resumable page. A stored `nextUrl` is re-checked before the key is sent. */
+  async page(
+    resource: EasyBrokerResource,
+    params: Record<string, string | number | undefined> = {},
+    nextUrl?: string,
+  ): Promise<EasyBrokerPage> {
     if (params.limit !== undefined && Number(params.limit) > MAX_PAGE_SIZE) {
       throw new EasyBrokerError('easybroker page size exceeds 50');
     }
@@ -71,22 +77,34 @@ export class EasyBrokerClient {
     }
     const listPath = url.pathname;
     const filters = [...url.searchParams.entries()].filter(([key]) => key !== 'page');
-    const rows: unknown[] = [];
-    let next: string | undefined = url.toString();
-    for (let page = 0; page < MAX_PAGES && next; page += 1) {
-      const body = await this.#getJson(next);
-      if (!isRecord(body)) throw new EasyBrokerError(`easybroker ${resource}: invalid page`);
-      const content = body.content;
-      if (!Array.isArray(content)) throw new EasyBrokerError(`easybroker ${resource}: invalid content`);
-      rows.push(...content);
-      const pagination = isRecord(body.pagination) ? body.pagination : undefined;
-      const link = pagination?.next_page;
-      next = typeof link === 'string' && link
+    const target = nextUrl ? checkedNext(nextUrl, this.#base.origin, listPath, filters) : url.toString();
+    const body = await this.#getJson(target);
+    if (!isRecord(body)) throw new EasyBrokerError(`easybroker ${resource}: invalid page`);
+    const rows = body.content;
+    if (!Array.isArray(rows)) throw new EasyBrokerError(`easybroker ${resource}: invalid content`);
+    const pagination = isRecord(body.pagination) ? body.pagination : undefined;
+    const link = pagination?.next_page;
+    return {
+      rows,
+      nextUrl: typeof link === 'string' && link
         ? checkedNext(link, this.#base.origin, listPath, filters)
-        : undefined;
+        : null,
+    };
+  }
+
+  /** Convenience for bounded callers that do not need resumable progress. */
+  async list(
+    resource: EasyBrokerResource, params: Record<string, string | number | undefined> = {},
+  ): Promise<unknown[]> {
+    const rows: unknown[] = [];
+    let nextUrl: string | undefined;
+    for (let page = 0; page < MAX_PAGES; page += 1) {
+      const result = await this.page(resource, params, nextUrl);
+      rows.push(...result.rows);
+      if (!result.nextUrl) return rows;
+      nextUrl = result.nextUrl;
     }
-    if (next) throw new EasyBrokerError('easybroker page limit exceeded');
-    return rows;
+    throw new EasyBrokerError('easybroker page limit exceeded');
   }
 
   async getProperty(publicId: string): Promise<unknown> {
@@ -110,6 +128,8 @@ export class EasyBrokerClient {
       try {
         response = await this.#fetchImpl(url, {
           headers: { 'X-Authorization': this.#apiKey },
+          // Fetch strips Authorization on cross-origin redirects but keeps custom headers.
+          redirect: 'error',
         });
       } catch {
         throw new EasyBrokerRetryableError('easybroker network failure');
@@ -136,11 +156,13 @@ export class EasyBrokerClient {
 
   async #spaceCalls(): Promise<void> {
     const at = this.#now();
-    if (this.#lastCallAt !== undefined) {
-      const wait = this.#minIntervalMs - (at - this.#lastCallAt);
-      if (wait > 0) await this.#sleep(wait);
-    }
-    this.#lastCallAt = this.#now();
+    // Reserve the slot synchronously so concurrent callers cannot share it.
+    const slot = this.#lastCallAt === undefined
+      ? at
+      : Math.max(at, this.#lastCallAt + this.#minIntervalMs);
+    this.#lastCallAt = slot;
+    const wait = slot - at;
+    if (wait > 0) await this.#sleep(wait);
   }
 }
 

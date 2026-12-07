@@ -1,0 +1,1 @@
+CREATE UNIQUE INDEX "connections_account_easybroker_key" ON "connections" USING btree ("account_id") WHERE "connections"."source" = 'easybroker';

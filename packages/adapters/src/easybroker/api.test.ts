@@ -38,9 +38,9 @@ function client(
 
 describe('EasyBrokerClient', () => {
   it('reads every page through X-Authorization and returns the neutral rows', async () => {
-    const calls: Array<{ url: string; headers: HeadersInit | undefined }> = [];
+    const calls: Array<{ url: string; init: RequestInit | undefined }> = [];
     const fetchImpl: typeof fetch = async (url, init) => {
-      calls.push({ url: String(url), headers: init?.headers });
+      calls.push({ url: String(url), init });
       return String(url).includes('page=2')
         ? json(page([{ id: 2 }]))
         : json(page([{ id: 1 }], `${EASYBROKER_PROD}/contacts?page=2&limit=50`));
@@ -52,7 +52,8 @@ describe('EasyBrokerClient', () => {
     expect(calls).toHaveLength(2);
     expect(calls[0]?.url).toBe(`${EASYBROKER_PROD}/contacts?limit=50`);
     for (const call of calls) {
-      expect(call.headers).toEqual({ 'X-Authorization': KEY });
+      expect(call.init?.headers).toEqual({ 'X-Authorization': KEY });
+      expect(call.init?.redirect).toBe('error');
     }
   });
 

@@ -88,7 +88,9 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   const patch: Partial<typeof properties.$inferInsert> = {};
   if (existing.kind !== input.kind) throw new CommandError('invalid_input', 'kind_is_immutable');
   if (existing.name !== input.name) { patch.name = input.name; fields.push('name'); }
-  if (existing.status !== input.status) { patch.status = input.status; fields.push('status'); }
+  if (input.status !== undefined && existing.status !== input.status) {
+    patch.status = input.status; fields.push('status');
+  }
   if (Object.hasOwn(input, 'subtype') && existing.subtype !== input.subtype) {
     patch.subtype = input.subtype ?? null; fields.push('subtype');
   }
@@ -125,9 +127,11 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
       await tx.delete(propertyOperations).where(and(
         eq(propertyOperations.propertyId, propertyId), eq(propertyOperations.accountId, accountId),
       ));
-      await tx.insert(propertyOperations).values(next.map((op) => ({
-        id: newId(), accountId, propertyId, ...op,
-      })));
+      if (next.length > 0) {
+        await tx.insert(propertyOperations).values(next.map((op) => ({
+          id: newId(), accountId, propertyId, ...op,
+        })));
+      }
       fields.push('operations');
       operationsWritten = next.length;
     }
@@ -156,9 +160,11 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
       await tx.delete(propertySpecs).where(and(
         eq(propertySpecs.propertyId, propertyId), eq(propertySpecs.accountId, accountId),
       ));
-      await tx.insert(propertySpecs).values(next.map((spec) => ({
-        id: newId(), accountId, propertyId, ...spec,
-      })));
+      if (next.length > 0) {
+        await tx.insert(propertySpecs).values(next.map((spec) => ({
+          id: newId(), accountId, propertyId, ...spec,
+        })));
+      }
       fields.push('specs');
       specsWritten = next.length;
     }
@@ -241,7 +247,7 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   await tx.insert(properties).values({
     id: propertyId, accountId, parentId: input.parent_id ?? null,
     kind: input.kind, subtype: input.subtype ?? null, name: input.name,
-    status: input.status, latitude: input.latitude ?? null,
+    status: input.status ?? 'draft', latitude: input.latitude ?? null,
     longitude: input.longitude ?? null, locationLabels: input.location_labels ?? {},
     metadata: {}, lastSourceUpdateAt: observed,
   });
