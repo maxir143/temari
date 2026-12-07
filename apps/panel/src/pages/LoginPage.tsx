@@ -107,7 +107,10 @@ export function LoginPage() {
     <main className="flex min-h-screen items-center justify-center bg-background p-4">
       <div className="w-full max-w-sm">
         <div className="mb-6 text-center">
-          <h1 className="font-display text-4xl font-normal tracking-[0.02em]">Temari</h1>
+          <h1 className="inline-flex items-center justify-center gap-2 font-display text-4xl font-extrabold tracking-[-0.02em]">
+            <img src="/brand/avatar-ready.svg" alt="" aria-hidden="true" className="size-10" />
+            Temari
+          </h1>
           <p className="text-sm text-muted-foreground">Tu bandeja de leads</p>
         </div>
         <Card className="gap-4 border border-foreground bg-card py-5 outline outline-1 outline-border -outline-offset-[5px]">

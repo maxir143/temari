@@ -1,60 +1,66 @@
 @import 'tailwindcss';
 
 @font-face {
-  font-family: "Bodoni Moda";
+  font-family: 'Manrope';
   font-style: normal;
-  font-weight: 400 500;
+  font-weight: 200 800;
   font-display: swap;
-  src: url("/fonts/bodoni-moda-latin.woff2") format("woff2");
+  src: url('/fonts/manrope-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC,
+    U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
 @font-face {
-  font-family: "Bodoni Moda";
-  font-style: italic;
-  font-weight: 400 500;
+  font-family: 'Manrope';
+  font-style: normal;
+  font-weight: 200 800;
   font-display: swap;
-  src: url("/fonts/bodoni-moda-italic-latin.woff2") format("woff2");
+  src: url('/fonts/manrope-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304,
+    U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0,
+    U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
 
 @theme {
-  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
-  --font-display: 'Bodoni Moda', 'Iowan Old Style', Georgia, serif;
+  --font-sans: 'Manrope', system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  --font-display: 'Manrope', system-ui, -apple-system, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  --color-background: #ffffff;
-  --color-foreground: #171815;
-  --color-card: #fbfaf7;
-  --color-card-foreground: #171815;
+  --color-background: #fff3de;
+  --color-foreground: #201b2d;
+  --color-card: #ffffff;
+  --color-card-foreground: #201b2d;
   --color-popover: #ffffff;
-  --color-popover-foreground: #171815;
-  --color-primary: #171815;
-  --color-primary-foreground: #ffffff;
-  --color-secondary: #fbfaf7;
-  --color-secondary-foreground: #171815;
-  --color-muted: #fbfaf7;
-  --color-muted-foreground: #4c504a;
-  --color-accent: #eef3f0;
-  --color-accent-foreground: #12483f;
-  --color-destructive: #a23a2e;
-  --color-border: #d9d4c8;
-  --color-input: #171815;
-  --color-ring: #171815;
+  --color-popover-foreground: #201b2d;
+  --color-primary: #201b2d;
+  --color-primary-foreground: #fff3de;
+  --color-secondary: #ffffff;
+  --color-secondary-foreground: #201b2d;
+  --color-muted: #ffffff;
+  --color-muted-foreground: #554864;
+  --color-lift: rgba(32, 27, 45, 0.04);
+  --color-accent: var(--color-lift);
+  --color-accent-foreground: #201b2d;
+  --color-destructive: #f07f4f;
+  --color-border: #3d314a;
+  --color-input: #201b2d;
+  --color-ring: #201b2d;
 
-  --color-brass: #a4803a;
-  --color-green: #12483f;
-  --color-green-wash: #eef3f0;
-  --color-halo: #e8e0cf;
+  --color-brass: #f07f4f;
+  --color-green: #201b2d;
+  --color-green-wash: var(--color-lift);
+  --color-halo: #f07f4f;
 
-  --radius-sm: 0px;
-  --radius-md: 0px;
-  --radius-lg: 0px;
-  --radius-xl: 0px;
+  --radius-sm: 0.125rem;
+  --radius-md: 0.25rem;
+  --radius-lg: 0.25rem;
+  --radius-xl: 0.25rem;
 }
 
 @layer base {
   html {
     font-family: var(--font-sans);
-    scrollbar-color: #d9d4c8 transparent;
+    scrollbar-color: rgba(32, 27, 45, 0.28) transparent;
     scrollbar-width: thin;
   }
 
@@ -64,19 +70,19 @@
   }
 
   ::selection {
-    background: #e8e0cf;
-    color: #171815;
+    background: #f07f4f;
+    color: #201b2d;
   }
 
   input,
   textarea {
-    caret-color: #171815;
+    caret-color: #201b2d;
   }
 
   :focus-visible {
-    outline: 2px solid #171815;
+    outline: 2px solid #201b2d;
     outline-offset: 2px;
-    box-shadow: 0 0 0 4px #e8e0cf;
+    box-shadow: 0 0 0 4px rgba(240, 127, 79, 0.3);
   }
 
   time,
@@ -85,7 +91,28 @@
   }
 
   a {
-    text-decoration-color: #a4803a;
+    text-decoration-color: #f07f4f;
     text-underline-offset: 3px;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    @apply rounded-md;
+  }
+
+  [data-slot='card'],
+  [data-slot='dialog-content'],
+  [data-slot='select-content'],
+  [data-slot='popover-content'] {
+    @apply rounded-lg;
+  }
+}
+
+@layer utilities {
+  /* Coral is a fill/rule only: error and destructive text stays plum. */
+  .text-destructive {
+    color: var(--color-foreground);
   }
 }

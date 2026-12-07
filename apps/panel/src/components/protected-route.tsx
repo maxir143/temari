@@ -109,7 +109,10 @@ function Shell({ accountName, email, children }: { accountName: string; email: s
   return (
     <div className="flex h-screen flex-col">
       <header className="flex h-14 shrink-0 items-center gap-6 border-b border-foreground bg-background px-6">
-        <span className="font-display text-2xl font-normal tracking-[0.02em]">Temari</span>
+        <span className="inline-flex items-center gap-2 font-display text-2xl font-extrabold tracking-[-0.02em]">
+          <img src="/brand/avatar-ready.svg" alt="" aria-hidden="true" className="size-7" />
+          Temari
+        </span>
         <NavItems label="Navegación principal" />
         <AccountActions accountName={accountName} email={email} />
       </header>

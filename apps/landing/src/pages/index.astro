@@ -2,6 +2,7 @@
 import '../styles/global.css';
 
 const PANEL_URL = import.meta.env.PUBLIC_PANEL_URL ?? 'http://localhost:8080';
+const LANDING_URL = import.meta.env.VITE_LANDING_URL ?? 'http://localhost:8081';
 ---
 
 <!doctype html>
@@ -9,6 +10,8 @@ const PANEL_URL = import.meta.env.PUBLIC_PANEL_URL ?? 'http://localhost:8080';
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width" />
+    <link rel="icon" type="image/svg+xml" href="/brand/app-icon.svg" />
+    <meta property="og:image" content={new URL('/brand/identity.png', LANDING_URL).href} />
     <meta
       name="description"
       content="Temari atiende, califica y agenda cada lead inmobiliario en 60 segundos, por WhatsApp, sobre las herramientas que ya usas."
@@ -20,7 +23,7 @@ const PANEL_URL = import.meta.env.PUBLIC_PANEL_URL ?? 'http://localhost:8080';
 
     <header class="site-header">
       <div class="container">
-        <a class="brand" href="/">Temari</a>
+        <a class="brand" href="/"><img src="/brand/avatar-ready.svg" alt="" width="28" height="28" />Temari</a>
         <nav class="site-nav" aria-label="Navegación principal">
           <a class="nav-secondary" href="#como-funciona">Cómo funciona</a>
           <a class="nav-secondary" href="#conexiones">Conexiones</a>
@@ -43,7 +46,7 @@ const PANEL_URL = import.meta.env.PUBLIC_PANEL_URL ?? 'http://localhost:8080';
 
           <div class="demo-panel" id="lista-de-espera">
             <div class="chat-head">
-              <strong>Asistente virtual · Inmobiliaria Sierra</strong>
+              <strong><img src="/brand/avatar-ready.svg" alt="" width="28" height="28" />Asistente virtual · Inmobiliaria Sierra</strong>
             </div>
 
             <div class="transcript" id="demo-transcript" role="log" aria-label="Conversación de ejemplo">
@@ -53,7 +56,7 @@ const PANEL_URL = import.meta.env.PUBLIC_PANEL_URL ?? 'http://localhost:8080';
               </p>
               <p class="msg msg-assistant">
                 <span class="msg-meta">Asistente virtual · 00:04</span>
-                Soy el asistente virtual de Sierra. ¿Algo indispensable?
+                <img src="/brand/avatar-ready.svg" alt="" width="20" height="20" />Soy el asistente virtual de Sierra. ¿Algo indispensable?
               </p>
               <p class="msg msg-lead">
                 <span class="msg-meta">Lead · WhatsApp</span>
@@ -61,14 +64,14 @@ const PANEL_URL = import.meta.env.PUBLIC_PANEL_URL ?? 'http://localhost:8080';
               </p>
               <p class="msg msg-assistant">
                 <span class="msg-meta">Asistente virtual · 00:31</span>
-                Tengo tres opciones. ¿Mañana a las 11:00?
+                <img src="/brand/avatar-ready.svg" alt="" width="20" height="20" />Tengo tres opciones. ¿Mañana a las 11:00?
               </p>
-              <p class="stamp" id="demo-stamp">Cita confirmada · 00:58</p>
+              <p class="stamp" id="demo-stamp"><img src="/brand/avatar-success.svg" alt="" width="20" height="20" />Cita confirmada · 00:58</p>
               <p class="msg msg-assistant">
                 <span class="msg-meta">Asistente virtual · ahora</span>
-                ¿A qué correo enviamos la información y la confirmación?
+                <img src="/brand/avatar-ready.svg" alt="" width="20" height="20" />¿A qué correo enviamos la información y la confirmación?
               </p>
-              <p class="typing" id="demo-typing" aria-hidden="true" hidden><span></span><span></span><span></span></p>
+              <p class="typing" id="demo-typing" aria-hidden="true" hidden><img src="/brand/avatar-thinking.svg" alt="" width="28" height="28" /></p>
             </div>
 
             <form class="chat-form" id="demo-chat-form" novalidate>
@@ -178,7 +181,7 @@ const PANEL_URL = import.meta.env.PUBLIC_PANEL_URL ?? 'http://localhost:8080';
 
     <footer class="site-footer">
       <div class="container">
-        <span>© Temari</span>
+        <span><img src="/brand/avatar-ready.svg" alt="" width="28" height="28" />© Temari</span>
         <a href="/privacidad">Aviso de privacidad</a>
         <a href={`${PANEL_URL}/login`}>Ya tengo acceso</a>
       </div>

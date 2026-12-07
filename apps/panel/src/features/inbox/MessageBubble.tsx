@@ -1,6 +1,13 @@
 import { Mail, MessageCircle, MessageSquare } from 'lucide-react';
+import { AssistantAvatar, type AvatarMood } from './AssistantAvatar';
 import { channelLabel, messageTime, statusLabel, whoLabel } from './labels';
 import type { LeadMessage } from './types';
+
+function messageMood(message: LeadMessage): AvatarMood {
+  if (message.status === 'queued' || message.status === 'sending') return 'thinking';
+  if (message.status === 'sent' || message.status === 'delivered' || message.status === 'read') return 'success';
+  return 'ready';
+}
 
 function ChannelIcon({ channel }: { channel: string }) {
   const Icon = channel === 'email' ? Mail : channel === 'sms' ? MessageSquare : MessageCircle;
@@ -30,6 +37,9 @@ export function MessageBubble({
         }`}
       >
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] uppercase tracking-[0.06em] text-muted-foreground">
+          {outbound && message.actor_type === 'assistant' && (
+            <AssistantAvatar mood={messageMood(message)} className="size-4" />
+          )}
           <ChannelIcon channel={channel} />
           <span>{channel ? channelLabel(channel) : 'Canal desconocido'}</span>
           {who && <span>· {who}</span>}
