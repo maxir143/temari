@@ -1,5 +1,5 @@
 import { connectionLinkEasyBroker } from '@temari/contracts';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { connections } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
@@ -18,6 +18,10 @@ export function createConnectionLinkEasyBrokerHandler(config: ConnectionLinkEasy
       api_key: parsed.api_key,
       ...(parsed.base_url ? { base_url: parsed.base_url } : {}),
     }), config.secretsKey);
+
+    // shortcut: hashtext collisions serialize unrelated accounts; upgrade to a partial unique index after reconciling legacy rows.
+    // Serialize first-time links per account; no migration is needed to dedupe old rows.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${ctx.accountId}))`);
 
     const [existing] = await tx
       .select({ id: connections.id })

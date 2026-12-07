@@ -76,7 +76,10 @@ export class EasyBrokerClient {
       if (value !== undefined) url.searchParams.set(key, String(value));
     }
     const listPath = url.pathname;
-    const filters = [...url.searchParams.entries()].filter(([key]) => key !== 'page');
+    // A resumed call gets its filters from the stored link, with current params winning.
+    const merged = new URLSearchParams(nextUrl ? new URL(nextUrl).searchParams : undefined);
+    for (const [key, value] of url.searchParams) merged.set(key, value);
+    const filters = [...merged.entries()].filter(([key]) => key !== 'page');
     const target = nextUrl ? checkedNext(nextUrl, this.#base.origin, listPath, filters) : url.toString();
     const body = await this.#getJson(target);
     if (!isRecord(body)) throw new EasyBrokerError(`easybroker ${resource}: invalid page`);

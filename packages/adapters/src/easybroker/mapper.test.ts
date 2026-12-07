@@ -98,13 +98,13 @@ describe('easybrokerMapper', () => {
     expect('property' in result && result.property).not.toHaveProperty('status');
   });
 
-  it('never lets an older listing time hide a newer property edit', () => {
+  it('keeps lifecycle freshness separate from property-detail freshness', () => {
     const result = easybrokerMapper({
       kind: 'property',
       property: { public_id: 'EB-1', title: 'Casa', updated_at: '2026-02-01T00:00:00Z' },
       listing_status: { status: 'published', updated_at: '2026-01-01T00:00:00Z' },
     });
-    expect('property' in result && result.property.external?.observed_at).toBe('2026-02-01T00:00:00Z');
+    expect('property' in result && result.property.external?.observed_at).toBe('2026-01-01T00:00:00Z');
   });
 
   it('maps a contact to a lead with detail contacts and EB fields in attributes only', () => {

@@ -151,10 +151,12 @@ async function main(): Promise<void> {
     stopping = true;
   });
 
+  const EASYBROKER_SCHEDULE_MS = 60_000;
+  const EASYBROKER_CONCURRENCY = 2;
   let lastMailPoll = 0;
-  let lastEasyBrokerPoll = 0;
-  // Inventory polling runs beside the loop: a long backfill must not stop the outbox drain.
-  let easyBrokerWork: Promise<void> | undefined;
+  let lastEasyBrokerSchedule = 0;
+  // Wake often; each connection's lease decides when it is actually due.
+  const easyBrokerWork = new Set<Promise<void>>();
   while (!stopping) {
     try {
       const now = Date.now();
@@ -162,19 +164,19 @@ async function main(): Promise<void> {
         await mailbox.pollOnce(now);
         lastMailPoll = now;
       }
-      if (now - lastEasyBrokerPoll >= easyBrokerPollMs && !easyBrokerWork) {
-        lastEasyBrokerPoll = now;
-        easyBrokerWork = (async () => {
-          try {
-            for (let i = 0; i < 20; i += 1) {
-              if (!(await easyBroker.pollOnce(now))) break;
+      if (now - lastEasyBrokerSchedule >= EASYBROKER_SCHEDULE_MS) {
+        lastEasyBrokerSchedule = now;
+        for (let i = easyBrokerWork.size; i < EASYBROKER_CONCURRENCY; i += 1) {
+          const work = (async () => {
+            try {
+              await easyBroker.pollOnce(now);
+            } catch (error) {
+              console.error(error);
             }
-          } catch (error) {
-            console.error(error);
-          } finally {
-            easyBrokerWork = undefined;
-          }
-        })();
+          })();
+          easyBrokerWork.add(work);
+          void work.finally(() => easyBrokerWork.delete(work));
+        }
       }
       const processed = await drainOnce(db, subs);
       if (processed === 0 && !stopping) {
@@ -186,7 +188,13 @@ async function main(): Promise<void> {
     }
   }
 
-  if (easyBrokerWork) await easyBrokerWork;
+  // Bounded shutdown: a slow vendor cannot hold the worker forever after SIGTERM.
+  if (easyBrokerWork.size > 0) {
+    await Promise.race([
+      Promise.allSettled([...easyBrokerWork]),
+      new Promise((resolve) => setTimeout(resolve, 5000)),
+    ]);
+  }
 
   // shortcut: Db hides the driver client, which is where postgres-js exposes end()
   await (db as typeof db & { $client?: { end(): Promise<void> } }).$client?.end();

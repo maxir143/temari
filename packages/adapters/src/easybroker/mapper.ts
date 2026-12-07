@@ -65,12 +65,8 @@ function mapProperty(
   const title = stringValue(property.title) || publicId;
   const kind = KINDS[stringValue(property.property_type)] ?? 'unit';
   const status = listingStatus ? STATUSES[listingStatus.status] : undefined;
-  const propertyTime = stringValue(property.updated_at);
-  const statusTime = stringValue(listingStatus?.updated_at);
-  // Never let an older listing timestamp hide a newer property edit.
-  const updatedAt = statusTime && propertyTime
-    ? (statusTime > propertyTime ? statusTime : propertyTime)
-    : statusTime || propertyTime;
+  // Lifecycle and detail freshness arrive on separate streams: never merge their clocks.
+  const updatedAt = stringValue(listingStatus?.updated_at) || stringValue(property.updated_at);
 
   const operations: NonNullable<PropertyInput['operations']> = [];
   const seen = new Set<string>();

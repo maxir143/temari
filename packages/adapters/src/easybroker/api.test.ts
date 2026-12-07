@@ -112,6 +112,21 @@ describe('EasyBrokerClient', () => {
     expect(urls[1]).toContain('search%5Bupdated_after%5D=2026-01-01T00%3A00%3A00Z');
   });
 
+  it('keeps the filter when a stored next_page omits it', async () => {
+    const urls: string[] = [];
+    const fetchImpl: typeof fetch = async (url) => {
+      urls.push(String(url));
+      return json(page([], `${EASYBROKER_PROD}/contacts?page=2&limit=50`));
+    };
+    const clientInstance = client(fetchImpl);
+    const first = await clientInstance.page('contacts', {
+      'search[updated_after]': '2026-01-01T00:00:00Z', limit: 50,
+    });
+    await clientInstance.page('contacts', {}, first.nextUrl ?? undefined);
+
+    expect(urls[1]).toContain('search%5Bupdated_after%5D=2026-01-01T00%3A00%3A00Z');
+  });
+
   it('refuses a next_page that switches resource on the same host', async () => {
     const fetchImpl: typeof fetch = async () =>
       json(page([], `${EASYBROKER_PROD}/properties?page=2`));

@@ -126,7 +126,7 @@ describe('EasyBroker poller', () => {
     expect(await db.select().from(schema.leadInquiries)).toHaveLength(2);
   });
 
-  it('leaves every watermark untouched when a later stream fails', async () => {
+  it('keeps successful streams progressing when another stream fails', async () => {
     const db = await createTestDb();
     const connectionId = await seed(db);
     const fetchImpl = vi.fn(async (input: string | URL | Request) => {
@@ -142,7 +142,8 @@ describe('EasyBroker poller', () => {
 
     const connection = (await db.select().from(schema.connections))
       .find((row) => row.id === connectionId);
-    expect(connection?.cursor).toBeNull();
+    const cursor = JSON.parse(connection?.cursor ?? '{}') as Record<string, unknown>;
+    expect(Object.keys(cursor)).toEqual(['statuses']);
     expect(await db.select().from(schema.inboundRecords)).toHaveLength(0);
   });
 

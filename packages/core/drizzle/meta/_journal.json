@@ -337,13 +337,6 @@
       "when": 1796529794975,
       "tag": "0047_panoramic_night_thrasher",
       "breakpoints": true
-    },
-    {
-      "idx": 48,
-      "version": "7",
-      "when": 1796678908997,
-      "tag": "0048_flimsy_hulk",
-      "breakpoints": true
     }
   ]
 }

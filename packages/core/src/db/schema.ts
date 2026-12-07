@@ -315,10 +315,6 @@ export const connections = pgTable(
     uniqueIndex('connections_account_active_simulated_key')
       .on(t.accountId)
       .where(sql`${t.source} = 'simulated' and ${t.status} = 'active'`),
-    // One EasyBroker customer key per tenant, even across a disable/relink cycle.
-    uniqueIndex('connections_account_easybroker_key')
-      .on(t.accountId)
-      .where(sql`${t.source} = 'easybroker'`),
   ],
 );
 

@@ -17,7 +17,7 @@ import {
 } from '@temari/core';
 
 type Stream = 'properties' | 'statuses' | 'contacts' | 'contact_requests';
-type StreamState = { since?: string; page?: string };
+type StreamState = { since?: string; page?: string; start?: string };
 type Watermark = Partial<Record<Stream, StreamState>>;
 
 export type EasyBrokerPollerConfig = {
@@ -67,6 +67,7 @@ function parseCursor(raw: string | null): Watermark {
         result[stream] = {
           ...(typeof value.since === 'string' ? { since: value.since } : {}),
           ...(typeof value.page === 'string' ? { page: value.page } : {}),
+          ...(typeof value.start === 'string' ? { start: value.start } : {}),
         };
       }
     }
@@ -85,9 +86,10 @@ function isEasyBrokerEnvelope(payload: unknown): boolean {
     && 'kind' in payload && typeof (payload as { kind?: unknown }).kind === 'string';
 }
 
-/** Page links carry resumable progress; a finished stream goes back to a time cursor. */
-function nextState(page: EasyBrokerPage, completed: string): StreamState {
-  return page.nextUrl ? { page: page.nextUrl } : { since: completed };
+/** Keep the scan's original boundary across resumed pages, then use it as the next cursor. */
+function nextState(page: EasyBrokerPage, state: StreamState, completed: string): StreamState {
+  const start = state.start ?? state.since ?? completed;
+  return page.nextUrl ? { page: page.nextUrl, start } : { since: start };
 }
 
 export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
@@ -159,7 +161,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
     client: EasyBrokerClient, connection: Lease, state: StreamState,
   ): Promise<EasyBrokerPage> {
     const page = await client.page('properties', {
-      'search[updated_after]': state.since, limit: 50,
+      'search[updated_after]': state.since ?? state.start, limit: 50,
     }, state.page);
     for (const row of page.rows) {
       if (!isRecord(row) || typeof row.public_id !== 'string') continue;
@@ -174,7 +176,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
     client: EasyBrokerClient, connection: Lease, state: StreamState,
   ): Promise<EasyBrokerPage> {
     const page = await client.page('listing_statuses', {
-      'search[updated_after]': state.since, limit: 50,
+      'search[updated_after]': state.since ?? state.start, limit: 50,
     }, state.page);
     for (const row of page.rows) {
       if (!isRecord(row) || typeof row.public_id !== 'string'
@@ -193,7 +195,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
     client: EasyBrokerClient, connection: Lease, state: StreamState,
   ): Promise<EasyBrokerPage> {
     const page = await client.page('contacts', {
-      'search[updated_after]': state.since, limit: 50,
+      'search[updated_after]': state.since ?? state.start, limit: 50,
     }, state.page);
     for (const row of page.rows) {
       if (!isRecord(row)) continue;
@@ -208,7 +210,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
     client: EasyBrokerClient, connection: Lease, state: StreamState,
   ): Promise<EasyBrokerPage> {
     const page = await client.page('contact_requests', {
-      happened_after: state.since, limit: 50,
+      happened_after: state.since ?? state.start, limit: 50,
     }, state.page);
     const contacts = new Map<string, unknown>();
     for (const row of page.rows) {
@@ -257,39 +259,52 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
     let expected = connection.cursor;
     const completed = new Date(now - overlapMs).toISOString();
 
+    let authFailure: EasyBrokerAuthError | undefined;
     try {
       for (const stream of STREAMS) {
-        let pages = 0;
-        let state = cursor[stream] ?? {};
-        do {
-          if (pages >= MAX_PAGES_PER_POLL) throw new Error('easybroker page limit exceeded');
-          const page = stream === 'properties'
-            ? await syncProperties(client, connection, state)
-            : stream === 'statuses'
-              ? await syncStatuses(client, connection, state)
-              : stream === 'contacts'
-                ? await syncContacts(client, connection, state)
-                : await syncContactRequests(client, connection, state);
-          state = nextState(page, completed);
-          cursor = { ...cursor, [stream]: state };
-          expected = await commitCursor(connection, expected, cursor);
-          pages += 1;
-        } while (state.page);
+        try {
+          let pages = 0;
+          let state = cursor[stream] ?? {};
+          do {
+            if (pages >= MAX_PAGES_PER_POLL) throw new Error('easybroker page limit exceeded');
+            const page = stream === 'properties'
+              ? await syncProperties(client, connection, state)
+              : stream === 'statuses'
+                ? await syncStatuses(client, connection, state)
+                : stream === 'contacts'
+                  ? await syncContacts(client, connection, state)
+                  : await syncContactRequests(client, connection, state);
+            state = nextState(page, state, completed);
+            cursor = { ...cursor, [stream]: state };
+            expected = await commitCursor(connection, expected, cursor);
+            pages += 1;
+          } while (state.page);
+        } catch (error) {
+          if (error instanceof EasyBrokerAuthError) {
+            authFailure = error;
+            break;
+          }
+          log(JSON.stringify({
+            event: 'easybroker.stream_failed', connection_id: connection.connection_id,
+            stream,
+            reason: (error instanceof Error ? error.message : String(error)).slice(0, 500),
+          }));
+        }
       }
-      log(JSON.stringify({ event: 'easybroker.sync', connection_id: connection.connection_id }));
-    } catch (error) {
-      if (error instanceof EasyBrokerAuthError) {
+      if (authFailure) {
         await disable(connection, credentials);
         log(JSON.stringify({
           event: 'easybroker.disabled', connection_id: connection.connection_id,
           reason: 'invalid_api_key',
         }));
       } else {
-        log(JSON.stringify({
-          event: 'easybroker.sync_failed', connection_id: connection.connection_id,
-          reason: (error instanceof Error ? error.message : String(error)).slice(0, 500),
-        }));
+        log(JSON.stringify({ event: 'easybroker.sync', connection_id: connection.connection_id }));
       }
+    } catch (error) {
+      log(JSON.stringify({
+        event: 'easybroker.sync_failed', connection_id: connection.connection_id,
+        reason: (error instanceof Error ? error.message : String(error)).slice(0, 500),
+      }));
     }
     // Keep the lease on failure too: a stuck account cannot starve the next one.
     return true;
