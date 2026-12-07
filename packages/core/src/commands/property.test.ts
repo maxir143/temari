@@ -171,6 +171,30 @@ describe('inventory deep module', () => {
     expect(stored.operations).toHaveLength(1);
   });
 
+  it('keeps lifecycle and detail clocks separate when status creates the property', async () => {
+    const external = { source: 'easybroker' as const, external_id: 'eb-lifecycle-first' };
+    await executeCommand(db, 'property.upsert', {
+      external: {
+        ...external, observed_at: '2026-01-15T00:00:00Z', metadata: { scope: 'lifecycle' },
+      },
+      kind: 'house', name: 'Status first', status: 'closed',
+    }, context(accountA));
+
+    const detail = await executeCommand(db, 'property.upsert', {
+      external: { ...external, observed_at: '2026-01-01T00:00:00Z' },
+      kind: 'house', name: 'Detail after', status: 'closed',
+    }, context(accountA)) as { updated: boolean };
+    const staleStatus = await executeCommand(db, 'property.upsert', {
+      external: {
+        ...external, observed_at: '2026-01-10T00:00:00Z', metadata: { scope: 'lifecycle' },
+      },
+      kind: 'house', name: 'Detail after', status: 'available',
+    }, context(accountA)) as { updated: boolean };
+
+    expect(detail.updated).toBe(true);
+    expect(staleStatus.updated).toBe(false);
+  });
+
   it('treats reordered location labels as the same value', async () => {
     const first = await executeCommand(db, 'property.upsert',
       house('Labels', '2026-01-02T00:00:00Z'), context(accountA)) as { property_id: string };
