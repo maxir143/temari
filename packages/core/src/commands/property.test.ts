@@ -182,7 +182,7 @@ describe('inventory deep module', () => {
 
     const detail = await executeCommand(db, 'property.upsert', {
       external: { ...external, observed_at: '2026-01-01T00:00:00Z' },
-      kind: 'house', name: 'Detail after', status: 'closed',
+      kind: 'house', name: 'Detail after', status: 'available',
     }, context(accountA)) as { updated: boolean };
     const staleStatus = await executeCommand(db, 'property.upsert', {
       external: {
@@ -191,8 +191,13 @@ describe('inventory deep module', () => {
       kind: 'house', name: 'Detail after', status: 'available',
     }, context(accountA)) as { updated: boolean };
 
+    const stored = await executeQuery(db, 'property.get', {
+      property_id: (await db.query.properties.findFirst())!.id,
+    }, context(accountA)) as { status: string };
+
     expect(detail.updated).toBe(true);
     expect(staleStatus.updated).toBe(false);
+    expect(stored.status).toBe('closed');
   });
 
   it('treats reordered location labels as the same value', async () => {

@@ -12,6 +12,10 @@ import { canonicalHash } from '../serialization.ts';
 type UpsertInput = z.infer<typeof propertyUpsert.input>;
 type MergeInput = z.infer<typeof propertyMerge.input>;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 type Result = {
   output: z.infer<typeof propertyUpsert.output>;
   events: EmittedEvent[];
@@ -28,37 +32,21 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   let propertyId = input.property_id ?? null;
   let existingRef: typeof propertyExternalRefs.$inferSelect | undefined;
   const lifecycleScope = input.external?.metadata?.scope === 'lifecycle';
+  const observed = input.external?.observed_at ? new Date(input.external.observed_at) : null;
 
   if (input.external) {
+    // Lock the ref so a merge or a concurrent writer cannot move it under this write.
     const [ref] = await tx.select().from(propertyExternalRefs).where(and(
       eq(propertyExternalRefs.accountId, accountId),
       eq(propertyExternalRefs.source, input.external.source),
       eq(propertyExternalRefs.externalId, input.external.external_id),
-    )).limit(1);
+    )).limit(1).for('update');
     existingRef = ref;
     if (ref) {
       if (input.property_id && input.property_id !== ref.propertyId) {
         throw new CommandError('invalid_input', 'property_ref_mismatch');
       }
       propertyId = ref.propertyId;
-      const observed = input.external.observed_at ? new Date(input.external.observed_at) : null;
-      const lifecycleAt = ref.metadata?.lifecycle_observed_at;
-      const detailAt = ref.metadata?.detail_observed_at;
-      // Lifecycle and detail have separate clocks; neither can reject the other's stream.
-      const earlier = lifecycleScope
-        ? typeof lifecycleAt === 'string' && Boolean(observed && observed < new Date(lifecycleAt))
-        : typeof detailAt === 'string'
-          ? Boolean(observed && observed < new Date(detailAt))
-          : !lifecycleAt && Boolean(observed && ref.observedAt && observed < ref.observedAt);
-      if (earlier) {
-        return {
-          output: {
-            property_id: propertyId, created: false, updated: false,
-            operations_written: 0, specs_written: 0,
-          },
-          events: [],
-        };
-      }
     }
   }
   if (!propertyId) throw new CommandError('invalid_input', 'property_id or external is required');
@@ -69,10 +57,16 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   )).limit(1);
   if (!existing) throw new CommandError('not_found', 'property_not_found');
 
-  const observedAfterRef = input.external?.observed_at
-    ? new Date(input.external.observed_at) : null;
-  if (!lifecycleScope && observedAfterRef && existing.lastSourceUpdateAt
-    && observedAfterRef < existing.lastSourceUpdateAt) {
+  const clocks = isRecord(existing.metadata) ? existing.metadata : {};
+  const lifecycleAt = clocks.lifecycle_observed_at;
+  const detailAt = clocks.detail_observed_at;
+  const stale = lifecycleScope
+    ? typeof lifecycleAt === 'string' && Boolean(observed && observed < new Date(lifecycleAt))
+    : typeof detailAt === 'string'
+      ? Boolean(observed && observed < new Date(detailAt))
+      : !lifecycleAt && Boolean(observed && existingRef?.observedAt && observed < existingRef.observedAt);
+  if (stale || (!lifecycleScope && observed && existing.lastSourceUpdateAt
+    && observed < existing.lastSourceUpdateAt)) {
     return {
       output: {
         property_id: propertyId, created: false, updated: false,
@@ -98,7 +92,9 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   if (!lifecycleScope && existing.name !== input.name) {
     patch.name = input.name; fields.push('name');
   }
-  if (input.status !== undefined && existing.status !== input.status) {
+  const statusStale = input.status !== undefined && typeof lifecycleAt === 'string'
+    && Boolean(observed && observed < new Date(lifecycleAt));
+  if (input.status !== undefined && !statusStale && existing.status !== input.status) {
     patch.status = input.status; fields.push('status');
   }
   if (!lifecycleScope) {
@@ -116,9 +112,14 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
       patch.locationLabels = input.location_labels; fields.push('location_labels');
     }
   }
-  const observed = input.external?.observed_at ? new Date(input.external.observed_at) : null;
   if (!lifecycleScope && observed && (!existing.lastSourceUpdateAt || observed > existing.lastSourceUpdateAt)) {
     patch.lastSourceUpdateAt = observed;
+  }
+  if (observed) {
+    patch.metadata = {
+      ...clocks,
+      [lifecycleScope ? 'lifecycle_observed_at' : 'detail_observed_at']: observed.toISOString(),
+    };
   }
 
   let operationsWritten = 0;
@@ -194,17 +195,7 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
       await tx.update(propertyExternalRefs).set({
         observedAt: observed ?? existingRef.observedAt,
         payloadHash: input.external.payload_hash ?? existingRef.payloadHash,
-        metadata: lifecycleScope
-          ? {
-            ...existingRef.metadata,
-            ...input.external.metadata,
-            ...(observed ? { lifecycle_observed_at: observed.toISOString() } : {}),
-          }
-          : {
-            ...existingRef.metadata,
-            ...input.external.metadata,
-            ...(observed ? { detail_observed_at: observed.toISOString() } : {}),
-          },
+        metadata: input.external.metadata ?? existingRef.metadata,
         updatedAt: new Date(),
       }).where(eq(propertyExternalRefs.id, existingRef.id));
     } else {
@@ -267,18 +258,15 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   const propertyId = newId();
   const observed = input.external.observed_at ? new Date(input.external.observed_at) : null;
   const lifecycleScope = input.external.metadata?.scope === 'lifecycle';
-  const refMetadata = observed
-    ? {
-      ...input.external.metadata,
-      [lifecycleScope ? 'lifecycle_observed_at' : 'detail_observed_at']: observed.toISOString(),
-    }
-    : input.external.metadata ?? {};
+  const clocks = observed
+    ? { [lifecycleScope ? 'lifecycle_observed_at' : 'detail_observed_at']: observed.toISOString() }
+    : {};
   await tx.insert(properties).values({
     id: propertyId, accountId, parentId: input.parent_id ?? null,
     kind: input.kind, subtype: input.subtype ?? null, name: input.name,
     status: input.status ?? 'draft', latitude: input.latitude ?? null,
     longitude: input.longitude ?? null, locationLabels: input.location_labels ?? {},
-    metadata: {}, lastSourceUpdateAt: lifecycleScope ? null : observed,
+    metadata: clocks, lastSourceUpdateAt: lifecycleScope ? null : observed,
   });
 
   if (input.operations?.length) {
@@ -299,7 +287,7 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     id: newId(), accountId, propertyId, source: input.external.source,
     externalId: input.external.external_id, observedAt: observed,
     payloadHash: input.external.payload_hash ?? null,
-    metadata: refMetadata,
+    metadata: input.external.metadata ?? {},
   });
 
   return {

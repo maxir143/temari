@@ -91,6 +91,18 @@ function isEasyBrokerEnvelope(payload: unknown): boolean {
     && 'kind' in payload && typeof (payload as { kind?: unknown }).kind === 'string';
 }
 
+/** Cursor storage is bounded: drop resumable links before dropping data. */
+function slimCursor(cursor: Watermark): Watermark {
+  const result: Watermark = {};
+  for (const stream of STREAMS) {
+    const state = cursor[stream];
+    if (!state) continue;
+    const since = state.since ?? state.completed;
+    if (since) result[stream] = { since };
+  }
+  return result;
+}
+
 /** The scan filter stays fixed; only its completion boundary advances the next scan. */
 function nextState(page: EasyBrokerPage, state: StreamState, completed: string): StreamState {
   const scanSince = state.page ? state.scanSince : state.since;
@@ -148,7 +160,9 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
     expected: string | null,
     next: Watermark,
   ): Promise<string> {
-    const cursor = JSON.stringify(next);
+    const cursor = JSON.stringify(next).length > 2000
+      ? JSON.stringify(slimCursor(next))
+      : JSON.stringify(next);
     const result = await executeCommand(db, 'connection.set_cursor', {
       connection_id: connection.connection_id,
       owner: connection.owner,
