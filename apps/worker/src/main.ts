@@ -1,4 +1,5 @@
 import { createDb, createDefaultHandlers, decodeSecretsKey } from '@temari/core';
+import { createEasyBrokerPoller } from './easybroker.ts';
 import { createAssistantModelResolver } from './assistant/model.ts';
 import { createEmailOutbound } from './channels.ts';
 import { drainOnce } from './drain.ts';
@@ -56,6 +57,19 @@ async function main(): Promise<void> {
   const mailPollMs = configuredMailPoll === undefined ? 60_000 : Number(configuredMailPoll);
   if (!Number.isInteger(mailPollMs) || mailPollMs <= 0) {
     console.error(`MAIL_POLL_MS must be a positive integer, received ${JSON.stringify(configuredMailPoll)}`);
+    process.exit(1);
+  }
+
+  const configuredEasyBrokerPoll = process.env.EASYBROKER_POLL_MS;
+  const easyBrokerPollMs = configuredEasyBrokerPoll === undefined
+    ? 3_600_000 : Number(configuredEasyBrokerPoll);
+  if (!Number.isInteger(easyBrokerPollMs) || easyBrokerPollMs <= 0) {
+    console.error(`EASYBROKER_POLL_MS must be a positive integer, received ${JSON.stringify(configuredEasyBrokerPoll)}`);
+    process.exit(1);
+  }
+  const easyBrokerLeaseSeconds = Math.floor(easyBrokerPollMs / 1000);
+  if (easyBrokerLeaseSeconds < 1 || easyBrokerLeaseSeconds > 86_400) {
+    console.error(`EASYBROKER_POLL_MS must be from 1000 to 86400999, received ${JSON.stringify(configuredEasyBrokerPoll)}`);
     process.exit(1);
   }
 
@@ -125,6 +139,9 @@ async function main(): Promise<void> {
     db, secretsKey, oauth: googleOAuth, microsoft: microsoftOAuth, minIntervalMs: mailPollMs,
     handlers,
   });
+  const easyBroker = createEasyBrokerPoller({
+    db, secretsKey, fetchImpl: twilioFetch, handlers, leaseSeconds: easyBrokerLeaseSeconds,
+  });
 
   let stopping = false;
   process.on('SIGTERM', () => {
@@ -134,13 +151,32 @@ async function main(): Promise<void> {
     stopping = true;
   });
 
+  const EASYBROKER_SCHEDULE_MS = 60_000;
+  const EASYBROKER_CONCURRENCY = 2;
   let lastMailPoll = 0;
+  let lastEasyBrokerSchedule = 0;
+  // Wake often; each connection's lease decides when it is actually due.
+  const easyBrokerWork = new Set<Promise<void>>();
   while (!stopping) {
     try {
       const now = Date.now();
       if (now - lastMailPoll >= mailPollMs) {
         await mailbox.pollOnce(now);
         lastMailPoll = now;
+      }
+      if (now - lastEasyBrokerSchedule >= EASYBROKER_SCHEDULE_MS) {
+        lastEasyBrokerSchedule = now;
+        for (let i = easyBrokerWork.size; i < EASYBROKER_CONCURRENCY; i += 1) {
+          const work = (async () => {
+            try {
+              await easyBroker.pollOnce(now);
+            } catch (error) {
+              console.error(error);
+            }
+          })();
+          easyBrokerWork.add(work);
+          void work.finally(() => easyBrokerWork.delete(work));
+        }
       }
       const processed = await drainOnce(db, subs);
       if (processed === 0 && !stopping) {
@@ -150,6 +186,14 @@ async function main(): Promise<void> {
       console.error(error);
       if (!stopping) await sleep(pollMs);
     }
+  }
+
+  // Bounded shutdown: a slow vendor cannot hold the worker forever after SIGTERM.
+  if (easyBrokerWork.size > 0) {
+    await Promise.race([
+      Promise.allSettled([...easyBrokerWork]),
+      new Promise((resolve) => setTimeout(resolve, 5000)),
+    ]);
   }
 
   // shortcut: Db hides the driver client, which is where postgres-js exposes end()

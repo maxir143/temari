@@ -12,6 +12,10 @@ import { canonicalHash } from '../serialization.ts';
 type UpsertInput = z.infer<typeof propertyUpsert.input>;
 type MergeInput = z.infer<typeof propertyMerge.input>;
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 type Result = {
   output: z.infer<typeof propertyUpsert.output>;
   events: EmittedEvent[];
@@ -27,30 +31,22 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
 
   let propertyId = input.property_id ?? null;
   let existingRef: typeof propertyExternalRefs.$inferSelect | undefined;
+  const lifecycleScope = input.external?.metadata?.scope === 'lifecycle';
+  const observed = input.external?.observed_at ? new Date(input.external.observed_at) : null;
 
   if (input.external) {
+    // Lock the ref so a merge or a concurrent writer cannot move it under this write.
     const [ref] = await tx.select().from(propertyExternalRefs).where(and(
       eq(propertyExternalRefs.accountId, accountId),
       eq(propertyExternalRefs.source, input.external.source),
       eq(propertyExternalRefs.externalId, input.external.external_id),
-    )).limit(1);
+    )).limit(1).for('update');
     existingRef = ref;
     if (ref) {
       if (input.property_id && input.property_id !== ref.propertyId) {
         throw new CommandError('invalid_input', 'property_ref_mismatch');
       }
       propertyId = ref.propertyId;
-      const observed = input.external.observed_at ? new Date(input.external.observed_at) : null;
-      // A replay of an older feed row must not clobber a newer write from any ref.
-      if (observed && ref.observedAt && observed < ref.observedAt) {
-        return {
-          output: {
-            property_id: propertyId, created: false, updated: false,
-            operations_written: 0, specs_written: 0,
-          },
-          events: [],
-        };
-      }
     }
   }
   if (!propertyId) throw new CommandError('invalid_input', 'property_id or external is required');
@@ -61,10 +57,16 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   )).limit(1);
   if (!existing) throw new CommandError('not_found', 'property_not_found');
 
-  const observedAfterRef = input.external?.observed_at
-    ? new Date(input.external.observed_at) : null;
-  if (observedAfterRef && existing.lastSourceUpdateAt
-    && observedAfterRef < existing.lastSourceUpdateAt) {
+  const clocks = isRecord(existing.metadata) ? existing.metadata : {};
+  const lifecycleAt = clocks.lifecycle_observed_at;
+  const detailAt = clocks.detail_observed_at;
+  const stale = lifecycleScope
+    ? typeof lifecycleAt === 'string' && Boolean(observed && observed < new Date(lifecycleAt))
+    : typeof detailAt === 'string'
+      ? Boolean(observed && observed < new Date(detailAt))
+      : !lifecycleAt && Boolean(observed && existingRef?.observedAt && observed < existingRef.observedAt);
+  if (stale || (!lifecycleScope && observed && existing.lastSourceUpdateAt
+    && observed < existing.lastSourceUpdateAt)) {
     return {
       output: {
         property_id: propertyId, created: false, updated: false,
@@ -87,28 +89,41 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   const fields: string[] = [];
   const patch: Partial<typeof properties.$inferInsert> = {};
   if (existing.kind !== input.kind) throw new CommandError('invalid_input', 'kind_is_immutable');
-  if (existing.name !== input.name) { patch.name = input.name; fields.push('name'); }
-  if (existing.status !== input.status) { patch.status = input.status; fields.push('status'); }
-  if (Object.hasOwn(input, 'subtype') && existing.subtype !== input.subtype) {
-    patch.subtype = input.subtype ?? null; fields.push('subtype');
+  if (!lifecycleScope && existing.name !== input.name) {
+    patch.name = input.name; fields.push('name');
   }
-  if (Object.hasOwn(input, 'latitude') && existing.latitude !== input.latitude) {
-    patch.latitude = input.latitude ?? null; fields.push('latitude');
+  const statusStale = input.status !== undefined && typeof lifecycleAt === 'string'
+    && Boolean(observed && observed < new Date(lifecycleAt));
+  if (input.status !== undefined && !statusStale && existing.status !== input.status) {
+    patch.status = input.status; fields.push('status');
   }
-  if (Object.hasOwn(input, 'longitude') && existing.longitude !== input.longitude) {
-    patch.longitude = input.longitude ?? null; fields.push('longitude');
+  if (!lifecycleScope) {
+    if (Object.hasOwn(input, 'subtype') && existing.subtype !== input.subtype) {
+      patch.subtype = input.subtype ?? null; fields.push('subtype');
+    }
+    if (Object.hasOwn(input, 'latitude') && existing.latitude !== input.latitude) {
+      patch.latitude = input.latitude ?? null; fields.push('latitude');
+    }
+    if (Object.hasOwn(input, 'longitude') && existing.longitude !== input.longitude) {
+      patch.longitude = input.longitude ?? null; fields.push('longitude');
+    }
+    if (input.location_labels
+      && canonicalHash(existing.locationLabels) !== canonicalHash(input.location_labels)) {
+      patch.locationLabels = input.location_labels; fields.push('location_labels');
+    }
   }
-  if (input.location_labels
-    && canonicalHash(existing.locationLabels) !== canonicalHash(input.location_labels)) {
-    patch.locationLabels = input.location_labels; fields.push('location_labels');
-  }
-  const observed = input.external?.observed_at ? new Date(input.external.observed_at) : null;
-  if (observed && (!existing.lastSourceUpdateAt || observed > existing.lastSourceUpdateAt)) {
+  if (!lifecycleScope && observed && (!existing.lastSourceUpdateAt || observed > existing.lastSourceUpdateAt)) {
     patch.lastSourceUpdateAt = observed;
+  }
+  if (observed) {
+    patch.metadata = {
+      ...clocks,
+      [lifecycleScope ? 'lifecycle_observed_at' : 'detail_observed_at']: observed.toISOString(),
+    };
   }
 
   let operationsWritten = 0;
-  if (input.operations) {
+  if (!lifecycleScope && input.operations) {
     const next = input.operations.map((op) => ({
       type: op.type, price: String(op.price), currency: op.currency, terms: op.terms ?? null,
     })).sort((a, b) => canonicalHash(a).localeCompare(canonicalHash(b)));
@@ -125,16 +140,18 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
       await tx.delete(propertyOperations).where(and(
         eq(propertyOperations.propertyId, propertyId), eq(propertyOperations.accountId, accountId),
       ));
-      await tx.insert(propertyOperations).values(next.map((op) => ({
-        id: newId(), accountId, propertyId, ...op,
-      })));
+      if (next.length > 0) {
+        await tx.insert(propertyOperations).values(next.map((op) => ({
+          id: newId(), accountId, propertyId, ...op,
+        })));
+      }
       fields.push('operations');
       operationsWritten = next.length;
     }
   }
 
   let specsWritten = 0;
-  if (input.specs) {
+  if (!lifecycleScope && input.specs) {
     const next = input.specs.map((spec) => ({
       scope: spec.scope, key: spec.key, valueText: spec.value_text ?? null,
       valueNumber: spec.value_number === undefined ? null : String(spec.value_number),
@@ -156,9 +173,11 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
       await tx.delete(propertySpecs).where(and(
         eq(propertySpecs.propertyId, propertyId), eq(propertySpecs.accountId, accountId),
       ));
-      await tx.insert(propertySpecs).values(next.map((spec) => ({
-        id: newId(), accountId, propertyId, ...spec,
-      })));
+      if (next.length > 0) {
+        await tx.insert(propertySpecs).values(next.map((spec) => ({
+          id: newId(), accountId, propertyId, ...spec,
+        })));
+      }
       fields.push('specs');
       specsWritten = next.length;
     }
@@ -238,12 +257,16 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
 
   const propertyId = newId();
   const observed = input.external.observed_at ? new Date(input.external.observed_at) : null;
+  const lifecycleScope = input.external.metadata?.scope === 'lifecycle';
+  const clocks = observed
+    ? { [lifecycleScope ? 'lifecycle_observed_at' : 'detail_observed_at']: observed.toISOString() }
+    : {};
   await tx.insert(properties).values({
     id: propertyId, accountId, parentId: input.parent_id ?? null,
     kind: input.kind, subtype: input.subtype ?? null, name: input.name,
-    status: input.status, latitude: input.latitude ?? null,
+    status: input.status ?? 'draft', latitude: input.latitude ?? null,
     longitude: input.longitude ?? null, locationLabels: input.location_labels ?? {},
-    metadata: {}, lastSourceUpdateAt: observed,
+    metadata: clocks, lastSourceUpdateAt: lifecycleScope ? null : observed,
   });
 
   if (input.operations?.length) {
@@ -283,6 +306,18 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
       },
     }],
   };
+}
+
+/** The one inventory write entry point for neutral patches, direct or from an inbound record. */
+export async function loadNeutralProperty(
+  tx: Tx, input: UpsertInput, ctx: CommandContext,
+): Promise<Result> {
+  const known = input.property_id ?? (input.external
+    ? await findExternalRefPropertyId(
+      tx, ctx.accountId!, input.external.source, input.external.external_id,
+    )
+    : null);
+  return known ? upsertProperty(tx, input, ctx) : createProperty(tx, input, ctx);
 }
 
 /** Merge is user-initiated identity resolution: refs move, children dedupe by key, newest wins. */

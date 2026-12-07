@@ -1,0 +1,18 @@
+{
+  "kind": "contact_request",
+  "request": {
+    "id": 456,
+    "contact_id": 123,
+    "property_public_id": "EB-XXX123",
+    "message": "¿Sigue disponible?",
+    "happened_at": "2020-03-03T12:00:00.000Z",
+    "source": "website"
+  },
+  "contact": {
+    "id": 123,
+    "full_name": "John Smith",
+    "phone": "5559090909",
+    "email": "mail@example.com",
+    "status": "Contacted"
+  }
+}

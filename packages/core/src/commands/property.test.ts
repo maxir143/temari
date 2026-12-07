@@ -91,6 +91,25 @@ describe('inventory deep module', () => {
     expect(events.filter((row) => row.type === 'temari.property.updated.v1')).toEqual([]);
   });
 
+  it('clears stored operations and specs on an empty snapshot', async () => {
+    const first = await executeCommand(db, 'property.upsert',
+      house('EmptyLists', '2026-01-01T00:00:00Z'), context(accountA)) as { property_id: string };
+
+    const cleared = await executeCommand(db, 'property.upsert', {
+      ...house('EmptyLists', '2026-01-02T00:00:00Z'),
+      property_id: first.property_id,
+      operations: [],
+      specs: [],
+    }, context(accountA)) as { updated: boolean };
+    const stored = await executeQuery(db, 'property.get', {
+      property_id: first.property_id,
+    }, context(accountA)) as { operations: unknown[]; specs: unknown[] };
+
+    expect(cleared.updated).toBe(true);
+    expect(stored.operations).toEqual([]);
+    expect(stored.specs).toEqual([]);
+  });
+
   it('ignores a stale replay from a second external ref', async () => {
     const first = await executeCommand(db, 'property.upsert',
       house('Multi', '2026-01-03T00:00:00Z'), context(accountA)) as { property_id: string };
@@ -107,6 +126,78 @@ describe('inventory deep module', () => {
       name: string;
     };
     expect(row.name).toBe('Multi');
+  });
+
+  it('keeps the stored status when an update omits it', async () => {
+    const first = await executeCommand(db, 'property.upsert',
+      house('NoStatus', '2026-01-01T00:00:00Z'), context(accountA)) as { property_id: string };
+
+    await executeCommand(db, 'property.upsert', {
+      ...house('NoStatus', '2026-01-02T00:00:00Z'),
+      property_id: first.property_id,
+      status: undefined,
+    }, context(accountA));
+    const stored = await executeQuery(db, 'property.get', {
+      property_id: first.property_id,
+    }, context(accountA)) as { status: string };
+
+    expect(stored.status).toBe('available');
+  });
+
+  it('applies a lifecycle update even when detail freshness is newer', async () => {
+    const first = await executeCommand(db, 'property.upsert',
+      house('Lifecycle', '2026-02-01T00:00:00Z'), context(accountA)) as { property_id: string };
+
+    const lifecycle = {
+      ...house('Lifecycle'),
+      property_id: first.property_id,
+      status: 'closed' as const,
+      external: {
+        source: 'easybroker' as const,
+        external_id: 'eb-Lifecycle',
+        observed_at: '2026-01-15T00:00:00Z',
+        metadata: { scope: 'lifecycle' },
+      },
+    };
+    const changed = await executeCommand(db, 'property.upsert', lifecycle, context(accountA)) as {
+      updated: boolean;
+    };
+    const stored = await executeQuery(db, 'property.get', {
+      property_id: first.property_id,
+    }, context(accountA)) as { status: string; operations: unknown[] };
+
+    expect(changed.updated).toBe(true);
+    expect(stored.status).toBe('closed');
+    expect(stored.operations).toHaveLength(1);
+  });
+
+  it('keeps lifecycle and detail clocks separate when status creates the property', async () => {
+    const external = { source: 'easybroker' as const, external_id: 'eb-lifecycle-first' };
+    await executeCommand(db, 'property.upsert', {
+      external: {
+        ...external, observed_at: '2026-01-15T00:00:00Z', metadata: { scope: 'lifecycle' },
+      },
+      kind: 'house', name: 'Status first', status: 'closed',
+    }, context(accountA));
+
+    const detail = await executeCommand(db, 'property.upsert', {
+      external: { ...external, observed_at: '2026-01-01T00:00:00Z' },
+      kind: 'house', name: 'Detail after', status: 'available',
+    }, context(accountA)) as { updated: boolean };
+    const staleStatus = await executeCommand(db, 'property.upsert', {
+      external: {
+        ...external, observed_at: '2026-01-10T00:00:00Z', metadata: { scope: 'lifecycle' },
+      },
+      kind: 'house', name: 'Detail after', status: 'available',
+    }, context(accountA)) as { updated: boolean };
+
+    const stored = await executeQuery(db, 'property.get', {
+      property_id: (await db.query.properties.findFirst())!.id,
+    }, context(accountA)) as { status: string };
+
+    expect(detail.updated).toBe(true);
+    expect(staleStatus.updated).toBe(false);
+    expect(stored.status).toBe('closed');
   });
 
   it('treats reordered location labels as the same value', async () => {

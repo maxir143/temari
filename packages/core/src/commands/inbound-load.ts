@@ -1,9 +1,10 @@
-import { inboundLoad, leadIngest } from '@temari/contracts';
+import { inboundLoad, leadIngest, propertyUpsert } from '@temari/contracts';
 import { and, eq } from 'drizzle-orm';
 import { inboundRecords } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { ingestLead } from '../leads/ingest.ts';
-import type { Handler } from '../pipeline.ts';
+import { loadNeutralProperty } from '../inventory/property.ts';
+import type { EmittedEvent, Handler } from '../pipeline.ts';
 
 export const inboundLoadHandler: Handler = async (tx, input, ctx) => {
   const parsed = inboundLoad.input.parse(input);
@@ -26,11 +27,21 @@ export const inboundLoadHandler: Handler = async (tx, input, ctx) => {
     data: { inbound_record_id: record.id, connection_id: record.connectionId, source: record.source },
   };
 
-  let result;
+  let result: {
+    output: { lead_id?: string; property_id?: string };
+    events: EmittedEvent[];
+  };
+  let loadedProperty = false;
   try {
     const lead = leadIngest.input.safeParse(record.transformed);
-    if (!lead.success) throw new CommandError('invalid_input', 'stored transformed lead is invalid');
-    result = await ingestLead(tx, { ...lead.data, inbound_record_id: record.id }, ctx);
+    if (lead.success) {
+      result = await ingestLead(tx, { ...lead.data, inbound_record_id: record.id }, ctx);
+    } else {
+      const property = propertyUpsert.input.safeParse(record.transformed);
+      if (!property.success) throw new CommandError('invalid_input', 'stored transformed record is invalid');
+      loadedProperty = true;
+      result = await loadNeutralProperty(tx, property.data, ctx);
+    }
   } catch (error) {
     if (!(error instanceof CommandError) || error.code !== 'invalid_input') throw error;
     await tx
@@ -56,12 +67,17 @@ export const inboundLoadHandler: Handler = async (tx, input, ctx) => {
     .update(inboundRecords)
     .set({
       status: 'loaded',
-      leadId: result.output.lead_id,
+      leadId: loadedProperty ? null : result.output.lead_id,
       reason: null,
       blockedPhase: null,
       updatedAt: new Date(),
     })
     .where(eq(inboundRecords.id, record.id));
 
-  return { output: { status: 'loaded', lead_id: result.output.lead_id }, events: result.events };
+  return {
+    output: loadedProperty
+      ? { status: 'loaded', property_id: result.output.property_id }
+      : { status: 'loaded', lead_id: result.output.lead_id },
+    events: result.events,
+  };
 };

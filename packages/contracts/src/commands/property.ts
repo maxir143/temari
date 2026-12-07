@@ -43,7 +43,8 @@ export const propertyUpsert = {
     kind: PropertyKind,
     subtype: z.string().trim().max(60).nullable().optional(),
     name: z.string().trim().min(1).max(200),
-    status: PropertyStatus.default('draft'),
+    // Absent means "keep the stored status"; creation still defaults to draft.
+    status: PropertyStatus.optional(),
     latitude: z.number().min(-90).max(90).nullable().optional(),
     longitude: z.number().min(-180).max(180).nullable().optional(),
     location_labels: PropertyLabels.optional(),

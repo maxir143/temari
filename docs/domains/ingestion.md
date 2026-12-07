@@ -18,7 +18,8 @@ Move every inbound payload through the three [ETL phases](../glossary.md) — ex
 - **Connections belong to one Account; Meta is connected per page and Google Ads per form** — one vendor app serves many Accounts, so tenant identity comes from the connection, not the app.
 - **Verify the connection secret or signature before accepting a payload** — an open receiver is a free write path into another Account.
 - **Transform runs in the worker from an Outbox Event, not in the request** — the mapping may need a vendor call and must not hold the webhook open.
-- **Mappers live in adapters and turn the raw payload into a neutral lead stored on the record** — core sees neutral shapes and does not learn vendor field names.
+- **A neutral transform carries either a lead or a property; load dispatches by shape** — inventory and people share one raw-first record without teaching core vendor field names.
+- **Mappers live in adapters and turn the raw payload into a neutral shape stored on the record** — core sees neutral shapes and does not learn vendor field names.
 - **A retryable vendor failure retries in the record's [lane](../glossary.md) with backoff** — a network blip must not become lost work, and one vendor must not burn unrelated events' attempts.
 - **A paused lane loses nothing: rows wait unclaimed and resume in order** — no lead is lost while a vendor is down.
 - **Load calls `lead.ingest` from the stored neutral lead and retries separately** — a load failure must never repeat the vendor call made in transform.

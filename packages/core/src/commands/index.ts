@@ -11,6 +11,7 @@ import { createConnectionConnectTwilioHandler } from './connection-connect-twili
 import { connectionCreateHandler } from './connection-create.ts';
 import { connectionDisableHandler } from './connection-disable.ts';
 import { connectionLeaseMailboxHandler } from './connection-lease-mailbox.ts';
+import { createConnectionLinkEasyBrokerHandler } from './connection-link-easybroker.ts';
 import { connectionLinkEmailHandler } from './connection-link-email.ts';
 import { connectionReleaseLeaseHandler } from './connection-release-lease.ts';
 import { connectionLinkMetaPageHandler } from './connection-link-meta-page.ts';
@@ -101,6 +102,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'message.retry': messageRetryHandler,
     'message.status': messageStatusHandler,
     'connection.create': connectionCreateHandler,
+    'connection.link_easybroker': createConnectionLinkEasyBrokerHandler(config),
     'connection.link_meta_page': connectionLinkMetaPageHandler,
     'connection.link_email': connectionLinkEmailHandler,
     'connection.lease_mailbox': connectionLeaseMailboxHandler,

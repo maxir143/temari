@@ -45,11 +45,13 @@ export const inboundTransformHandler: Handler = async (tx, input, ctx) => {
     };
   }
 
+  const neutral = parsed.lead ?? parsed.property;
+
   await tx
     .update(inboundRecords)
     .set({
       status: 'transformed',
-      transformed: parsed.lead,
+      transformed: neutral,
       reason: null,
       blockedPhase: null,
       updatedAt: new Date(),
