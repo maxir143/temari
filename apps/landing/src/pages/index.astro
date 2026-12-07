@@ -2,6 +2,7 @@
 import '../styles/global.css';
 
 const PANEL_URL = import.meta.env.PUBLIC_PANEL_URL ?? 'http://localhost:8080';
+const LANDING_URL = import.meta.env.VITE_LANDING_URL ?? 'http://localhost:8081';
 ---
 
 <!doctype html>
@@ -10,7 +11,7 @@ const PANEL_URL = import.meta.env.PUBLIC_PANEL_URL ?? 'http://localhost:8080';
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width" />
     <link rel="icon" type="image/svg+xml" href="/brand/app-icon.svg" />
-    <meta property="og:image" content="/brand/identity.png" />
+    <meta property="og:image" content={new URL('/brand/identity.png', LANDING_URL).href} />
     <meta
       name="description"
       content="Temari atiende, califica y agenda cada lead inmobiliario en 60 segundos, por WhatsApp, sobre las herramientas que ya usas."

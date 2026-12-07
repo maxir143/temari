@@ -95,11 +95,6 @@
     text-underline-offset: 3px;
   }
 
-  /* Coral is a fill/rule only: error and destructive text stays plum. */
-  .text-destructive.text-destructive {
-    color: #201b2d;
-  }
-
   button,
   input,
   textarea,
@@ -112,5 +107,12 @@
   [data-slot='select-content'],
   [data-slot='popover-content'] {
     @apply rounded-lg;
+  }
+}
+
+@layer utilities {
+  /* Coral is a fill/rule only: error and destructive text stays plum. */
+  .text-destructive {
+    color: var(--color-foreground);
   }
 }
