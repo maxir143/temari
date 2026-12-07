@@ -17,7 +17,12 @@ import {
 } from '@temari/core';
 
 type Stream = 'properties' | 'statuses' | 'contacts' | 'contact_requests';
-type StreamState = { since?: string; page?: string; start?: string };
+type StreamState = {
+  since?: string;
+  scanSince?: string;
+  page?: string;
+  completed?: string;
+};
 type Watermark = Partial<Record<Stream, StreamState>>;
 
 export type EasyBrokerPollerConfig = {
@@ -25,7 +30,6 @@ export type EasyBrokerPollerConfig = {
   secretsKey: SecretKey;
   fetchImpl?: typeof fetch;
   handlers?: Partial<Record<CommandName, Handler>>;
-  owner?: string;
   log?: (line: string) => void;
   /** Defaults to one hour. A successful poll keeps the lease until it is due again. */
   leaseSeconds?: number;
@@ -37,9 +41,9 @@ type Lease = {
   connection_id: string;
   account_id: string;
   cursor: string | null;
+  owner: string;
 };
 
-const PROCESS_OWNER = randomUUID();
 const SOURCE = 'easybroker';
 const STREAMS: Stream[] = ['properties', 'statuses', 'contacts', 'contact_requests'];
 const RESOURCES: Record<Stream, 'properties' | 'listing_statuses' | 'contacts' | 'contact_requests'> = {
@@ -67,7 +71,8 @@ function parseCursor(raw: string | null): Watermark {
         result[stream] = {
           ...(typeof value.since === 'string' ? { since: value.since } : {}),
           ...(typeof value.page === 'string' ? { page: value.page } : {}),
-          ...(typeof value.start === 'string' ? { start: value.start } : {}),
+          ...(typeof value.scanSince === 'string' ? { scanSince: value.scanSince } : {}),
+          ...(typeof value.completed === 'string' ? { completed: value.completed } : {}),
         };
       }
     }
@@ -86,16 +91,22 @@ function isEasyBrokerEnvelope(payload: unknown): boolean {
     && 'kind' in payload && typeof (payload as { kind?: unknown }).kind === 'string';
 }
 
-/** Keep the scan's original boundary across resumed pages, then use it as the next cursor. */
+/** The scan filter stays fixed; only its completion boundary advances the next scan. */
 function nextState(page: EasyBrokerPage, state: StreamState, completed: string): StreamState {
-  const start = state.start ?? state.since ?? completed;
-  return page.nextUrl ? { page: page.nextUrl, start } : { since: start };
+  const scanSince = state.page ? state.scanSince : state.since;
+  const boundary = state.completed ?? completed;
+  return page.nextUrl
+    ? {
+      page: page.nextUrl,
+      ...(scanSince ? { scanSince } : {}),
+      completed: boundary,
+    }
+    : { since: boundary };
 }
 
 export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
   const {
-    db, secretsKey, fetchImpl = fetch,
-    owner = PROCESS_OWNER, log = console.log,
+    db, secretsKey, fetchImpl = fetch, log = console.log,
     leaseSeconds = 3600, overlapMs = 5 * 60_000,
   } = config;
 
@@ -116,10 +127,12 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
   }
 
   async function lease(): Promise<Lease | null> {
+    // One owner per acquisition: two concurrent polls cannot commit into each other's lease.
+    const pollOwner = randomUUID();
     const result = await executeCommand(db, 'connection.lease_mailbox', {
-      owner, sources: [SOURCE], lease_seconds: leaseSeconds,
-    }, systemContext(), config.handlers) as Lease | null;
-    return result ?? null;
+      owner: pollOwner, sources: [SOURCE], lease_seconds: leaseSeconds,
+    }, systemContext(), config.handlers) as Omit<Lease, 'owner'> | null;
+    return result ? { ...result, owner: pollOwner } : null;
   }
 
   async function disable(connection: Lease, credentials: string): Promise<void> {
@@ -138,7 +151,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
     const cursor = JSON.stringify(next);
     const result = await executeCommand(db, 'connection.set_cursor', {
       connection_id: connection.connection_id,
-      owner,
+      owner: connection.owner,
       expected_cursor: expected,
       cursor,
     }, context(connection.connection_id, connection.account_id), config.handlers) as { updated: boolean };
@@ -161,7 +174,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
     client: EasyBrokerClient, connection: Lease, state: StreamState,
   ): Promise<EasyBrokerPage> {
     const page = await client.page('properties', {
-      'search[updated_after]': state.since ?? state.start, limit: 50,
+      'search[updated_after]': state.scanSince, limit: 50,
     }, state.page);
     for (const row of page.rows) {
       if (!isRecord(row) || typeof row.public_id !== 'string') continue;
@@ -176,7 +189,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
     client: EasyBrokerClient, connection: Lease, state: StreamState,
   ): Promise<EasyBrokerPage> {
     const page = await client.page('listing_statuses', {
-      'search[updated_after]': state.since ?? state.start, limit: 50,
+      'search[updated_after]': state.scanSince, limit: 50,
     }, state.page);
     for (const row of page.rows) {
       if (!isRecord(row) || typeof row.public_id !== 'string'
@@ -195,7 +208,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
     client: EasyBrokerClient, connection: Lease, state: StreamState,
   ): Promise<EasyBrokerPage> {
     const page = await client.page('contacts', {
-      'search[updated_after]': state.since ?? state.start, limit: 50,
+      'search[updated_after]': state.scanSince, limit: 50,
     }, state.page);
     for (const row of page.rows) {
       if (!isRecord(row)) continue;
@@ -210,7 +223,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
     client: EasyBrokerClient, connection: Lease, state: StreamState,
   ): Promise<EasyBrokerPage> {
     const page = await client.page('contact_requests', {
-      happened_after: state.since ?? state.start, limit: 50,
+      happened_after: state.scanSince, limit: 50,
     }, state.page);
     const contacts = new Map<string, unknown>();
     for (const row of page.rows) {
@@ -265,6 +278,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
         try {
           let pages = 0;
           let state = cursor[stream] ?? {};
+          if (!state.page) state = { ...state, scanSince: state.since, completed };
           do {
             if (pages >= MAX_PAGES_PER_POLL) throw new Error('easybroker page limit exceeded');
             const page = stream === 'properties'

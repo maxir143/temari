@@ -111,6 +111,7 @@ function mapProperty(
       source: 'easybroker',
       external_id: publicId,
       ...(updatedAt ? { observed_at: updatedAt } : {}),
+      ...(listingStatus ? { metadata: { scope: 'lifecycle' } } : {}),
     },
     kind,
     ...(stringValue(property.property_type) ? { subtype: stringValue(property.property_type) } : {}),

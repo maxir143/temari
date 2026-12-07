@@ -32,6 +32,7 @@ Give every other module one narrow way to store and find inventory. Domain rules
 - **Vendor code stays in adapters** — deleting an adapter must not need a data migration (D3).
 - **A vendor status maps to a core status before upsert** — imported inventory never stores vendor status names or invents a new core status.
 - **An omitted status on an update keeps the stored status** — a detail-only feed row must not silently unpublish a property.
+- **Lifecycle updates have their own freshness clock** — an older status replay must not be discarded by a newer detail observation.
 - **An import carries the vendor observation time** — a replay older than the observed row is ignored instead of rolling inventory back.
 
 ## Decisions

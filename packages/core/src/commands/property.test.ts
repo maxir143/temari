@@ -144,6 +144,33 @@ describe('inventory deep module', () => {
     expect(stored.status).toBe('available');
   });
 
+  it('applies a lifecycle update even when detail freshness is newer', async () => {
+    const first = await executeCommand(db, 'property.upsert',
+      house('Lifecycle', '2026-02-01T00:00:00Z'), context(accountA)) as { property_id: string };
+
+    const lifecycle = {
+      ...house('Lifecycle'),
+      property_id: first.property_id,
+      status: 'closed' as const,
+      external: {
+        source: 'easybroker' as const,
+        external_id: 'eb-Lifecycle',
+        observed_at: '2026-01-15T00:00:00Z',
+        metadata: { scope: 'lifecycle' },
+      },
+    };
+    const changed = await executeCommand(db, 'property.upsert', lifecycle, context(accountA)) as {
+      updated: boolean;
+    };
+    const stored = await executeQuery(db, 'property.get', {
+      property_id: first.property_id,
+    }, context(accountA)) as { status: string; operations: unknown[] };
+
+    expect(changed.updated).toBe(true);
+    expect(stored.status).toBe('closed');
+    expect(stored.operations).toHaveLength(1);
+  });
+
   it('treats reordered location labels as the same value', async () => {
     const first = await executeCommand(db, 'property.upsert',
       house('Labels', '2026-01-02T00:00:00Z'), context(accountA)) as { property_id: string };

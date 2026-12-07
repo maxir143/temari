@@ -21,6 +21,7 @@ describe('easybrokerMapper', () => {
       source: 'easybroker',
       external_id: 'EB-XXX123',
       observed_at: '2020-03-02T10:00:00.000Z',
+      metadata: { scope: 'lifecycle' },
     });
     expect(property.kind).toBe('unit');
     expect(property.subtype).toBe('Departamento');
