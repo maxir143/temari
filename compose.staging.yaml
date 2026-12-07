@@ -29,6 +29,7 @@ services:
     image: temari-staging-landing:${DEPLOY_TAG}
     build:
       args:
+        VITE_LANDING_URL: ${VITE_LANDING_URL}
         PUBLIC_API_URL: ${PUBLIC_API_URL}
         PUBLIC_PANEL_URL: ${PUBLIC_PANEL_URL}
     ports: !override
