@@ -4,6 +4,22 @@ import { Email, MailboxSource } from '../common.ts';
 const E164 = z.string().regex(/^\+[1-9]\d{1,14}$/);
 // A Microsoft deltaLink is a full Graph URL, not a short history id.
 const Cursor = z.string().trim().min(1).max(2048);
+const LeaseSource = z.enum(['gmail', 'outlook', 'easybroker']);
+const EasyBrokerBaseUrl = z.enum([
+  'https://api.easybroker.com/v1',
+  'https://api.stagingeb.com/v1',
+]);
+
+/** Internal: store one encrypted EasyBroker key per account. */
+export const connectionLinkEasyBroker = {
+  name: 'connection.link_easybroker',
+  input: z.object({
+    name: z.string().trim().min(1).max(80).default('EasyBroker'),
+    api_key: z.string().trim().min(1).max(500),
+    base_url: EasyBrokerBaseUrl.optional(),
+  }),
+  output: z.object({ connection_id: z.uuid() }),
+} as const;
 
 export const connectionCreate = {
   name: 'connection.create',
@@ -34,12 +50,12 @@ export const connectionLeaseMailbox = {
   input: z.object({
     owner: z.string().trim().min(1).max(200),
     lease_seconds: z.number().int().min(1).max(86_400).default(300),
-    sources: z.array(MailboxSource).min(1).default(['gmail', 'outlook']),
+    sources: z.array(LeaseSource).min(1).default(['gmail', 'outlook']),
   }),
   output: z.object({
     connection_id: z.uuid(),
     account_id: z.uuid(),
-    source: MailboxSource,
+    source: LeaseSource,
     cursor: Cursor.nullable(),
   }).nullable(),
 } as const;

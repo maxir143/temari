@@ -136,9 +136,9 @@ export function createSubscribers({
           return;
         }
 
-        let lead: Awaited<ReturnType<Mapper>>;
+        let neutral: Awaited<ReturnType<Mapper>>;
         try {
-          lead = await mapper(record.payload, { id: connection_id, accountId });
+          neutral = await mapper(record.payload, { id: connection_id, accountId });
         } catch (error) {
           // The outbox retries with backoff; do not block a transient provider failure.
           if (error instanceof RetryableError) throw error;
@@ -146,8 +146,11 @@ export function createSubscribers({
           await transform({ error: reason.slice(0, 500) });
           return;
         }
+        const variant = 'lead' in neutral || 'property' in neutral
+          ? neutral
+          : { lead: neutral };
         try {
-          await transform({ lead });
+          await transform(variant as Record<string, unknown>);
         } catch (error) {
           if (error instanceof CommandError && error.code === 'invalid_input') {
             await transform({ error: error.message.slice(0, 500) });

@@ -1,0 +1,17 @@
+{
+  "kind": "contact",
+  "contact": {
+    "id": 123,
+    "full_name": "John Smith",
+    "phone": "5559090909",
+    "email": "mail@example.com",
+    "phones": [{ "phone": "5551111111", "type": "mobile" }],
+    "emails": ["other@example.com"],
+    "agent": "Jane Johnson",
+    "source": "mydomain.com",
+    "status": "Contacted",
+    "probability": "high",
+    "tags": ["priority", "vip"],
+    "last_activity_at": "2020-03-01T23:26:53.402Z"
+  }
+}

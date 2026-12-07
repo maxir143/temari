@@ -4,6 +4,7 @@ import { type ReactNode } from 'react';
 import { Button } from '../../components/ui/button';
 import { Separator } from '../../components/ui/separator';
 import { command } from '../../lib/api';
+import { EasyBrokerCard } from './EasyBrokerCard';
 import { GoogleAdsCard } from './GoogleAdsCard';
 import { fetchConnections, friendlyError, settingsKeys } from './keys';
 import { OAuthSourceCard } from './OAuthSourceCard';
@@ -84,6 +85,14 @@ export function SourcesTab() {
       <Separator />
       <SourceGroup title="Correo" description="Conecta tus buzones para leer y responder desde Temari.">
         {oauthSources.slice(1).map(oauthCard)}
+      </SourceGroup>
+      <Separator />
+      <SourceGroup title="Propiedades" description="Importa inventario y contactos desde EasyBroker.">
+        <EasyBrokerCard
+          items={byKind('easybroker')}
+          busy={disconnect.isPending}
+          onDisconnect={onDisconnect('easybroker')}
+        />
       </SourceGroup>
     </div>
   );

@@ -30,6 +30,8 @@ Give every other module one narrow way to store and find inventory. Domain rules
 - **Only inventory handlers write inventory tables** — one write path (D1).
 - **Side effects are outbox events** — fan-out must not run inside a request (D2).
 - **Vendor code stays in adapters** — deleting an adapter must not need a data migration (D3).
+- **A vendor status maps to a core status before upsert** — imported inventory never stores vendor status names or invents a new core status.
+- **An import carries the vendor observation time** — a replay older than the observed row is ignored instead of rolling inventory back.
 
 ## Decisions
 

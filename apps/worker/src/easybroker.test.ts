@@ -1,0 +1,161 @@
+import { createDefaultHandlers, executeCommand, newId, type Db } from '@temari/core';
+import { createTestDb, decodeSecretsKey, encryptSecret, schema } from '@temari/core/testing';
+import { describe, expect, it, vi } from 'vitest';
+import { drainOnce } from './drain.ts';
+import { createEasyBrokerPoller } from './easybroker.ts';
+import { createMappers } from './mappers.ts';
+import { createSubscribers } from './subscribers.ts';
+
+const ACCOUNT = '018f0000-0000-7000-8000-00000000000a';
+const SECRETS_KEY = decodeSecretsKey(`${'a'.repeat(43)}=`);
+const API_KEY = 'eb-test-key';
+
+const property = {
+  public_id: 'EB-C1',
+  title: 'Departamento en renta',
+  property_type: 'Departamento',
+  location: { name: 'Condesa, Ciudad de México', latitude: 19.4, longitude: -99.2 },
+  operations: [{ type: 'rental', amount: 20000, currency: 'MXN' }],
+  updated_at: '2026-01-01T00:00:00Z',
+};
+const contact = {
+  id: 101,
+  full_name: 'Ana Ruiz',
+  phones: [{ phone: '5512345678' }],
+  emails: [{ email: 'ana@example.com' }],
+  status: 'Nuevo',
+  updated_at: '2026-01-01T00:00:00Z',
+};
+const request = {
+  id: 501,
+  contact_id: 101,
+  property_id: 'EB-C1',
+  message: '¿Sigue disponible?',
+  happened_at: '2026-01-01T01:00:00Z',
+};
+
+function response(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200, headers: { 'content-type': 'application/json' },
+  });
+}
+
+function page(content: unknown[]) {
+  return { pagination: { limit: 50, page: 1, total: content.length, next_page: null }, content };
+}
+
+function fakeFetch() {
+  return vi.fn(async (input: string | URL | Request) => {
+    const url = new URL(String(input));
+    const path = url.pathname;
+    if (path.endsWith('/properties')) return response(page([property]));
+    if (path.endsWith('/listing_statuses')) {
+      return response(page([{ public_id: 'EB-C1', status: 'published', updated_at: '2026-01-01T02:00:00Z' }]));
+    }
+    if (path.endsWith('/properties/EB-C1')) return response(property);
+    if (path.endsWith('/contacts')) return response(page([{ id: 101 }]));
+    if (path.endsWith('/contacts/101')) return response(contact);
+    if (path.endsWith('/contact_requests')) return response(page([request]));
+    throw new Error(`unexpected fetch: ${path}`);
+  });
+}
+
+async function seed(db: Db): Promise<string> {
+  const connectionId = newId();
+  await db.insert(schema.accounts).values({
+    id: ACCOUNT, name: 'Broker', country: 'MX', timezone: 'America/Mexico_City',
+  });
+  await db.insert(schema.connections).values({
+    id: connectionId,
+    accountId: ACCOUNT,
+    source: 'easybroker',
+    name: 'EB',
+    credentials: encryptSecret(JSON.stringify({ api_key: API_KEY }), SECRETS_KEY),
+    status: 'active',
+  });
+  return connectionId;
+}
+
+describe('EasyBroker poller', () => {
+  it('loads properties and contacts once and fences the sync cursor', async () => {
+    const db = await createTestDb();
+    const connectionId = await seed(db);
+    const fetchImpl = fakeFetch();
+    const handlers = createDefaultHandlers({ secretsKey: SECRETS_KEY });
+    const poller = createEasyBrokerPoller({ db, secretsKey: SECRETS_KEY, fetchImpl, handlers });
+    const drain = async () => {
+      const subs = createSubscribers({ db, handlers, mappers: createMappers(), mailer: { send: async () => {} } });
+      for (let round = 0; round < 5; round += 1) {
+        if (await drainOnce(db, subs) === 0) return;
+      }
+      throw new Error('outbox did not settle');
+    };
+
+    await poller.pollOnce(Date.now());
+    await drain();
+
+    const records = await db.select().from(schema.inboundRecords);
+    const properties = await db.select().from(schema.properties);
+    const leads = await db.select().from(schema.leads);
+    const inquiries = await db.select().from(schema.leadInquiries);
+    const connection = (await db.select().from(schema.connections))
+      .find((row) => row.id === connectionId);
+    const cursor = JSON.parse(connection?.cursor ?? '{}') as Record<string, string>;
+
+    expect(records).toHaveLength(3);
+    expect(properties).toHaveLength(1);
+    expect(leads).toHaveLength(1);
+    expect(inquiries).toHaveLength(2);
+    expect(Object.keys(cursor).sort()).toEqual(['contact_requests', 'contacts', 'properties', 'statuses']);
+
+    // Release the finished lease, then replay with the stored watermark.
+    if (!connection?.leaseOwner) throw new Error('test lease missing');
+    await executeCommand(db, 'connection.release_lease', {
+      connection_id: connectionId,
+      owner: connection.leaseOwner,
+    }, {
+      accountId: ACCOUNT,
+      actor: { type: 'system', id: 'test' },
+      correlationId: 'easybroker_test',
+    });
+    await poller.pollOnce(Date.now() + 3_700_000);
+    await drain();
+
+    expect(await db.select().from(schema.inboundRecords)).toHaveLength(3);
+    expect(await db.select().from(schema.leads)).toHaveLength(1);
+    expect(await db.select().from(schema.leadInquiries)).toHaveLength(2);
+  });
+
+  it('leaves every watermark untouched when a later stream fails', async () => {
+    const db = await createTestDb();
+    const connectionId = await seed(db);
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith('/properties') || path.endsWith('/listing_statuses')) {
+        return response(page([{ public_id: 'EB-C1' }]));
+      }
+      return new Response('{}', { status: 500 });
+    });
+    const poller = createEasyBrokerPoller({ db, secretsKey: SECRETS_KEY, fetchImpl });
+
+    await poller.pollOnce(Date.now());
+
+    const connection = (await db.select().from(schema.connections))
+      .find((row) => row.id === connectionId);
+    expect(connection?.cursor).toBeNull();
+    expect(await db.select().from(schema.inboundRecords)).toHaveLength(0);
+  });
+
+  it('disables the connection on an invalid key', async () => {
+    const db = await createTestDb();
+    const connectionId = await seed(db);
+    const fetchImpl = vi.fn(async () => new Response(JSON.stringify({ error: 'invalid' }), { status: 401 }));
+    const poller = createEasyBrokerPoller({ db, secretsKey: SECRETS_KEY, fetchImpl });
+
+    await poller.pollOnce(Date.now());
+
+    const row = (await db.select().from(schema.connections))
+      .find((item) => item.id === connectionId);
+    expect(row?.status).toBe('disabled');
+  });
+});

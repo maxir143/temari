@@ -17,6 +17,7 @@ One [Lead](../glossary.md) per [Account](../glossary.md), found by any of its ph
 - **When a phone and an email match different Leads, the phone wins and the conflict is recorded** — a number is a stronger identity signal than an address a person can change.
 - **A reinquiry appends an inquiry only; it does not rewrite Lead fields or contacts** — filling or replacing details later needs its own explicit Command.
 - **Lead stage and assistant state stay separate fields** — a person can be contacted while the assistant is paused or handed off.
+- **A vendor's contact status stays in attributes, not in lead stage** — statuses are account-specific labels; only guarded stage transitions move the funnel.
 - **An invalid contact set is rejected, not stored as a contactless Lead** — a Lead without a reachable contact cannot move the first-contact metric.
 - **`lead.ingest` accepts at most 10 contacts** — why: TODO(owner).
 - **Invalid contacts are skipped; the call is rejected only when none remain** — a Lead without a reachable contact cannot move the first-contact metric.

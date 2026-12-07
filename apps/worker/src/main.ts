@@ -1,4 +1,5 @@
 import { createDb, createDefaultHandlers, decodeSecretsKey } from '@temari/core';
+import { createEasyBrokerPoller } from './easybroker.ts';
 import { createAssistantModelResolver } from './assistant/model.ts';
 import { createEmailOutbound } from './channels.ts';
 import { drainOnce } from './drain.ts';
@@ -56,6 +57,14 @@ async function main(): Promise<void> {
   const mailPollMs = configuredMailPoll === undefined ? 60_000 : Number(configuredMailPoll);
   if (!Number.isInteger(mailPollMs) || mailPollMs <= 0) {
     console.error(`MAIL_POLL_MS must be a positive integer, received ${JSON.stringify(configuredMailPoll)}`);
+    process.exit(1);
+  }
+
+  const configuredEasyBrokerPoll = process.env.EASYBROKER_POLL_MS;
+  const easyBrokerPollMs = configuredEasyBrokerPoll === undefined
+    ? 3_600_000 : Number(configuredEasyBrokerPoll);
+  if (!Number.isInteger(easyBrokerPollMs) || easyBrokerPollMs <= 0) {
+    console.error(`EASYBROKER_POLL_MS must be a positive integer, received ${JSON.stringify(configuredEasyBrokerPoll)}`);
     process.exit(1);
   }
 
@@ -125,6 +134,10 @@ async function main(): Promise<void> {
     db, secretsKey, oauth: googleOAuth, microsoft: microsoftOAuth, minIntervalMs: mailPollMs,
     handlers,
   });
+  const easyBroker = createEasyBrokerPoller({
+    db, secretsKey, fetchImpl: twilioFetch, handlers,
+    leaseSeconds: Math.floor(easyBrokerPollMs / 1000),
+  });
 
   let stopping = false;
   process.on('SIGTERM', () => {
@@ -135,12 +148,17 @@ async function main(): Promise<void> {
   });
 
   let lastMailPoll = 0;
+  let lastEasyBrokerPoll = 0;
   while (!stopping) {
     try {
       const now = Date.now();
       if (now - lastMailPoll >= mailPollMs) {
         await mailbox.pollOnce(now);
         lastMailPoll = now;
+      }
+      if (now - lastEasyBrokerPoll >= easyBrokerPollMs) {
+        await easyBroker.pollOnce(now);
+        lastEasyBrokerPoll = now;
       }
       const processed = await drainOnce(db, subs);
       if (processed === 0 && !stopping) {

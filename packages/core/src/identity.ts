@@ -59,6 +59,7 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'message.status': 'internal',
   'connection.create': 'connections:write',
   'connection.connect_twilio': 'connections:write',
+  'connection.link_easybroker': 'connections:write',
   'connection.link_meta_page': 'internal',
   'connection.link_email': 'internal',
   'connection.lease_mailbox': 'internal',

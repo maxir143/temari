@@ -285,6 +285,18 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   };
 }
 
+/** The one inventory write entry point for neutral patches, direct or from an inbound record. */
+export async function loadNeutralProperty(
+  tx: Tx, input: UpsertInput, ctx: CommandContext,
+): Promise<Result> {
+  const known = input.property_id ?? (input.external
+    ? await findExternalRefPropertyId(
+      tx, ctx.accountId!, input.external.source, input.external.external_id,
+    )
+    : null);
+  return known ? upsertProperty(tx, input, ctx) : createProperty(tx, input, ctx);
+}
+
 /** Merge is user-initiated identity resolution: refs move, children dedupe by key, newest wins. */
 export async function mergeProperties(
   tx: Tx, input: MergeInput, ctx: CommandContext,
