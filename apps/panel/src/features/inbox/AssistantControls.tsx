@@ -1,6 +1,7 @@
 import { useMutation } from '@tanstack/react-query';
 import { command } from '../../lib/api';
 import { Button } from '../../components/ui/button';
+import { AssistantAvatar } from './AssistantAvatar';
 import { invalidateLead } from './keys';
 import type { Lead } from './types';
 
@@ -21,7 +22,11 @@ export function AssistantControls({ lead }: { lead: Lead }) {
 
   return (
     <div className="flex flex-col items-end gap-1">
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <AssistantAvatar
+          mood={lead.assistant_state === 'active' ? 'ready' : 'resting'}
+          className="size-5"
+        />
         {lead.assistant_state === 'active' && (
           <Button disabled={handoff.isPending} onClick={() => handoff.mutate()}>
             {handoff.isPending ? 'Tomando control…' : 'Tomar control'}
