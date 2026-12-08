@@ -17,6 +17,8 @@ export const importOverview = {
         // Stored watermarks are text; an old non-ISO value must not fail the read.
         since: z.string().nullable(),
         completed: z.string().nullable(),
+        // Start of an unfinished scan: `completed` is still its pending target.
+        scanSince: z.string().nullable(),
         last_error: z.string().nullable(),
         last_error_at: z.string().nullable(),
       })),

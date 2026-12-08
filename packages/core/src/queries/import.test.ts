@@ -135,7 +135,7 @@ describe('import queries', () => {
         connection_id: string;
         source: string;
         status: string;
-        streams: { stream: string; since: string | null; completed: string | null; last_error: string | null; last_error_at: string | null }[];
+        streams: { stream: string; since: string | null; scanSince: string | null; completed: string | null; last_error: string | null; last_error_at: string | null }[];
         counts: { properties: number | null; leads: number; blocked: number };
       }[];
     };
@@ -155,6 +155,7 @@ describe('import queries', () => {
     });
     expect(item.streams[1]).toMatchObject({
       since: null,
+      scanSince: '2026-01-01T00:00:00.000Z',
       completed: '2026-01-02T00:00:00.000Z',
       last_error: 'easybroker page limit exceeded',
       last_error_at: '2026-01-03T00:00:00.000Z',
@@ -162,7 +163,6 @@ describe('import queries', () => {
 
     const serialized = JSON.stringify(result);
     expect(serialized).not.toContain('cursor');
-    expect(serialized).not.toContain('scanSince');
     expect(serialized).not.toContain('api.easybroker.com');
   });
 

@@ -180,7 +180,7 @@ function ImportCard({ item }: { item: OverviewItem }) {
       </div>
       <p className="text-sm text-muted-foreground">
         {item.counts.properties !== null && (
-          <>Propiedades importadas: {item.counts.properties} · </>
+          <>Propiedades (toda la fuente): {item.counts.properties} · </>
         )}
         Leads importados: {item.counts.leads}
         {' · '}Bloqueados: {item.counts.blocked}
@@ -202,7 +202,7 @@ function ImportCard({ item }: { item: OverviewItem }) {
                     {streamLabels[stream.stream]}
                   </th>
                   <td className="px-3 py-2 text-muted-foreground">
-                    {formatDate(stream.since ?? stream.completed)}
+                    {formatDate(stream.since ?? stream.scanSince)}
                   </td>
                   <td className="px-3 py-2">
                     {stream.last_error ? (

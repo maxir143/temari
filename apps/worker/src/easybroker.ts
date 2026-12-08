@@ -110,9 +110,25 @@ function slimCursor(cursor: Watermark): Watermark {
     // An unfinished scan resumes from its own start, not from `completed`: promoting the
     // completion boundary while pages are pending would skip every unprocessed row.
     const since = state.page ? state.scanSince : state.since ?? state.completed;
-    if (since) result[stream] = { since };
+    if (!since) continue;
+    result[stream] = {
+      since,
+      ...(typeof state.last_error === 'string' ? { last_error: state.last_error } : {}),
+      ...(typeof state.last_error_at === 'string' ? { last_error_at: state.last_error_at } : {}),
+    };
   }
   return result;
+}
+
+/** Order-independent shape for hashing: the same row must yield the same key. */
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (isRecord(value)) {
+    const result: Record<string, unknown> = {};
+    for (const key of Object.keys(value).sort()) result[key] = canonical(value[key]);
+    return result;
+  }
+  return value;
 }
 
 /**
@@ -216,26 +232,19 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
       row_id: rowId(row),
       reason: trimmed,
     }));
-    // A skipped row is a failure worth showing later; a write failure must not stop the poll.
-    try {
-      await executeCommand(db, 'inbound.skip', {
-        connection_id: connection.connection_id,
-        dedup_key: skipKey(stream, row),
-        reason: trimmed,
-        payload: invalidRow ? row : { kind: stream, row },
-      }, context(connection.connection_id, connection.account_id), config.handlers);
-    } catch (error) {
-      log(JSON.stringify({
-        event: 'easybroker.skip_failed', stream,
-        reason: (error instanceof Error ? error.message : String(error)).slice(0, 200),
-      }));
-    }
+    // A skip that cannot be stored fails the stream: advancing would drop the row silently.
+    await executeCommand(db, 'inbound.skip', {
+      connection_id: connection.connection_id,
+      dedup_key: skipKey(stream, row),
+      reason: trimmed,
+      payload: invalidRow ? row : { kind: stream, row },
+    }, context(connection.connection_id, connection.account_id), config.handlers);
   }
 
   /** Stable per row: re-polling the same bad row updates one record instead of adding more. */
   function skipKey(stream: Stream, row: unknown): string {
     const id = rowId(row);
-    const tail = id ?? createHash('sha256').update(JSON.stringify(row) ?? '').digest('hex');
+    const tail = id ?? createHash('sha256').update(JSON.stringify(canonical(row)) ?? '').digest('hex');
     return `easybroker:skip:${stream}:${tail}`.slice(0, 200);
   }
 
@@ -329,7 +338,8 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
     }, state.page);
     const contacts = new Map<string, unknown>();
     for (const row of page.rows) {
-      if (!isRecord(row) || row.id === undefined || row.id === null) {
+      if (!isRecord(row) || row.id === undefined || row.id === null
+        || `easybroker:contact_request:${String(row.id)}`.length > 200) {
         await rowSkipped(connection, 'contact_requests', row, 'invalid_row', true);
         continue;
       }

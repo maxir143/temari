@@ -146,6 +146,13 @@ describe('EasyBrokerClient', () => {
       .rejects.toBeInstanceOf(EasyBrokerError);
   });
 
+  it('treats an unreadable response body as retryable, not a permanent row failure', async () => {
+    const fetchImpl: typeof fetch = async () => new Response('not json', {
+      status: 200, headers: { 'content-type': 'application/json' },
+    });
+    await expect(client(fetchImpl).getProperty('EB-1')).rejects.toBeInstanceOf(EasyBrokerRetryableError);
+  });
+
   it('retries 429 with Retry-After and succeeds, without disclosing the key', async () => {
     let calls = 0;
     const waits: number[] = [];

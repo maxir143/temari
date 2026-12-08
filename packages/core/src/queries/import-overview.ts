@@ -6,6 +6,7 @@ import type { QueryHandler } from './pipeline.ts';
 type Stream = 'properties' | 'statuses' | 'contacts' | 'contact_requests';
 type StreamState = {
   since?: string;
+  scanSince?: string;
   completed?: string;
   last_error?: string;
   last_error_at?: string;
@@ -27,6 +28,7 @@ function parseStreams(raw: string | null): Partial<Record<Stream, StreamState>> 
       if (!isRecord(value)) continue;
       result[stream] = {
         ...(typeof value.since === 'string' ? { since: value.since } : {}),
+        ...(typeof value.scanSince === 'string' ? { scanSince: value.scanSince } : {}),
         ...(typeof value.completed === 'string' ? { completed: value.completed } : {}),
         ...(typeof value.last_error === 'string' ? { last_error: value.last_error } : {}),
         ...(typeof value.last_error_at === 'string' ? { last_error_at: value.last_error_at } : {}),
@@ -119,6 +121,7 @@ export const importOverviewHandler: QueryHandler = async (tx, input, ctx) => {
             stream,
             since: streams[stream]?.since ?? null,
             completed: streams[stream]?.completed ?? null,
+            scanSince: streams[stream]?.scanSince ?? null,
             last_error: streams[stream]?.last_error ?? null,
             last_error_at: streams[stream]?.last_error_at ?? null,
           }))

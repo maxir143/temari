@@ -297,7 +297,81 @@ describe('EasyBroker poller', () => {
     const cursor = JSON.parse(connection?.cursor ?? '{}') as Record<string, Record<string, unknown>>;
     // Over the storage bound the cursor is slimmed: an unfinished scan restarts from its
     // own start, so no unprocessed row is skipped.
-    expect(cursor.statuses).toEqual({ since: 'SCAN-START' });
+    expect(cursor.statuses).toMatchObject({ since: 'SCAN-START' });
+    // The failure stays visible: slimming may drop page links, never the stored error.
+    expect(cursor.statuses?.last_error).toBe('easybroker status 500');
+    expect(typeof cursor.statuses?.last_error_at).toBe('string');
+  });
+
+  it('fails the stream when a skipped row cannot be stored instead of advancing the cursor', async () => {
+    const db = await createTestDb();
+    const connectionId = await seed(db);
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith('/properties')) return response(page([{ public_id: 'EB-BAD' }]));
+      if (path.endsWith('/properties/EB-BAD')) return new Response('{}', { status: 404 });
+      return response(page([]));
+    });
+    const handlers = {
+      ...createDefaultHandlers({ secretsKey: SECRETS_KEY }),
+      'inbound.skip': async () => { throw new Error('skip write failed'); },
+    };
+    await createEasyBrokerPoller({ db, secretsKey: SECRETS_KEY, fetchImpl, handlers })
+      .pollOnce(Date.now());
+
+    expect(await db.select().from(schema.inboundRecords)).toHaveLength(0);
+    const connection = (await db.select().from(schema.connections))
+      .find((row) => row.id === connectionId);
+    const cursor = JSON.parse(connection?.cursor ?? '{}') as Record<string, Record<string, unknown>>;
+    // The failure is stored, and the watermark holds so the page is rescanned.
+    expect(cursor.properties?.last_error).toBe('skip write failed');
+    expect(cursor.properties).not.toHaveProperty('since');
+  });
+
+  it('hashes an id-less row independently of its key order', async () => {
+    const db = await createTestDb();
+    await seed(db);
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith('/contacts')) {
+        return response(page([
+          { name: 'Ana', email: 'ana@example.com' },
+          { email: 'ana@example.com', name: 'Ana' },
+        ]));
+      }
+      return response(page([]));
+    });
+    await createEasyBrokerPoller({ db, secretsKey: SECRETS_KEY, fetchImpl })
+      .pollOnce(Date.now());
+
+    // Same row, reordered keys: one blocked record updated in place, never two records.
+    const blocked = (await db.select().from(schema.inboundRecords))
+      .filter((row) => row.status === 'blocked');
+    expect(blocked).toHaveLength(1);
+    expect(blocked[0]?.attempts).toBe(1);
+  });
+
+  it('blocks a contact request whose id cannot fit the dedup key and keeps the next row', async () => {
+    const db = await createTestDb();
+    await seed(db);
+    const longId = 'x'.repeat(200);
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith('/contacts')) return response(page([{ id: 101 }]));
+      if (path.endsWith('/contacts/101')) return response(contact);
+      if (path.endsWith('/contact_requests')) {
+        return response(page([{ ...request, id: longId }, request]));
+      }
+      return response(page([]));
+    });
+    await createEasyBrokerPoller({ db, secretsKey: SECRETS_KEY, fetchImpl })
+      .pollOnce(Date.now());
+
+    const records = await db.select().from(schema.inboundRecords);
+    const blocked = records.filter((row) => row.status === 'blocked');
+    expect(blocked).toHaveLength(1);
+    expect(blocked[0]).toMatchObject({ reason: 'invalid_row' });
+    expect(records.some((row) => row.dedupKey === 'easybroker:contact_request:501')).toBe(true);
   });
 
   it('disables the connection on an invalid key', async () => {

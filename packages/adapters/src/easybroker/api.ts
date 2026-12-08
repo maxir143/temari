@@ -151,7 +151,8 @@ export class EasyBrokerClient {
       try {
         return await response.json();
       } catch {
-        throw new EasyBrokerError('easybroker invalid json');
+        // A body-read failure is a transport problem: retrying the stream can recover it.
+        throw new EasyBrokerRetryableError('easybroker invalid json');
       }
     }
     throw new EasyBrokerRetryableError('easybroker retry exhausted');
