@@ -70,6 +70,7 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'inbound.transform': 'internal',
   'inbound.load': 'internal',
   'inbound.replay': 'connections:write',
+  'inbound.skip': 'internal',
   'waitlist.join': 'public',
   'webhook.create': 'webhooks:write',
   'webhook.delete': 'webhooks:write',
@@ -92,6 +93,8 @@ export const QUERY_ACCESS: Record<QueryName, Scope> = {
   'lead.messages': 'leads:read',
   'webhook.list': 'webhooks:write',
   'lane.list': 'connections:write',
+  'import.overview': 'connections:write',
+  'import.records': 'connections:write',
 };
 
 export function authorize(ctx: CommandContext, name: CommandName): void {

@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   EASYBROKER_PROD, EASYBROKER_STAGING, EasyBrokerAuthError, EasyBrokerClient,
   type EasyBrokerPage,
@@ -22,6 +22,9 @@ type StreamState = {
   scanSince?: string;
   page?: string;
   completed?: string;
+  // Kept in the committed watermark so a failed stream stays visible in the panel.
+  last_error?: string;
+  last_error_at?: string;
 };
 type Watermark = Partial<Record<Stream, StreamState>>;
 
@@ -73,6 +76,8 @@ function parseCursor(raw: string | null): Watermark {
           ...(typeof value.page === 'string' ? { page: value.page } : {}),
           ...(typeof value.scanSince === 'string' ? { scanSince: value.scanSince } : {}),
           ...(typeof value.completed === 'string' ? { completed: value.completed } : {}),
+          ...(typeof value.last_error === 'string' ? { last_error: value.last_error } : {}),
+          ...(typeof value.last_error_at === 'string' ? { last_error_at: value.last_error_at } : {}),
         };
       }
     }
@@ -80,6 +85,10 @@ function parseCursor(raw: string | null): Watermark {
   } catch {
     return {};
   }
+}
+
+function message(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -185,15 +194,37 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
   }
 
   /** Never log the row payload or key: an id and a short reason are enough to triage. */
-  function rowSkipped(
-    stream: Stream, row: unknown, reason: string,
-  ): void {
+  async function rowSkipped(
+    connection: Lease, stream: Stream, row: unknown, reason: string, invalidRow = false,
+  ): Promise<void> {
+    const trimmed = reason.slice(0, 200);
     log(JSON.stringify({
       event: 'easybroker.row_skipped',
       stream,
       row_id: rowId(row),
-      reason: reason.slice(0, 200),
+      reason: trimmed,
     }));
+    // A skipped row is a failure worth showing later; a write failure must not stop the poll.
+    try {
+      await executeCommand(db, 'inbound.skip', {
+        connection_id: connection.connection_id,
+        dedup_key: skipKey(stream, row),
+        reason: trimmed,
+        payload: invalidRow ? row : { kind: stream, row },
+      }, context(connection.connection_id, connection.account_id), config.handlers);
+    } catch (error) {
+      log(JSON.stringify({
+        event: 'easybroker.skip_failed', stream,
+        reason: (error instanceof Error ? error.message : String(error)).slice(0, 200),
+      }));
+    }
+  }
+
+  /** Stable per row: re-polling the same bad row updates one record instead of adding more. */
+  function skipKey(stream: Stream, row: unknown): string {
+    const id = rowId(row);
+    const tail = id ?? createHash('sha256').update(JSON.stringify(row) ?? '').digest('hex');
+    return `easybroker:skip:${stream}:${tail}`.slice(0, 200);
   }
 
   function rowId(row: unknown): string | null {
@@ -210,7 +241,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
     }, state.page);
     for (const row of page.rows) {
       if (!isRecord(row) || typeof row.public_id !== 'string') {
-        rowSkipped('properties', row, 'invalid_row');
+        await rowSkipped(connection, 'properties', row, 'invalid_row', true);
         continue;
       }
       try {
@@ -219,7 +250,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
         await accept(connection, { kind: 'property', property, listing_status: null });
       } catch (error) {
         if (error instanceof EasyBrokerAuthError) throw error;
-        rowSkipped('properties', row, error instanceof Error ? error.message : String(error));
+        await rowSkipped(connection, 'properties', row, message(error));
       }
     }
     return page;
@@ -234,7 +265,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
     for (const row of page.rows) {
       if (!isRecord(row) || typeof row.public_id !== 'string'
         || typeof row.status !== 'string' || typeof row.updated_at !== 'string') {
-        rowSkipped('statuses', row, 'invalid_row');
+        await rowSkipped(connection, 'statuses', row, 'invalid_row', true);
         continue;
       }
       try {
@@ -246,7 +277,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
         });
       } catch (error) {
         if (error instanceof EasyBrokerAuthError) throw error;
-        rowSkipped('statuses', row, error instanceof Error ? error.message : String(error));
+        await rowSkipped(connection, 'statuses', row, message(error));
       }
     }
     return page;
@@ -261,7 +292,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
     for (const row of page.rows) {
       if (!isRecord(row)
         || (!Number.isInteger(row.id) && typeof row.id !== 'string')) {
-        rowSkipped('contacts', row, 'invalid_row');
+        await rowSkipped(connection, 'contacts', row, 'invalid_row', true);
         continue;
       }
       try {
@@ -269,7 +300,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
         await accept(connection, { kind: 'contact', contact });
       } catch (error) {
         if (error instanceof EasyBrokerAuthError) throw error;
-        rowSkipped('contacts', row, error instanceof Error ? error.message : String(error));
+        await rowSkipped(connection, 'contacts', row, message(error));
       }
     }
     return page;
@@ -284,7 +315,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
     const contacts = new Map<string, unknown>();
     for (const row of page.rows) {
       if (!isRecord(row) || row.id === undefined || row.id === null) {
-        rowSkipped('contact_requests', row, 'invalid_row');
+        await rowSkipped(connection, 'contact_requests', row, 'invalid_row', true);
         continue;
       }
       try {
@@ -302,7 +333,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
         );
       } catch (error) {
         if (error instanceof EasyBrokerAuthError) throw error;
-        rowSkipped('contact_requests', row, error instanceof Error ? error.message : String(error));
+        await rowSkipped(connection, 'contact_requests', row, message(error));
       }
     }
     return page;
@@ -362,11 +393,18 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
             authFailure = error;
             break;
           }
+          const reason = message(error).slice(0, 200);
           log(JSON.stringify({
             event: 'easybroker.stream_failed', connection_id: connection.connection_id,
             stream,
-            reason: (error instanceof Error ? error.message : String(error)).slice(0, 500),
+            reason: message(error).slice(0, 500),
           }));
+          // Persist the failure in this stream's watermark; other streams keep their state.
+          cursor = {
+            ...cursor,
+            [stream]: { ...(cursor[stream] ?? {}), last_error: reason, last_error_at: new Date().toISOString() },
+          };
+          expected = await commitCursor(connection, expected, cursor);
         }
       }
       if (authFailure) {

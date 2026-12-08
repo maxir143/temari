@@ -3,6 +3,7 @@ import { cn } from '../../lib/utils';
 
 const tabs = [
   { to: '/ajustes/fuentes', label: 'Fuentes y canales' },
+  { to: '/ajustes/importaciones', label: 'Importaciones' },
   { to: '/ajustes/claves', label: 'Claves y modelos' },
   { to: '/ajustes/disponibilidad', label: 'Disponibilidad' },
   { to: '/ajustes/webhooks', label: 'Webhooks' },

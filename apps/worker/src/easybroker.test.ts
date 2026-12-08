@@ -144,9 +144,49 @@ describe('EasyBroker poller', () => {
 
     const connection = (await db.select().from(schema.connections))
       .find((row) => row.id === connectionId);
-    const cursor = JSON.parse(connection?.cursor ?? '{}') as Record<string, unknown>;
-    expect(Object.keys(cursor)).toEqual(['properties', 'statuses']);
-    expect(await db.select().from(schema.inboundRecords)).toHaveLength(1);
+    const cursor = JSON.parse(connection?.cursor ?? '{}') as Record<string, Record<string, unknown>>;
+    // The failing streams keep their slot and carry the error; the healthy ones still advance.
+    expect(Object.keys(cursor).sort()).toEqual(['contact_requests', 'contacts', 'properties', 'statuses']);
+    expect(cursor.properties).toHaveProperty('since');
+    expect(cursor.contacts?.last_error).toBeDefined();
+    expect(cursor.contacts?.last_error_at).toBeDefined();
+    // One accepted property detail, plus the statuses row its own stream skipped.
+    const records = await db.select().from(schema.inboundRecords);
+    expect(records.map((row) => row.status).sort()).toEqual(['blocked', 'received']);
+  });
+
+  it('drops the stored stream error after a successful pass', async () => {
+    const db = await createTestDb();
+    const connectionId = await seed(db);
+    const failing = vi.fn(async (input: string | URL | Request) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith('/properties')) return response(page([property]));
+      if (path.endsWith('/properties/EB-C1')) return response(property);
+      return new Response('{}', { status: 500 });
+    });
+    await createEasyBrokerPoller({ db, secretsKey: SECRETS_KEY, fetchImpl: failing })
+      .pollOnce(Date.now());
+
+    const leased = (await db.select().from(schema.connections))
+      .find((row) => row.id === connectionId);
+    if (!leased?.leaseOwner) throw new Error('test lease missing');
+    await executeCommand(db, 'connection.release_lease', {
+      connection_id: connectionId,
+      owner: leased.leaseOwner,
+    }, {
+      accountId: ACCOUNT,
+      actor: { type: 'system', id: 'test' },
+      correlationId: 'easybroker_test',
+    });
+
+    await createEasyBrokerPoller({ db, secretsKey: SECRETS_KEY, fetchImpl: fakeFetch() })
+      .pollOnce(Date.now() + 3_700_000);
+
+    const connection = (await db.select().from(schema.connections))
+      .find((row) => row.id === connectionId);
+    const cursor = JSON.parse(connection?.cursor ?? '{}') as Record<string, Record<string, unknown>>;
+    expect(cursor.contacts).not.toHaveProperty('last_error');
+    expect(cursor.contact_requests).not.toHaveProperty('last_error_at');
   });
 
   it('skips a bad detail row and still ingests the next row and commits the cursor', async () => {
@@ -181,11 +221,22 @@ describe('EasyBroker poller', () => {
     const skipped = logs.map((line) => JSON.parse(line) as Record<string, unknown>)
       .filter((line) => line.event === 'easybroker.row_skipped');
 
+    const accepted = records.filter((row) => row.status !== 'blocked');
+    const blocked = records.filter((row) => row.status === 'blocked');
     expect(properties).toHaveLength(0);
-    expect(records).toHaveLength(4);
-    expect(records.map((row) => (row.payload as { property?: { public_id?: string } }).property?.public_id))
+    expect(accepted).toHaveLength(4);
+    expect(accepted.map((row) => (row.payload as { property?: { public_id?: string } }).property?.public_id))
       .toContain('EB-GOOD');
-    expect(JSON.stringify(records)).not.toContain('EB-BAD');
+    expect(JSON.stringify(accepted)).not.toContain('EB-BAD');
+    // The skipped row is persisted so the panel can show the failure.
+    expect(blocked).toHaveLength(1);
+    expect(blocked[0]).toMatchObject({
+      source: 'easybroker',
+      status: 'blocked',
+      blockedPhase: 'transform',
+      reason: 'easybroker status 404',
+      dedupKey: 'easybroker:skip:properties:EB-BAD',
+    });
     expect(cursor.properties).toHaveProperty('since');
     expect(cursor.properties).not.toHaveProperty('page');
     expect(skipped).toEqual([expect.objectContaining({

@@ -3,6 +3,8 @@ import { accountMeHandler } from './account-me.ts';
 import { availabilityListHandler } from './availability-list.ts';
 import { connectionListHandler } from './connection-list.ts';
 import { eventListHandler } from './event-list.ts';
+import { importOverviewHandler } from './import-overview.ts';
+import { importRecordsHandler } from './import-records.ts';
 import { laneListHandler } from './lane-list.ts';
 import { leadGetHandler } from './lead-get.ts';
 import { leadListHandler } from './lead-list.ts';
@@ -28,4 +30,6 @@ export const defaultQueryHandlers = {
   'lead.messages': leadMessagesHandler,
   'webhook.list': webhookListHandler,
   'lane.list': laneListHandler,
+  'import.overview': importOverviewHandler,
+  'import.records': importRecordsHandler,
 } satisfies Record<QueryName, QueryHandler>;
