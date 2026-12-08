@@ -39,7 +39,7 @@ Turn an email into a scoped [API key](../glossary.md) for one [Account](../gloss
 ### Panel session instead of a browser-held key
 
 - **Problem:** the panel needs authenticated API calls without exposing a long-lived Bearer key to browser script.
-- **Choice:** `auth.otp_verify {session: true}` mints a 12h key named `panel session`, returns no `api_key` in the body and sets `tmr_session` as an httpOnly cookie; `auth.logout` revokes that key and clears the cookie.
+- **Choice:** `auth.otp_verify {session: true}` mints a 12h key named `panel session`, returns no `api_key` in the body and sets `tmr_session` as an httpOnly cookie; `auth.logout` revokes that key and clears the cookie; a request that carried the cookie but fails auth gets the cookie expired in the 401 response, so a stale session prunes itself and the panel lands on login instead of asking the user to clear their browser.
 - **Keep aligned:** [contracts](../../packages/contracts/src/commands/auth.ts), [API auth](../../apps/api/src/auth.ts), [API routes](../../apps/api/src/app.ts).
 
 ### One tenant scope for every write

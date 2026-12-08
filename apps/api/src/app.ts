@@ -17,7 +17,7 @@ import { setCookie } from 'hono/cookie';
 import { cors } from 'hono/cors';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
-import { DEFAULT_ORIGINS, requestKey, SESSION_COOKIE, sessionCookieOptions } from './auth.ts';
+import { DEFAULT_ORIGINS, expireStaleSession, requestKey, SESSION_COOKIE, sessionCookieOptions } from './auth.ts';
 import { registerGmailConnect, type GmailConnectConfig } from './connect/gmail.ts';
 import { registerMetaConnect, type MetaConnectConfig } from './connect/meta.ts';
 import { registerOutlookConnect, type OutlookConnectConfig } from './connect/outlook.ts';
@@ -218,7 +218,10 @@ export function createApp({
         return c.json({ error: 'forbidden' }, 403);
       } else {
         const authenticated = await requestContext(c, correlationId);
-        if (!authenticated) return c.json({ error: 'unauthorized' }, 401);
+        if (!authenticated) {
+          expireStaleSession(c, secureCookie);
+          return c.json({ error: 'unauthorized' }, 401);
+        }
         ctx = authenticated;
       }
       if (idempotencyKey !== undefined) ctx.idempotencyKey = idempotencyKey;
@@ -267,7 +270,10 @@ export function createApp({
 
     app.openapi(route, async (c) => {
       const ctx = await requestContext(c, c.req.header('x-request-id') ?? newId());
-      if (!ctx) return c.json({ error: 'unauthorized' }, 401);
+      if (!ctx) {
+        expireStaleSession(c, secureCookie);
+        return c.json({ error: 'unauthorized' }, 401);
+      }
 
       const result = await executeQuery(db, name, c.req.valid('json'), ctx);
       return c.json(result as z.infer<typeof contract.output>, 200);

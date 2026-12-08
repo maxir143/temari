@@ -176,6 +176,14 @@ describe('panel session cookie', () => {
     expect((await db.select().from(schema.users)).length).toBe(0);
   });
 
+  it('expires a stale session cookie on a 401 so the browser prunes it', async () => {
+    const res = await query({ Cookie: 'tmr_session=tmr_stale', Origin: allowedOrigin });
+    expect(res.status).toBe(401);
+    const cleared = res.headers.get('set-cookie') ?? '';
+    expect(cleared).toContain('tmr_session=;');
+    expect(cleared).toContain('Max-Age=0');
+  });
+
   it('rejects an expired key', async () => {
     const bearerLogin = await login('Tyrell16@gmail.com', false);
     const bearer = (await bearerLogin.json() as Login).api_key!;

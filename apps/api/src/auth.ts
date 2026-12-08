@@ -29,3 +29,10 @@ export function sessionCookieOptions(secure: boolean): NonNullable<Parameters<ty
     maxAge: SESSION_MAX_AGE,
   };
 }
+
+/** A request that carried a session cookie but failed auth proves it stale: expire it so the browser prunes it. */
+export function expireStaleSession(c: Context, secure: boolean): void {
+  if (getCookie(c, SESSION_COOKIE) !== undefined) {
+    setCookie(c, SESSION_COOKIE, '', { ...sessionCookieOptions(secure), maxAge: 0 });
+  }
+}
