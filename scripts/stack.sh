@@ -44,8 +44,8 @@ load_env() {
 }
 
 stop_staging_public() {
-  # Keep the staging database and worker; only free the shared HTTP ports.
-  docker compose -p "$STAGING_PROJECT" stop api panel landing >/dev/null 2>&1 || true
+  # Keep the staging database running; stop the worker and HTTP services.
+  docker compose -p "$STAGING_PROJECT" stop api worker panel landing >/dev/null 2>&1 || true
 }
 
 # Astro dev daemonizes itself, so pnpm cannot stop it with the watcher group.
@@ -141,7 +141,7 @@ status() {
       if dev_health_ok; then echo 'health:   dev ok'; else echo 'health:   dev DOWN'; fi
       ;;
     main)
-      if curl -fsS --max-time 3 "${PUBLIC_URL:-http://localhost:3000}/openapi.json" >/dev/null 2>&1; then
+      if curl -fsS --max-time 3 "${PUBLIC_URL:-http://localhost:3000}/health" >/dev/null 2>&1; then
         echo 'health:   main ok'
       else
         echo 'health:   main DOWN'

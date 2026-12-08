@@ -98,9 +98,47 @@ backup_db() {
       | gzip > "$out"; then
     log "pre-migrate dump: $out"
   else
-    log "WARNING: pre-migrate dump failed; continuing"
+    log "ERROR: pre-migrate dump failed; aborting before migrations"
     rm -f "$out"
+    return 1
   fi
+}
+
+# Fail closed: promote only when every latest CI check for $sha is successful.
+ci_gate() {
+  local sha="$1" remote slug
+  remote="$(git -C "$REPO" remote get-url origin 2>/dev/null || true)"
+  slug="$(printf '%s' "$remote" \
+    | sed -E -e 's#^(https?://[^/]+/|git@[^:]+:)##' -e 's#\.git/?$##' -e 's#/$##')"
+  if [[ -z "$slug" ]]; then
+    log "CI gate: cannot derive owner/repo from origin; skipping $sha"
+    return 1
+  fi
+  if ! command -v gh >/dev/null 2>&1; then
+    log "CI gate: gh unavailable; skipping $sha"
+    return 1
+  fi
+  local verdict
+  if ! verdict="$(gh api "repos/$slug/commits/$sha/check-runs?per_page=100" --jq '
+    [ .check_runs[]
+      | {name, status, conclusion, at: (.started_at // "")}
+    ]
+    | group_by(.name)
+    | map(sort_by(.at) | .[-1])
+    | if length == 0 then "no checks"
+      elif any(.status != "completed" or .conclusion != "success") then "failed checks"
+      elif (map(select(.name == "typecheck")) | length) == 0 then "missing typecheck"
+      elif (map(select(.name | startswith("test "))) | length) == 0 then "missing tests"
+      else "ok" end
+  ' 2>>"$LOG")"; then
+    log "CI gate: check-runs API failed for $sha; skipping"
+    return 1
+  fi
+  if [[ "$verdict" != ok ]]; then
+    log "CI gate: $verdict for $sha; skipping"
+    return 1
+  fi
+  log "CI gate: all checks passed for $sha"
 }
 
 health_ok() {
@@ -108,7 +146,7 @@ health_ok() {
   api="$(env_value PUBLIC_URL)"
   panel="$(env_value CORS_ORIGINS | cut -d, -f1)"
   landing="$(env_value VITE_LANDING_URL)"
-  curl -fsS --max-time 5 "${api:-http://localhost:3000}/openapi.json" >/dev/null 2>&1 || return 1
+  curl -fsS --max-time 5 "${api:-http://localhost:3000}/health" >/dev/null 2>&1 || return 1
   curl -fsS --max-time 5 "${panel:-http://localhost:8080}/" >/dev/null 2>&1 || return 1
   curl -fsS --max-time 5 "${landing:-http://localhost:8081}/" >/dev/null 2>&1 || return 1
   worker="$(docker ps --filter "label=com.docker.compose.project=$PROJECT" \
@@ -170,7 +208,11 @@ deploy() {
     log "build failed for $sha; previous deployment untouched"
     return 1
   fi
-  backup_db "$sha"
+  if ! backup_db "$sha"; then
+    write_status failed backup "$sha" "$SUBJECT" "$mode_before"
+    log "backup failed for $sha; staging untouched, no ports taken, no migrations run"
+    return 1
+  fi
   take_over_ports
   write_status building start "$sha" "$SUBJECT" main
   log "starting $sha on the shared ports (migrations run before api/worker)"
@@ -190,7 +232,7 @@ deploy() {
     log "health check failed for $sha"
   fi
   if [[ -n "$previous" && -d "$RELEASES/$previous" ]]; then
-    log "reverting to previous build $previous (forward-only migrations are NOT reverted)"
+    log "reverting to previous build $previous: schema is NOT reverted; a forward fix is required"
     compose "$RELEASES/$previous" "$previous" up -d --no-build --remove-orphans || true
   else
     log "no previous build to revert to"
@@ -236,6 +278,10 @@ fi
 current="$(git -C "$REPO" rev-parse main)"
 deployed="$(cat "$LAST" 2>/dev/null || echo '')"
 SUBJECT="$(git -C "$REPO" log -1 --format=%s "$current" 2>/dev/null || echo unknown)"
+
+if [[ "${FORCE:-0}" != 1 ]] && ! ci_gate "$current"; then
+  exit 0
+fi
 
 if [[ "$current" == "$deployed" && "${FORCE:-0}" != 1 ]]; then
   if [[ "$(active_mode)" == dev ]]; then
