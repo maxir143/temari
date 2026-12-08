@@ -184,6 +184,24 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
     }, context(connection.connection_id, connection.account_id), config.handlers);
   }
 
+  /** Never log the row payload or key: an id and a short reason are enough to triage. */
+  function rowSkipped(
+    stream: Stream, row: unknown, reason: string,
+  ): void {
+    log(JSON.stringify({
+      event: 'easybroker.row_skipped',
+      stream,
+      row_id: rowId(row),
+      reason: reason.slice(0, 200),
+    }));
+  }
+
+  function rowId(row: unknown): string | null {
+    if (!isRecord(row)) return null;
+    const value = row.public_id ?? row.id;
+    return typeof value === 'string' || Number.isFinite(value) ? String(value) : null;
+  }
+
   async function syncProperties(
     client: EasyBrokerClient, connection: Lease, state: StreamState,
   ): Promise<EasyBrokerPage> {
@@ -191,10 +209,18 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
       'search[updated_after]': state.scanSince, limit: 50,
     }, state.page);
     for (const row of page.rows) {
-      if (!isRecord(row) || typeof row.public_id !== 'string') continue;
-      const property = await client.getProperty(row.public_id);
-      // Status arrives from its own stream; a detail-only row must not change lifecycle.
-      await accept(connection, { kind: 'property', property, listing_status: null });
+      if (!isRecord(row) || typeof row.public_id !== 'string') {
+        rowSkipped('properties', row, 'invalid_row');
+        continue;
+      }
+      try {
+        const property = await client.getProperty(row.public_id);
+        // Status arrives from its own stream; a detail-only row must not change lifecycle.
+        await accept(connection, { kind: 'property', property, listing_status: null });
+      } catch (error) {
+        if (error instanceof EasyBrokerAuthError) throw error;
+        rowSkipped('properties', row, error instanceof Error ? error.message : String(error));
+      }
     }
     return page;
   }
@@ -207,13 +233,21 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
     }, state.page);
     for (const row of page.rows) {
       if (!isRecord(row) || typeof row.public_id !== 'string'
-        || typeof row.status !== 'string' || typeof row.updated_at !== 'string') continue;
-      const property = await client.getProperty(row.public_id);
-      await accept(connection, {
-        kind: 'property',
-        property,
-        listing_status: { status: row.status, updated_at: row.updated_at },
-      });
+        || typeof row.status !== 'string' || typeof row.updated_at !== 'string') {
+        rowSkipped('statuses', row, 'invalid_row');
+        continue;
+      }
+      try {
+        const property = await client.getProperty(row.public_id);
+        await accept(connection, {
+          kind: 'property',
+          property,
+          listing_status: { status: row.status, updated_at: row.updated_at },
+        });
+      } catch (error) {
+        if (error instanceof EasyBrokerAuthError) throw error;
+        rowSkipped('statuses', row, error instanceof Error ? error.message : String(error));
+      }
     }
     return page;
   }
@@ -225,10 +259,18 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
       'search[updated_after]': state.scanSince, limit: 50,
     }, state.page);
     for (const row of page.rows) {
-      if (!isRecord(row)) continue;
-      if (!Number.isInteger(row.id) && typeof row.id !== 'string') continue;
-      const contact = await client.getContact(row.id as number | string);
-      await accept(connection, { kind: 'contact', contact });
+      if (!isRecord(row)
+        || (!Number.isInteger(row.id) && typeof row.id !== 'string')) {
+        rowSkipped('contacts', row, 'invalid_row');
+        continue;
+      }
+      try {
+        const contact = await client.getContact(row.id as number | string);
+        await accept(connection, { kind: 'contact', contact });
+      } catch (error) {
+        if (error instanceof EasyBrokerAuthError) throw error;
+        rowSkipped('contacts', row, error instanceof Error ? error.message : String(error));
+      }
     }
     return page;
   }
@@ -241,19 +283,27 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
     }, state.page);
     const contacts = new Map<string, unknown>();
     for (const row of page.rows) {
-      if (!isRecord(row) || row.id === undefined || row.id === null) continue;
-      let contact: unknown = null;
-      const contactId = row.contact_id;
-      if (typeof contactId === 'string' || typeof contactId === 'number') {
-        const key = String(contactId);
-        if (!contacts.has(key)) contacts.set(key, await client.getContact(contactId));
-        contact = contacts.get(key) ?? null;
+      if (!isRecord(row) || row.id === undefined || row.id === null) {
+        rowSkipped('contact_requests', row, 'invalid_row');
+        continue;
       }
-      // Stable request identity: a later contact edit must not create a second inquiry.
-      await accept(
-        connection, { kind: 'contact_request', request: row, contact },
-        `easybroker:contact_request:${String(row.id)}`,
-      );
+      try {
+        let contact: unknown = null;
+        const contactId = row.contact_id;
+        if (typeof contactId === 'string' || typeof contactId === 'number') {
+          const key = String(contactId);
+          if (!contacts.has(key)) contacts.set(key, await client.getContact(contactId));
+          contact = contacts.get(key) ?? null;
+        }
+        // Stable request identity: a later contact edit must not create a second inquiry.
+        await accept(
+          connection, { kind: 'contact_request', request: row, contact },
+          `easybroker:contact_request:${String(row.id)}`,
+        );
+      } catch (error) {
+        if (error instanceof EasyBrokerAuthError) throw error;
+        rowSkipped('contact_requests', row, error instanceof Error ? error.message : String(error));
+      }
     }
     return page;
   }

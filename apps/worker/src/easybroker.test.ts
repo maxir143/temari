@@ -134,6 +134,8 @@ describe('EasyBroker poller', () => {
       if (path.endsWith('/properties') || path.endsWith('/listing_statuses')) {
         return response(page([{ public_id: 'EB-C1' }]));
       }
+      // Page-level failures still isolate the stream; row-level failures are skipped.
+      if (path.endsWith('/properties/EB-C1')) return response(property);
       return new Response('{}', { status: 500 });
     });
     const poller = createEasyBrokerPoller({ db, secretsKey: SECRETS_KEY, fetchImpl });
@@ -143,8 +145,53 @@ describe('EasyBroker poller', () => {
     const connection = (await db.select().from(schema.connections))
       .find((row) => row.id === connectionId);
     const cursor = JSON.parse(connection?.cursor ?? '{}') as Record<string, unknown>;
-    expect(Object.keys(cursor)).toEqual(['statuses']);
-    expect(await db.select().from(schema.inboundRecords)).toHaveLength(0);
+    expect(Object.keys(cursor)).toEqual(['properties', 'statuses']);
+    expect(await db.select().from(schema.inboundRecords)).toHaveLength(1);
+  });
+
+  it('skips a bad detail row and still ingests the next row and commits the cursor', async () => {
+    const db = await createTestDb();
+    const connectionId = await seed(db);
+    const goodProperty = { ...property, public_id: 'EB-GOOD' };
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(String(input));
+      const path = url.pathname;
+      if (path.endsWith('/properties') && !url.searchParams.has('page')) {
+        return response(page([{ public_id: 'EB-BAD' }, { public_id: 'EB-GOOD' }]));
+      }
+      if (path.endsWith('/properties/EB-BAD')) {
+        return new Response('{}', { status: 404 });
+      }
+      if (path.endsWith('/properties/EB-GOOD')) return response(goodProperty);
+      return fakeFetch()(input);
+    });
+    const logs: string[] = [];
+    const poller = createEasyBrokerPoller({
+      db, secretsKey: SECRETS_KEY, fetchImpl,
+      log: (line) => { logs.push(line); },
+    });
+
+    await poller.pollOnce(Date.now());
+
+    const records = await db.select().from(schema.inboundRecords);
+    const properties = await db.select().from(schema.properties);
+    const connection = (await db.select().from(schema.connections))
+      .find((row) => row.id === connectionId);
+    const cursor = JSON.parse(connection?.cursor ?? '{}') as Record<string, { since?: string; page?: string }>;
+    const skipped = logs.map((line) => JSON.parse(line) as Record<string, unknown>)
+      .filter((line) => line.event === 'easybroker.row_skipped');
+
+    expect(properties).toHaveLength(0);
+    expect(records).toHaveLength(4);
+    expect(records.map((row) => (row.payload as { property?: { public_id?: string } }).property?.public_id))
+      .toContain('EB-GOOD');
+    expect(JSON.stringify(records)).not.toContain('EB-BAD');
+    expect(cursor.properties).toHaveProperty('since');
+    expect(cursor.properties).not.toHaveProperty('page');
+    expect(skipped).toEqual([expect.objectContaining({
+      stream: 'properties', row_id: 'EB-BAD',
+    })]);
+    expect(JSON.stringify(skipped)).not.toContain(API_KEY);
   });
 
   it('disables the connection on an invalid key', async () => {

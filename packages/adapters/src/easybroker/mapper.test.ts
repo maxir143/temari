@@ -87,6 +87,15 @@ describe('easybrokerMapper', () => {
     }
   });
 
+  it('maps an undocumented listing status to draft instead of keeping a stale status', () => {
+    const result = easybrokerMapper({
+      kind: 'property',
+      property: { public_id: 'EB-1', title: 'Casa' },
+      listing_status: { status: 'pending', updated_at: '2026-01-01T00:00:00Z' },
+    });
+    expect('property' in result && result.property.status).toBe('draft');
+  });
+
   it('omits status when this window has no listing status row', () => {
     const result = easybrokerMapper({
       kind: 'property',

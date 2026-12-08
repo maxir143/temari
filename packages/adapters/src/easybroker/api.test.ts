@@ -162,6 +162,24 @@ describe('EasyBrokerClient', () => {
     expect(waits).toContain(2000);
   });
 
+  it('caps a hostile Retry-After so a worker lease cannot be held for a day', async () => {
+    const waits: number[] = [];
+    let calls = 0;
+    const fetchImpl: typeof fetch = async () => {
+      calls += 1;
+      return calls === 1
+        ? json({ error: 'slow down' }, 429, { 'Retry-After': '86400' })
+        : json(page([{ ok: true }]));
+    };
+    const result = await client(fetchImpl, {
+      sleep: async (ms) => { waits.push(ms); },
+    }).list('contacts');
+    expect(result).toEqual([{ ok: true }]);
+    expect(waits.length).toBeGreaterThan(0);
+    expect(Math.max(...waits)).toBeLessThanOrEqual(30_000);
+    expect(waits.some((ms) => ms === 30_000)).toBe(true);
+  });
+
   it('spaces calls to at most the configured rate', async () => {
     const clock = { value: 0 };
     const waits: number[] = [];

@@ -202,9 +202,12 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+const MAX_RETRY_DELAY_MS = 30_000;
+
 function retryDelay(response: Response, attempt: number): number {
   const header = response.headers.get('Retry-After');
   const seconds = header !== null ? Number(header) : Number.NaN;
   const backoff = 250 * 2 ** (attempt - 1);
-  return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : backoff;
+  const delay = Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : backoff;
+  return Math.min(delay, MAX_RETRY_DELAY_MS);
 }

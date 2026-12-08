@@ -64,7 +64,8 @@ function mapProperty(
   if (!publicId) throw new EasyBrokerError('property missing public_id');
   const title = stringValue(property.title) || publicId;
   const kind = KINDS[stringValue(property.property_type)] ?? 'unit';
-  const status = listingStatus ? STATUSES[listingStatus.status] : undefined;
+  // An undocumented vendor status must not leave a stale core status behind.
+  const status = listingStatus ? STATUSES[listingStatus.status] ?? 'draft' : undefined;
   // Lifecycle and detail freshness arrive on separate streams: never merge their clocks.
   const updatedAt = stringValue(listingStatus?.updated_at) || stringValue(property.updated_at);
 
