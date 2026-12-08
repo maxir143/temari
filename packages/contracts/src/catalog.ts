@@ -24,7 +24,9 @@ import {
   connectionReleaseLease,
   connectionSetCursor,
 } from './commands/connection.ts';
-import { inboundAccept, inboundLoad, inboundReplay, inboundTransform } from './commands/inbound.ts';
+import {
+  inboundAccept, inboundLoad, inboundReplay, inboundSkip, inboundTransform,
+} from './commands/inbound.ts';
 import { leadImportCsv } from './commands/lead-import.ts';
 import { leadOptIn, leadOptOut, leadOptOutResolve } from './commands/lead-opt-out.ts';
 import { leadIngest, leadReopen, leadTrash } from './commands/lead.ts';
@@ -45,6 +47,7 @@ import { propertyGet, propertyList } from './queries/property.ts';
 import { secretGet, secretList } from './queries/secret.ts';
 import { availabilityList } from './queries/availability.ts';
 import { connectionList } from './queries/connection.ts';
+import { importOverview, importRecords } from './queries/import.ts';
 import { laneList } from './queries/lane-list.ts';
 import { eventList } from './queries/event-list.ts';
 import { leadGet } from './queries/lead-get.ts';
@@ -128,6 +131,7 @@ export const commands = {
   [inboundTransform.name]: inboundTransform,
   [inboundLoad.name]: inboundLoad,
   [inboundReplay.name]: inboundReplay,
+  [inboundSkip.name]: inboundSkip,
   [waitlistJoin.name]: waitlistJoin,
   [webhookCreate.name]: webhookCreate,
   [webhookDelete.name]: webhookDelete,
@@ -148,6 +152,8 @@ export const queries = {
   [leadGet.name]: leadGet,
   [leadMessages.name]: leadMessages,
   [webhookList.name]: webhookList,
+  [importOverview.name]: importOverview,
+  [importRecords.name]: importRecords,
   [laneList.name]: laneList,
 };
 

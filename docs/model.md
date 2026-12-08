@@ -148,6 +148,7 @@ stateDiagram-v2
     received --> transformed : inbound.transform · system · neutral lead stored
     transformed --> loaded : inbound.load · system · lead.ingest from stored lead
     received --> blocked : inbound.transform · system · error provided, phase recorded
+    [*] --> blocked : inbound.skip · integration · import row unreadable, phase transform
     transformed --> blocked : inbound.load · system · error provided, phase recorded
     blocked --> received : inbound.replay · user|api_key · transform failed, no live received event
     blocked --> transformed : inbound.replay · user|api_key · load failed, no live received event

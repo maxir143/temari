@@ -39,6 +39,17 @@ export const inboundLoad = {
   }),
 } as const;
 
+export const inboundSkip = {
+  name: 'inbound.skip',
+  input: z.object({
+    connection_id: z.uuid(),
+    dedup_key: z.string().max(200),
+    reason: z.string().max(200),
+    payload: z.unknown(),
+  }),
+  output: z.object({ inbound_record_id: z.uuid() }),
+} as const;
+
 export const inboundReplay = {
   name: 'inbound.replay',
   input: z.object({ inbound_record_id: z.uuid() }),

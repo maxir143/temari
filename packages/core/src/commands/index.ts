@@ -19,6 +19,7 @@ import { connectionSetCursorHandler } from './connection-set-cursor.ts';
 import { inboundAcceptHandler } from './inbound-accept.ts';
 import { inboundLoadHandler } from './inbound-load.ts';
 import { inboundReplayHandler } from './inbound-replay.ts';
+import { inboundSkipHandler } from './inbound-skip.ts';
 import { inboundTransformHandler } from './inbound-transform.ts';
 import { laneResumeHandler } from './lane-resume.ts';
 import { leadImportCsvHandler } from './lead-import-csv.ts';
@@ -114,6 +115,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'inbound.transform': inboundTransformHandler,
     'inbound.load': inboundLoadHandler,
     'inbound.replay': inboundReplayHandler,
+    'inbound.skip': inboundSkipHandler,
     'waitlist.join': waitlistJoinHandler,
     'webhook.create': createWebhookCreateHandler({
       secretsKey: config.secretsKey,

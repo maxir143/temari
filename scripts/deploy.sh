@@ -146,7 +146,7 @@ health_ok() {
   api="$(env_value PUBLIC_URL)"
   panel="$(env_value CORS_ORIGINS | cut -d, -f1)"
   landing="$(env_value VITE_LANDING_URL)"
-  curl -fsS --max-time 5 "${api:-http://localhost:3000}/health" >/dev/null 2>&1 || return 1
+  curl -fsS --max-time 5 "${api:-http://localhost:3100}/health" >/dev/null 2>&1 || return 1
   curl -fsS --max-time 5 "${panel:-http://localhost:8080}/" >/dev/null 2>&1 || return 1
   curl -fsS --max-time 5 "${landing:-http://localhost:8081}/" >/dev/null 2>&1 || return 1
   worker="$(docker ps --filter "label=com.docker.compose.project=$PROJECT" \
@@ -250,7 +250,7 @@ check() {
   printf 'deployed: %s\n' "$deployed"
   if [[ "$active" == dev ]]; then
     api="$(env_value PUBLIC_URL)"
-    if curl -fsS --max-time 3 "${api:-http://localhost:3000}/health" >/dev/null 2>&1; then
+    if curl -fsS --max-time 3 "${api:-http://localhost:3100}/health" >/dev/null 2>&1; then
       echo 'health:   dev ok'
     else
       echo 'health:   dev DOWN'

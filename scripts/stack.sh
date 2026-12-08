@@ -120,7 +120,7 @@ start_dev() {
   printf '%s\n' "$pid" > "$PIDFILE"
   set_mode dev
 
-  echo "dev: api :3000 | panel :8080 | landing :8081 | postgres :5432"
+  echo "dev: api :3100 | panel :8080 | landing :8081 | postgres :5432"
   echo "dev: OTP codes print in the worker output; stop with pnpm dev:stop"
   wait "$pid"
 }
@@ -141,7 +141,7 @@ status() {
       if dev_health_ok; then echo 'health:   dev ok'; else echo 'health:   dev DOWN'; fi
       ;;
     main)
-      if curl -fsS --max-time 3 "${PUBLIC_URL:-http://localhost:3000}/health" >/dev/null 2>&1; then
+      if curl -fsS --max-time 3 "${PUBLIC_URL:-http://localhost:3100}/health" >/dev/null 2>&1; then
         echo 'health:   main ok'
       else
         echo 'health:   main DOWN'

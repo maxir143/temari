@@ -35,6 +35,7 @@ export * from './queries/secret.ts';
 export * from './queries/availability.ts';
 export * from './queries/connection.ts';
 export * from './queries/event-list.ts';
+export * from './queries/import.ts';
 export * from './queries/lane-list.ts';
 export * from './queries/lead-get.ts';
 export * from './queries/lead-list.ts';

@@ -2,6 +2,7 @@ import { NavLink } from 'react-router';
 import { navDomains } from '../../lib/nav';
 import { cn } from '../../lib/utils';
 
+// Las pestañas vienen de `navDomains`: una sola fuente de navegación.
 const tabs = navDomains.find((d) => d.to === '/ajustes')?.children ?? [];
 
 export function SettingsTabs() {

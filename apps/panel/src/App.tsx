@@ -14,6 +14,9 @@ const SimulatorPage = lazy(() =>
 const SourcesTab = lazy(() =>
   import('./features/settings/SourcesTab').then((m) => ({ default: m.SourcesTab })),
 );
+const ImportsTab = lazy(() =>
+  import('./features/settings/ImportsTab').then((m) => ({ default: m.ImportsTab })),
+);
 const AvailabilityTab = lazy(() =>
   import('./features/settings/AvailabilityTab').then((m) => ({ default: m.AvailabilityTab })),
 );
@@ -55,6 +58,7 @@ export function App() {
         <Route path="/ajustes" element={withLoading(<SettingsPage />)}>
           <Route index element={<Navigate to="/ajustes/fuentes" replace />} />
           <Route path="fuentes" element={withLoading(<SourcesTab />)} />
+          <Route path="importaciones" element={withLoading(<ImportsTab />)} />
           <Route path="claves" element={withLoading(<SecretsTab />)} />
           <Route path="disponibilidad" element={withLoading(<AvailabilityTab />)} />
           <Route path="webhooks" element={withLoading(<WebhooksTab />)} />

@@ -11,7 +11,7 @@ services:
   api:
     image: temari-staging-api:${DEPLOY_TAG}
     ports: !override
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:3100:3100"
 
   worker:
     image: temari-staging-worker:${DEPLOY_TAG}

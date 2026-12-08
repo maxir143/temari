@@ -24,7 +24,7 @@ wait_http() {
 
 # With an external stack the caller owns the services (and the browser path).
 if [[ -n "${E2E_BASE_URL:-}" ]]; then
-  export E2E_API_URL="${E2E_API_URL:-http://localhost:3000}"
+  export E2E_API_URL="${E2E_API_URL:-http://localhost:3100}"
   export PUBLIC_URL="$E2E_API_URL"
   status=0
   bun test --timeout 60000 apps/panel/e2e || status=$?
@@ -44,7 +44,7 @@ export WEBHOOK_ALLOW_PRIVATE=
 # Dev mail is printed by the worker; tests read the code from its log.
 export EMAIL_PROVIDER=console
 # The API origin used by the tests; callers with a tunnel or shifted ports can override.
-export E2E_API_URL="${E2E_API_URL:-http://localhost:3000}"
+export E2E_API_URL="${E2E_API_URL:-http://localhost:3100}"
 # Twilio signatures must use the same origin the API verifies against.
 export PUBLIC_URL="$E2E_API_URL"
 
@@ -53,7 +53,7 @@ docker compose -p "$P" up --build -d --wait \
 
 wait_http http://localhost:8080
 wait_http http://localhost:8081
-wait_http http://localhost:3000/health
+wait_http http://localhost:3100/health
 
 status=0
 bun test --timeout 60000 apps/panel/e2e || status=$?
