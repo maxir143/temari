@@ -395,7 +395,7 @@ export async function login(view: Bun.WebView, email: string): Promise<void> {
   }
 
   await step(view, 'login-landed', async () => {
-    await waitForUrl(view, `${BASE}/`);
+    await waitForUrl(view, `${BASE}/conversaciones`);
     await byRole(view, 'region', 'Lista de leads');
     await expectAccessible(view, 'inbox empty');
   });

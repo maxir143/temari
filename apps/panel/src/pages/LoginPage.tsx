@@ -77,7 +77,7 @@ export function LoginPage() {
     try {
       await command('auth.otp_verify', { email, code, session: true, ...extra });
       await queryClient.clear();
-      navigate('/', { replace: true });
+      navigate('/conversaciones', { replace: true });
     } catch (cause) {
       if (!(cause instanceof ApiError)) {
         setError('No pudimos continuar. Intenta de nuevo.');

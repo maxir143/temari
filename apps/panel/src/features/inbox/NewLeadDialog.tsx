@@ -69,7 +69,7 @@ export function NewLeadDialog() {
       await queryClient.invalidateQueries({ queryKey: ['lead.list'] });
       reset();
       setOpen(false);
-      navigate(`/leads/${lead_id}`);
+      navigate(`/conversaciones/${lead_id}`);
     } catch (cause) {
       setError(cause instanceof ApiError && cause.code === 'invalid_input'
         ? 'Revisa los datos del lead e inténtalo de nuevo.'

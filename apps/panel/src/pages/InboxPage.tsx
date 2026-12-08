@@ -9,7 +9,7 @@ export function InboxPage() {
   const onPatch = useCallback((patch: Partial<ListFilters>) => {
     setFilters((current) => ({ ...current, ...patch }));
   }, []);
-  const detailOpen = useMatch('/leads/:leadId') !== null;
+  const detailOpen = useMatch('/conversaciones/:leadId') !== null;
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-3 md:flex-row md:gap-0">

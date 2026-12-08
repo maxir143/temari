@@ -11,7 +11,7 @@ export function LeadRow({ lead, active }: { lead: LeadListItem; active: boolean 
   return (
     <li>
       <NavLink
-        to={`/leads/${lead.id}`}
+        to={`/conversaciones/${lead.id}`}
         aria-current={active ? 'page' : undefined}
         className={({ isActive }) =>
           `block border-b border-border px-3 py-2 transition-colors duration-[120ms] ease-out ${

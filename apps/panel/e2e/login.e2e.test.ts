@@ -40,14 +40,14 @@ test('login/logout flow', async () => {
   await step(view, 'login', () => login(view, email));
 
   await step(view, 'inbox', async () => {
-    expect(await currentUrl(view)).toBe(`${BASE}/`);
+    expect(await currentUrl(view)).toBe(`${BASE}/conversaciones`);
     await byRole(view, 'region', 'Lista de leads');
   });
 
   await step(view, 'reload', async () => {
     await view.reload();
     await byRole(view, 'region', 'Lista de leads');
-    expect(await currentUrl(view)).toBe(`${BASE}/`);
+    expect(await currentUrl(view)).toBe(`${BASE}/conversaciones`);
   });
 
   await step(view, 'logout', async () => {
