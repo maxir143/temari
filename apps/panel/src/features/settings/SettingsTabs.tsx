@@ -1,13 +1,8 @@
 import { NavLink } from 'react-router';
+import { navDomains } from '../../lib/nav';
 import { cn } from '../../lib/utils';
 
-const tabs = [
-  { to: '/ajustes/fuentes', label: 'Fuentes y canales' },
-  { to: '/ajustes/claves', label: 'Claves y modelos' },
-  { to: '/ajustes/disponibilidad', label: 'Disponibilidad' },
-  { to: '/ajustes/webhooks', label: 'Webhooks' },
-  { to: '/ajustes/cuenta', label: 'Cuenta' },
-];
+const tabs = navDomains.find((d) => d.to === '/ajustes')?.children ?? [];
 
 export function SettingsTabs() {
   return (

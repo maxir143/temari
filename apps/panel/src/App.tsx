@@ -40,8 +40,9 @@ export function App() {
     <Routes>
       <Route path="/login" element={withLoading(<LoginPage />)} />
       <Route element={<ProtectedRoute />}>
-        <Route path="/" element={withLoading(<InboxPage />)}>
-          <Route path="leads/:leadId" element={withLoading(<LeadPage />)} />
+        <Route path="/" element={<Navigate to="/conversaciones" replace />} />
+        <Route path="/conversaciones" element={withLoading(<InboxPage />)}>
+          <Route path=":leadId" element={withLoading(<LeadPage />)} />
         </Route>
         <Route path="/simulador" element={withLoading(<SimulatorPage />)} />
         <Route path="/ajustes" element={withLoading(<SettingsPage />)}>
@@ -54,7 +55,7 @@ export function App() {
           <Route path="*" element={<Navigate to="/ajustes/fuentes" replace />} />
         </Route>
       </Route>
-      <Route path="*" element={<Navigate to="/" replace />} />
+      <Route path="*" element={<Navigate to="/conversaciones" replace />} />
     </Routes>
   );
 }
