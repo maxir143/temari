@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode } from 'react';
-import { Navigate, Route, Routes } from 'react-router';
+import { Navigate, Route, Routes, useParams } from 'react-router';
 import { ProtectedRoute } from './components/protected-route';
 
 const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
@@ -27,6 +27,12 @@ const AccountTab = lazy(() =>
   import('./features/settings/AccountTab').then((m) => ({ default: m.AccountTab })),
 );
 
+// Redirección para marcadores antiguos de /leads/:leadId (apps/panel/PRODUCT.md).
+function LeadRedirect() {
+  const { leadId } = useParams();
+  return <Navigate to={`/conversaciones/${leadId}`} replace />;
+}
+
 function withLoading(element: ReactNode) {
   return (
     <Suspense fallback={<p className="p-6 text-sm text-muted-foreground">Cargando…</p>}>
@@ -44,6 +50,7 @@ export function App() {
         <Route path="/conversaciones" element={withLoading(<InboxPage />)}>
           <Route path=":leadId" element={withLoading(<LeadPage />)} />
         </Route>
+        <Route path="/leads/:leadId" element={<LeadRedirect />} />
         <Route path="/simulador" element={withLoading(<SimulatorPage />)} />
         <Route path="/ajustes" element={withLoading(<SettingsPage />)}>
           <Route index element={<Navigate to="/ajustes/fuentes" replace />} />

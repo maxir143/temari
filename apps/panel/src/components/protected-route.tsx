@@ -52,21 +52,27 @@ function AccountActions({ accountName, email }: { accountName: string; email: st
   }
 
   return (
-    <div className="ml-auto flex items-center gap-4">
-      <span className="max-w-52 truncate text-sm text-muted-foreground" title={accountName}>
+    <div className="ml-auto flex items-center gap-2 sm:gap-4">
+      <span className="hidden max-w-52 truncate text-sm text-muted-foreground sm:block" title={accountName}>
         {accountName}
       </span>
-      <span className="h-5 w-px bg-border" aria-hidden="true" />
+      <span className="hidden h-5 w-px bg-border sm:block" aria-hidden="true" />
       {email ? (
-        <span className="max-w-48 truncate text-sm font-semibold text-foreground" title={email}>
+        <span className="hidden max-w-48 truncate text-sm font-semibold text-foreground sm:block" title={email}>
           {humanizeEmail(email)}
         </span>
       ) : (
-        <span className="max-w-48 truncate text-sm font-semibold text-foreground">Mi cuenta</span>
+        <span className="hidden max-w-48 truncate text-sm font-semibold text-foreground sm:block">Mi cuenta</span>
       )}
-      <Button variant="outline" size="sm" disabled={busy} onClick={() => void logout()}>
+      <Button
+        variant="outline"
+        size="sm"
+        aria-label="Cerrar sesión"
+        disabled={busy}
+        onClick={() => void logout()}
+      >
         <LogOut aria-hidden="true" />
-        Cerrar sesión
+        <span className="hidden sm:inline">Cerrar sesión</span>
       </Button>
     </div>
   );
@@ -104,7 +110,7 @@ function Shell({ accountName, email, children }: { accountName: string; email: s
   const [drawerOpen, setDrawerOpen] = useState(false);
   return (
     <div className="flex h-screen flex-col">
-      <header className="flex h-14 shrink-0 items-center gap-6 border-b border-foreground bg-background px-6">
+      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-foreground bg-background px-4 sm:gap-6 sm:px-6">
         <Link
           to="/conversaciones"
           className="inline-flex items-center gap-2 font-display text-2xl font-extrabold tracking-[-0.02em]"

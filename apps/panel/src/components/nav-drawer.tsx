@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, X } from 'lucide-react';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router';
 import { isDomainPath, navDomains } from '../lib/nav';
 import { cn } from '../lib/utils';
@@ -8,15 +8,45 @@ import { cn } from '../lib/utils';
 // subrutas (carpeta) solo del dominio activo.
 export function NavDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
   const { pathname } = useLocation();
+  const panelRef = useRef<HTMLElement>(null);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
+  // Se ejecuta solo al abrir/cerrar: el foco entra al abrir y vuelve al
+  // disparador (botón del menú) al cerrar.
   useEffect(() => {
     if (!open) return;
+    const panel = panelRef.current;
+    if (!panel) return;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    panel.querySelector<HTMLElement>('button, a')?.focus();
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        onCloseRef.current();
+        return;
+      }
+      // Atrapar Tab dentro del drawer: aria-modal no evita que el foco salga.
+      if (e.key !== 'Tab') return;
+      const focusables = Array.from(
+        panel.querySelectorAll<HTMLElement>('button, a[href]'),
+      ).filter((el) => !(el instanceof HTMLButtonElement && el.disabled));
+      if (focusables.length === 0) return;
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const next = e.shiftKey
+        ? (document.activeElement === first ? last : null)
+        : (document.activeElement === last ? first : null);
+      if (next) {
+        e.preventDefault();
+        next.focus();
+      }
     };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [open, onClose]);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      previouslyFocused?.focus();
+    };
+  }, [open]);
 
   if (!open) return null;
 
@@ -24,6 +54,7 @@ export function NavDrawer({ open, onClose }: { open: boolean; onClose: () => voi
     <div className="fixed inset-0 z-50">
       <div className="absolute inset-0 bg-foreground/40" onClick={onClose} aria-hidden="true" />
       <aside
+        ref={panelRef}
         role="dialog"
         aria-modal="true"
         aria-label="Navegación"
