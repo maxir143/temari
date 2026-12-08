@@ -3,6 +3,9 @@ packages:
   - 'packages/*'
 allowBuilds:
   esbuild: true
+overrides:
+  # GHSA-67mh-4wv8-2f99: @esbuild-kit/core-utils (via drizzle-kit) pins esbuild ~0.18.20; force the fixed range.
+  'esbuild@~0.18.20': 0.25.12
 permissions:
   ai:
     skills: false
