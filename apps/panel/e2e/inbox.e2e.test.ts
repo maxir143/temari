@@ -112,7 +112,7 @@ async function waitForLeadUrl(view: Bun.WebView): Promise<string> {
   const deadline = Date.now() + 10_000;
   while (true) {
     const url = await currentUrl(view);
-    if (/\/leads\/[0-9a-f-]{36}$/.test(url)) return url;
+    if (/\/conversaciones\/[0-9a-f-]{36}$/.test(url)) return url;
     if (Date.now() >= deadline) throw new Error(`No lead detail URL appeared, got ${url}`);
     await Bun.sleep(100);
   }
@@ -134,7 +134,7 @@ async function openLead(
   lead: Fixture,
   leadId: string,
 ): Promise<string> {
-  const url = `${BASE}/leads/${leadId}`;
+  const url = `${BASE}/conversaciones/${leadId}`;
   await step(view, `${stage}-open`, async () => {
     await view.click(await byRole(view, 'link', lead.name, { exact: false }));
     await waitForUrl(view, url);
@@ -186,7 +186,7 @@ describe('inbox without a channel', () => {
 
     await step(view, 'detail-back', async () => {
       await view.evaluate('history.back()');
-      await waitForUrl(view, `${BASE}/`);
+      await waitForUrl(view, `${BASE}/conversaciones`);
       await byRole(view, 'region', 'Lista de leads');
     });
   });

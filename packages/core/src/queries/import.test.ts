@@ -66,6 +66,22 @@ describe('import.skip', () => {
       attempts: 1,
     });
   });
+
+  it('keeps a null vendor row as a JSON null payload instead of failing the skip', async () => {
+    const db = await freshDb();
+    const connectionId = await seedConnection(db, accountA, null);
+
+    await executeCommand(db, 'inbound.skip', {
+      connection_id: connectionId,
+      dedup_key: 'easybroker:skip:properties:null',
+      reason: 'invalid_row',
+      payload: null,
+    }, context(accountA, integrationActor));
+
+    const [row] = await db.select().from(inboundRecords);
+    expect(row).toMatchObject({ status: 'blocked', dedupKey: 'easybroker:skip:properties:null' });
+    expect(row?.payload).toBeNull();
+  });
 });
 
 describe('import queries', () => {
@@ -120,7 +136,7 @@ describe('import queries', () => {
         source: string;
         status: string;
         streams: { stream: string; since: string | null; completed: string | null; last_error: string | null; last_error_at: string | null }[];
-        counts: { properties: number; leads: number; blocked: number };
+        counts: { properties: number | null; leads: number; blocked: number };
       }[];
     };
 
@@ -200,5 +216,30 @@ describe('import queries', () => {
     expect(blocked.items).toHaveLength(1);
     expect(blocked.items[0]).toMatchObject({ status: 'blocked', reason: 'invalid_row' });
     expect(blocked.items[0]).not.toHaveProperty('payload');
+  });
+
+  it('counts merged properties once and reports the source total on one connection', async () => {
+    const db = await freshDb();
+    const first = await seedConnection(db, accountA, null);
+    const second = await seedConnection(db, accountA, null);
+    const propertyId = newId();
+    // A merge leaves two external ids pointing at the same property.
+    await db.insert(properties).values({
+      id: propertyId, accountId: accountA, kind: 'house', name: 'Casa Condesa',
+    });
+    await db.insert(propertyExternalRefs).values([
+      { id: newId(), accountId: accountA, propertyId, source: 'easybroker', externalId: 'EB-1' },
+      { id: newId(), accountId: accountA, propertyId, source: 'easybroker', externalId: 'EB-2' },
+    ]);
+
+    const result = await executeQuery(db, 'import.overview', {}, settingsCtx(accountA)) as {
+      items: { connection_id: string; counts: { properties: number | null } }[];
+    };
+
+    const byId = new Map(result.items.map((item) => [item.connection_id, item.counts.properties]));
+    // Exactly one row reports the source total; the other one carries null, never a stale copy.
+    expect([...byId.values()].filter((count) => count !== null)).toEqual([1]);
+    expect(byId.size).toBe(2);
+    expect([...byId.keys()].sort()).toEqual([first, second].sort());
   });
 });

@@ -63,7 +63,11 @@ export const importOverviewHandler: QueryHandler = async (tx, input, ctx) => {
   // Grouped counts: one query per measure, never one per connection.
   const [propertyCounts, leadCounts, blockedCounts] = await Promise.all([
     tx
-      .select({ source: propertyExternalRefs.source, total: count() })
+      .select({
+        source: propertyExternalRefs.source,
+        // A merge keeps several external ids on one property: count properties, not refs.
+        total: countDistinct(propertyExternalRefs.propertyId),
+      })
       .from(propertyExternalRefs)
       .where(and(
         eq(propertyExternalRefs.accountId, ctx.accountId),
@@ -96,6 +100,12 @@ export const importOverviewHandler: QueryHandler = async (tx, input, ctx) => {
   const propertiesBySource = new Map(propertyCounts.map((row) => [row.source, row.total]));
   const leadsByConnection = new Map(leadCounts.map((row) => [row.connectionId, row.total]));
   const blockedByConnection = new Map(blockedCounts.map((row) => [row.connectionId, row.total]));
+  // Property refs carry no connection provenance, so their total is a source measure:
+  // report it once, on the source's first connection, and leave the rest empty.
+  const primaryBySource = new Map<string, string>();
+  for (const row of rows) {
+    if (!primaryBySource.has(row.source)) primaryBySource.set(row.source, row.id);
+  }
 
   return {
     items: rows.map((row) => {
@@ -114,7 +124,9 @@ export const importOverviewHandler: QueryHandler = async (tx, input, ctx) => {
           }))
           : [],
         counts: {
-          properties: propertiesBySource.get(row.source) ?? 0,
+          properties: primaryBySource.get(row.source) === row.id
+            ? propertiesBySource.get(row.source) ?? 0
+            : null,
           leads: leadsByConnection.get(row.id) ?? 0,
           blocked: blockedByConnection.get(row.id) ?? 0,
         },

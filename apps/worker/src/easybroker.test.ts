@@ -60,7 +60,7 @@ function fakeFetch() {
   });
 }
 
-async function seed(db: Db): Promise<string> {
+async function seed(db: Db, cursor?: string): Promise<string> {
   const connectionId = newId();
   await db.insert(schema.accounts).values({
     id: ACCOUNT, name: 'Broker', country: 'MX', timezone: 'America/Mexico_City',
@@ -72,6 +72,7 @@ async function seed(db: Db): Promise<string> {
     name: 'EB',
     credentials: encryptSecret(JSON.stringify({ api_key: API_KEY }), SECRETS_KEY),
     status: 'active',
+    ...(cursor ? { cursor } : {}),
   });
   return connectionId;
 }
@@ -243,6 +244,60 @@ describe('EasyBroker poller', () => {
       stream: 'properties', row_id: 'EB-BAD',
     })]);
     expect(JSON.stringify(skipped)).not.toContain(API_KEY);
+  });
+
+  it('retries a transient detail failure on the next poll instead of blocking the row', async () => {
+    const db = await createTestDb();
+    const connectionId = await seed(db);
+    const fetchImpl = vi.fn(async (input: string | URL | Request) => {
+      const path = new URL(String(input)).pathname;
+      if (path.endsWith('/properties')) return response(page([property]));
+      if (path.endsWith('/listing_statuses')) {
+        return response(page([{ public_id: 'EB-C1', status: 'published', updated_at: '2026-01-01T02:00:00Z' }]));
+      }
+      // Network failure: retryable, so the row must stay in the poll window.
+      if (path.endsWith('/properties/EB-C1')) throw new Error('connection reset');
+      if (path.endsWith('/contacts')) return response(page([{ id: 101 }]));
+      if (path.endsWith('/contacts/101')) return response(contact);
+      if (path.endsWith('/contact_requests')) return response(page([request]));
+      throw new Error(`unexpected fetch: ${path}`);
+    });
+    await createEasyBrokerPoller({ db, secretsKey: SECRETS_KEY, fetchImpl })
+      .pollOnce(Date.now());
+
+    // A transient failure never becomes a blocked row: a skip payload cannot be replayed.
+    const records = await db.select().from(schema.inboundRecords);
+    expect(records.filter((row) => row.status === 'blocked')).toHaveLength(0);
+    expect(records.some((row) => row.dedupKey.startsWith('easybroker:skip:properties'))).toBe(false);
+    const connection = (await db.select().from(schema.connections))
+      .find((row) => row.id === connectionId);
+    const cursor = JSON.parse(connection?.cursor ?? '{}') as Record<string, Record<string, unknown>>;
+    expect(cursor.properties?.last_error).toBeDefined();
+    // The watermark holds, so the next poll rescans the page that failed.
+    expect(cursor.properties).not.toHaveProperty('since');
+  });
+
+  it('slims an unfinished scan back to its own start, never past it', async () => {
+    const db = await createTestDb();
+    const pad = 'p'.repeat(1900);
+    const connectionId = await seed(db, JSON.stringify({
+      statuses: {
+        page: `https://api.easybroker.com/v1/listing_statuses?page=2&pad=${pad}`,
+        scanSince: 'SCAN-START',
+        completed: 'SCAN-COMPLETE',
+      },
+    }));
+
+    const fetchImpl = vi.fn(async () => new Response('{}', { status: 500 }));
+    await createEasyBrokerPoller({ db, secretsKey: SECRETS_KEY, fetchImpl })
+      .pollOnce(Date.now());
+
+    const connection = (await db.select().from(schema.connections))
+      .find((row) => row.id === connectionId);
+    const cursor = JSON.parse(connection?.cursor ?? '{}') as Record<string, Record<string, unknown>>;
+    // Over the storage bound the cursor is slimmed: an unfinished scan restarts from its
+    // own start, so no unprocessed row is skipped.
+    expect(cursor.statuses).toEqual({ since: 'SCAN-START' });
   });
 
   it('disables the connection on an invalid key', async () => {

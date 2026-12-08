@@ -21,7 +21,8 @@ export const importOverview = {
         last_error_at: z.string().nullable(),
       })),
       counts: z.object({
-        properties: z.number().int(),
+        // A source-wide measure: null on a second connection of the same source.
+        properties: z.number().int().nullable(),
         leads: z.number().int(),
         blocked: z.number().int(),
       }),

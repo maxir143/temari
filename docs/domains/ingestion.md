@@ -25,6 +25,8 @@ Move every inbound payload through the three [ETL phases](../glossary.md) — ex
 - **Load calls `lead.ingest` from the stored neutral lead and retries separately** — a load failure must never repeat the vendor call made in transform.
 - **Record states are `received → transformed → loaded`, or `blocked` with the phase that failed and a reason; replay resumes at that phase** — a human can repair the mapping or load without asking the provider to resend.
 - **A row an importer could not read is blocked through `inbound.skip`, not dropped** — a per-row failure is visible in the import panel long after the poll that logged it; a repeat skip updates the same record and its attempts.
+- **Only a row that will never map is skipped; a transient detail failure fails its stream instead** — a blocked record keeps the raw row, not a mappable envelope, so replay would block again; a failed stream holds its watermark and retries the same row on the next poll.
+- **Inventory totals are a source measure, reported once per source** — property refs carry no connection provenance, so a second connection of the same source would otherwise show the first one's count.
 - **Replay emits only when no received event is queued or processing** — re-emitting over a live event would map the same record twice.
 - **Replay of a `transformed` record resumes at load from the stored neutral lead** — a lost or terminally failed load event must not repeat the vendor call made in transform.
 - **Never log payloads, keys or code** — raw personal data belongs in the Inbound record only.

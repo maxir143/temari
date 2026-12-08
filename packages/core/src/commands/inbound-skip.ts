@@ -28,7 +28,9 @@ export const inboundSkipHandler: Handler = async (tx, input, ctx) => {
     connectionId: connection.id,
     source: connection.source,
     dedupKey: parsed.dedup_key,
-    payload: parsed.payload,
+    // JSON null is a value, not an absence: the column is NOT NULL and a vendor row may
+    // legitimately be `null` (EasyBroker sends `content: [null]`).
+    payload: parsed.payload ?? sql`'null'::jsonb`,
     status: 'blocked',
     reason: parsed.reason,
     blockedPhase: 'transform',

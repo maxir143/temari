@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import {
-  EASYBROKER_PROD, EASYBROKER_STAGING, EasyBrokerAuthError, EasyBrokerClient,
+  EASYBROKER_PROD, EASYBROKER_STAGING, EasyBrokerAuthError, EasyBrokerClient, EasyBrokerError,
+  EasyBrokerRetryableError,
   type EasyBrokerPage,
 } from '@temari/adapters';
 import type { CommandName } from '@temari/contracts';
@@ -106,10 +107,21 @@ function slimCursor(cursor: Watermark): Watermark {
   for (const stream of STREAMS) {
     const state = cursor[stream];
     if (!state) continue;
-    const since = state.since ?? state.completed;
+    // An unfinished scan resumes from its own start, not from `completed`: promoting the
+    // completion boundary while pages are pending would skip every unprocessed row.
+    const since = state.page ? state.scanSince : state.since ?? state.completed;
     if (since) result[stream] = { since };
   }
   return result;
+}
+
+/**
+ * Only a detail the vendor will never serve again may be skipped as blocked: its payload is
+ * not a mappable envelope, so replaying it can only block again. A transient failure instead
+ * fails the stream, whose watermark then holds and retries the row on the next poll.
+ */
+function isPermanentRowError(error: unknown): boolean {
+  return error instanceof EasyBrokerError && !(error instanceof EasyBrokerRetryableError);
 }
 
 /** The scan filter stays fixed; only its completion boundary advances the next scan. */
@@ -250,6 +262,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
         await accept(connection, { kind: 'property', property, listing_status: null });
       } catch (error) {
         if (error instanceof EasyBrokerAuthError) throw error;
+        if (!isPermanentRowError(error)) throw error;
         await rowSkipped(connection, 'properties', row, message(error));
       }
     }
@@ -277,6 +290,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
         });
       } catch (error) {
         if (error instanceof EasyBrokerAuthError) throw error;
+        if (!isPermanentRowError(error)) throw error;
         await rowSkipped(connection, 'statuses', row, message(error));
       }
     }
@@ -300,6 +314,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
         await accept(connection, { kind: 'contact', contact });
       } catch (error) {
         if (error instanceof EasyBrokerAuthError) throw error;
+        if (!isPermanentRowError(error)) throw error;
         await rowSkipped(connection, 'contacts', row, message(error));
       }
     }
@@ -333,6 +348,7 @@ export function createEasyBrokerPoller(config: EasyBrokerPollerConfig) {
         );
       } catch (error) {
         if (error instanceof EasyBrokerAuthError) throw error;
+        if (!isPermanentRowError(error)) throw error;
         await rowSkipped(connection, 'contact_requests', row, message(error));
       }
     }

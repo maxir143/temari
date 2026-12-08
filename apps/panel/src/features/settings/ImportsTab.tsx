@@ -5,6 +5,7 @@ import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Separator } from '../../components/ui/separator';
 import {
+  fetchBlockedImportRecords,
   fetchImportOverview,
   fetchImportRecords,
   friendlyError,
@@ -64,6 +65,11 @@ export function ImportsTab() {
     queryFn: fetchImportRecords,
     refetchInterval: REFETCH_MS,
   });
+  const blocked = useQuery({
+    queryKey: settingsKeys.blockedImportRecords,
+    queryFn: fetchBlockedImportRecords,
+    refetchInterval: REFETCH_MS,
+  });
 
   if (overview.isPending) {
     return <div aria-busy="true" className="h-48 animate-pulse bg-muted" />;
@@ -90,42 +96,75 @@ export function ImportsTab() {
 
       <Separator />
 
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold">Registros recientes</h2>
-        {records.isPending && <div aria-busy="true" className="h-32 animate-pulse bg-muted" />}
-        {records.isError && (
-          <div role="alert" className="space-y-3 border border-border p-6 text-sm">
-            <p>{friendlyError(records.error, 'No pudimos cargar los registros de importación.')}</p>
-            <Button variant="outline" size="sm" onClick={() => void records.refetch()}>
-              Reintentar
-            </Button>
-          </div>
-        )}
-        {records.data && records.data.items.length === 0 && (
-          <p className="text-sm text-muted-foreground">Todavía no hay registros importados.</p>
-        )}
-        {records.data && records.data.items.length > 0 && (
-          <div className="overflow-x-auto border border-border">
-            <table className="w-full text-sm">
-              <thead className="bg-card text-left text-xs uppercase tracking-[0.06em] text-muted-foreground">
-                <tr>
-                  <th scope="col" className="px-3 py-2 font-medium">Estado</th>
-                  <th scope="col" className="px-3 py-2 font-medium">Registro</th>
-                  <th scope="col" className="px-3 py-2 font-medium">Origen</th>
-                  <th scope="col" className="px-3 py-2 font-medium">Motivo</th>
-                  <th scope="col" className="px-3 py-2 font-medium">Actualizado</th>
-                </tr>
-              </thead>
-              <tbody>
-                {records.data.items.map((record) => (
-                  <RecordRow key={record.id} record={record} />
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <RecordsSection
+        title="Registros bloqueados"
+        empty="Ningún registro bloqueado."
+        errorFallback="No pudimos cargar los registros bloqueados."
+        query={blocked}
+      />
+
+      <Separator />
+
+      <RecordsSection
+        title="Registros recientes"
+        empty="Todavía no hay registros importados."
+        errorFallback="No pudimos cargar los registros de importación."
+        query={records}
+      />
     </div>
+  );
+}
+
+type RecordsQuery = {
+  isPending: boolean;
+  isError: boolean;
+  error: unknown;
+  data?: { items: RecordItem[] };
+  refetch: () => unknown;
+};
+
+function RecordsSection({ title, empty, errorFallback, query }: {
+  title: string;
+  empty: string;
+  errorFallback: string;
+  query: RecordsQuery;
+}) {
+  return (
+    <section className="space-y-2">
+      <h2 className="text-sm font-semibold">{title}</h2>
+      {query.isPending && <div aria-busy="true" className="h-32 animate-pulse bg-muted" />}
+      {query.isError && (
+        <div role="alert" className="space-y-3 border border-border p-6 text-sm">
+          <p>{friendlyError(query.error, errorFallback)}</p>
+          <Button variant="outline" size="sm" onClick={() => void query.refetch()}>
+            Reintentar
+          </Button>
+        </div>
+      )}
+      {query.data && query.data.items.length === 0 && (
+        <p className="text-sm text-muted-foreground">{empty}</p>
+      )}
+      {query.data && query.data.items.length > 0 && (
+        <div className="overflow-x-auto border border-border">
+          <table className="w-full text-sm">
+            <thead className="bg-card text-left text-xs uppercase tracking-[0.06em] text-muted-foreground">
+              <tr>
+                <th scope="col" className="px-3 py-2 font-medium">Estado</th>
+                <th scope="col" className="px-3 py-2 font-medium">Registro</th>
+                <th scope="col" className="px-3 py-2 font-medium">Origen</th>
+                <th scope="col" className="px-3 py-2 font-medium">Motivo</th>
+                <th scope="col" className="px-3 py-2 font-medium">Actualizado</th>
+              </tr>
+            </thead>
+            <tbody>
+              {query.data.items.map((record) => (
+                <RecordRow key={record.id} record={record} />
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -140,7 +179,10 @@ function ImportCard({ item }: { item: OverviewItem }) {
         </Badge>
       </div>
       <p className="text-sm text-muted-foreground">
-        Propiedades importadas: {item.counts.properties} · Leads importados: {item.counts.leads}
+        {item.counts.properties !== null && (
+          <>Propiedades importadas: {item.counts.properties} · </>
+        )}
+        Leads importados: {item.counts.leads}
         {' · '}Bloqueados: {item.counts.blocked}
       </p>
       {item.streams.length > 0 && (

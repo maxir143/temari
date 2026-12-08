@@ -15,13 +15,13 @@ export function LeadList({
   onPatch: (patch: Partial<ListFilters>) => void;
 }) {
   const { items, isPending, isError, isFetchingMore, hasMore, loadMore, refetch } = useLeadList(filters);
-  const match = useMatch('/leads/:leadId');
+  const match = useMatch('/conversaciones/:leadId');
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
       <div className="shrink-0 space-y-3 border-b border-border bg-card p-4">
         <div className="flex items-center justify-between gap-2">
-          <h1 className="font-display text-2xl font-normal">Bandeja</h1>
+          <h1 className="font-display text-2xl font-normal">Conversaciones</h1>
           <NewLeadDialog />
         </div>
         <LeadFilters filters={filters} onPatch={onPatch} />
