@@ -53,7 +53,7 @@ export async function expectAccessible(
 }
 
 export const BASE = process.env.E2E_BASE_URL ?? 'http://localhost:8080';
-export const API = process.env.E2E_API_URL ?? 'http://localhost:3000';
+export const API = process.env.E2E_API_URL ?? 'http://localhost:3100';
 const COMPOSE_PROJECT = process.env.E2E_COMPOSE_PROJECT ?? 'temari-e2e';
 
 const artifacts = `${import.meta.dir}/artifacts`;
