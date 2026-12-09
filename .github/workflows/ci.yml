@@ -22,6 +22,18 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm typecheck
 
+  # Oxlint (Rust, ~1s): correctness rules. Formatting stays manual (`pnpm format`) — no gate while oxfmt is 0.x.
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+
   # One runner per package (core split in shards): the slowest job sets the wall time.
   test:
     runs-on: ubuntu-latest

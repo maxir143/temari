@@ -10,7 +10,7 @@ export const modelSlotSetHandler: Handler = async (tx, input, ctx) => {
   if (!ctx.accountId) throw new CommandError('forbidden');
 
   const secret = await tx.query.accountSecrets.findFirst({
-    where: (fields, ops) => and(
+    where: (fields, _ops) => and(
       eq(fields.id, parsed.secret_id),
       eq(fields.accountId, ctx.accountId!),
     ),

@@ -1,5 +1,5 @@
 import { EventEnvelope } from '@temari/contracts';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from './db/client.ts';
 import { accounts, outbox, outboxLanes } from './db/schema.ts';

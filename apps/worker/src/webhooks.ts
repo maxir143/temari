@@ -5,7 +5,6 @@ import {
   accountFromSource,
   webhookDeliveryRequestedV1,
   type CommandName,
-  type EventEnvelope,
 } from '@temari/contracts';
 import {
   checkWebhookUrl,

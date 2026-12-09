@@ -12,7 +12,6 @@ import type { Db } from '../db/client.ts';
 import {
   activities,
   apiKeys,
-  connections,
   conversations,
   leadContacts,
   leadInquiries,

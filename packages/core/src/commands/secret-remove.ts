@@ -1,6 +1,6 @@
 import { secretRemove } from '@temari/contracts';
 import { and, eq } from 'drizzle-orm';
-import { accountSecrets, modelSlots } from '../db/schema.ts';
+import { accountSecrets } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { Handler } from '../pipeline.ts';
 
@@ -10,7 +10,7 @@ export const secretRemoveHandler: Handler = async (tx, input, ctx) => {
   if (!ctx.accountId) throw new CommandError('forbidden');
 
   const bound = await tx.query.modelSlots.findFirst({
-    where: (fields, ops) => and(
+    where: (fields, _ops) => and(
       eq(fields.secretId, parsed.secret_id),
       eq(fields.accountId, ctx.accountId!),
     ),

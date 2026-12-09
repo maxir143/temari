@@ -15,11 +15,15 @@
     "stack": "bash scripts/stack.sh",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --no-sort --if-present test",
+    "lint": "oxlint",
+    "format": "oxfmt .",
     "check:docs": "node scripts/check-doc-lines.mjs",
     "e2e": "bash scripts/e2e.sh"
   },
   "devDependencies": {
     "@types/node": "^24.19.4",
+    "oxfmt": "^0.82.0",
+    "oxlint": "^1.97.0",
     "typescript": "^7.0.2"
   }
 }

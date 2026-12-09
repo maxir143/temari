@@ -6,7 +6,7 @@ import { wrapLanguageModel, type LanguageModel } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { describe, expect, it } from 'vitest';
 import { runAssistant, type AssistantRunJob } from '../run.ts';
-import { GOLDEN_CASES, type GoldenCase, type ScriptedStep } from './cases.ts';
+import { GOLDEN_CASES, type GoldenCase } from './cases.ts';
 
 const ACCOUNT = '018f0000-0000-7000-8000-00000000000a';
 const MODEL_ID = 'mock-model';

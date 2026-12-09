@@ -264,7 +264,7 @@ describe('createSubscribers', () => {
   });
 
   it('retries a retryable mapper error without blocking the record', async () => {
-    const { inboundRecordId } = await seedInbound(db);
+    await seedInbound(db);
     const mapper = vi.fn(async () => { throw new RetryableError('vendor unavailable'); });
     const subscribers = createSubscribers({
       db,

@@ -15,7 +15,7 @@ export function createSecretSetHandler(config: SecretSetConfig): Handler {
     if (!ctx.accountId) throw new CommandError('forbidden');
 
     const existing = await tx.query.accountSecrets.findFirst({
-      where: (fields, ops) => and(
+      where: (fields, _ops) => and(
         eq(fields.accountId, ctx.accountId!),
         eq(fields.provider, parsed.provider),
         eq(fields.label, parsed.label),

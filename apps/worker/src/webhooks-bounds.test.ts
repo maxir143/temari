@@ -1,5 +1,5 @@
 import type { LookupAddress } from 'node:dns';
-import { EventEnvelope, webhookDeliveryRequestedV1, type EventEnvelope as Envelope } from '@temari/contracts';
+import { EventEnvelope, type EventEnvelope as Envelope } from '@temari/contracts';
 import { newId, type Db, type SecretKey } from '@temari/core';
 import { encryptSecret, schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';

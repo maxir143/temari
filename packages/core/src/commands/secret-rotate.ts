@@ -14,7 +14,7 @@ export function createSecretRotateHandler(config: SecretRotateConfig): Handler {
     if (!ctx.accountId) throw new CommandError('forbidden');
 
     const existing = await tx.query.accountSecrets.findFirst({
-      where: (fields, ops) => and(
+      where: (fields, _ops) => and(
         eq(fields.id, parsed.secret_id),
         eq(fields.accountId, ctx.accountId!),
       ),

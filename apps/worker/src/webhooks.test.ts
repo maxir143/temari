@@ -437,6 +437,7 @@ describe('webhook delivery', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const ok = fetchMock(200);
     await delivery(subscriptionId, { fetchImpl: ok.impl });
+    // oxlint-disable-next-line no-unsafe-optional-chaining — undefined call fails the test loudly anyway
     const signature = (ok.calls[0]?.[1]?.headers as Record<string, string>)['webhook-signature']!;
     const sentBody = ok.calls[0]?.[1]?.body as string;
 

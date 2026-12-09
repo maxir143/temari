@@ -2,7 +2,6 @@ import { ModelSlot, SecretProvider } from '@temari/contracts';
 import { and, eq } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { withAccount } from '../db/scope.ts';
-import { accountSecrets, modelSlots } from '../db/schema.ts';
 import { decryptSecret, type SecretKey } from '../secrets.ts';
 
 /** Decrypt one account secret inside tenant scope. Never called outside a worker job. */
@@ -14,7 +13,7 @@ export async function loadAccountSecret(
 ): Promise<string | null> {
   const row = await withAccount(db, accountId, (tx) =>
     tx.query.accountSecrets.findFirst({
-      where: (fields, ops) => and(
+      where: (fields, _ops) => and(
         eq(fields.id, secretId),
         eq(fields.accountId, accountId),
       ),
@@ -42,14 +41,14 @@ export async function loadModelSlot(
 ): Promise<ResolvedModelSlot | null> {
   return withAccount(db, accountId, async (tx) => {
     const bound = await tx.query.modelSlots.findFirst({
-      where: (fields, ops) => and(
+      where: (fields, _ops) => and(
         eq(fields.accountId, accountId),
         eq(fields.slot, slot),
       ),
     });
     if (!bound) return null;
     const secret = await tx.query.accountSecrets.findFirst({
-      where: (fields, ops) => and(
+      where: (fields, _ops) => and(
         eq(fields.id, bound.secretId),
         eq(fields.accountId, accountId),
       ),
@@ -78,7 +77,7 @@ export function loadLabelledSecret(
 ): Promise<string | null> {
   return withAccount(db, accountId, async (tx) => {
     const row = await tx.query.accountSecrets.findFirst({
-      where: (fields, ops) => and(
+      where: (fields, _ops) => and(
         eq(fields.accountId, accountId),
         eq(fields.label, label),
       ),

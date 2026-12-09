@@ -94,6 +94,7 @@ describe('assistant state commands', () => {
     })).rejects.toMatchObject({ code: 'invalid_input' });
 
     const [lead] = await db.select().from(leads);
+    // oxlint-disable-next-line no-unsafe-optional-chaining — undefined lead fails the test loudly anyway
     expect((lead?.attributes as { qualification: object }).qualification)
       .toEqual({ budget_max: 2_000_000 });
   });
@@ -264,6 +265,7 @@ describe('assistant state commands', () => {
     ]);
 
     const [lead] = await db.select().from(leads);
+    // oxlint-disable-next-line no-unsafe-optional-chaining — undefined lead fails the test loudly anyway
     expect((lead?.attributes as { qualification: Record<string, unknown> }).qualification)
       .toEqual({ zone: 'Polanco', timing: 'este a\u00f1o' });
   });
