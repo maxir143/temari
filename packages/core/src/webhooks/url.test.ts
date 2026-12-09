@@ -90,7 +90,7 @@ describe('checkWebhookUrl', () => {
   });
 
   it.each([
-    'http://localhost:3000/hook',
+    'http://localhost:3100/hook',
     'https://127.0.0.1/hook',
     'http://[::1]/hook',
     'http://10.0.0.5/hook',

@@ -280,7 +280,7 @@ describe('webhook delivery', () => {
   });
 
   it('fetches with allowPrivate even for http and a private address', async () => {
-    const subscriptionId = await subscribe('http://localhost:3000/hook');
+    const subscriptionId = await subscribe('http://localhost:3100/hook');
     const { impl, calls } = fetchMock();
     const lookup = vi.fn(async () => [{ address: '10.0.0.5', family: 4 }] as LookupAddress[]);
 
