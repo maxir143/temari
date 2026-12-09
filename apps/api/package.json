@@ -11,6 +11,7 @@
   "dependencies": {
     "@hono/node-server": "^2.1.11",
     "@hono/zod-openapi": "^1.6.3",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@temari/adapters": "workspace:*",
     "@temari/contracts": "workspace:*",
     "@temari/core": "workspace:*",

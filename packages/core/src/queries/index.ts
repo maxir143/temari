@@ -1,5 +1,6 @@
 import type { QueryName } from '@temari/contracts';
 import { accountMeHandler } from './account-me.ts';
+import { apikeyListHandler } from './apikey-list.ts';
 import { availabilityListHandler } from './availability-list.ts';
 import { connectionListHandler } from './connection-list.ts';
 import { csvMappingListHandler } from './csv-mapping-list.ts';
@@ -13,11 +14,14 @@ import { leadMessagesHandler } from './lead-messages.ts';
 import { modelSlotListHandler } from './model-slot.ts';
 import { propertyGetHandler, propertyListHandler } from './property.ts';
 import { secretGetHandler, secretListHandler } from './secret.ts';
+import { setupStatusHandler } from './setup-status.ts';
 import { webhookListHandler } from './webhook-list.ts';
 import type { QueryHandler } from './pipeline.ts';
 
 export const defaultQueryHandlers = {
   'account.me': accountMeHandler,
+  'setup.status': setupStatusHandler,
+  'apikey.list': apikeyListHandler,
   'secret.get': secretGetHandler,
   'secret.list': secretListHandler,
   'model_slot.list': modelSlotListHandler,

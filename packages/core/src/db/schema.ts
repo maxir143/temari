@@ -97,10 +97,23 @@ export const apiKeys = pgTable('api_keys', {
   prefix: text('prefix').notNull(),
   keyHash: text('key_hash').notNull().unique(),
   scopes: text('scopes').array().notNull(),
+  // `setup` keys are disposable agent bootstrap keys: 24h, exchanged by a human.
+  kind: text('kind').notNull().default('permanent'),
   lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
   expiresAt: timestamp('expires_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check('api_keys_kind_check', sql`${t.kind} in ('permanent', 'setup')`),
+]);
+
+/** One row per account: when the agent guide started and when the setup key was exchanged. */
+export const setupState = pgTable('setup_state', {
+  accountId: uuid('account_id').primaryKey().references(() => accounts.id),
+  guideStartedAt: timestamp('guide_started_at', { withTimezone: true }).notNull(),
+  exchangedAt: timestamp('exchanged_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
 export const otpCodes = pgTable(

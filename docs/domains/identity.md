@@ -26,6 +26,9 @@ Turn an email into a scoped [API key](../glossary.md) for one [Account](../gloss
 - **An idempotency key belongs to one Account and one Command** — retries must replay the same result, never a different write.
 - **Never log codes, keys or payloads outside the console mailer** — logs are the easiest place to leak a credential, and the console mailer is the only mail provider.
 - **OTP mail carries the outbox event id as its idempotency key** — an at-least-once retry must not deliver a second code.
+- **A setup key is a `setup`-kind key with a 24h expiry and no `apikeys:write` scope, and it cannot call `apikey.setup_issue` or `apikey.exchange`** — an agent holding it must be able to run first-time setup but never mint or exchange credentials; TTL bounds a stolen key, and handler checks (not only scopes) keep the agent out of the key lifecycle.
+- **Exchanging a setup key is a panel action by the account owner: it revokes the setup key and issues a permanent key in one transaction, shown once in the panel** — the permanent key never transits the agent or the conversation; the user pipes it into the agent's config themselves. Setup keys are single use: once exchanged they are dead, and the panel can mint a new one of either kind, clearly labeled temporary vs permanent.
+- **The agent setup guide is served once per account and persisted (`setup.start`)** — determinism: repeated agent runs must not restart or duplicate onboarding; step completion in `setup.status` is derived from real account state, never agent-marked, so it cannot be faked by prompt injection.
 
 ## Decisions
 

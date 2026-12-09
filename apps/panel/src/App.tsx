@@ -24,6 +24,9 @@ const WebhooksTab = lazy(() =>
 const AccountTab = lazy(() =>
   import('./features/settings/AccountTab').then((m) => ({ default: m.AccountTab })),
 );
+const AgentTab = lazy(() =>
+  import('./features/settings/AgentTab').then((m) => ({ default: m.AgentTab })),
+);
 
 // Redirección para marcadores antiguos de /leads/:leadId (apps/panel/PRODUCT.md).
 function LeadRedirect() {
@@ -54,6 +57,7 @@ export function App() {
         <Route path="/ajustes" element={withLoading(<SettingsPage />)}>
           <Route index element={<Navigate to="/ajustes/claves" replace />} />
           <Route path="claves" element={withLoading(<SecretsTab />)} />
+          <Route path="agente" element={withLoading(<AgentTab />)} />
           <Route path="disponibilidad" element={withLoading(<AvailabilityTab />)} />
           <Route path="webhooks" element={withLoading(<WebhooksTab />)} />
           <Route path="cuenta" element={withLoading(<AccountTab />)} />

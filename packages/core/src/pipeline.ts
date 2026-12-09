@@ -29,6 +29,8 @@ export type CommandContext = {
 /** One-time secrets must never be replayed or stored in the idempotency result. */
 const SECRET_OUTPUT_COMMANDS = new Set<CommandName>([
   'apikey.issue',
+  'apikey.setup_issue',
+  'apikey.exchange',
   'auth.otp_verify',
   'connection.create',
   'webhook.create',
