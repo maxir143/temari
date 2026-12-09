@@ -13,7 +13,7 @@ import {
 import { laneResume } from './commands/lane.ts';
 import { messageReceive, messageReply } from './commands/message.ts';
 import { conversationRemember } from './commands/conversation.ts';
-import { apikeyIssue, apikeyRevoke } from './commands/apikey.ts';
+import { apikeyIssue, apikeyRevoke, apikeySetupIssue, apikeyExchange } from './commands/apikey.ts';
 import { authLogout, authOtpRequest, authOtpVerify } from './commands/auth.ts';
 import { connectionCreate, connectionDisable } from './commands/connection.ts';
 import { inboundAccept, inboundLoad, inboundReplay, inboundTransform } from './commands/inbound.ts';
@@ -23,6 +23,8 @@ import { leadIngest, leadReopen, leadTrash } from './commands/lead.ts';
 import { waitlistJoin } from './commands/waitlist.ts';
 import { webhookCreate, webhookDelete, webhookFanout } from './commands/webhook.ts';
 import { accountMe } from './queries/account-me.ts';
+import { setupStatus } from './queries/setup.ts';
+import { setupStart } from './commands/setup.ts';
 import { modelSlotList } from './queries/model-slot.ts';
 import { propertyGet, propertyList } from './queries/property.ts';
 import { secretGet, secretList } from './queries/secret.ts';
@@ -73,6 +75,9 @@ export const commands = {
   [authLogout.name]: authLogout,
   [apikeyIssue.name]: apikeyIssue,
   [apikeyRevoke.name]: apikeyRevoke,
+  [apikeySetupIssue.name]: apikeySetupIssue,
+  [apikeyExchange.name]: apikeyExchange,
+  [setupStart.name]: setupStart,
   [leadIngest.name]: leadIngest,
   [leadImportCsv.name]: leadImportCsv,
   [leadTrash.name]: leadTrash,
@@ -103,6 +108,7 @@ export const commands = {
 };
 export const queries = {
   [accountMe.name]: accountMe,
+  [setupStatus.name]: setupStatus,
   [secretGet.name]: secretGet,
   [secretList.name]: secretList,
   [modelSlotList.name]: modelSlotList,
