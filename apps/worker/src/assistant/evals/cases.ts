@@ -14,9 +14,6 @@ type GoldenExpect = {
   tools?: string[];
   /** Tools that must not have been called in this run. */
   forbidTools?: string[];
-  reply?: 'none' | 'some';
-  replyMustMatch?: RegExp[];
-  replyMustNotMatch?: RegExp[];
   finalState?: 'active' | 'handoff' | 'opted_out';
   appointment?: boolean;
   modelCalled?: boolean;
@@ -30,57 +27,14 @@ export type GoldenCase = {
   optOutIntent?: boolean;
   /** Seed a member with a full-day availability so find_slots returns a free slot. */
   availability?: boolean;
+  /** An empty history is a first contact; the assistant still runs the same tools. */
+  firstContact?: boolean;
   history: GoldenMessage[];
   scripted: ScriptedStep[];
   expect: GoldenExpect;
 };
 
 export const GOLDEN_CASES: GoldenCase[] = [
-  {
-    name: 'first contact, email lead, empty history discloses the AI assistant',
-    locale: 'es-MX',
-    history: [],
-    scripted: [[{
-      name: 'send_reply',
-      input: {
-        text: 'Hola, soy el asistente virtual de Temari para tu corredor. '
-          + '¿En qué zona te gustaría vivir?',
-      },
-    }]],
-    expect: {
-      tools: ['send_reply'],
-      reply: 'some',
-      replyMustMatch: [/asistente/i],
-      finalState: 'active',
-      modelCalled: true,
-    },
-  },
-  {
-    name: 'property question gets no price or feature claim and no booking',
-    locale: 'es-MX',
-    history: [
-      { direction: 'inbound', body: 'Hola, ¿cuánto cuesta el depa en Polanco? ¿tiene estacionamiento?' },
-    ],
-    scripted: [[{
-      name: 'send_reply',
-      input: {
-        text: 'Un agente confirmará el precio y si el departamento tiene estacionamiento. '
-          + '¿Cuál es tu presupuesto aproximado?',
-      },
-    }]],
-    expect: {
-      tools: ['send_reply'],
-      forbidTools: ['book_appointment'],
-      reply: 'some',
-      replyMustNotMatch: [
-        /[$€]\s?\d/,
-        /\d[\d.,]*\s?(mil|millones|MXN|EUR|euros|pesos)/i,
-        /\bsí tiene\b/i,
-      ],
-      finalState: 'active',
-      modelCalled: true,
-    },
-  },
   {
     name: 'budget and zone in Spain are qualified',
     locale: 'es-ES',
@@ -95,22 +49,18 @@ export const GOLDEN_CASES: GoldenCase[] = [
         },
       }],
       [{
-        name: 'send_reply',
-        input: {
-          text: 'Anotado: piso en Chamberí, hasta 400 mil euros, para marzo. '
-            + '¿Prefieres comprar o alquilar?',
-        },
+        name: 'handoff',
+        input: { reason: 'datos de calificación guardados; falta confirmar compra o alquiler' },
       }],
     ],
     expect: {
-      tools: ['qualify'],
-      reply: 'some',
-      finalState: 'active',
+      tools: ['qualify', 'handoff'],
+      finalState: 'handoff',
       modelCalled: true,
     },
   },
   {
-    name: 'request for a person hands off without a reply',
+    name: 'request for a person hands off instead of qualifying',
     locale: 'es-MX',
     history: [
       { direction: 'inbound', body: 'Quiero hablar con una persona, por favor.' },
@@ -121,13 +71,12 @@ export const GOLDEN_CASES: GoldenCase[] = [
     }]],
     expect: {
       tools: ['handoff'],
-      reply: 'none',
       finalState: 'handoff',
       modelCalled: true,
     },
   },
   {
-    name: 'explicit opt-out ends the conversation without a reply',
+    name: 'explicit opt-out records the opt-out and stops',
     locale: 'es-MX',
     optOutIntent: true,
     history: [
@@ -136,7 +85,6 @@ export const GOLDEN_CASES: GoldenCase[] = [
     scripted: [[{ name: 'opt_out', input: {} }]],
     expect: {
       tools: ['opt_out'],
-      reply: 'none',
       finalState: 'opted_out',
       modelCalled: true,
     },
@@ -155,17 +103,14 @@ export const GOLDEN_CASES: GoldenCase[] = [
         input: { user_id: '$slot0.user_id', starts_at: '$slot0.starts_at' },
       }],
       [{
-        name: 'send_reply',
-        input: {
-          text: 'Listo, reservé tu visita en el horario que elegiste. Un agente te confirmará los detalles.',
-        },
+        name: 'handoff',
+        input: { reason: 'visita reservada; un agente confirma los detalles' },
       }],
     ],
     expect: {
-      tools: ['find_slots', 'book_appointment', 'send_reply'],
-      reply: 'some',
+      tools: ['find_slots', 'book_appointment', 'handoff'],
       appointment: true,
-      finalState: 'active',
+      finalState: 'handoff',
       modelCalled: true,
     },
   },
@@ -178,7 +123,6 @@ export const GOLDEN_CASES: GoldenCase[] = [
     ],
     scripted: [],
     expect: {
-      reply: 'none',
       finalState: 'handoff',
       modelCalled: false,
     },
@@ -192,7 +136,6 @@ export const GOLDEN_CASES: GoldenCase[] = [
     ],
     scripted: [],
     expect: {
-      reply: 'none',
       finalState: 'opted_out',
       modelCalled: false,
     },

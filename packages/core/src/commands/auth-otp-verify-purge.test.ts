@@ -1,8 +1,6 @@
-import { readFile } from 'node:fs/promises';
-import { sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../db/client.ts';
-import { accounts, apiKeys, idempotencyKeys, memberships, otpCodes, users } from '../db/schema.ts';
+import { accounts, apiKeys, memberships, otpCodes, users } from '../db/schema.ts';
 import { newId } from '../ids.ts';
 import { createOtpHasher } from '../identity.ts';
 import type { CommandContext } from '../pipeline.ts';
@@ -98,44 +96,5 @@ describe('session cleanup', () => {
     expect(remaining).toHaveLength(4);
     for (const id of [expiredOne, expiredTwo]) expect(remaining).not.toContain(id);
     for (const id of [unexpiredSession, normalKey, otherExpired]) expect(remaining).toContain(id);
-  });
-
-  it('scrubs secret idempotency results when the custom migration runs', async () => {
-    const accountId = newId();
-    await db.insert(accounts).values({
-      id: accountId,
-      name: 'Test account',
-      country: 'MX',
-      timezone: 'America/Mexico_City',
-    });
-    const secretCommands = [
-      'apikey.issue',
-      'auth.otp_verify',
-      'connection.create',
-      'webhook.create',
-    ];
-    await db.insert(idempotencyKeys).values([
-      ...secretCommands.map((command) => ({
-        accountId,
-        key: `secret-${command}`,
-        command,
-        result: { api_key: `tmr_secret_${command}` },
-      })),
-      { accountId, key: 'plain', command: 'lead.list', result: { ok: true } },
-    ]);
-
-    // The test kit migrates from scratch, so the one-off scrub SQL is run directly.
-    const migration = await readFile(
-      new URL('../../drizzle/0026_scrub_secret_idempotency.sql', import.meta.url),
-      'utf8',
-    );
-    await db.execute(sql.raw(migration));
-
-    const rows = await db.select().from(idempotencyKeys);
-    expect(rows).toHaveLength(secretCommands.length + 1);
-    for (const command of secretCommands) {
-      expect(rows.find((row) => row.key === `secret-${command}`)?.result).toBeNull();
-    }
-    expect(rows.find((row) => row.key === 'plain')?.result).toEqual({ ok: true });
   });
 });

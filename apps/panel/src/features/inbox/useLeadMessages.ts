@@ -5,7 +5,7 @@ import { leadKeys } from './keys';
 
 const PAGE_SIZE = 50;
 
-export function useLeadMessages(leadId: string) {
+export function useLeadMessages(leadId: string, enabled = true) {
   const result = useInfiniteQuery({
     queryKey: leadKeys.messages(leadId),
     queryFn: ({ pageParam }) => query('lead.messages', {
@@ -13,6 +13,7 @@ export function useLeadMessages(leadId: string) {
       cursor: pageParam,
       limit: PAGE_SIZE,
     }),
+    enabled,
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
     refetchInterval: () => (document.visibilityState === 'visible' ? 5_000 : false),

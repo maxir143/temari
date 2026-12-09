@@ -11,34 +11,17 @@ import {
   modelCallRecord,
 } from './commands/assistant.ts';
 import { laneResume } from './commands/lane.ts';
+import { messageReceive, messageReply } from './commands/message.ts';
+import { conversationRemember } from './commands/conversation.ts';
 import { apikeyIssue, apikeyRevoke } from './commands/apikey.ts';
 import { authLogout, authOtpRequest, authOtpVerify } from './commands/auth.ts';
-import {
-  connectionConnectTwilio,
-  connectionCreate,
-  connectionDisable,
-  connectionLeaseMailbox,
-  connectionLinkEasyBroker,
-  connectionLinkEmail,
-  connectionLinkMetaPage,
-  connectionReleaseLease,
-  connectionSetCursor,
-} from './commands/connection.ts';
+import { connectionCreate, connectionDisable } from './commands/connection.ts';
 import { inboundAccept, inboundLoad, inboundReplay, inboundTransform } from './commands/inbound.ts';
 import { leadImportCsv } from './commands/lead-import.ts';
 import { leadOptIn, leadOptOut, leadOptOutResolve } from './commands/lead-opt-out.ts';
 import { leadIngest, leadReopen, leadTrash } from './commands/lead.ts';
 import { waitlistJoin } from './commands/waitlist.ts';
 import { webhookCreate, webhookDelete, webhookFanout } from './commands/webhook.ts';
-import {
-  messageDispatch,
-  messageReceive,
-  messageReceiveSimulated,
-  messageRequeue,
-  messageRetry,
-  messageSend,
-  messageStatus,
-} from './commands/message.ts';
 import { accountMe } from './queries/account-me.ts';
 import { modelSlotList } from './queries/model-slot.ts';
 import { propertyGet, propertyList } from './queries/property.ts';
@@ -55,7 +38,6 @@ import { accountCreatedV1 } from './events/account.ts';
 import { appointmentBookedV1, appointmentCancelledV1 } from './events/activity.ts';
 import { laneClosedV1, laneOpenedV1 } from './events/lane.ts';
 import { authOtpRequestedV1 } from './events/auth.ts';
-import { connectionMetaPageLinkedV1 } from './events/connection.ts';
 import { inboundBlockedV1, inboundReceivedV1, inboundTransformedV1 } from './events/inbound.ts';
 import {
   leadAssistantResumedV1,
@@ -73,11 +55,7 @@ import {
   propertyIngestedV1, propertyMergedV1, propertyUpdatedV1,
 } from './events/property.ts';
 import { webhookDeliveryRequestedV1 } from './events/webhook.ts';
-import {
-  messageOutboundRequestedV1,
-  messageReceivedV1,
-  messageStatusChangedV1,
-} from './events/message.ts';
+import { messageReceivedV1 } from './events/message.ts';
 
 export const commands = {
   [secretSet.name]: secretSet,
@@ -103,27 +81,16 @@ export const commands = {
   [leadOptIn.name]: leadOptIn,
   [leadOptOutResolve.name]: leadOptOutResolve,
   [leadQualify.name]: leadQualify,
+  [messageReceive.name]: messageReceive,
+  [messageReply.name]: messageReply,
+  [conversationRemember.name]: conversationRemember,
   [leadAssistantClaim.name]: leadAssistantClaim,
   [leadAssistantRelease.name]: leadAssistantRelease,
   [leadHandoff.name]: leadHandoff,
   [leadAssistantResume.name]: leadAssistantResume,
   [modelCallRecord.name]: modelCallRecord,
-  [messageSend.name]: messageSend,
-  [messageDispatch.name]: messageDispatch,
-  [messageReceive.name]: messageReceive,
-  [messageReceiveSimulated.name]: messageReceiveSimulated,
-  [messageRequeue.name]: messageRequeue,
-  [messageRetry.name]: messageRetry,
-  [messageStatus.name]: messageStatus,
   [connectionCreate.name]: connectionCreate,
-  [connectionLinkEasyBroker.name]: connectionLinkEasyBroker,
-  [connectionLinkMetaPage.name]: connectionLinkMetaPage,
-  [connectionLinkEmail.name]: connectionLinkEmail,
-  [connectionLeaseMailbox.name]: connectionLeaseMailbox,
-  [connectionSetCursor.name]: connectionSetCursor,
-  [connectionReleaseLease.name]: connectionReleaseLease,
   [connectionDisable.name]: connectionDisable,
-  [connectionConnectTwilio.name]: connectionConnectTwilio,
   [inboundAccept.name]: inboundAccept,
   [inboundTransform.name]: inboundTransform,
   [inboundLoad.name]: inboundLoad,
@@ -165,11 +132,8 @@ export const events = {
   [leadHandedOffV1.type]: leadHandedOffV1,
   [leadAssistantResumedV1.type]: leadAssistantResumedV1,
   [leadStageChangedV1.type]: leadStageChangedV1,
-  [messageOutboundRequestedV1.type]: messageOutboundRequestedV1,
   [messageReceivedV1.type]: messageReceivedV1,
-  [messageStatusChangedV1.type]: messageStatusChangedV1,
   [authOtpRequestedV1.type]: authOtpRequestedV1,
-  [connectionMetaPageLinkedV1.type]: connectionMetaPageLinkedV1,
   [inboundReceivedV1.type]: inboundReceivedV1,
   [inboundTransformedV1.type]: inboundTransformedV1,
   [inboundBlockedV1.type]: inboundBlockedV1,

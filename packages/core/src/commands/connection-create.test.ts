@@ -4,36 +4,36 @@ import { connections } from '../db/schema.ts';
 import { executeCommand } from '../index.ts';
 
 describe('connection.create sources', () => {
-  it('accepts an EasyBroker connection', async () => {
-    const { freshDb } = await import('../conversations/test-support.ts');
+  it.each(['api', 'csv'])('accepts a %s connection', async (source) => {
     const db = await freshDb();
     const created = await executeCommand(db, 'connection.create', {
-      source: 'easybroker',
-      name: 'EasyBroker',
+      source,
+      name: 'Ingesta',
     }, {
       accountId: accountA,
       actor: apiKeyActor,
       correlationId: 'connection_test',
       scopes: ['connections:write'],
-    });
+    }) as { connection_id: string; secret: string };
+
+    expect(created.secret.startsWith('tmrs_')).toBe(true);
+    expect(await db.select().from(connections)).toHaveLength(1);
   });
 
-  it('reuses the existing active simulated connection on a second create', async () => {
+  it('rejects every removed vendor source', async () => {
     const db = await freshDb();
-    const create = () => executeCommand(db, 'connection.create', {
-      source: 'simulated',
-      name: 'Canal simulado',
-    }, {
-      accountId: accountA,
-      actor: apiKeyActor,
-      correlationId: 'connection_test',
-      scopes: ['connections:write'],
-    }) as Promise<{ connection_id: string; secret: string }>;
-
-    const first = await create();
-    const second = await create();
-
-    expect(second.connection_id).toBe(first.connection_id);
-    expect(await db.select().from(connections)).toHaveLength(1);
+    for (const source of ['easybroker', 'twilio', 'gmail', 'outlook', 'meta_lead_ads',
+      'google_ads', 'simulated']) {
+      await expect(executeCommand(db, 'connection.create', {
+        source,
+        name: 'Vendor',
+      }, {
+        accountId: accountA,
+        actor: apiKeyActor,
+        correlationId: 'connection_test',
+        scopes: ['connections:write'],
+      })).rejects.toMatchObject({ code: 'invalid_input' });
+    }
+    expect(await db.select().from(connections)).toEqual([]);
   });
 });

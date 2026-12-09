@@ -1,8 +1,7 @@
-import { RetryableError, subscribeMetaPage } from '@temari/adapters';
+import { RetryableError } from '@temari/adapters';
 import {
   accountFromSource,
   authOtpRequestedV1,
-  connectionMetaPageLinkedV1,
   events,
   inboundReceivedV1,
   inboundTransformedV1,
@@ -14,22 +13,17 @@ import {
 } from '@temari/contracts';
 import {
   CommandError,
-  readConnectionCredential,
   executeCommand,
-  findConnectionByRef,
-  loadConnectionCredentials,
   loadInboundRecord,
   type CommandContext,
   type Db,
   type Handler,
   type SecretKey,
 } from '@temari/core';
-import type { TwilioTemplates } from '@temari/adapters';
 import {
   createAssistantSubscribers,
   type AssistantSubscriberDeps,
 } from './assistant/triggers.ts';
-import { createSimulatedOutbound, createTwilioOutbound } from './channels.ts';
 import type { Mailer } from './email.ts';
 import { createLaneSubscribers } from './lanes.ts';
 import type { Mapper, Mappers } from './mappers.ts';
@@ -53,9 +47,6 @@ export function createSubscribers({
   db,
   mappers,
   secretsKey,
-  publicUrl,
-  templates,
-  fetchImpl,
   assistant,
   webhook,
   handlers,
@@ -64,35 +55,11 @@ export function createSubscribers({
   db: Db;
   mappers: Mappers;
   secretsKey?: SecretKey;
-  publicUrl?: string;
-  templates?: TwilioTemplates;
-  fetchImpl?: typeof fetch;
   assistant?: Omit<AssistantSubscriberDeps, 'db'>;
   webhook?: WebhookSubscriberConfig;
   handlers?: Partial<Record<CommandName, Handler>>;
 }): Partial<Record<EventType, Subscriber[]>> {
   const subscribers: Partial<Record<EventType, Subscriber[]>> = {
-    'temari.message.outbound_requested.v1': [
-      createTwilioOutbound({ db, secretsKey, publicUrl, templates, fetchImpl, handlers }),
-      createSimulatedOutbound({ db, handlers }),
-    ],
-    'temari.connection.meta_page_linked.v1': [
-      async (envelope) => {
-        if (!secretsKey || !fetchImpl) throw new Error('meta page subscription is not configured');
-        const { connection_id, page_id } = connectionMetaPageLinkedV1.data.parse(envelope.data);
-        const accountId = accountFromSource(envelope.source);
-        const connection = await findConnectionByRef(db, 'meta_lead_ads', page_id);
-        if (!accountId || !connection || connection.connectionId !== connection_id
-          || connection.accountId !== accountId) {
-          throw new Error('meta page connection mismatch');
-        }
-
-        const ciphertext = await loadConnectionCredentials(db, accountId, connection_id);
-        if (!ciphertext) throw new Error('meta page connection not found');
-        const pageToken = readConnectionCredential(ciphertext, secretsKey);
-        await subscribeMetaPage(page_id, pageToken, fetchImpl);
-      },
-    ],
     'temari.account.created.v1': [
       async (envelope) => {
         console.log(
@@ -186,7 +153,7 @@ export function createSubscribers({
   }
 
   if (assistant) {
-    const extra = createAssistantSubscribers({ ...assistant, db, templates, handlers });
+    const extra = createAssistantSubscribers({ ...assistant, db, handlers });
     for (const [type, handlers] of Object.entries(extra)) {
       const key = type as EventType;
       subscribers[key] = [...(subscribers[key] ?? []), ...handlers];
@@ -206,4 +173,3 @@ export function createSubscribers({
   ];
   return subscribers;
 }
-

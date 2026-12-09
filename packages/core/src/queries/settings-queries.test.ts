@@ -48,48 +48,34 @@ describe('settings queries', () => {
     db = await freshDb();
   });
 
-  it('lists connections without credentials, tokens, cursors or lease fields', async () => {
-    const metaId = newId();
-    const googleId = newId();
-    const twilioId = newId();
+  it('lists connections without credentials or secret hashes', async () => {
+    const apiId = newId();
+    const csvId = newId();
     const createdAt = new Date('2026-12-04T12:00:00.000Z');
     await db.insert(connections).values([
       {
-        id: metaId,
+        id: apiId,
         accountId: accountA,
-        source: 'meta_lead_ads',
-        name: 'Meta lead forms',
+        source: 'api',
+        name: 'Public API',
         externalRef: 'page-123',
         credentials: ciphertext,
         secretHash: 'hash-of-webhook-key',
-        cursor: 'after-123',
-        leaseOwner: 'worker-1',
-        leasedUntil: new Date('2026-12-04T12:05:00.000Z'),
         status: 'active',
         createdAt,
       },
       {
-        id: googleId,
+        id: csvId,
         accountId: accountA,
-        source: 'google_ads',
-        name: 'Google Ads',
-        credentials: 'encrypted-google-token',
-        status: 'active',
-        createdAt: new Date('2026-12-04T12:01:00.000Z'),
-      },
-      {
-        id: twilioId,
-        accountId: accountA,
-        source: 'twilio',
-        name: 'WhatsApp',
-        externalRef: 'AC00000000000000000000000000000001',
+        source: 'csv',
+        name: 'CSV import',
         status: 'disabled',
         createdAt: new Date('2026-12-04T12:02:00.000Z'),
       },
       {
         id: newId(),
         accountId: accountB,
-        source: 'gmail',
+        source: 'api',
         name: 'Other broker',
         externalRef: mailboxEmail,
         credentials: 'other-account-ciphertext',
@@ -105,124 +91,65 @@ describe('settings queries', () => {
     for (const secret of [
       ciphertext,
       'credentials',
-      'encrypted-google-token',
       'secret_hash',
       'hash-of-webhook-key',
-      'cursor',
-      'after-123',
-      'lease',
-      'worker-1',
       'other-account-ciphertext',
       mailboxEmail,
     ]) {
       expect(json).not.toContain(secret);
     }
 
-    expect(result.items.map((item) => item.id)).toEqual([metaId, googleId, twilioId]);
+    expect(result.items.map((item) => item.id)).toEqual([apiId, csvId]);
     expect(result.items[0]).toEqual({
-      id: metaId,
-      kind: 'meta_lead_ads',
+      id: apiId,
+      kind: 'api',
       status: 'active',
-      label: 'Meta lead forms',
+      label: 'Public API',
       external_ref_display: 'page-123',
       created_at: createdAt.toISOString(),
     });
     expect(result.items[1]).toMatchObject({
-      id: googleId,
-      kind: 'google_ads',
-      external_ref_display: null,
-      webhook_path: `/v1/inbound/google_ads/${googleId}`,
-    });
-    expect(result.items[2]).toMatchObject({
-      id: twilioId,
+      id: csvId,
+      kind: 'csv',
       status: 'disabled',
-      external_ref_display: 'AC00000000000000000000000000000001',
+      external_ref_display: null,
     });
-    expect(result.items[2]).not.toHaveProperty('webhook_path');
   });
 
-  it('never exposes secrets for any connection kind and stays inside the account', async () => {
-    const metaId = newId();
-    const googleId = newId();
-    const twilioId = newId();
-    const gmailId = newId();
-    const outlookId = newId();
+  it('never exposes secrets and stays inside the account', async () => {
+    const apiId = newId();
+    const csvId = newId();
     const secrets = [
-      'encrypted-meta-page-token',
-      'meta-webhook-key-hash',
-      'meta-history-cursor',
-      'meta-lease-worker',
-      'encrypted-google-ads-oauth-token',
-      'tmrs_googleAdsKeyThatMustNeverAppear',
-      'encrypted-twilio-auth-token',
-      'encrypted-gmail-refresh-token',
-      'gmail-history-12345',
-      'gmail-lease-owner',
-      'encrypted-outlook-access-token',
-      'outlook-deltalink-cursor',
+      'encrypted-api-token',
+      'api-webhook-key-hash',
+      'tmrs_apiKeyThatMustNeverAppear',
       'outbox-other-account-secret',
     ];
-    const leasedUntil = new Date('2026-12-04T12:05:00.000Z');
     await db.insert(connections).values([
       {
-        id: metaId,
+        id: apiId,
         accountId: accountA,
-        source: 'meta_lead_ads',
-        name: 'Meta lead forms',
-        externalRef: 'page-abc',
-        credentials: 'encrypted-meta-page-token',
-        secretHash: 'meta-webhook-key-hash',
-        cursor: 'meta-history-cursor',
-        leaseOwner: 'meta-lease-worker',
-        leasedUntil,
+        source: 'api',
+        name: 'Public API',
+        externalRef: 'api-ref-abc',
+        credentials: 'encrypted-api-token',
+        secretHash: 'api-webhook-key-hash',
         status: 'active',
       },
       {
-        id: googleId,
+        id: csvId,
         accountId: accountA,
-        source: 'google_ads',
-        name: 'Google Ads',
-        credentials: 'tmrs_googleAdsKeyThatMustNeverAppear',
-        secretHash: 'encrypted-google-ads-oauth-token',
-        status: 'active',
-      },
-      {
-        id: twilioId,
-        accountId: accountA,
-        source: 'twilio',
-        name: 'WhatsApp',
-        externalRef: 'AC00000000000000000000000000000002',
-        credentials: 'encrypted-twilio-auth-token',
-        status: 'active',
-      },
-      {
-        id: gmailId,
-        accountId: accountA,
-        source: 'gmail',
-        name: 'Gmail inbox',
-        externalRef: mailboxEmail,
-        credentials: 'encrypted-gmail-refresh-token',
-        cursor: 'gmail-history-12345',
-        leaseOwner: 'gmail-lease-owner',
-        leasedUntil,
-        status: 'active',
-      },
-      {
-        id: outlookId,
-        accountId: accountA,
-        source: 'outlook',
-        name: 'Outlook inbox',
-        externalRef: 'outlook-broker@example.com',
-        credentials: 'encrypted-outlook-access-token',
-        cursor: 'outlook-deltalink-cursor',
+        source: 'csv',
+        name: 'CSV import',
+        credentials: 'tmrs_apiKeyThatMustNeverAppear',
         status: 'disabled',
       },
       {
         id: newId(),
         accountId: accountB,
-        source: 'gmail',
-        name: 'Other broker inbox',
-        externalRef: 'other-broker@example.com',
+        source: 'api',
+        name: 'Other broker',
+        externalRef: 'other-api-ref',
         credentials: 'outbox-other-account-secret',
         status: 'active',
       },
@@ -237,37 +164,20 @@ describe('settings queries', () => {
       'credentials',
       'secret_hash',
       'secretHash',
-      'cursor',
-      'lease_owner',
-      'leaseOwner',
-      'leased_until',
-      'leasedUntil',
       'refresh_token',
       'access_token',
       'whsec_',
       'tmrs_',
     ]) expect(json).not.toContain(key);
 
-    expect(result.items.map((item) => item.id)).toEqual([
-      metaId, googleId, twilioId, gmailId, outlookId,
-    ]);
-    expect(result.items.map((item) => item.kind)).toEqual([
-      'meta_lead_ads', 'google_ads', 'twilio', 'gmail', 'outlook',
-    ]);
+    expect(result.items.map((item) => item.id)).toEqual([apiId, csvId]);
+    expect(result.items.map((item) => item.kind)).toEqual(['api', 'csv']);
     expect(result.items.map((item) => item.external_ref_display)).toEqual([
-      'page-abc', null, 'AC00000000000000000000000000000002', mailboxEmail,
-      'outlook-broker@example.com',
+      'api-ref-abc', null,
     ]);
-    expect(result.items[1]).toMatchObject({
-      webhook_path: `/v1/inbound/google_ads/${googleId}`,
-    });
-    for (const item of result.items.filter((item) => item.kind !== 'google_ads')) {
-      expect(item).not.toHaveProperty('webhook_path');
-    }
     for (const item of result.items) {
       expect(Object.keys(item).sort()).toEqual([
         'created_at', 'external_ref_display', 'id', 'kind', 'label', 'status',
-        ...(item.kind === 'google_ads' ? ['webhook_path'] : []),
       ].sort());
     }
   });

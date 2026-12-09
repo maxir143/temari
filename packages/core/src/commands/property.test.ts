@@ -15,7 +15,7 @@ function context(accountId: string): CommandContext {
 }
 
 const house = (name: string, observed_at?: string) => ({
-  external: { source: 'easybroker' as const, external_id: `eb-${name}`, observed_at },
+  external: { source: 'csv' as const, external_id: `eb-${name}`, observed_at },
   kind: 'house' as const,
   name,
   status: 'available' as const,
@@ -153,7 +153,7 @@ describe('inventory deep module', () => {
       property_id: first.property_id,
       status: 'closed' as const,
       external: {
-        source: 'easybroker' as const,
+        source: 'csv' as const,
         external_id: 'eb-Lifecycle',
         observed_at: '2026-01-15T00:00:00Z',
         metadata: { scope: 'lifecycle' },
@@ -172,7 +172,7 @@ describe('inventory deep module', () => {
   });
 
   it('keeps lifecycle and detail clocks separate when status creates the property', async () => {
-    const external = { source: 'easybroker' as const, external_id: 'eb-lifecycle-first' };
+    const external = { source: 'csv' as const, external_id: 'eb-lifecycle-first' };
     await executeCommand(db, 'property.upsert', {
       external: {
         ...external, observed_at: '2026-01-15T00:00:00Z', metadata: { scope: 'lifecycle' },
@@ -298,11 +298,11 @@ describe('inventory deep module', () => {
     await expect(executeQuery(db, 'property.get', { property_id: created.property_id }, context(accountB)))
       .rejects.toMatchObject({ message: 'property_not_found' });
 
-    const list = await executeQuery(db, 'property.list', { source: 'easybroker' }, context(accountA)) as {
+    const list = await executeQuery(db, 'property.list', { source: 'csv' }, context(accountA)) as {
       items: Array<{ id: string; sources: string[] }>; next_cursor: string | null;
     };
     expect(list.items).toHaveLength(1);
-    expect(list.items[0]).toMatchObject({ id: created.property_id, sources: ['easybroker'] });
+    expect(list.items[0]).toMatchObject({ id: created.property_id, sources: ['csv'] });
     expect(list.next_cursor).toBeNull();
   });
 });

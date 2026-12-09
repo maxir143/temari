@@ -12,8 +12,12 @@ export function localeForCountry(country: string): Locale {
   return country === 'ES' ? 'es-ES' : 'es-MX';
 }
 
-/** Providers we can build a model from today; the registry stays open to more. */
-export const SecretProvider = z.enum(['openai']);
+/**
+ * Providers a secret can carry. `openai_compatible` needs `metadata.base_url` and
+ * covers every OpenAI-style endpoint; a real new provider is a package plus one
+ * worker registry entry.
+ */
+export const SecretProvider = z.enum(['openai', 'anthropic', 'openai_compatible']);
 export type SecretProvider = z.infer<typeof SecretProvider>;
 
 /** A named use of a model in the app. Only `chat` has a consumer today. */
@@ -39,12 +43,10 @@ export const Scope = z.enum([
 ]);
 export type Scope = z.infer<typeof Scope>;
 
-export const LeadSource = z.enum([
-  'meta_lead_ads', 'google_ads', 'csv', 'api', 'inbound_message', 'manual', 'easybroker',
-]);
+export const LeadSource = z.enum(['csv', 'api', 'manual']);
 
 /** Speakers of inventory facts. A property can hold refs from several sources after a merge. */
-export const PropertySource = z.enum(['manual', 'api', 'csv', 'easybroker']);
+export const PropertySource = z.enum(['manual', 'api', 'csv']);
 export type PropertySource = z.infer<typeof PropertySource>;
 
 /** The only construction kinds in the domain. Subclasses are free text, not new entity types. */
@@ -71,12 +73,5 @@ export const PropertyLabels = z.record(z.string().max(40), z.string().max(120))
   .refine((value) => Object.keys(value).length <= 8);
 export type PropertyLabels = z.infer<typeof PropertyLabels>;
 
-export const ConnectionSource = z.enum([
-  'meta_lead_ads', 'google_ads', 'csv', 'api', 'twilio', 'gmail', 'outlook', 'easybroker',
-  'simulated',
-]);
+export const ConnectionSource = z.enum(['csv', 'api']);
 export type ConnectionSource = z.infer<typeof ConnectionSource>;
-
-/** Inboxes polled by the one shared mailbox poller. */
-export const MailboxSource = z.enum(['gmail', 'outlook']);
-export type MailboxSource = z.infer<typeof MailboxSource>;

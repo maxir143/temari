@@ -19,8 +19,11 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **`find_slots` returns at most 10 slots but the prompt offers at most 3** — why: TODO(owner).
 - **An assistant lease lasts 180 seconds** — an expired lease is available again, so a stuck run does not block the lead forever.
 - **Tools map to commands except `find_slots`, which only reads availability** — the model cannot write state outside the command path, while a read needs no command.
-- **Stop tools are `send_reply`, `handoff` and `opt_out`; a run takes at most six steps** — the run ends on a terminal decision instead of drifting into more tool calls.
-- **A refused `message.send` or a run with no terminal tool hands the lead off** — a lead whose reply cannot be delivered, or that got no answer, needs a human.
+- **Stop tools are `handoff` and `opt_out`; a run takes at most six steps** — the run ends on a terminal decision instead of drifting into more tool calls.
+- **A run replies with its own text through `message.reply`** — the owned conversation stores the reply as sent; the model never writes a delivery state itself.
+- **A run with no reply text hands the lead off** — a lead that got no answer needs a human.
+- **A run that books a visit hands the lead off** — the appointment is the funnel's goal, and a human confirms the details from there.
+- **`temari.message.received.v1` is the only inbound trigger** — the assistant is reachable at runtime again; there is no proactive first contact before the lead writes.
 - **When an opt-out intent is open, only `opt_out` and `handoff` are available** — a pending baja must not get a sales reply while it is unresolved.
 - **Handoff stops the assistant; only a human command resumes it** — a lead who gets a wrong answer is worse than one who waits for a person.
 - **Prompt instruction, not a code guard: property facts are never stated; a property question gets "an agent will confirm"** — the prompt is the only check that the model does not price or describe inventory.
@@ -32,28 +35,27 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **Secrets are encrypted with `SECRETS_KEY` and only `last4`, version, rotation time and non-secret metadata are readable** — a query or an event must never expose ciphertext or the key.
 - **Rotation replaces one ciphertext with a fresh IV and takes effect on the next run** — the worker resolves the slot per run, so no restart is needed; a run already in flight keeps the key it started with.
 - **Removing a secret still bound to a slot is refused** — an explicit rebind is better than silently stopping an assistant.
-- **Gmail/Outlook OAuth are each account's BYO lead-email path; Resend stays internal for platform OTP** — no SMTP credential is needed in the account vault.
 - **CI evals use a mock model; a live run needs `EVAL_LIVE=1`** — prompt or model changes must be reproducible in CI and never spend money or call a vendor by accident.
 
 ## Decisions
 
 ### Lease, not row lock
 
-- **Problem:** a model call spans many transactions; holding `FOR UPDATE` on the lead through it blocks the run's own `message.send`, `lead.qualify` and release commands.
+- **Problem:** a model call spans many transactions; holding `FOR UPDATE` on the lead through it blocks the run's own `lead.qualify`, `lead.handoff` and release commands.
 - **Choice:** claim `leads.assistant_run_id` with a TTL, fence every release by the run id, and let a failed claim throw so the outbox retries later.
 - **Keep aligned:** [claim contract](../../packages/contracts/src/commands/assistant.ts), [claim handler](../../packages/core/src/commands/lead-assistant-claim.ts), [release handler](../../packages/core/src/commands/lead-assistant-release.ts), [run](../../apps/worker/src/assistant/run.ts), [conversations](conversations.md).
 
 ### Tools map to commands, with one read
 
 - **Problem:** a model that writes state directly bypasses authorization and leaves no audit trail.
-- **Choice:** back five tools with one command each (`send_reply`, `qualify`, `book_appointment`, `handoff`, `opt_out`); `find_slots` calls the `findOpenSlots` read. Stop on `send_reply`, `handoff` or `opt_out` and cap steps at six.
+- **Choice:** back four tools with one command each (`qualify`, `book_appointment`, `handoff`, `opt_out`); `find_slots` calls the `findOpenSlots` read. Stop on `handoff` or `opt_out` and cap steps at six.
 - **Keep aligned:** [tool wiring](../../apps/worker/src/assistant/run.ts), [command contracts](../../packages/contracts/src/commands/assistant.ts), [command pipeline](../architecture.md).
 
-### WhatsApp first contact is a template
+### The owned conversation is the only channel
 
-- **Problem:** the 24h customer-service window is closed for a brand-new lead, and a raw model reply cannot be delivered.
-- **Choice:** the ingestion trigger sends `welcome` through Twilio Content SIDs with no model call; only a lead reply starts a model run.
-- **Keep aligned:** [triggers](../../apps/worker/src/assistant/triggers.ts), [template resolver](../../packages/adapters/src/twilio/templates.ts), [conversation rules](conversations.md).
+- **Problem:** every transport imposed its own limits on the agent, and with no transport the assistant had no way to answer at all.
+- **Choice:** Temari owns one chat entity (`channel = internal`) and the agent answers there through `message.reply`. A transport adapts over the conversation later; the agent logic does not change when one lands.
+- **Keep aligned:** [triggers](../../apps/worker/src/assistant/triggers.ts), [run](../../apps/worker/src/assistant/run.ts), [conversation rules](conversations.md), [memory](memory.md).
 
 ### Prompts and evals live with the code
 
@@ -61,17 +63,20 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **Choice:** version prompts in the worker, log the version with every call, and assert the command trail with a mock model in CI; live evals are opt-in.
 - **Keep aligned:** [prompts](../../apps/worker/src/assistant/prompts.ts), [evals](../../apps/worker/src/assistant/evals/), [model call contract](../../packages/contracts/src/commands/assistant.ts).
 
-### One secret registry, many model slots
+### One secret registry, many providers and slots
 
 - **Problem:** one key per account cannot serve several providers or several purposes, and one command set per secret type would duplicate authorization, RLS and rotation.
-- **Choice:** `account_secrets` rows keyed by `(account_id, provider, label)` with `secret.*` commands/queries; `model_slots` binds `chat | images | audio | transcripts` to a secret id and model id. The worker resolves `modelFor(accountId, slot)` per run; only `chat` has a consumer today.
+- **Choice:** `account_secrets` rows keyed by `(account_id, provider, label)` with `secret.*` commands/queries; `model_slots` binds `chat | images | audio | transcripts` to a secret id and model id. The worker resolves `modelFor(accountId, slot)` per run through a provider registry (`openai`, `anthropic`, `openai_compatible`); only `chat` has a consumer today.
+- **BYOK mechanism:** the account secret holds the provider, the key and, for an OpenAI-compatible endpoint, `metadata.base_url`; the worker turns that into an AI SDK model client. A new provider is a package plus one registry entry.
+- **The model id is account configuration, never code or env** — a slot row carries it, so a model swap needs no release; evals read `ASSISTANT_MODEL`.
+- **shortcut: the provider registry grows by hand, move to discovery when a third provider lands.**
 - **Keep aligned:** [secrets contract](../../packages/contracts/src/commands/secret.ts), [slots contract](../../packages/contracts/src/commands/model-slot.ts), [loader](../../packages/core/src/assistant/secrets.ts), [resolver](../../apps/worker/src/assistant/model.ts), [panel](../../apps/panel/src/features/settings/SecretsTab.tsx).
 
 ### Known limit: no backfill when a slot is missing
 
 - **Problem:** skipped assistant events are marked done, so configuring a slot later does not replay turns that were skipped while the account had none.
-- **Choice:** configure the secret and chat slot before expecting assistant replies; CI covers runs with a mock model, and the simulator e2e verifies only the stored inbound message and transcript — no assistant run or reply.
-- **Keep aligned:** [triggers](../../apps/worker/src/assistant/triggers.ts), [panel e2e](../../apps/panel/e2e), manual `/simulador` lead flow.
+- **Choice:** configure the secret and chat slot before expecting assistant replies; CI covers runs with a mock model, and the panel `/chat` page walks a lead through the owned conversation.
+- **Keep aligned:** [triggers](../../apps/worker/src/assistant/triggers.ts), [panel chat page](../../apps/panel/src/pages/ChatPage.tsx).
 
 ### Known limit: auto-reply mail
 

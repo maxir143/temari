@@ -16,7 +16,7 @@ pnpm 12 via corepack (`corepack enable`). Node 24.
 - `cp .env.example .env` once, set fresh database passwords and `SECRETS_KEY` (`openssl rand -base64 32`), then `pnpm dev` — dev mode: Postgres + migrations + hot reload on api `:3000` (`/openapi.json`), panel `:8080`, landing `:8081`, Postgres `:5432`. OTP codes print in the worker output.
 - `pnpm main` — promote current `main` to those same ports. Cron does this every minute from the commit on `main`, not from the checked-out branch.
 - `pnpm stack status` / `pnpm dev:stop` — see active mode, SHA and health, or stop dev and free the ports.
-- One `.env` serves both modes. URLs are identical; scripts own the two differences: dev uses `EMAIL_PROVIDER=console` and empty `SIGNUP_ALLOWLIST`, main uses `EMAIL_PROVIDER=resend` and `STAGING_SIGNUP_ALLOWLIST`. `scripts/dev.sh` derives `DATABASE_URL`; do not put it in `.env`.
+- One `.env` serves both modes. URLs are identical; scripts own the one difference: dev uses an empty `SIGNUP_ALLOWLIST`, main uses `STAGING_SIGNUP_ALLOWLIST`. OTP mail is console-only. `scripts/dev.sh` derives `DATABASE_URL`; do not put it in `.env`.
 - `CORS_ORIGINS` — comma-separated origins allowed to use the session cookie; panel and API must be same-site for `SameSite=Strict`.
 - `WEBHOOK_ALLOW_PRIVATE` — `1` only for local e2e: allows http and private webhook URLs at save and fetch time.
 - `pnpm e2e` — the single local E2E surface: real Postgres, API, worker and panel driven by Bun.WebView. Runs only locally; CI runs typecheck and unit tests. It owns ports `3000/8080/8081`, so stop dev or main first.

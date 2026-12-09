@@ -114,7 +114,7 @@ describe('webhook subscriptions', () => {
 
   it('rejects internal and unknown event types', async () => {
     const internalTypes = (Object.keys(events) as EventType[]).filter((type) => isInternalEvent(type));
-    expect(internalTypes.length).toBeGreaterThanOrEqual(5);
+    expect(internalTypes.length).toBeGreaterThanOrEqual(4);
     for (const type of internalTypes) {
       await expect(create(db, accountA, { ...input, event_types: [type] })).rejects.toMatchObject({
         code: 'invalid_input',

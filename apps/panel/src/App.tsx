@@ -4,15 +4,10 @@ import { ProtectedRoute } from './components/protected-route';
 
 const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
 const InboxPage = lazy(() => import('./pages/InboxPage').then((m) => ({ default: m.InboxPage })));
+const ChatPage = lazy(() => import('./pages/ChatPage').then((m) => ({ default: m.ChatPage })));
 const LeadPage = lazy(() => import('./pages/LeadPage').then((m) => ({ default: m.LeadPage })));
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
-);
-const SimulatorPage = lazy(() =>
-  import('./pages/SimulatorPage').then((m) => ({ default: m.SimulatorPage })),
-);
-const SourcesTab = lazy(() =>
-  import('./features/settings/SourcesTab').then((m) => ({ default: m.SourcesTab })),
 );
 const AvailabilityTab = lazy(() =>
   import('./features/settings/AvailabilityTab').then((m) => ({ default: m.AvailabilityTab })),
@@ -51,15 +46,14 @@ export function App() {
           <Route path=":leadId" element={withLoading(<LeadPage />)} />
         </Route>
         <Route path="/leads/:leadId" element={<LeadRedirect />} />
-        <Route path="/simulador" element={withLoading(<SimulatorPage />)} />
+        <Route path="/chat" element={withLoading(<ChatPage />)} />
         <Route path="/ajustes" element={withLoading(<SettingsPage />)}>
-          <Route index element={<Navigate to="/ajustes/fuentes" replace />} />
-          <Route path="fuentes" element={withLoading(<SourcesTab />)} />
+          <Route index element={<Navigate to="/ajustes/claves" replace />} />
           <Route path="claves" element={withLoading(<SecretsTab />)} />
           <Route path="disponibilidad" element={withLoading(<AvailabilityTab />)} />
           <Route path="webhooks" element={withLoading(<WebhooksTab />)} />
           <Route path="cuenta" element={withLoading(<AccountTab />)} />
-          <Route path="*" element={<Navigate to="/ajustes/fuentes" replace />} />
+          <Route path="*" element={<Navigate to="/ajustes/claves" replace />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/conversaciones" replace />} />

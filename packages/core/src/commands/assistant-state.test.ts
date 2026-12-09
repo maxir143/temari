@@ -1,6 +1,5 @@
-import { readFile } from 'node:fs/promises';
 import { modelCallRecord, type Actor } from '@temari/contracts';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import {
   accountA,
@@ -310,21 +309,24 @@ describe('assistant state commands', () => {
       expect(await tx.select().from(modelCalls)).toEqual([]);
     });
 
-    const migration = await readFile(
-      new URL('../../drizzle/0018_model_calls_rls.sql', import.meta.url),
-      'utf8',
-    );
-    expect(migration).toContain('ALTER TABLE "model_calls" ENABLE ROW LEVEL SECURITY');
-    expect(migration).toContain('ALTER TABLE "model_calls" FORCE ROW LEVEL SECURITY');
-    expect(migration).toContain(
-      'CREATE POLICY "tenant_isolation" ON "model_calls" FOR ALL TO "temari_app"',
-    );
-    expect(migration).toContain(
-      "USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)",
-    );
-    expect(migration).toContain(
-      "WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid)",
-    );
+    // The table must be forced, not merely enabled, or the owning role would bypass the policy.
+    const [rls] = (await db.execute(sql`
+      select relrowsecurity, relforcerowsecurity from pg_class
+      where oid = 'public.model_calls'::regclass
+    `)).rows as Array<{ relrowsecurity: boolean; relforcerowsecurity: boolean }>;
+    expect(rls).toEqual({ relrowsecurity: true, relforcerowsecurity: true });
+
+    const policies = (await db.execute(sql`
+      select policyname, roles::text as roles, qual, with_check from pg_policies
+      where schemaname = 'public' and tablename = 'model_calls'
+    `)).rows as Array<{ policyname: string; roles: string; qual: string; with_check: string }>;
+    expect(policies).toHaveLength(1);
+    expect(policies[0]?.policyname).toBe('tenant_isolation');
+    expect(policies[0]?.roles).toBe('{temari_app}');
+    const tenantPredicate =
+      "(account_id = (NULLIF(current_setting('app.account_id'::text, true), ''::text))::uuid)";
+    expect(policies[0]?.qual).toBe(tenantPredicate);
+    expect(policies[0]?.with_check).toBe(tenantPredicate);
   });
 
   it('takes the model call account from scope and only allows ok/error outcomes', async () => {

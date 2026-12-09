@@ -7,15 +7,8 @@ import { appointmentBookHandler } from './appointment-book.ts';
 import { appointmentCancelHandler } from './appointment-cancel.ts';
 import { createAuthOtpRequestHandler } from './auth-otp-request.ts';
 import { createAuthOtpVerifyHandler } from './auth-otp-verify.ts';
-import { createConnectionConnectTwilioHandler } from './connection-connect-twilio.ts';
 import { connectionCreateHandler } from './connection-create.ts';
 import { connectionDisableHandler } from './connection-disable.ts';
-import { connectionLeaseMailboxHandler } from './connection-lease-mailbox.ts';
-import { createConnectionLinkEasyBrokerHandler } from './connection-link-easybroker.ts';
-import { connectionLinkEmailHandler } from './connection-link-email.ts';
-import { connectionReleaseLeaseHandler } from './connection-release-lease.ts';
-import { connectionLinkMetaPageHandler } from './connection-link-meta-page.ts';
-import { connectionSetCursorHandler } from './connection-set-cursor.ts';
 import { inboundAcceptHandler } from './inbound-accept.ts';
 import { inboundLoadHandler } from './inbound-load.ts';
 import { inboundReplayHandler } from './inbound-replay.ts';
@@ -33,13 +26,9 @@ import { leadAssistantReleaseHandler } from './lead-assistant-release.ts';
 import { leadAssistantResumeHandler } from './lead-assistant-resume.ts';
 import { leadHandoffHandler } from './lead-handoff.ts';
 import { leadQualifyHandler } from './lead-qualify.ts';
-import { messageDispatchHandler } from './message-dispatch.ts';
+import { conversationRememberHandler } from './conversation-remember.ts';
 import { messageReceiveHandler } from './message-receive.ts';
-import { messageReceiveSimulatedHandler } from './message-receive-simulated.ts';
-import { messageRequeueHandler } from './message-requeue.ts';
-import { messageRetryHandler } from './message-retry.ts';
-import { messageSendHandler } from './message-send.ts';
-import { messageStatusHandler } from './message-status.ts';
+import { messageReplyHandler } from './message-reply.ts';
 import { modelCallRecordHandler } from './model-call-record.ts';
 import { modelSlotClearHandler } from './model-slot-clear.ts';
 import { modelSlotSetHandler } from './model-slot-set.ts';
@@ -89,27 +78,16 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'lead.opt_in': leadOptInHandler,
     'lead.opt_out_resolve': leadOptOutResolveHandler,
     'lead.qualify': leadQualifyHandler,
+    'message.receive': messageReceiveHandler,
+    'message.reply': messageReplyHandler,
+    'conversation.remember': conversationRememberHandler,
     'lead.assistant_claim': leadAssistantClaimHandler,
     'lead.assistant_release': leadAssistantReleaseHandler,
     'lead.handoff': leadHandoffHandler,
     'lead.assistant_resume': leadAssistantResumeHandler,
     'model_call.record': modelCallRecordHandler,
-    'message.send': messageSendHandler,
-    'message.dispatch': messageDispatchHandler,
-    'message.receive': messageReceiveHandler,
-    'message.receive_simulated': messageReceiveSimulatedHandler,
-    'message.requeue': messageRequeueHandler,
-    'message.retry': messageRetryHandler,
-    'message.status': messageStatusHandler,
     'connection.create': connectionCreateHandler,
-    'connection.link_easybroker': createConnectionLinkEasyBrokerHandler(config),
-    'connection.link_meta_page': connectionLinkMetaPageHandler,
-    'connection.link_email': connectionLinkEmailHandler,
-    'connection.lease_mailbox': connectionLeaseMailboxHandler,
-    'connection.set_cursor': connectionSetCursorHandler,
-    'connection.release_lease': connectionReleaseLeaseHandler,
     'connection.disable': connectionDisableHandler,
-    'connection.connect_twilio': createConnectionConnectTwilioHandler(config),
     'inbound.accept': inboundAcceptHandler,
     'inbound.transform': inboundTransformHandler,
     'inbound.load': inboundLoadHandler,

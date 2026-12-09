@@ -149,32 +149,22 @@ describe('loadAssistantContext', () => {
       attributes: { source_note: 'keep', qualification: { zone: 'Polanco' } },
     }).where(eq(leads.id, leadId));
 
-    const whatsapp = newId();
-    const emailConversation = newId();
-    await db.insert(conversations).values([
-      {
-        id: whatsapp,
-        accountId: accountA,
-        leadId,
-        channel: 'whatsapp',
-        connectionId,
-        leadAddress: phone,
-        lastInboundAt: new Date(base),
-      },
-      {
-        id: emailConversation,
-        accountId: accountA,
-        leadId,
-        channel: 'email',
-        connectionId,
-        leadAddress: email,
-        optOutRequestedAt: new Date(base),
-      },
-    ]);
+    // One session per lead: the whole conversation lives in a single row.
+    const session = newId();
+    await db.insert(conversations).values({
+      id: session,
+      accountId: accountA,
+      leadId,
+      channel: 'whatsapp',
+      connectionId,
+      leadAddress: phone,
+      lastInboundAt: new Date(base),
+      optOutRequestedAt: new Date(base),
+    });
     await db.insert(messages).values(Array.from({ length: 25 }, (_, index) => ({
       id: newId(),
       accountId: accountA,
-      conversationId: index % 2 === 0 ? whatsapp : emailConversation,
+      conversationId: session,
       direction: index % 2 === 0 ? 'outbound' : 'inbound',
       body: `m${index}`,
       status: index % 2 === 0 ? 'sent' : 'received',
@@ -217,9 +207,9 @@ describe('loadAssistantContext', () => {
         { kind: 'email', value: email },
       ],
     });
-    expect(loaded!.conversations.map((conversation) => conversation.id))
-      .toEqual([whatsapp, emailConversation]);
-    expect(loaded!.conversations[1]!.optOutRequestedAt).toEqual(new Date(base));
+    expect(loaded!.conversations.map((conversation) => conversation.id)).toEqual([session]);
+    expect(loaded!.conversations[0]!.optOutRequestedAt).toEqual(new Date(base));
+    expect(loaded!.memory).toEqual([]);
     expect(loaded!.messages.map((message) => message.body))
       .toEqual(Array.from({ length: 20 }, (_, index) => `m${index + 5}`));
     expect(loaded!.messages[0]!.createdAt).toEqual(new Date(base + 5000));

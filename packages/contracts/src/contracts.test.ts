@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { events, queries } from './catalog.ts';
 import { authOtpVerify } from './commands/auth.ts';
-import {
-  connectionCreate,
-  connectionLeaseMailbox,
-  connectionLinkEmail,
-} from './commands/connection.ts';
+import { connectionCreate } from './commands/connection.ts';
 import { leadIngest } from './commands/lead.ts';
 import { ConnectionSource, Email } from './common.ts';
 import { EventEnvelope } from './envelope.ts';
@@ -51,25 +47,20 @@ describe('contracts', () => {
     ).toBe(false);
   });
 
-  it('accepts outlook as a connection source and leases both mailbox sources by default', () => {
-    expect(ConnectionSource.parse('outlook')).toBe('outlook');
-    const input = { owner: 'worker-1' };
-    expect(connectionLeaseMailbox.input.parse(input).sources).toEqual(['gmail', 'outlook']);
-    expect(connectionLeaseMailbox.input.parse({ ...input, sources: ['outlook'] }).sources)
-      .toEqual(['outlook']);
-    expect(connectionLeaseMailbox.input.safeParse({ ...input, sources: ['csv'] }).success)
-      .toBe(false);
-    expect(connectionLinkEmail.input.parse({
-      source: 'outlook', email: 'Broker@Example.com', credentials: 'cipher',
-      cursor: 'https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages/delta?$skiptoken=x',
-    })).toMatchObject({ source: 'outlook', email: 'broker@example.com' });
+  it('rejects every removed vendor connection source', () => {
+    for (const source of ['meta_lead_ads', 'google_ads', 'twilio', 'gmail', 'outlook',
+      'easybroker', 'simulated']) {
+      expect(ConnectionSource.safeParse(source).success).toBe(false);
+    }
+    expect(ConnectionSource.parse('api')).toBe('api');
   });
 
-  it('only accepts secret-backed sources on connection.create', () => {
-    for (const source of ['google_ads', 'api']) {
+  it('accepts only the two local connection sources on connection.create', () => {
+    for (const source of ['api', 'csv']) {
       expect(connectionCreate.input.safeParse({ source, name: 'Test' }).success).toBe(true);
     }
-    expect(connectionCreate.input.safeParse({ source: 'csv', name: 'Test' }).success).toBe(false);
+    expect(connectionCreate.input.safeParse({ source: 'twilio', name: 'Test' }).success)
+      .toBe(false);
   });
 
   it('rejects lead.ingest with no contacts', () => {

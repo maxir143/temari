@@ -98,7 +98,7 @@ describe('lead.ingest', () => {
         { kind: 'phone', value: '55 1234 5678' },
         { kind: 'email', value: 'other@example.com' },
       ],
-      source: 'google_ads',
+      source: 'csv',
       source_ref: 'ref-2',
     });
 
@@ -111,7 +111,7 @@ describe('lead.ingest', () => {
       data: {
         lead_id: first.output.lead_id,
         inquiry_id: expect.any(String),
-        source: 'google_ads',
+        source: 'csv',
         source_ref: 'ref-2',
         conflict_lead_ids: [],
       },
@@ -135,7 +135,7 @@ describe('lead.ingest', () => {
         { kind: 'email', value: 'ANA@example.com' },
         { kind: 'phone', value: '+52 55 1234 5678' },
       ],
-      source: 'meta_lead_ads',
+      source: 'api',
     });
 
     expect(result.output).toEqual({ lead_id: leadA.output.lead_id, created: false });

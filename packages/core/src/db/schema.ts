@@ -1,5 +1,6 @@
 import type {
-  Actor, EventEnvelope, MessageMeta, PropertyLabels, PropertyMetadata, SecretMetadata,
+  Actor, ConversationMeta, EventEnvelope, MessageMeta, PropertyLabels, PropertyMetadata,
+  SecretMetadata,
 } from '@temari/contracts';
 import { sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
@@ -17,7 +18,6 @@ import {
   text,
   timestamp,
   unique,
-  uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
 
@@ -204,7 +204,7 @@ export const modelCalls = pgTable('model_calls', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check('model_calls_slot_check', sql`${t.slot} in ('chat', 'images', 'audio', 'transcripts')`),
-  check('model_calls_provider_check', sql`${t.provider} in ('openai')`),
+  check('model_calls_provider_check', sql`${t.provider} in ('openai', 'anthropic', 'openai_compatible')`),
   check('model_calls_outcome_check', sql`${t.outcome} in ('ok', 'error')`),
   check('model_calls_error_check', sql`${t.error} is null or length(${t.error}) <= 500`),
   index('model_calls_account_id_created_at_idx').on(t.accountId, t.createdAt),
@@ -228,7 +228,7 @@ export const accountSecrets = pgTable('account_secrets', {
   rotatedAt: timestamp('rotated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   unique('account_secrets_account_provider_label_key').on(t.accountId, t.provider, t.label),
-  check('account_secrets_provider_check', sql`${t.provider} in ('openai')`),
+  check('account_secrets_provider_check', sql`${t.provider} in ('openai', 'anthropic', 'openai_compatible')`),
   check('account_secrets_last4_check', sql`length(${t.last4}) = 4`),
   check('account_secrets_version_check', sql`${t.version} > 0`),
 ]);
@@ -300,21 +300,13 @@ export const connections = pgTable(
     secretHash: text('secret_hash'),
     credentials: text('credentials'),
     externalRef: text('external_ref'),
-    // Gmail history id, or a Microsoft deltaLink / first-sync date. Null means "fetch a starting cursor".
-    cursor: text('cursor'),
-    // One poller owns a mailbox until leased_until; set_cursor is fenced by both.
-    leasedUntil: timestamp('leased_until', { withTimezone: true }),
-    leaseOwner: text('lease_owner'),
     status: text('status').notNull().default('active'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    check('connections_source_check', sql`${t.source} in ('meta_lead_ads', 'google_ads', 'csv', 'api', 'twilio', 'gmail', 'outlook', 'easybroker', 'simulated')`),
+    check('connections_source_check', sql`${t.source} in ('csv', 'api')`),
     check('connections_status_check', sql`${t.status} in ('active', 'disabled')`),
     unique('connections_source_external_ref_key').on(t.source, t.externalRef),
-    uniqueIndex('connections_account_active_simulated_key')
-      .on(t.accountId)
-      .where(sql`${t.source} = 'simulated' and ${t.status} = 'active'`),
   ],
 );
 
@@ -329,26 +321,45 @@ export const conversations = pgTable(
       .notNull()
       .references(() => leads.id),
     channel: text('channel').notNull(),
-    connectionId: uuid('connection_id')
-      .notNull()
-      .references(() => connections.id),
-    leadAddress: text('lead_address').notNull(),
+    // Null for the owned channel: a transport fills it when one carries the session.
+    connectionId: uuid('connection_id').references(() => connections.id),
+    // Transport-side address. The owned channel has none: one session per lead.
+    leadAddress: text('lead_address'),
+    meta: jsonb('meta').$type<ConversationMeta>().notNull().default({}),
     lastInboundAt: timestamp('last_inbound_at', { withTimezone: true }),
     optOutRequestedAt: timestamp('opt_out_requested_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    check('conversations_channel_check', sql`${t.channel} in ('whatsapp', 'sms', 'email')`),
-    index('conversations_account_lead_idx').on(t.accountId, t.leadId),
-    unique('conversations_account_channel_address_connection_key').on(
-      t.accountId,
-      t.channel,
-      t.leadAddress,
-      t.connectionId,
+    check(
+      'conversations_channel_check',
+      sql`${t.channel} in ('internal', 'whatsapp', 'sms', 'email')`,
     ),
+    // One session per lead: the whole conversation lives in one thread.
+    unique('conversations_account_lead_key').on(t.accountId, t.leadId),
+    index('conversations_account_lead_idx').on(t.accountId, t.leadId),
   ],
 );
+
+/**
+ * In-session memory: short fact fragments appended after a turn and fed back to the
+ * assistant. Transport and turn order stay out of it; one session holds one lead.
+ */
+export const conversationMemories = pgTable('conversation_memories', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id')
+    .notNull()
+    .references(() => accounts.id),
+  conversationId: uuid('conversation_id')
+    .notNull()
+    .references(() => conversations.id),
+  text: text('text').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check('conversation_memories_text_check', sql`length(${t.text}) between 1 and 500`),
+  index('conversation_memories_account_conversation_idx').on(t.accountId, t.conversationId),
+]);
 
 export const messages = pgTable(
   'messages',
@@ -365,7 +376,7 @@ export const messages = pgTable(
     templateKey: text('template_key'),
     meta: jsonb('meta').$type<MessageMeta>().notNull().default({}),
     status: text('status').notNull(),
-    providerMessageId: text('provider_message_id'),
+    transportMessageId: text('transport_message_id'),
     error: text('error'),
     sentBy: jsonb('sent_by').$type<Actor>().notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -377,7 +388,10 @@ export const messages = pgTable(
       'messages_status_check',
       sql`${t.status} in ('queued', 'sending', 'sent', 'delivered', 'read', 'failed', 'received')`,
     ),
-    unique('messages_conversation_provider_message_id_key').on(t.conversationId, t.providerMessageId),
+    unique('messages_conversation_transport_message_id_key').on(
+      t.conversationId,
+      t.transportMessageId,
+    ),
   ],
 );
 
@@ -404,7 +418,7 @@ export const inboundRecords = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    check('inbound_records_source_check', sql`${t.source} in ('meta_lead_ads', 'google_ads', 'csv', 'api', 'easybroker')`),
+    check('inbound_records_source_check', sql`${t.source} in ('csv', 'api')`),
     // shortcut: mapped stays in the CHECK for one deploy; drop it in the next migration once no running build writes it.
     check('inbound_records_status_check', sql`${t.status} in ('received', 'mapped', 'transformed', 'loaded', 'blocked')`),
     check('inbound_records_blocked_phase_check', sql`${t.blockedPhase} in ('transform', 'load')`),
@@ -525,7 +539,7 @@ export const propertyExternalRefs = pgTable(
   (t) => [
     check(
       'property_external_refs_source_check',
-      sql`${t.source} in ('manual', 'api', 'csv', 'easybroker')`,
+      sql`${t.source} in ('manual', 'api', 'csv')`,
     ),
     unique('property_external_refs_account_source_external_key').on(
       t.accountId, t.source, t.externalId,

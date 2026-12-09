@@ -4,10 +4,7 @@ import { connections } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { Handler } from '../pipeline.ts';
 
-/**
- * Disable one of the account's connections. The worker also uses it when a grant
- * is revoked; a broker must reconnect the mailbox or source after that.
- */
+/** Disable one of the account's connections. A disabled source ingests nothing. */
 export const connectionDisableHandler: Handler = async (tx, input, ctx) => {
   const parsed = connectionDisable.input.parse(input);
   if (!ctx.accountId) throw new CommandError('forbidden');

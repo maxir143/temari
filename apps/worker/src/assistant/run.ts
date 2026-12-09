@@ -27,6 +27,7 @@ import {
   type ModelMessage,
 } from 'ai';
 import { z } from 'zod';
+import { durableFacts } from './memory.ts';
 import { REPLY_PROMPT } from './prompts.ts';
 
 export type AssistantRunDeps = {
@@ -44,7 +45,6 @@ export type AssistantRunJob = {
   accountId: string;
   leadId: string;
   purpose: 'first_contact' | 'reply';
-  target: { channel: 'whatsapp' | 'sms' | 'email'; connectionId: string; to?: string };
   correlationId: string;
 };
 
@@ -141,14 +141,23 @@ export async function runAssistant(
     const optOutPending = context.conversations.some((conversation) =>
       conversation.optOutRequestedAt !== null);
 
-    let replied = false;
+    // Compaction: durable facts of the turns so far, so the next turn reads a summary
+    // instead of re-deriving them from the history.
+    const facts = durableFacts(context);
+    if (facts.length > 0 && context.conversations.length > 0) {
+      await executeCommand(deps.db, 'conversation.remember', {
+        lead_id: job.leadId,
+        fragments: facts,
+      }, assistantCtx, deps.handlers);
+    }
+
     let handedOff = false;
     let optedOut = false;
-    let refusedCode: string | null = null;
+    let booked = false;
     let fatal: unknown = null;
 
     async function runCommand(
-      name: 'message.send' | 'lead.qualify' | 'appointment.book' | 'lead.handoff' | 'lead.opt_out',
+      name: 'lead.qualify' | 'appointment.book' | 'lead.handoff' | 'lead.opt_out',
       input: unknown,
     ): Promise<CommandResult> {
       try {
@@ -175,37 +184,6 @@ export async function runAssistant(
     }
 
     const allTools = {
-      send_reply: tool({
-        description: 'Envía un mensaje corto al lead por el canal actual.',
-        inputSchema: z.object({ text: z.string().min(1).max(1000) }),
-        execute: guarded(async ({ text }) => {
-          if (replied) return { ok: false, error: 'already replied' };
-          // Claim the one reply slot before awaiting: parallel tool calls must not both send.
-          replied = true;
-          let result: CommandResult;
-          try {
-            result = await runCommand('message.send', {
-              lead_id: job.leadId,
-              channel: job.target.channel,
-              connection_id: job.target.connectionId,
-              ...(job.target.to ? { to: job.target.to } : {}),
-              body: text,
-              ...(newestInbound
-                ? { meta: { reply_to_message_id: newestInbound.id } }
-                : {}),
-            });
-          } catch (error) {
-            replied = false;
-            throw error;
-          }
-          if (!result.ok) {
-            replied = false;
-            refusedCode = result.error;
-            return result;
-          }
-          return { ok: true, message_id: result.output };
-        }),
-      }),
       qualify: tool({
         description: 'Guarda los datos de calificación que el lead ha confirmado.',
         inputSchema: qualificationFields,
@@ -235,12 +213,16 @@ export async function runAssistant(
       book_appointment: tool({
         description: 'Reserva la visita en el horario elegido por el lead.',
         inputSchema: appointmentBook.input.pick({ user_id: true, starts_at: true }),
-        execute: guarded(async ({ user_id, starts_at }) => runCommand('appointment.book', {
-          lead_id: job.leadId,
-          user_id,
-          starts_at,
-          duration_minutes: 60,
-        })),
+        execute: guarded(async ({ user_id, starts_at }) => {
+          const result = await runCommand('appointment.book', {
+            lead_id: job.leadId,
+            user_id,
+            starts_at,
+            duration_minutes: 60,
+          });
+          if (result.ok) booked = true;
+          return result;
+        }),
       }),
       handoff: tool({
         description: 'Pasa el lead a una persona cuando no puedes ayudar con certeza.',
@@ -280,6 +262,7 @@ export async function runAssistant(
           now: new Date(),
           leadName: context.lead.name,
           qualification: context.lead.qualification,
+          memory: context.memory,
           locale: deps.locale ?? 'es-MX',
           optOutPending,
         }),
@@ -331,6 +314,7 @@ export async function runAssistant(
           now: new Date(),
           leadName: context.lead.name,
           qualification: context.lead.qualification,
+          memory: context.memory,
           locale: deps.locale ?? 'es-MX',
           optOutPending,
         }),
@@ -344,7 +328,6 @@ export async function runAssistant(
           outputTokens += usage.outputTokens ?? 0;
         },
         stopWhen: [
-          hasToolCall('send_reply'),
           hasToolCall('handoff'),
           hasToolCall('opt_out'),
           isStepCount(6),
@@ -370,21 +353,39 @@ export async function runAssistant(
     await recordOk(completion.totalUsage);
 
     if (optedOut) return { status: 'opted_out' };
-    if (refusedCode) {
+
+    // The reply is the delivered message on the owned conversation: there is no queue.
+    const reply = completion.text.trim();
+    if (reply !== '' && !optOutPending) {
+      await executeCommand(deps.db, 'message.reply', {
+        lead_id: job.leadId,
+        body: reply,
+        ...(newestInbound ? { reply_to_message_id: newestInbound.id } : {}),
+      }, assistantCtx, deps.handlers);
+    }
+
+    if (handedOff) return { status: 'handed_off' };
+    if (reply === '') {
       await executeCommand(deps.db, 'lead.handoff', {
         lead_id: job.leadId,
-        reason: `send refused: ${refusedCode}`,
+        reason: 'assistant produced no text',
       }, assistantCtx, deps.handlers);
       return { status: 'handed_off' };
     }
-    if (handedOff) return { status: 'handed_off' };
-    if (replied) return { status: 'replied' };
+    // A booked visit ends the automated funnel: a human confirms the details.
+    if (booked) {
+      await executeCommand(deps.db, 'conversation.remember', {
+        lead_id: job.leadId,
+        fragments: ['visita agendada'],
+      }, assistantCtx, deps.handlers);
+      await executeCommand(deps.db, 'lead.handoff', {
+        lead_id: job.leadId,
+        reason: 'appointment booked',
+      }, assistantCtx, deps.handlers);
+      return { status: 'handed_off' };
+    }
 
-    await executeCommand(deps.db, 'lead.handoff', {
-      lead_id: job.leadId,
-      reason: 'assistant produced no reply',
-    }, assistantCtx, deps.handlers);
-    return { status: 'handed_off' };
+    return { status: 'replied' };
   } finally {
     await executeCommand(
       deps.db,

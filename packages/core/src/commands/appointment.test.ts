@@ -1,5 +1,4 @@
-import { readFile } from 'node:fs/promises';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   accountA,
@@ -541,13 +540,15 @@ describe('activities and agent availability', () => {
   });
 
   it('creates the activities (account, user, starts_at) index', async () => {
-    const sql = await readFile(
-      new URL('../../drizzle/0020_brief_mikhail_rasputin.sql', import.meta.url),
-      'utf8',
-    );
-    expect(sql).toContain(
-      'CREATE INDEX "activities_account_user_starts_at_idx" ON "activities" USING btree ("account_id","user_id","starts_at")',
-    );
+    const index = await db.execute(sql`
+      select indexdef from pg_indexes
+      where schemaname = 'public' and indexname = 'activities_account_user_starts_at_idx'
+    `);
+    expect(index.rows).toEqual([{
+      indexdef: expect.stringContaining(
+        'CREATE INDEX activities_account_user_starts_at_idx ON public.activities USING btree (account_id, user_id, starts_at)',
+      ),
+    }]);
   });
 
   it('hides activities and availability from another account', async () => {

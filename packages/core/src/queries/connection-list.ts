@@ -6,8 +6,8 @@ import type { QueryHandler } from './pipeline.ts';
 export const connectionListHandler: QueryHandler = async (tx, input, ctx) => {
   connectionList.input.parse(input);
 
-  // Explicit columns only: credentials, secret_hash, cursor and lease fields
-  // must never reach the settings query.
+  // Explicit columns only: credentials and secret_hash must never reach the
+  // settings query.
   const rows = await tx
     .select({
       id: connections.id,
@@ -28,9 +28,6 @@ export const connectionListHandler: QueryHandler = async (tx, input, ctx) => {
       status: row.status,
       label: row.label,
       external_ref_display: row.externalRef,
-      ...(row.kind === 'google_ads'
-        ? { webhook_path: `/v1/inbound/google_ads/${row.id}` }
-        : {}),
       created_at: row.createdAt.toISOString(),
     })),
   };

@@ -26,7 +26,7 @@ async function setup() {
   const [connection] = await db.insert(schema.connections).values({
     id: newId(),
     accountId: accountA,
-    source: 'google_ads',
+    source: 'api',
     name: 'Formulario',
     status: 'active',
   }).returning({ id: schema.connections.id });
@@ -57,7 +57,7 @@ describe('connection.disable', () => {
     await db.update(schema.connections)
       .set({ credentials: 'cipher-old' })
       .where(eq(schema.connections.id, connectionId));
-    const worker = context(accountA, [], { type: 'integration', id: 'easybroker_poller' });
+    const worker = context(accountA, [], { type: 'integration', id: 'csv_poller' });
 
     expect(await executeCommand(db, 'connection.disable', {
       connection_id: connectionId, expected_credentials: 'cipher-new',
@@ -114,7 +114,7 @@ describe('connection.disable', () => {
       db,
       'connection.disable',
       { connection_id: connectionId },
-      { accountId: accountA, actor: { type: 'integration', id: 'gmail_mailbox' }, correlationId: 'cmd_test' },
+      { accountId: accountA, actor: { type: 'integration', id: 'csv_poller' }, correlationId: 'cmd_test' },
     )).toEqual({ disabled: true });
     expect(await status(db, connectionId)).toBe('disabled');
   });

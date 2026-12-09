@@ -29,6 +29,8 @@ export type ResolvedModelSlot = {
   provider: SecretProvider;
   modelId: string;
   apiKey: string;
+  /** OpenAI-compatible endpoint from the secret's `base_url` metadata. */
+  baseUrl?: string;
 };
 
 /** Resolve one app purpose to its secret and model id inside tenant scope. */
@@ -55,12 +57,14 @@ export async function loadModelSlot(
     if (!secret) return null;
     const provider = SecretProvider.safeParse(secret.provider);
     if (!provider.success) return null;
+    const baseUrl = secret.metadata.base_url;
     return {
       slot: ModelSlot.parse(bound.slot),
       secretId: bound.secretId,
       provider: provider.data,
       modelId: bound.modelId,
       apiKey: decryptSecret(secret.keyCiphertext, secretsKey),
+      ...(typeof baseUrl === 'string' ? { baseUrl } : {}),
     };
   });
 }
@@ -76,7 +80,6 @@ export function loadLabelledSecret(
     const row = await tx.query.accountSecrets.findFirst({
       where: (fields, ops) => and(
         eq(fields.accountId, accountId),
-        eq(fields.provider, 'openai'),
         eq(fields.label, label),
       ),
     });

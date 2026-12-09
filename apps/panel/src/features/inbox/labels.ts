@@ -49,6 +49,7 @@ export function appointmentTime(iso: string): string {
 }
 
 export function channelLabel(channel: string): string {
+  if (channel === 'internal') return 'Conversación interna';
   if (channel === 'whatsapp') return 'WhatsApp';
   if (channel === 'sms') return 'SMS';
   if (channel === 'email') return 'Correo';

@@ -9,6 +9,7 @@
     "test": "vitest run --testTimeout 20000 --hookTimeout 60000"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "4.0.115",
     "@ai-sdk/openai": "4.0.127",
     "@temari/adapters": "workspace:*",
     "@temari/contracts": "workspace:*",

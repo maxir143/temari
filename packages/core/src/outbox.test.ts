@@ -1,5 +1,4 @@
 import { EventEnvelope } from '@temari/contracts';
-import { readFileSync } from 'node:fs';
 import { and, eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from './db/client.ts';
@@ -232,37 +231,6 @@ describe('outbox', () => {
     const row = await eventRow(db);
     expect(row?.status).toBe('failed');
     expect(row?.envelope.data).toBeNull();
-  });
-
-  it('backfills lanes on queued rows written before lanes existed', async () => {
-    const connectionId = '018f0000-0000-7000-8000-0000000000c1';
-    const subscriptionId = '018f0000-0000-7000-8000-0000000000d1';
-    const rows = [
-      ['temari.message.outbound_requested.v1', { connection_id: connectionId }, 'queued'],
-      ['temari.webhook.delivery_requested.v1', { subscription_id: subscriptionId }, 'processing'],
-      ['temari.inbound.received.v1', { connection_id: connectionId }, 'queued'],
-      ['temari.inbound.transformed.v1', { connection_id: connectionId }, 'queued'],
-      ['temari.inbound.received.v1', { connection_id: connectionId }, 'done'],
-    ] as const;
-    const ids: string[] = [];
-    for (const [type, data, status] of rows) {
-      const id = crypto.randomUUID();
-      ids.push(id);
-      await db.insert(outbox).values({
-        id, accountId, type, subject: 's', status,
-        envelope: { ...envelope, id, type, data } as never,
-      });
-    }
-
-    const file = new URL('../drizzle/0046_backfill_outbox_lanes.sql', import.meta.url);
-    await db.execute(sql.raw(readFileSync(file, 'utf8')));
-
-    const lanes = await Promise.all(ids.map(async (id) =>
-      (await db.select().from(outbox).where(eq(outbox.id, id)))[0]?.lane));
-    expect(lanes).toEqual([
-      `send:${connectionId}`, `webhook:${subscriptionId}`,
-      `ingest:${connectionId}`, `ingest:${connectionId}`, null,
-    ]);
   });
 
   it('skips a due lane with no claimable row so the only probe slot goes to a ready lane', async () => {

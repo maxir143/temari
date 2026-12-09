@@ -1,1 +1,0 @@
-DROP TABLE "assistant_keys" CASCADE;

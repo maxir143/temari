@@ -35,13 +35,6 @@ services:
     environment:
       DATABASE_URL: postgres://temari_app:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
       SECRETS_KEY: ${SECRETS_KEY:-}
-      META_APP_ID: ${META_APP_ID:-}
-      META_APP_SECRET: ${META_APP_SECRET:-}
-      META_VERIFY_TOKEN: ${META_VERIFY_TOKEN:-}
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
-      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
-      MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
-      MICROSOFT_CLIENT_SECRET: ${MICROSOFT_CLIENT_SECRET:-}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
       SIGNUP_ALLOWLIST: ${SIGNUP_ALLOWLIST:-}
@@ -58,20 +51,9 @@ services:
       target: worker
     environment:
       DATABASE_URL: postgres://temari_app:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      EMAIL_PROVIDER: ${EMAIL_PROVIDER:-console}
-      RESEND_API_KEY: ${RESEND_API_KEY:-}
-      MAIL_FROM: ${MAIL_FROM:-}
       SECRETS_KEY: ${SECRETS_KEY:-}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3000}
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
-      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
-      MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
-      MICROSOFT_CLIENT_SECRET: ${MICROSOFT_CLIENT_SECRET:-}
-      MAIL_POLL_MS: ${MAIL_POLL_MS:-60000}
-      TWILIO_TEMPLATES: ${TWILIO_TEMPLATES:-}
-      TWILIO_API_BASE: ${TWILIO_API_BASE:-https://api.twilio.com}
       WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE:-}
-      OPENAI_BASE_URL: ${OPENAI_BASE_URL:-https://api.openai.com/v1}
     depends_on:
       migrate:
         condition: service_completed_successfully

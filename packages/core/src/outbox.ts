@@ -167,7 +167,7 @@ function isProbeRow(lane: LaneRow, id: string, lockedAt: Date): boolean {
     && lane.probeLockedAt?.getTime() === lockedAt.getTime();
 }
 
-// Keep a code such as `twilio 503`; vendor text can carry tokens or addresses.
+// Keep a code such as `upstream 503`; raw error text can carry tokens or addresses.
 const reduceError = (error: string): string => /^[a-z_]+ \d{3}\b/.exec(error)?.[0] ?? 'error';
 
 // A regular row only counts while the lane is closed; the probe reopens the lane with a doubled cooldown.

@@ -1,0 +1,26 @@
+# Chat page
+
+Terms are defined in [glossary](../glossary.md). This is the manual surface for
+talking to the agent in real time: the panel `/chat` page (Chat de prueba).
+
+## Purpose
+
+An operator writes **as the lead** and reads the agent's answers, so the funnel runs
+end to end without a vendor account or a transport.
+
+## Rules
+
+- **It writes with `message.receive` and reads with `lead.messages`** — the same public commands the API exposes; there is no panel-only backdoor and no test flag.
+- **The operator acts as the lead** — the body is the lead's message on the owned conversation, so the assistant answers through its normal trigger.
+- **No simulated connection and no reserved identity** — the session is the owned `internal` channel, so nothing depends on a fake provider row or a special domain.
+- **The page stays behind panel authentication and account scoping** — a deployed build cannot read or write another tenant's leads.
+- **The panel may also reply as itself** — `message.reply` from a user actor is a human answer on the same session, and the run's dedupe skips the reply the human already gave.
+- **It polls, it does not push** — the thread refetches every few seconds; a realtime transport is transport work, not a panel feature.
+
+## Decisions
+
+### Test through the product path, not a test mode
+
+- **Problem:** a simulator that fakes a vendor webhook needs credentials, signatures and a provider payload, and it makes test traffic indistinguishable from real deliveries.
+- **Choice:** the page enters core at the same neutral boundary a transport reaches after mapping — one command, one session, one event.
+- **Keep aligned:** [page](../../apps/panel/src/pages/ChatPage.tsx), [receive command](../../packages/contracts/src/commands/message.ts), [conversations](conversations.md).

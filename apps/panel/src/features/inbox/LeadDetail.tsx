@@ -2,7 +2,6 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { query } from '../../lib/api';
 import { Button } from '../../components/ui/button';
-import { Composer } from './Composer';
 import { LeadHeader } from './LeadHeader';
 import { OptOutActions } from './OptOutActions';
 import { Timeline } from './Timeline';
@@ -46,7 +45,6 @@ export function LeadDetail({ leadId }: { leadId: string }) {
         </div>
       )}
       <Timeline key={`timeline:${leadId}`} result={messages} />
-      <Composer key={`composer:${leadId}`} lead={lead} conversations={messages.conversations} />
     </div>
   );
 }

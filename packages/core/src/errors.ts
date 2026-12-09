@@ -2,7 +2,6 @@ export type CommandErrorCode =
   | 'unknown_command'
   | 'invalid_input'
   | 'forbidden'
-  | 'send_blocked'
   | 'idempotency_conflict'
   | 'invalid_code'
   | 'account_required'

@@ -1,20 +1,11 @@
 import { EventEnvelope, type EventType } from '@temari/contracts';
-import {
-  GmailRetryableError,
-  OutlookRetryableError,
-  RetryableError,
-  TwilioRetryableError,
-} from '@temari/adapters';
+import { RetryableError } from '@temari/adapters';
 import { claimBatch, markDone, markFailed, type Db } from '@temari/core';
-import { OutcomeUnknown } from './outbound.ts';
 import type { Subscriber } from './subscribers.ts';
 
-/** Adapter retryable classes, or any error that says `retryable: true`, count toward opening a lane. */
+/** An adapter retryable error, or any error that says `retryable: true`, opens a lane. */
 function isRetryable(error: unknown): boolean {
-  return error instanceof GmailRetryableError
-    || error instanceof OutlookRetryableError
-    || error instanceof TwilioRetryableError
-    || error instanceof RetryableError
+  return error instanceof RetryableError
     || (error as { retryable?: unknown } | null)?.retryable === true;
 }
 
@@ -35,10 +26,6 @@ export async function drainOnce(
       }
       await markDone(db, row.id, row.lockedAt!);
     } catch (error) {
-      if (error instanceof OutcomeUnknown) {
-        await markDone(db, row.id, row.lockedAt!, { unknown: true });
-        continue;
-      }
       await markFailed(
         db,
         row.id,

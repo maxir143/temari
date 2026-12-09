@@ -14,12 +14,10 @@ export {
   COMMAND_ACCESS,
 } from './identity/index.ts';
 export { claimBatch, markDone, markFailed } from './outbox.ts';
-export { isSimulatedAddress } from './conversations/simulated.ts';
 
 export {
   findConnectionByRef,
   verifyConnectionSecret,
-  loadConnectionCredentials,
   isConnectionInactive,
   loadConnectionForSource,
   createConnectionCredential,
@@ -27,24 +25,19 @@ export {
   decodeSecretsKey,
   type SecretKey,
   type SourceConnection,
-  type MailboxConnection,
 } from './connections/index.ts';
 
 export {
   quarantineInbound,
-  findMessageForStatusCallback,
-  findLeadIdByEmail,
   loadInboundRecord,
-  loadLastInboundMeta,
-  loadOutboundMessage,
 } from './inbound/index.ts';
 
 export {
   loadModelSlot,
   countRecentAssistantReplies,
-  findAssistantChannels,
   loadAssistantContext,
   findOpenSlots,
+  type AssistantContext,
 } from './assistant/index.ts';
 
 export {

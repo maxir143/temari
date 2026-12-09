@@ -2,13 +2,14 @@ export type ReplyPromptInput = {
   now: Date;
   leadName: string | null;
   qualification: object;
+  memory?: string[];
   locale: 'es-MX' | 'es-ES';
   optOutPending?: boolean;
 };
 
-/** One versioned prompt for both the first contact and later replies. */
+/** One versioned prompt for every reply on the owned conversation. */
 export const REPLY_PROMPT = {
-  version: 'reply.v2',
+  version: 'reply.v3',
   system(input: ReplyPromptInput): string {
     const region = input.locale === 'es-MX'
       ? 'México; usa MXN y un tono cálido; di "departamento"'
@@ -42,14 +43,19 @@ export const REPLY_PROMPT = {
       'find_slots, ofrece como máximo 3 horarios en tu mensaje y, si el lead ya eligió',
       'uno, llama a book_appointment con ese user_id y starts_at.',
       '',
-      'Si pide hablar con una persona, se queja, pide consejo legal o financiero, o',
-      'hay algo que no sabes con certeza, llama a handoff.',
+      'Escribe siempre el texto de tu respuesta: es lo que el lead recibe.',
+      '',
+      'Si pide hablar con una persona, se queja, pide consejo legal o financiero, hay',
+      'algo que no sabes con certeza, o la visita ya quedó agendada, llama a handoff:',
+      'un agente humano confirma los detalles.',
       'Llama a opt_out solo cuando el lead confirme claramente que no quiere más mensajes;',
       'ante cualquier duda, usa handoff.',
       '',
+      'Los hechos de "memoria" ya fueron confirmados por el lead: no los vuelvas a preguntar.',
+      '',
       input.optOutPending
         ? 'Hay una solicitud de baja pendiente: usa opt_out solo ante una confirmación clara; si no es clara, usa handoff. Nunca envíes un mensaje.'
-        : 'Termina siempre el turno con exactamente una herramienta: send_reply, handoff u opt_out.',
+        : '',
     ].join('\n');
   },
   /** Lead facts are data, never part of the system rules. */
@@ -60,6 +66,7 @@ export const REPLY_PROMPT = {
     return `<lead_data>${JSON.stringify({
       name,
       qualification: input.qualification,
+      memoria: input.memory ?? [],
     }).replace(/</g, '\\u003c')}</lead_data>`;
   },
 } as const;

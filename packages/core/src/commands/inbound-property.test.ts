@@ -17,7 +17,7 @@ describe('inbound property load', () => {
     const db = await freshDb();
     const handlers = createDefaultHandlers({ secretsKey });
     const created = await executeCommand(db, 'connection.create', {
-      source: 'easybroker', name: 'EB',
+      source: 'csv', name: 'EB',
     }, ctx, handlers) as { connection_id: string };
     const accepted = await executeCommand(db, 'inbound.accept', {
       connection_id: created.connection_id,
@@ -28,7 +28,7 @@ describe('inbound property load', () => {
       inbound_record_id: accepted.inbound_record_id,
       property: {
         external: {
-          source: 'easybroker',
+          source: 'csv',
           external_id: 'EB-1',
           observed_at: '2026-01-01T00:00:00Z',
         },

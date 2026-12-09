@@ -42,7 +42,6 @@ export SIGNUP_ALLOWLIST=e2e-login@ejemplo.test,e2e-inbox@ejemplo.test,e2e-inbox-
 # The dev-only private-URL permission must not leak in from a local .env.
 export WEBHOOK_ALLOW_PRIVATE=
 # Dev mail is printed by the worker; tests read the code from its log.
-export EMAIL_PROVIDER=console
 # The API origin used by the tests; callers with a tunnel or shifted ports can override.
 export E2E_API_URL="${E2E_API_URL:-http://localhost:3000}"
 # Twilio signatures must use the same origin the API verifies against.

@@ -312,7 +312,7 @@ describe('query pipeline and lead queries', () => {
       id: newId(),
       accountId: accountA,
       leadId,
-      source: 'google_ads',
+      source: 'csv',
       attributes: { property_ref: 'prop-42' },
       createdAt: new Date('2026-12-03T12:00:00.000Z'),
     });
@@ -366,7 +366,7 @@ describe('query pipeline and lead queries', () => {
     expect(result.qualification).toEqual({ budget_min: 1_000_000, zone: 'Polanco' });
     expect(result.inquiries).toEqual([{
       id: expect.any(String),
-      source: 'google_ads',
+      source: 'csv',
       created_at: '2026-12-03T12:00:00.000Z',
       property_ref: 'prop-42',
     }]);
@@ -393,20 +393,13 @@ describe('query pipeline and lead queries', () => {
     });
     await db.insert(conversations).values([
       {
+        // One session per lead: the intent lives on the lead's only conversation.
         id: newId(),
         accountId: accountA,
         leadId: optedOutLeadId,
         channel: 'whatsapp',
         connectionId: aConnectionId,
         leadAddress: people[0]!.phone,
-      },
-      {
-        id: newId(),
-        accountId: accountA,
-        leadId: optedOutLeadId,
-        channel: 'email',
-        connectionId: aConnectionId,
-        leadAddress: people[0]!.email,
         optOutRequestedAt: new Date('2026-12-04T12:00:00.000Z'),
       },
       {
@@ -533,42 +526,25 @@ describe('query pipeline and lead queries', () => {
     }]);
   });
 
-  it('returns each conversation connection_id without crossing accounts', async () => {
+  it('returns the lead session connection_id without crossing accounts', async () => {
     const { leadId, connectionId } = await seedLead(db, {
       leadPhone: people[7]!.phone,
       leadEmail: people[7]!.email,
-    });
-    const secondConnectionId = newId();
-    await db.insert(connections).values({
-      id: secondConnectionId,
-      accountId: accountA,
-      source: 'gmail',
-      status: 'active',
-      name: 'Second channel',
     });
     const { leadId: bLeadId, connectionId: bConnectionId } = await seedLead(db, {
       accountId: accountB,
       leadPhone: people[0]!.phone,
       leadEmail: people[0]!.email,
     });
-    const firstConversationId = newId();
-    const secondConversationId = newId();
+    const conversationId = newId();
     await db.insert(conversations).values([
       {
-        id: firstConversationId,
+        id: conversationId,
         accountId: accountA,
         leadId,
-        channel: 'whatsapp',
+        channel: 'internal',
         connectionId,
         leadAddress: people[7]!.phone,
-      },
-      {
-        id: secondConversationId,
-        accountId: accountA,
-        leadId,
-        channel: 'email',
-        connectionId: secondConnectionId,
-        leadAddress: people[7]!.email,
       },
       // Owned by B but attached to A's lead id: neither reader may see the
       // other account's conversation or connection.
@@ -596,17 +572,14 @@ describe('query pipeline and lead queries', () => {
       };
 
     const aResult = await messagesFor(leadId);
-    expect(aResult.conversations).toHaveLength(2);
-    expect(aResult.conversations).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: firstConversationId, connection_id: connectionId }),
-      expect.objectContaining({ id: secondConversationId, connection_id: secondConnectionId }),
-    ]));
+    expect(aResult.conversations).toEqual([
+      expect.objectContaining({ id: conversationId, connection_id: connectionId }),
+    ]);
     expect((await messagesFor(bLeadId, accountB)).conversations).toEqual([
       expect.objectContaining({ connection_id: bConnectionId }),
     ]);
     const bForALead = await messagesFor(leadId, accountB);
     expect(bForALead.conversations.map((item) => item.connection_id)).not.toContain(connectionId);
-    expect(bForALead.conversations.map((item) => item.connection_id)).not.toContain(secondConnectionId);
   });
 
   it('keeps microsecond precision when paging lead.messages', async () => {

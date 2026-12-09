@@ -5,16 +5,18 @@ Terms are defined in `docs/glossary.md`. This doc sets out the system shape and 
 ## Shape
 
 ```
- sources (Meta, Google, portal email, CSV, API)        channels (WhatsApp, email, SMS, Telegram)
-        │ webhook / pull / inbound mail                        ▲ send            │ inbound msg
-        ▼                                                      │                 ▼
-  [ingestion] raw inbound record → mapping ──┐        [delivery adapters] ◄── outbox ──► webhooks / MCP clients (planned)
-                                             ▼                                  ▲
-   panel ─┐                             ┌──────────┐                            │
-   API  ──┼──── commands ─────────────► │   core   │ ── state + events (1 tx) ──┘
-   MCP  ──┤                             └──────────┘
+   sources (CSV import, public API)                      channels: none today
+        │ ingest                                                  ▲
+        ▼                                                        │
+  [ingestion] raw inbound record → mapping ──┐                   │
+                                             ▼                   │
+   panel ─┐                             ┌──────────┐              │
+   API  ──┼──── commands ─────────────► │   core   │ ── state + events (1 tx) ──┴──► webhooks
+   MCP  ──┤                             └──────────┘                  (MCP clients planned)
 assistant ┘  (the assistant is just another actor)
 ```
+
+Temari ships no vendor connectors. The conversation is Temari's own entity, one session per lead on the `internal` channel, and the assistant answers there; a transport (email, SMS, WhatsApp, phone) adapts over it later and adds no agent logic. Lead and property intake is the CSV import and the public API commands, and OTP mail prints to the worker log. Outbound webhooks are Temari's own HMAC delivery, not a vendor channel.
 
 - **Apps:** `api` (HTTP and webhook receivers; MCP planned), `worker` (outbox drainer and schedules), `panel` (SPA), `landing` (static site).
 - **Packages:** `core` (domain modules and commands), `contracts` (zod schemas for commands, queries and events; the only code panel and backend share), `adapters/*`.
@@ -30,12 +32,12 @@ assistant ┘  (the assistant is just another actor)
 | deals (planned) | `deal.open`, `deal.advance`, `deal.lose` | stage rules, loss reason, activity creation |
 | activities | `appointment.book`, `appointment.cancel`, `availability.set`; `activity.schedule`, `activity.log`, `activity.complete` (planned) | reminders, calendar sync, notifications |
 | inventory | `property.upsert`, `property.merge`, `property.get`, `property.list` | external-ref dedupe, parent/unit rules, operations, specs, location labels, media/document/party side effects |
-| conversations | `message.send`, `message.receive`, `conversation.handoff` | channel choice, 24h window, templates, opt-out, rate limits, provider IDs |
+| conversations | `message.receive`, `message.reply`, `conversation.remember` | one session per lead, opt-out gate, session memory; a transport adds a sender |
 | assistant | `assistant.run(lead)`, `assistant.ask(prompt, scope)` (planned) | prompts, model routing, tools, guardrails, evals |
 | ingestion | `source.connect`, `inbound.accept(raw)` | raw storage, hash dedup, mapping, replay |
-| delivery | (no commands; consumes the outbox) | one outbound send pipeline, retries, backoff, HMAC signing |
+| delivery | (no commands; consumes the outbox) | retries, backoff, lane breaker, webhook HMAC signing |
 
-Rule: a caller sends one command and gets back a result plus the IDs it touched. A caller never sends a WhatsApp message, writes an event or calls a vendor directly.
+Rule: a caller sends one command and gets back a result plus the IDs it touched. A caller never writes an event or calls an external service directly.
 
 The core facade exports capabilities, not storage. Tables, scoped transactions and row loaders stay inside `packages/core/src/<capability>/`; tests reach them through `@temari/core/testing` only.
 
@@ -86,7 +88,7 @@ The envelope follows CloudEvents 1.0 field names, so consumers can use standard 
 - **It is an actor, not a subsystem with private access.** Its tools are the same commands with narrower schemas. Closed vocabularies live in the tool schema, not in the prompt.
 - **A deterministic policy layer sits above the LLM:** opt-out, quiet hours (planned), handoff state, a per-lead lease (one reply in flight), loop breaker, message budget per lead per day, 24h-window check.
 - **The model never authors IDs.** IDs come from tool results. Unknown facts produce "I'll confirm with an agent", never invented data.
-- **Triggers are events:** `lead.ingested` → first contact; `message.received` → reply; `activity.due` → reminder.
+- **Triggers are events:** `message.received` → the assistant answers on the owned conversation; `activity.due` → reminder (planned).
 - **Everything is recorded:** prompts are versioned in the repo, every model call is logged (model, tokens, latency), and golden-conversation evals run in CI before any prompt or model change.
 - **On-demand mode (planned):** `assistant.ask` lets a user ask anything about their account. It runs with the user's rights, and writes need confirmation.
 
@@ -109,7 +111,7 @@ Each decision states the problem, the choice and what must stay aligned.
   - Problem: brokers and cron-to-HTTP added failure modes. axia needed zombie, orphan and rescue jobs.
   - Choice: a transactional outbox drained with `SKIP LOCKED`. This is proven in nolab-marketplace.
   - Keep aligned: a side effect is never run inside a request.
-- **D3. Neutral core, vendor adapters.**
+- **D3. Neutral core, vendor adapters.** No vendor code ships today; the rule holds for the next one: `adapters/` holds it, `core` sees neutral shapes only.
   - Problem: Zoho, EasyBroker and Meta vocabulary leaked into the core in both nolab repos.
   - Choice: adapters translate at the edge.
   - Keep aligned: deleting an adapter directory compiles and needs no migration.
@@ -130,6 +132,6 @@ Each decision states the problem, the choice and what must stay aligned.
   - Keep aligned: `docker compose up` runs the whole system locally.
 - **D8. Queue lanes with a circuit breaker.**
   - Problem: one shared outbox retries each event alone; a vendor outage burns every event's 20 attempts, and the work then sits with no live event and no alert (axia needed orphan and zombie cleaners for the same reason).
-  - Choice: every outbox row may carry a lane (`ingest:<connection_id>`, `send:<connection_id>`, `webhook:<subscription_id>`). A lane opens after 5 consecutive retryable failures; its rows are not claimed while open, so they keep their attempts. After a cooldown (15 min, doubling per failed probe, max 6 h) one row per due lane with a claimable row is claimed as a probe; success closes the lane. A claim batch never exceeds its limit: probes come first and the regular claim only uses the remaining capacity; due lanes that did not fit stay open for a later batch. The lane records the probe's row id and lock time: only that row closes the lane or reopens it with a doubled cooldown, whether its failure is retryable or not. A regular row finishing on a non-closed lane changes nothing, and an ordinary non-retryable failure never counts toward opening a lane. A send whose outcome is unknown (the row stays `sending`) is acked but is never a success: it counts as a lane failure, so an ambiguous probe reopens the lane. A webhook delivery that fails with 429, 5xx, timeout or network error counts toward its lane; other 4xx do not. Public lane events carry no error text, and `outbox_lanes.last_error` keeps only a code such as `twilio 503`, else `error`. A claim re-derives lanes for null-lane queued rows, so old-build writes during cutover or a rollback still hit the breaker; a null-lane row of a laned type is never claimed before it has a lane. An account owner or admin can resume a lane at any time. Opening and closing emit public events and email the account's owners and admins.
+  - Choice: every outbox row may carry a lane (`ingest:<connection_id>`, `send:<connection_id>`, `webhook:<subscription_id>`). A lane opens after 5 consecutive retryable failures; its rows are not claimed while open, so they keep their attempts. After a cooldown (15 min, doubling per failed probe, max 6 h) one row per due lane with a claimable row is claimed as a probe; success closes the lane. A claim batch never exceeds its limit: probes come first and the regular claim only uses the remaining capacity; due lanes that did not fit stay open for a later batch. The lane records the probe's row id and lock time: only that row closes the lane or reopens it with a doubled cooldown, whether its failure is retryable or not. A regular row finishing on a non-closed lane changes nothing, and an ordinary non-retryable failure never counts toward opening a lane. A send whose outcome is unknown (the row stays `sending`) is acked but is never a success: it counts as a lane failure, so an ambiguous probe reopens the lane. A webhook delivery that fails with 429, 5xx, timeout or network error counts toward its lane; other 4xx do not. Public lane events carry no error text, and `outbox_lanes.last_error` keeps only a code such as `upstream 503`, else `error`. A claim re-derives lanes for null-lane queued rows, so old-build writes during cutover or a rollback still hit the breaker; a null-lane row of a laned type is never claimed before it has a lane. An account owner or admin can resume a lane at any time. Opening and closing emit public events and email the account's owners and admins.
   - Keep aligned: `packages/core/src/outbox.ts` (claim/done/fail), `packages/core/src/commands/lane-resume.ts`, `packages/core/src/queries/lane-list.ts`, `apps/worker/src/lanes.ts` (probe and alert subscriber).
   - `outbox_lanes`, like `outbox`, has no RLS: the worker claims across accounts; `lane.list` and `lane.resume` filter by account in the scoped helper.

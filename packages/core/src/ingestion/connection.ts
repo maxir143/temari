@@ -50,11 +50,3 @@ export async function isConnectionInactive(
     .limit(1);
   return Boolean(row && row.status !== 'active' && sources.includes(row.source));
 }
-
-export type MailboxConnection = {
-  connectionId: string;
-  accountId: string;
-  externalRef: string | null;
-  credentials: string | null;
-  cursor: string | null;
-};

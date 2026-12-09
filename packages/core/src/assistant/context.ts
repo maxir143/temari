@@ -2,7 +2,7 @@ import type { Actor, MessageMeta } from '@temari/contracts';
 import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import {
-  accounts, connections, conversations, leadContacts, leads, messages,
+  conversationMemories, conversations, leadContacts, leads, messages,
 } from '../db/schema.ts';
 import { withAccount } from '../db/scope.ts';
 
@@ -10,8 +10,8 @@ export type AssistantContact = { kind: string; value: string };
 export type AssistantConversation = {
   id: string;
   channel: string;
-  connectionId: string;
-  leadAddress: string;
+  connectionId: string | null;
+  leadAddress: string | null;
   lastInboundAt: Date | null;
   optOutRequestedAt: Date | null;
 };
@@ -36,6 +36,8 @@ export type AssistantContext = {
   contacts: AssistantContact[];
   conversations: AssistantConversation[];
   messages: AssistantMessage[];
+  /** Compacted durable facts, oldest first. Empty until the first turn is compacted. */
+  memory: string[];
 };
 
 /** Counts real replies, not the display slice returned to build the prompt. */
@@ -114,6 +116,7 @@ export async function loadAssistantContext(
 
     const conversationIds = conversationsForLead.map((conversation) => conversation.id);
     let messagesForLead: AssistantMessage[] = [];
+    let memory: string[] = [];
     if (conversationIds.length > 0) {
       const recent = await tx
         .select({
@@ -134,6 +137,17 @@ export async function loadAssistantContext(
         .orderBy(desc(messages.createdAt), desc(messages.id))
         .limit(20);
       messagesForLead = recent.reverse();
+
+      const fragments = await tx
+        .select({ text: conversationMemories.text })
+        .from(conversationMemories)
+        .where(and(
+          eq(conversationMemories.accountId, accountId),
+          inArray(conversationMemories.conversationId, conversationIds),
+        ))
+        .orderBy(desc(conversationMemories.createdAt), desc(conversationMemories.id))
+        .limit(50);
+      memory = fragments.reverse().map((fragment) => fragment.text);
     }
 
     return {
@@ -147,45 +161,7 @@ export async function loadAssistantContext(
       contacts,
       conversations: conversationsForLead,
       messages: messagesForLead,
-    };
-  });
-}
-
-export type AssistantChannel = {
-  connectionId: string;
-  source: 'twilio' | 'gmail' | 'outlook' | 'simulated';
-};
-export type AssistantChannels = {
-  country: 'MX' | 'ES';
-  channels: AssistantChannel[];
-};
-
-/** Active messaging connections and the account country, read under the tenant scope. */
-export async function findAssistantChannels(
-  db: Db,
-  accountId: string,
-): Promise<AssistantChannels | null> {
-  return withAccount(db, accountId, async (tx) => {
-    const [account] = await tx
-      .select({ country: accounts.country })
-      .from(accounts)
-      .where(eq(accounts.id, accountId))
-      .limit(1);
-    if (!account) return null;
-
-    const rows = await tx
-      .select({ connectionId: connections.id, source: connections.source })
-      .from(connections)
-      .where(and(
-        eq(connections.accountId, accountId),
-        eq(connections.status, 'active'),
-        inArray(connections.source, ['twilio', 'gmail', 'outlook', 'simulated']),
-      ))
-      .orderBy(asc(connections.createdAt), asc(connections.id));
-
-    return {
-      country: account.country as 'MX' | 'ES',
-      channels: rows as AssistantChannel[],
+      memory,
     };
   });
 }

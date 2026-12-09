@@ -1,0 +1,74 @@
+import { messageReply } from '@temari/contracts';
+import { and, eq } from 'drizzle-orm';
+import { latestOptOutRequestedAt, loadOrCreateSession } from '../conversations/conversation.ts';
+import { leads, messages } from '../db/schema.ts';
+import { CommandError } from '../errors.ts';
+import { newId } from '../ids.ts';
+import { moveLeadStage, type Stage } from '../leads/stage.ts';
+import type { EmittedEvent, Handler } from '../pipeline.ts';
+
+const ACTOR_TYPES = ['user', 'api_key', 'assistant'];
+
+export const messageReplyHandler: Handler = async (tx, input, ctx) => {
+  const parsed = messageReply.input.parse(input);
+  if (!ctx.accountId) throw new CommandError('forbidden');
+  if (!ACTOR_TYPES.includes(ctx.actor.type)) throw new CommandError('forbidden');
+  const accountId = ctx.accountId;
+  const automated = ctx.actor.type === 'assistant';
+
+  const [lead] = await tx
+    .select({ id: leads.id, stage: leads.stage, assistantState: leads.assistantState })
+    .from(leads)
+    .where(and(eq(leads.id, parsed.lead_id), eq(leads.accountId, accountId)))
+    .limit(1)
+    .for('update');
+  if (!lead) throw new CommandError('invalid_input', 'lead not found');
+  // One gate for every send: an opt-out blocks all of them, a human must run lead.opt_in.
+  if (lead.assistantState === 'opted_out') throw new CommandError('forbidden', 'lead opted out');
+  if (automated && lead.stage === 'trash') throw new CommandError('forbidden', 'lead is trashed');
+  if (automated && await latestOptOutRequestedAt(tx, { accountId, leadId: lead.id })) {
+    throw new CommandError('forbidden', 'opt_out_pending');
+  }
+
+  const session = await loadOrCreateSession(tx, {
+    accountId,
+    leadId: lead.id,
+    channel: 'internal',
+  });
+  const cap = session.meta.max_body_chars;
+  if (cap !== undefined && parsed.body.length > cap) {
+    throw new CommandError('invalid_input', 'body exceeds the channel limit');
+  }
+
+  const now = new Date();
+  const messageId = newId();
+  // The owned channel delivers on write; a transport queues here instead.
+  // shortcut: no queued/sending states are written, restore them with the first transport.
+  await tx.insert(messages).values({
+    id: messageId,
+    accountId,
+    conversationId: session.id,
+    direction: 'outbound',
+    body: parsed.body,
+    status: 'sent',
+    meta: parsed.reply_to_message_id
+      ? { reply_to_message_id: parsed.reply_to_message_id }
+      : {},
+    sentBy: ctx.actor,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  // A delivered first contact is what moves the funnel: nothing else can prove it reached the lead.
+  const events: EmittedEvent[] = lead.stage === 'new'
+    ? await moveLeadStage(tx, {
+      accountId,
+      leadId: lead.id,
+      from: lead.stage as Stage,
+      to: 'contacted',
+      now,
+    })
+    : [];
+
+  return { output: { message_id: messageId, conversation_id: session.id }, events };
+};

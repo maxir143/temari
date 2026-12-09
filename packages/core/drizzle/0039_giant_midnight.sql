@@ -1,2 +1,0 @@
-CREATE INDEX "conversations_account_lead_idx" ON "conversations" USING btree ("account_id","lead_id");--> statement-breakpoint
-CREATE INDEX "leads_account_updated_id_idx" ON "leads" USING btree ("account_id","updated_at","id");

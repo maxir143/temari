@@ -69,20 +69,11 @@ describe('lead.opt_out', () => {
     expect(conversation?.optOutRequestedAt).toBeNull();
   });
 
-  it('fails queued messages in every conversation of the lead only', async () => {
+  it('fails queued messages in the lead session only', async () => {
     const db = await freshDb();
-    const { leadId, connectionId } = await seedPending(db);
-    const secondConversationId = newId();
-    await db.insert(conversations).values({
-      id: secondConversationId,
-      accountId: accountA,
-      leadId,
-      channel: 'sms',
-      connectionId,
-      leadAddress: phone,
-    });
+    const { leadId } = await seedPending(db);
     const allConversations = await db.select().from(conversations);
-    const whatsappId = allConversations.find((row) => row.channel === 'whatsapp')!.id;
+    const whatsappId = allConversations.find((row) => row.leadId === leadId)!.id;
     const other = await seedLead(db, {
       leadPhone: '+525512345679',
       leadEmail: 'otra@example.com',
@@ -104,9 +95,9 @@ describe('lead.opt_out', () => {
     const otherQueued = newId();
     const seedRows: { id: string; conversationId: string; status: string }[] = [
       { id: queuedWhatsapp, conversationId: whatsappId, status: 'queued' },
-      { id: queuedSms, conversationId: secondConversationId, status: 'queued' },
       { id: sending, conversationId: whatsappId, status: 'sending' },
-      { id: sent, conversationId: secondConversationId, status: 'sent' },
+      { id: sent, conversationId: whatsappId, status: 'sent' },
+      { id: queuedSms, conversationId: otherConversationId, status: 'queued' },
       { id: otherQueued, conversationId: otherConversationId, status: 'queued' },
     ];
     await db.insert(messages).values(seedRows.map((row) => ({
@@ -122,7 +113,7 @@ describe('lead.opt_out', () => {
     const rows = await db.select().from(messages);
     const byId = new Map(rows.map((row) => [row.id, row]));
     expect(byId.get(queuedWhatsapp)).toMatchObject({ status: 'failed', error: 'lead opted out' });
-    expect(byId.get(queuedSms)).toMatchObject({ status: 'failed', error: 'lead opted out' });
+    expect(byId.get(queuedSms)).toMatchObject({ status: 'queued', error: null });
     expect(byId.get(sending)).toMatchObject({ status: 'sending', error: null });
     expect(byId.get(sent)).toMatchObject({ status: 'sent', error: null });
     expect(byId.get(otherQueued)).toMatchObject({ status: 'queued', error: null });

@@ -105,7 +105,6 @@ start_dev() {
   DATABASE_URL="$migrate_url" pnpm --filter @temari/core db:migrate
 
   export DATABASE_URL="postgres://temari_app:${APP_DB_PASSWORD}@localhost:5432/${POSTGRES_DB}"
-  export EMAIL_PROVIDER=console
   export SIGNUP_ALLOWLIST=
   # Astro auto-backgrounds dev when it detects an agent; keep it in the watcher group.
   export ASTRO_DEV_BACKGROUND=0

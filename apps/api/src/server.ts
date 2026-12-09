@@ -48,26 +48,6 @@ const app = createApp({
     origins: webOrigins(process.env.CORS_ORIGINS),
     secureCookie: Boolean(process.env.PUBLIC_URL?.startsWith('https://')),
   },
-  meta: {
-    appId: process.env.META_APP_ID,
-    appSecret: process.env.META_APP_SECRET,
-    publicUrl: process.env.PUBLIC_URL,
-    verifyToken: process.env.META_VERIFY_TOKEN,
-    secretsKey,
-  },
-  gmail: {
-    clientId: process.env.GOOGLE_CLIENT_ID,
-    clientSecret: process.env.GOOGLE_CLIENT_SECRET,
-    publicUrl: process.env.PUBLIC_URL,
-    secretsKey,
-  },
-  outlook: {
-    clientId: process.env.MICROSOFT_CLIENT_ID,
-    clientSecret: process.env.MICROSOFT_CLIENT_SECRET,
-    publicUrl: process.env.PUBLIC_URL,
-    secretsKey,
-  },
-  twilio: { publicUrl: process.env.PUBLIC_URL, secretsKey },
   handlers: createDefaultHandlers({
     secretsKey,
     signupAllowlist: process.env.SIGNUP_ALLOWLIST,

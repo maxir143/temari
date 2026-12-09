@@ -18,12 +18,6 @@ import { cors } from 'hono/cors';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
 import { DEFAULT_ORIGINS, expireStaleSession, requestKey, SESSION_COOKIE, sessionCookieOptions } from './auth.ts';
-import { registerGmailConnect, type GmailConnectConfig } from './connect/gmail.ts';
-import { registerMetaConnect, type MetaConnectConfig } from './connect/meta.ts';
-import { registerOutlookConnect, type OutlookConnectConfig } from './connect/outlook.ts';
-import { registerGoogleAdsInbound, type GoogleAdsInboundConfig } from './inbound/google-ads.ts';
-import { registerMetaLeadAdsInbound, type MetaInboundConfig } from './inbound/meta-lead-ads.ts';
-import { registerTwilioInbound, type TwilioInboundConfig } from './inbound/twilio.ts';
 
 const ErrorResponse = z.object({
   error: z.string(),
@@ -35,20 +29,12 @@ const errorContent = { 'application/json': { schema: ErrorResponse } };
 export type CreateAppOptions = {
   db: Db;
   web?: { origins?: readonly string[]; secureCookie?: boolean };
-  meta?: MetaInboundConfig & MetaConnectConfig;
-  googleAds?: GoogleAdsInboundConfig;
-  gmail?: GmailConnectConfig;
-  outlook?: OutlookConnectConfig;
-  twilio?: TwilioInboundConfig;
   handlers?: Partial<Record<CommandName, Handler>>;
 };
 
 const RATE_LIMIT = 10;
 const RATE_WINDOW_MS = 60_000;
 const MAX_IDEMPOTENCY_KEY = 200;
-const SEND_BLOCK_REASONS = [
-  'opted_out', 'opt_out_pending', 'assistant_paused', 'template_required',
-] as const;
 const INPUT_REASONS = ['webhook_limit', 'event_type_invalid', 'url_blocked'] as const;
 
 // shortcut: per-process memory, move to Postgres or the proxy when the API runs >1 replica
@@ -74,9 +60,7 @@ function clientIp(env: unknown): string {
   return incomingEnv?.incoming?.socket?.remoteAddress ?? 'unknown';
 }
 
-export function createApp({
-  db, meta, googleAds, gmail, outlook, twilio, web, handlers,
-}: CreateAppOptions) {
+export function createApp({ db, web, handlers }: CreateAppOptions) {
   const origins = web?.origins ?? DEFAULT_ORIGINS;
   const secureCookie = web?.secureCookie ?? false;
   const app = new OpenAPIHono({
@@ -175,7 +159,7 @@ export function createApp({
             409: { description: 'Account choice required', content: errorContent },
             422: { description: 'Account required', content: errorContent },
           }
-        : { 422: { description: 'Send blocked by policy', content: errorContent } }),
+        : {}),
       ...(isPublic ? { 429: { description: 'Rate limited', content: errorContent } } : {}),
       500: { description: 'Internal error', content: errorContent },
     };
@@ -280,14 +264,6 @@ export function createApp({
     });
   }
 
-  // The platform key already arrives with the Meta config in server.ts.
-  registerGoogleAdsInbound(app, db, { secretsKey: googleAds?.secretsKey ?? meta?.secretsKey });
-  registerMetaLeadAdsInbound(app, db, meta);
-  registerMetaConnect(app, db, { ...meta, origins });
-  registerGmailConnect(app, db, { ...gmail, origins });
-  registerOutlookConnect(app, db, { ...outlook, origins });
-  registerTwilioInbound(app, db, twilio);
-
   app.onError((error, c) => {
     if (error instanceof CommandError) {
       switch (error.code) {
@@ -311,10 +287,6 @@ export function createApp({
           return c.json({ error: 'idempotency_conflict' }, 409);
         case 'forbidden':
           return c.json({ error: 'forbidden' }, 403);
-        case 'send_blocked': {
-          const reason = SEND_BLOCK_REASONS.find((value) => value === error.message);
-          return c.json(reason ? { error: 'send_blocked', reason } : { error: 'send_blocked' }, 422);
-        }
         case 'unknown_command':
           return c.json({ error: 'unknown_command' }, 404);
         case 'not_found':

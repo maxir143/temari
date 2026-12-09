@@ -32,7 +32,10 @@ const leadEnvelope = EventEnvelope.parse({
   temaricorrelation: 'cmd_test',
 });
 
-async function seedWebhookSubscription(db: Db): Promise<void> {
+async function seedWebhookSubscription(
+  db: Db,
+  eventTypes: string[] = ['temari.lead.ingested.v1'],
+): Promise<void> {
   await db.insert(schema.accounts).values({
     id: accountId,
     name: 'Test broker',
@@ -43,7 +46,7 @@ async function seedWebhookSubscription(db: Db): Promise<void> {
     id: newId(),
     accountId,
     url: 'https://hooks.example.com/hook',
-    eventTypes: ['temari.lead.ingested.v1'],
+    eventTypes,
     secretCiphertext: encryptSecret(webhookSecret, secretsKey),
     status: 'active',
     createdBy: 'test',
@@ -401,17 +404,28 @@ describe('createSubscribers', () => {
 
   describe('webhook fan-out', () => {
     it('runs before the assistant subscriber for a public event', async () => {
-      await seedWebhookSubscription(db);
+      await seedWebhookSubscription(db, ['temari.message.received.v1']);
+      const messageEnvelope = EventEnvelope.parse({
+        specversion: '1.0',
+        id: newId(),
+        type: 'temari.message.received.v1',
+        source: `temari/accounts/${accountId}`,
+        subject: `lead/${newId()}`,
+        time: '2026-12-04T00:00:00.000Z',
+        data: { lead_id: newId(), conversation_id: newId(), message_id: newId() },
+        temariactor: { type: 'system', id: 'worker' },
+        temaricorrelation: 'cmd_test',
+      });
       const handlers = createSubscribers({
         db,
         mailer: { send: vi.fn() },
         mappers: {},
         assistant: { model: {} as never, modelId: 'test-model' },
-      })['temari.lead.ingested.v1'] ?? [];
+      })['temari.message.received.v1'] ?? [];
       expect(new Set(handlers).size).toBe(2);
 
-      await handlers[0]!(leadEnvelope);
-      await handlers.at(-1)!(leadEnvelope);
+      await handlers[0]!(messageEnvelope);
+      await handlers.at(-1)!(messageEnvelope);
       const types = (await db.select().from(schema.outbox))
         .map((row) => row.type)
         .filter((type) => type === 'temari.webhook.delivery_requested.v1');
@@ -436,7 +450,7 @@ describe('createSubscribers', () => {
       expect(subs['temari.webhook.delivery_requested.v1']).toHaveLength(1);
       const internalTypes = (Object.keys(events) as EventType[])
         .filter((type) => isInternalEvent(type));
-      expect(internalTypes.length).toBeGreaterThanOrEqual(5);
+      expect(internalTypes.length).toBeGreaterThanOrEqual(4);
       for (const type of internalTypes) {
         expect(subs[type] ?? []).not.toContain(fanout);
       }

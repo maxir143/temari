@@ -12,8 +12,8 @@ export const leadMessages = {
     conversations: z.array(z.object({
       id: z.uuid(),
       channel: z.string(),
-      connection_id: z.uuid(),
-      address: z.string(),
+      connection_id: z.uuid().nullable(),
+      address: z.string().nullable(),
       last_inbound_at: z.iso.datetime().nullable(),
     })),
     messages: z.array(z.object({

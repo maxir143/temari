@@ -32,13 +32,16 @@ Structure (relations, state machines) lives in model.md.
 
 ## Messaging
 
-- **Channel** — a transport for conversations: `whatsapp | sms | email`; `telegram` and `imessage` are planned (phase 1).
+- **Channel** — the transport a conversation rides on: `internal | whatsapp | sms | email`. `internal` is the chat entity Temari owns and the only one built; the rest are transports that adapt over it.
+- **Session** — the single [Conversation](#) a lead has. Transport differences (body cap, async delivery, provider thread) live in its `meta`, never in agent logic.
 - **Lead contact** — a phone or email on a lead, unique per account and normalized value, with one primary of each kind.
 - **Lead inquiry** — one inbound arrival appended to a lead, carrying source, source ref, the optional inbound record and any conflict lead ids.
 - **Conflict lead** — another lead whose contacts matched the same inquiry; the phone match wins and the conflict is recorded on the inquiry.
 - **Opt-out intent** — an open baja request on a lead, closed only by `lead.opt_out` or `lead.opt_out_resolve`.
-- **Conversation** — the thread between one lead and the account on one channel.
-- **Message** — one inbound or outbound item in a conversation. It carries the provider's message ID for dedup.
+- **Conversation** — the session between one lead and the account: one row per lead, channel plus transport metadata.
+- **Message** — one inbound or outbound item in a conversation. It carries the transport's message ID for dedup.
+- **Session memory** — short text fragments of durable facts (budget, zone, timing, stage moves) appended to a conversation after a turn by [compaction](domains/memory.md) and fed back to the assistant.
+- **Compaction** — turning finished turns into session memory fragments, so the next run reads facts instead of re-deriving them.
 - **Assistant state** — orthogonal to lead stage: `active | paused | handoff | opted_out`. Never merge it into the funnel stage; `opted_out` ends only by a human `lead.opt_in`.
 - **Assistant run** — one fenced execution of the assistant for a lead, from an event trigger to lease release.
 - **Assistant lease** — a fenced per-lead claim held for one run, expiring by TTL; release is checked against the run id.
@@ -48,7 +51,7 @@ Structure (relations, state machines) lives in model.md.
 
 ## Plumbing
 
-- **Account secret** — an account-owned credential (model key, provider token) stored encrypted under `SECRETS_KEY`. Reads return only `last4`, version, rotation time and non-secret metadata.
+- **Account secret** — an account-owned credential (model key, provider token, endpoint base URL) stored encrypted under `SECRETS_KEY`, keyed by provider (`openai | anthropic | openai_compatible`) and label. Reads return only `last4`, version, rotation time and non-secret metadata.
 - **Model slot** — a named app purpose (`chat | images | audio | transcripts`) bound to one account secret and one model id. A run resolves its slot at start; one secret can back several slots.
 - **Command** — a named, validated request to change state (for example `lead.contact`, `deal.advance`). It is the only write path for UI, API, MCP and assistant alike.
 - **Event** — an immutable fact emitted by a command (for example `lead.stage_changed`). It uses the standard envelope (CloudEvents-shaped) and is written to the outbox in the command's transaction.
@@ -58,7 +61,7 @@ Structure (relations, state machines) lives in model.md.
 - **Probe** — one row claimed from an open lane after cooldown to test recovery; success closes the lane, failure reopens it with a doubled cooldown.
 - **Subscription** — a consumer of events: webhook, channel sender, notifier or assistant trigger.
 - **Webhook subscription** — an account's registered HTTPS endpoint for a chosen set of public events, with a delivery secret shown once.
-- **Source** — an inbound integration: `meta_lead_ads | google_ads | csv | api | inbound_message | manual | easybroker` (LeadSource); connections also use `twilio | gmail | outlook | simulated`; `portal_email` is planned (phase 1).
+- **Source** — where a lead came from: `csv | api | manual` (LeadSource). Connections use `csv | api` only; every vendor source and every conversation channel was removed.
 - **Connection** — one account's provider link (source plus credentials), the tenant boundary for inbound routing and outbound sends.
 - **Simulated channel** — an account connection that lets an operator reply as a reserved test lead, gated by identity rather than by an environment flag.
 - **Inbound record** — a raw payload stored verbatim before any mapping, deduplicated by the provider dedup key per connection (a canonical payload hash is the fallback when no key is supplied); states `received → transformed → loaded`, or `blocked` at the failed phase, where replay resumes.

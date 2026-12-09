@@ -43,7 +43,7 @@ export async function seedLead(
     leadPhone?: string;
     leadEmail?: string | null;
     assistantState?: string;
-    connectionSource?: 'twilio' | 'gmail' | 'outlook' | 'api';
+    connectionSource?: 'csv' | 'api';
     connectionStatus?: 'active' | 'disabled';
   } = {},
 ): Promise<{ leadId: string; connectionId: string }> {
@@ -76,7 +76,7 @@ export async function seedLead(
   await db.insert(connections).values({
     id: connectionId,
     accountId,
-    source: input.connectionSource ?? 'twilio',
+    source: input.connectionSource ?? 'api',
     status: input.connectionStatus ?? 'active',
     name: 'Test channel',
   });

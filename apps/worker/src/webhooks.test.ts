@@ -342,7 +342,7 @@ describe('webhook delivery', () => {
     }
   });
 
-  it('uses undici fetch for delivery, never the shared worker fetch', async () => {
+  it('delivers through the subscriber registered by createSubscribers', async () => {
     const requests: string[] = [];
     const server = createServer((request, response) => {
       requests.push(request.url ?? '');
@@ -353,7 +353,6 @@ describe('webhook delivery', () => {
     try {
       const subscriptionId = await subscribe(`http://hook.test:${port}/hook`);
       const lookup = vi.fn(async () => [{ address: '127.0.0.1', family: 4 }] as LookupAddress[]);
-      const sharedFetch = vi.fn(async () => new Response('shared')) as unknown as typeof fetch;
 
       await expect(createWebhookDelivery({
         db, secretsKey, lookup, now: () => nowMs, allowPrivate: true,
@@ -365,13 +364,11 @@ describe('webhook delivery', () => {
         mailer: { send: vi.fn() },
         mappers: {},
         secretsKey,
-        fetchImpl: sharedFetch,
         webhook: { allowPrivate: true, lookup },
       });
       const deliver = subs['temari.webhook.delivery_requested.v1']?.[0];
       await expect(deliver?.(deliveryEnvelope(subscriptionId))).resolves.toBeUndefined();
       expect(requests).toEqual(['/hook', '/hook']);
-      expect(sharedFetch).not.toHaveBeenCalled();
     } finally {
       await new Promise<void>((resolve, reject) => {
         server.close((error) => error ? reject(error) : resolve());

@@ -64,8 +64,8 @@ compose() {
   local dir="$1" tag="$2" allowlist
   allowlist="$(env_value STAGING_SIGNUP_ALLOWLIST)"
   shift 2
-  # One .env holds dev defaults; main mode owns these two overrides.
-  EMAIL_PROVIDER=resend SIGNUP_ALLOWLIST="$allowlist" DEPLOY_TAG="$tag" docker compose \
+  # One .env holds dev defaults; main mode owns the signup gate.
+  SIGNUP_ALLOWLIST="$allowlist" DEPLOY_TAG="$tag" docker compose \
     -f "$dir/compose.yaml" -f "$OVERLAY" \
     --env-file "$ENV_FILE" --project-directory "$dir" \
     -p "$PROJECT" "$@" 2>&1 | tee -a "$LOG"
@@ -156,8 +156,6 @@ health_ok() {
   # Regression guard: one .env must never leak dev mail/gating into main.
   [[ "$(docker exec "${PROJECT}-api-1" sh -c 'printf %s "$SIGNUP_ALLOWLIST"' 2>/dev/null || true)" \
      == "$(env_value STAGING_SIGNUP_ALLOWLIST)" ]] || return 1
-  [[ "$(docker exec "${PROJECT}-worker-1" sh -c 'printf %s "$EMAIL_PROVIDER"' 2>/dev/null || true)" \
-     == resend ]] || return 1
   return 0
 }
 

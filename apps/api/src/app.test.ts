@@ -146,32 +146,9 @@ describe('api app', () => {
     expect(await db.select().from(schema.leads)).toHaveLength(1);
   });
 
-  it('maps a refused message.send to 422 with its reason and keeps scope failures 403', async () => {
-    const { api_key: ownerKey, account_id: accountId } = await signup();
+  it('rejects a generated command route when the key lacks the scope', async () => {
+    const { api_key: ownerKey } = await signup();
     const ownerHeaders = { ...json, Authorization: `Bearer ${ownerKey}` };
-    const leadId = newId();
-    const connectionId = newId();
-    await db.insert(schema.leads).values({ id: leadId, accountId });
-    await db.insert(schema.leadContacts).values({
-      id: newId(), accountId, leadId, kind: 'phone', value: '+525512345678', isPrimary: true,
-    });
-    await db.insert(schema.connections).values({
-      id: connectionId, accountId, source: 'twilio', name: 'WhatsApp',
-    });
-    await db.insert(schema.conversations).values({
-      id: newId(), accountId, leadId, channel: 'whatsapp', connectionId,
-      leadAddress: '+525512345678',
-      lastInboundAt: new Date('2026-12-01T00:00:00.000Z'),
-    });
-    const body = JSON.stringify({
-      lead_id: leadId, channel: 'whatsapp', connection_id: connectionId, body: 'Hola',
-    });
-
-    const refused = await app.request('/v1/commands/message.send', {
-      method: 'POST', headers: ownerHeaders, body,
-    });
-    expect(refused.status).toBe(422);
-    expect(await refused.json()).toEqual({ error: 'send_blocked', reason: 'template_required' });
 
     const issued = await app.request('/v1/commands/apikey.issue', {
       method: 'POST',
@@ -180,10 +157,11 @@ describe('api app', () => {
     });
     expect(issued.status).toBe(200);
     const limited = (await issued.json()) as Issue;
-    const forbidden = await app.request('/v1/commands/message.send', {
+
+    const forbidden = await app.request('/v1/commands/connection.create', {
       method: 'POST',
       headers: { ...json, Authorization: `Bearer ${limited.api_key}` },
-      body,
+      body: JSON.stringify({ source: 'api', name: 'Inbound' }),
     });
     expect(forbidden.status).toBe(403);
     expect(await forbidden.json()).toEqual({ error: 'forbidden' });
@@ -308,29 +286,6 @@ describe('api app', () => {
 
     const otherSocket = await send('203.0.113.10', '203.0.113.11');
     expect(otherSocket.status).toBe(200);
-  });
-
-  it('ignores Meta config in the environment when no meta config is injected', async () => {
-    vi.stubEnv('META_APP_ID', 'env-app-id');
-    vi.stubEnv('META_APP_SECRET', 'env-app-secret');
-    vi.stubEnv('META_VERIFY_TOKEN', 'env-verify-token');
-    vi.stubEnv('PUBLIC_URL', 'http://localhost:3000');
-    vi.stubEnv('SECRETS_KEY', `${'a'.repeat(43)}=`);
-    const unconfigured = createApp({ db });
-
-    const responses = [
-      await unconfigured.request('/v1/inbound/meta_lead_ads'),
-      await unconfigured.request('/v1/inbound/meta_lead_ads', {
-        method: 'POST', headers: json, body: '{}',
-      }),
-      await unconfigured.request('/v1/connect/meta/start', { method: 'POST' }),
-      await unconfigured.request('/v1/connect/meta/callback?code=x&state=y'),
-    ];
-
-    for (const response of responses) {
-      expect(response.status).toBe(503);
-      expect(await response.json()).toEqual({ error: 'meta_not_configured' });
-    }
   });
 
   it('rejects a key without the required scope and a revoked key', async () => {
@@ -555,7 +510,6 @@ describe('api app', () => {
     expect(doc.paths?.['/v1/commands/auth.otp_request']?.post?.security).toBeUndefined();
     expect(doc.paths?.['/v1/commands/auth.otp_request']?.post?.responses).toHaveProperty('429');
     expect(doc.paths?.['/v1/commands/auth.otp_verify']?.post?.responses).toHaveProperty('422');
-    expect(doc.paths?.['/v1/commands/message.send']?.post?.responses).toHaveProperty('422');
     expect(doc.paths?.['/v1/commands/apikey.issue']?.post?.responses).toHaveProperty('401');
     expect(doc.paths).not.toHaveProperty('/v1/commands/waitlist.approve');
   });
@@ -574,10 +528,8 @@ describe('api app', () => {
         .toBe('Account required');
       expect(doc.paths['/v1/commands/auth.otp_verify']?.post.responses['409']?.description)
         .toBe('Account choice required');
-      expect(doc.paths['/v1/commands/message.send']?.post.responses['422']?.description)
-        .toBe('Send blocked by policy');
-      expect(doc.paths['/v1/commands/webhook.create']?.post.responses['422']?.description)
-        .toBe('Send blocked by policy');
+      expect(doc.paths['/v1/commands/webhook.create']?.post.responses['422'])
+        .toBeUndefined();
     });
   });
 
@@ -623,7 +575,6 @@ describe('api app', () => {
     const cases = [
       { code: 'unknown_command', status: 404, error: 'unknown_command' },
       { code: 'forbidden', status: 403, error: 'forbidden' },
-      { code: 'send_blocked', status: 422, error: 'send_blocked' },
       { code: 'invalid_input', status: 400, error: 'invalid_input' },
       { code: 'invalid_code', status: 400, error: 'invalid_code' },
       { code: 'account_required', status: 422, error: 'account_required' },
@@ -656,7 +607,6 @@ describe('api app', () => {
         expect(body.issues).toHaveLength(1);
         expect(Object.keys(body).sort()).toEqual(['error', 'issues']);
       }
-      if (c.code === 'send_blocked') expect(body).not.toHaveProperty('reason');
     }
   });
 });

@@ -343,56 +343,6 @@ describe('panel session cookie', () => {
     expect(JSON.stringify(logs.map((log) => log.mock.calls))).not.toContain(key!);
   });
 
-  it('rejects expired keys on every connect start route', async () => {
-    const connectApp = createApp({
-      db,
-      web: { origins, secureCookie: false },
-      meta: {
-        appId: 'meta-app', appSecret: 'meta-secret',
-        publicUrl: 'http://localhost:3000', secretsKey,
-      },
-      gmail: {
-        clientId: 'gmail-client', clientSecret: 'gmail-secret',
-        publicUrl: 'http://localhost:3000', secretsKey,
-      },
-      outlook: {
-        clientId: 'outlook-client', clientSecret: 'outlook-secret',
-        publicUrl: 'http://localhost:3000', secretsKey,
-      },
-    });
-    const loggedIn = await login('Burnice.OConner@hotmail.com', true, {
-      ...account,
-      name: 'Witting - Fadel',
-    });
-    const cookie = sessionHeader(loggedIn).Cookie;
-    const key = cookie.slice('tmr_session='.length);
-    const starts = ['/v1/connect/gmail/start', '/v1/connect/meta/start', '/v1/connect/outlook/start'];
-
-    // Prove the routes are configured: a fresh key gets a state URL, and the cookie needs an Origin.
-    for (const path of starts) {
-      const fresh = await connectApp.request(path, {
-        method: 'POST', headers: { Authorization: `Bearer ${key}` },
-      });
-      expect(fresh.status, path).toBe(200);
-      expect((await connectApp.request(path, { method: 'POST', headers: { Cookie: cookie } })).status, `${path} no Origin`).toBe(401);
-      expect((await connectApp.request(path, { method: 'POST', headers: { Cookie: cookie, Origin: foreignOrigin } })).status, `${path} foreign Origin`).toBe(401);
-    }
-
-    await db.update(schema.apiKeys).set({ expiresAt: new Date(Date.now() - 60_000) });
-    for (const path of starts) {
-      const bearer = await connectApp.request(path, {
-        method: 'POST', headers: { Authorization: `Bearer ${key}` },
-      });
-      expect(bearer.status, path).toBe(401);
-      expect(await bearer.json()).toEqual({ error: 'unauthorized' });
-
-      const session = await connectApp.request(path, {
-        method: 'POST', headers: { Cookie: cookie, Origin: allowedOrigin },
-      });
-      expect(session.status, `${path} session`).toBe(401);
-    }
-  });
-
   describe('signup allowlist over HTTP', () => {
     it('re-reads the allowlist on each signup and treats empty values as open', async () => {
       setAllowlist('one@example.com');

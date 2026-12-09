@@ -12,10 +12,10 @@ Move every inbound payload through the three [ETL phases](../glossary.md) — ex
 - **Only an authenticated body is quarantined** — storing unauthenticated bodies lets anyone who knows a connection id fill storage.
 - **A body that fails to parse after its secret verifies is kept in the platform [quarantine](../glossary.md) and the provider gets a non-2xx answer** — the provider retries, and a parser bug stays visible instead of losing the lead.
 - **The quarantine holds no `account_id`: the account is unknown until the body parses; it is encrypted and readable only by the platform operator** — the one documented exception to tenant rows.
-- **Answer a webhook before doing vendor work** — providers time out and retry; the response must not wait on a slow upstream call.
+- **Answer a webhook before doing vendor work** — a caller times out and retries; the response must not wait on a slow upstream call. No vendor webhook route ships today; the rule returns with the next receiver.
 - **Deduplicate by provider ID or payload hash, unique per connection** — providers retry, and a repeated webhook must not create another record or Event.
 - **A payload hash uses canonical JSON, not raw `JSON.stringify`** — reordered object keys must not turn one provider retry into a second Inbound record.
-- **Connections belong to one Account; Meta is connected per page and Google Ads per form** — one vendor app serves many Accounts, so tenant identity comes from the connection, not the app.
+- **Connections belong to one Account and carry only the `csv` or `api` source** — a Connection is still the tenant boundary for an inbound record, even though no vendor receiver ships.
 - **Verify the connection secret or signature before accepting a payload** — an open receiver is a free write path into another Account.
 - **Transform runs in the worker from an Outbox Event, not in the request** — the mapping may need a vendor call and must not hold the webhook open.
 - **A neutral transform carries either a lead or a property; load dispatches by shape** — inventory and people share one raw-first record without teaching core vendor field names.
@@ -53,4 +53,4 @@ Move every inbound payload through the three [ETL phases](../glossary.md) — ex
 
 - **Problem:** an unreachable vendor, a lane paused by the breaker, and an unmappable payload all hold work, but only some resolve on their own.
 - **Choice:** retryable adapter errors retry with backoff in the record's lane; an open lane holds its rows unclaimed until a probe or a manual `lane.resume`; other errors block the record at the failed phase and let `inbound.replay` reset it.
-- **Keep aligned:** [RetryableError](../../packages/adapters/src/meta-lead-ads/graph.ts), [subscriber](../../apps/worker/src/subscribers.ts), [replay command](../../packages/core/src/commands/inbound-replay.ts), [outbox](../../packages/core/src/outbox.ts), [lane workers](../../apps/worker/src/lanes.ts).
+- **Keep aligned:** [RetryableError](../../packages/adapters/src/errors.ts), [subscriber](../../apps/worker/src/subscribers.ts), [replay command](../../packages/core/src/commands/inbound-replay.ts), [outbox](../../packages/core/src/outbox.ts), [lane workers](../../apps/worker/src/lanes.ts).

@@ -27,6 +27,7 @@ One [Lead](../glossary.md) per [Account](../glossary.md), found by any of its ph
 
 - **Lead stage is a guarded machine with one transition table and one transition function** — axia copied transition logic four times and the states drifted.
 - **The only moves are new→contacted, new|contacted→appointment, new|contacted|appointment→trash and trash→new** — anything else is refused; a same-stage write emits nothing.
+- **new→contacted comes from the first delivered reply (`message.reply`)** — a reply on the session is the only proof the lead was reached, so no separate command owns that move.
 - **lead.trash requires a non-empty reason of at most 500 characters and accepts user and api_key actors only** — discarding a lead is a human decision, not an assistant one.
 - **lead.reopen accepts user and api_key actors only and returns the lead to new** — reopening is a human decision too.
 - **Every stage change emits `temari.lead.stage_changed.v1` with `{ lead_id, from, to, reason? }` in the same transaction** — funnel consumers and metrics read stage changes from events.
@@ -41,7 +42,7 @@ One [Lead](../glossary.md) per [Account](../glossary.md), found by any of its ph
 
 - **Problem:** stage writes lived inline in handlers, with no single rule for which moves are legal and no event for the funnel.
 - **Choice:** keep transitions in one config and apply them through one function that writes the stage and emits `temari.lead.stage_changed.v1` in the caller's transaction.
-- **Keep aligned:** [stage config](../../packages/core/src/leads/stage.ts), [lead commands](../../packages/contracts/src/commands/lead.ts), [lead events](../../packages/contracts/src/events/lead.ts), [send handler](../../packages/core/src/commands/message-send.ts), [booking handler](../../packages/core/src/commands/appointment-book.ts).
+- **Keep aligned:** [stage config](../../packages/core/src/leads/stage.ts), [lead commands](../../packages/contracts/src/commands/lead.ts), [lead events](../../packages/contracts/src/events/lead.ts), [booking handler](../../packages/core/src/commands/appointment-book.ts).
 
 ### Many contacts, any-contact dedup
 

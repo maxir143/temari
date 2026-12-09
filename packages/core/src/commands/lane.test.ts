@@ -184,9 +184,9 @@ describe('outbox lanes', () => {
     for (let i = 0; i < 5; i++) {
       await db.update(outbox).set({ availableAt: new Date(Date.now() - 1) }).where(eq(outbox.status, 'queued'));
       const [row] = await claimLaned(db, 1);
-      await markFailed(db, row!.id, 'twilio 503 Bearer secret', row!.lockedAt!, retryable);
+      await markFailed(db, row!.id, 'upstream 503 Bearer secret', row!.lockedAt!, retryable);
     }
-    expect((await laneRow(db))?.lastError).toBe('twilio 503');
+    expect((await laneRow(db))?.lastError).toBe('upstream 503');
   });
 
   it('caps probes and the regular claim at the batch limit and leaves other due lanes open', async () => {

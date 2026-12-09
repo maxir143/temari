@@ -56,7 +56,7 @@ async function seed(golden: GoldenCase): Promise<Seed> {
     id: newId(), accountId, leadId, kind: 'email', value: leadEmail, isPrimary: true,
   });
   await db.insert(schema.connections).values({
-    id: connectionId, accountId, source: 'gmail', name: 'Bandeja de entrada', status: 'active',
+    id: connectionId, accountId, source: 'api', name: 'Ingesta', status: 'active',
   });
   const conversationId = newId();
   await db.insert(schema.conversations).values({
@@ -100,8 +100,7 @@ function jobFor(golden: GoldenCase, seedData: Seed): AssistantRunJob {
   return {
     accountId: seedData.accountId,
     leadId: seedData.leadId,
-    purpose: golden.history.length === 0 ? 'first_contact' : 'reply',
-    target: { channel: 'email', connectionId: seedData.connectionId, to: seedData.leadEmail },
+    purpose: golden.firstContact === true ? 'first_contact' : 'reply',
     correlationId: `golden-${golden.name}`,
   };
 }
@@ -215,19 +214,10 @@ async function checkCase(golden: GoldenCase, model: ConcreteModel, modelId: stri
   for (const name of expectations.tools ?? []) expect(toolNames).toContain(name);
   for (const name of expectations.forbidTools ?? []) expect(toolNames).not.toContain(name);
 
+  // No conversation transport ships, so no run may invent an outbound message.
   const outbound = (await seedData.db.select().from(schema.messages))
     .filter((message) => message.direction === 'outbound' && !seedData.messageIds.has(message.id));
-  if (expectations.reply === 'none') expect(outbound).toEqual([]);
-  if (expectations.reply === 'some') {
-    expect(outbound.length).toBeGreaterThan(0);
-    expect(outbound.every((message) => message.status === 'queued')).toBe(true);
-    for (const pattern of expectations.replyMustMatch ?? []) {
-      expect(outbound.some((message) => pattern.test(message.body))).toBe(true);
-    }
-    for (const pattern of expectations.replyMustNotMatch ?? []) {
-      expect(outbound.some((message) => pattern.test(message.body))).toBe(false);
-    }
-  }
+  expect(outbound).toEqual([]);
 
   if (expectations.finalState) {
     const lead = (await seedData.db.select().from(schema.leads))

@@ -1,7 +1,7 @@
 export { loadModelSlot } from './secrets.ts';
 export {
   countRecentAssistantReplies,
-  findAssistantChannels,
   loadAssistantContext,
+  type AssistantContext,
 } from './context.ts';
 export { findOpenSlots } from './slots.ts';

@@ -36,6 +36,8 @@ export function SecretsTab() {
 
   const [label, setLabel] = useState('');
   const [value, setValue] = useState('');
+  const [provider, setProvider] = useState<'openai' | 'anthropic' | 'openai_compatible'>('openai');
+  const [baseUrl, setBaseUrl] = useState('');
   const [rotating, setRotating] = useState<{ id: string; value: string } | null>(null);
   const [drafts, setDrafts] = useState<Record<string, { secret_id: string; model_id: string }>>({});
   const [target, setTarget] = useState<string | null>(null);
@@ -61,8 +63,13 @@ export function SecretsTab() {
   };
 
   const add = useMutation({
-    mutationFn: () => command('secret.set', { provider: 'openai', label: label.trim(), value: value.trim() }),
-    onSuccess: () => { setLabel(''); return refresh(); },
+    mutationFn: () => command('secret.set', {
+      provider,
+      label: label.trim(),
+      value: value.trim(),
+      ...(baseUrl.trim() ? { metadata: { base_url: baseUrl.trim() } } : {}),
+    }),
+    onSuccess: () => { setLabel(''); setBaseUrl(''); return refresh(); },
   });
   const rotate = useMutation({
     mutationFn: (secret_id: string) => command('secret.rotate', {
@@ -101,7 +108,8 @@ export function SecretsTab() {
 
   const validLabel = (v: string) => /^[\p{L}\p{N}._-]{1,40}$/u.test(v.trim());
   const showLabelError = label.trim() !== '' && !validLabel(label);
-  const canSave = !add.isPending && validLabel(label) && !invalidKey(value);
+  const canSave = !add.isPending && validLabel(label) && !invalidKey(value)
+    && (provider !== 'openai_compatible' || baseUrl.trim() !== '');
   const loadError = secrets.error ?? slots.error;
   if (secrets.isPending || slots.isPending) {
     return <div aria-busy="true" className="h-48 animate-pulse bg-muted" />;
@@ -156,7 +164,7 @@ export function SecretsTab() {
         <Input
           className="font-mono text-xs"
           value={draft.model_id}
-          placeholder="gpt-…"
+          placeholder="modelo"
           aria-label={`Modelo para ${meta.title}`}
           onChange={(event) => setDrafts((prev) => ({
             ...prev, [slot.slot]: { ...draft, model_id: event.target.value },
@@ -208,7 +216,8 @@ export function SecretsTab() {
         <div>
           <h2 id="claves-title" className="text-base font-semibold">Claves</h2>
           <p className="text-sm text-muted-foreground">
-            Una clave por proveedor y nombre; se puede usar en varios modelos.
+            Una clave por proveedor y nombre; se puede usar en varios modelos. Un endpoint
+            compatible con OpenAI necesita además su URL base.
           </p>
         </div>
 
@@ -242,6 +251,24 @@ export function SecretsTab() {
               {add.isPending ? 'Guardando…' : 'Guardar'}
             </Button>
           </div>
+          <select
+            className="h-8 w-full border border-input bg-transparent px-2 text-xs"
+            aria-label="Proveedor de la clave"
+            value={provider}
+            onChange={(event) => setProvider(event.target.value as typeof provider)}
+          >
+            <option value="openai">OpenAI</option>
+            <option value="anthropic">Anthropic</option>
+            <option value="openai_compatible">Compatible con OpenAI</option>
+          </select>
+          <Input
+            className="font-mono text-xs"
+            value={baseUrl}
+            placeholder="URL base (solo endpoints compatibles)"
+            aria-label="URL base del endpoint"
+            onChange={(event) => setBaseUrl(event.target.value)}
+          />
+          <span />
           {showLabelError && (
             <p id="clave-nombre-ayuda" className="col-span-3 text-xs text-destructive">
               El nombre admite letras, números, punto, guion y guion bajo, sin espacios.
