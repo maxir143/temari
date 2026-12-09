@@ -52,21 +52,22 @@ function AccountActions({ accountName, email }: { accountName: string; email: st
   }
 
   return (
-    <div className="ml-auto flex items-center gap-2 sm:gap-4">
-      <span className="hidden max-w-52 truncate text-sm text-muted-foreground sm:block" title={accountName}>
+    <div className="ml-auto flex min-w-0 items-center gap-2 sm:gap-4">
+      <span className="hidden min-w-0 max-w-52 truncate text-sm text-muted-foreground sm:block" title={accountName}>
         {accountName}
       </span>
-      <span className="hidden h-5 w-px bg-border sm:block" aria-hidden="true" />
+      <span className="hidden h-5 w-px shrink-0 bg-border sm:block" aria-hidden="true" />
       {email ? (
-        <span className="hidden max-w-48 truncate text-sm font-semibold text-foreground sm:block" title={email}>
+        <span className="hidden min-w-0 max-w-48 truncate text-sm font-semibold text-foreground sm:block" title={email}>
           {humanizeEmail(email)}
         </span>
       ) : (
-        <span className="hidden max-w-48 truncate text-sm font-semibold text-foreground sm:block">Mi cuenta</span>
+        <span className="hidden min-w-0 max-w-48 truncate text-sm font-semibold text-foreground sm:block">Mi cuenta</span>
       )}
       <Button
         variant="outline"
         size="sm"
+        className="shrink-0"
         aria-label="Cerrar sesión"
         disabled={busy}
         onClick={() => void logout()}
@@ -110,21 +111,22 @@ function Shell({ accountName, email, children }: { accountName: string; email: s
   const [drawerOpen, setDrawerOpen] = useState(false);
   return (
     <div className="flex h-screen flex-col">
-      <header className="flex h-14 shrink-0 items-center gap-3 border-b border-foreground bg-background px-4 sm:gap-6 sm:px-6">
+      <header className="flex h-14 min-w-0 shrink-0 items-center gap-3 border-b border-foreground bg-background px-4 sm:gap-6 sm:px-6">
         <Link
           to="/conversaciones"
-          className="inline-flex items-center gap-2 font-display text-2xl font-extrabold tracking-[-0.02em]"
+          className="inline-flex shrink-0 items-center gap-2 font-display text-2xl font-extrabold tracking-[-0.02em]"
         >
           <img src="/brand/avatar-ready.svg" alt="" aria-hidden="true" className="size-7" />
           Temari
         </Link>
-        <div className="hidden md:block">
+        <div className="hidden min-w-0 shrink-0 xl:block">
           <NavItems label="Navegación principal" />
         </div>
         <AccountActions accountName={accountName} email={email} />
         <Button
           variant="ghost"
           size="icon"
+          className="shrink-0"
           aria-label="Abrir menú de navegación"
           onClick={() => setDrawerOpen(true)}
         >

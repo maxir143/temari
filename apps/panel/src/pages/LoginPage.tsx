@@ -47,6 +47,8 @@ export function LoginPage() {
   const [country, setCountry] = useState<CountryCode>('MX');
   const [timezone, setTimezone] = useState(defaultTimezone.MX);
   const [error, setError] = useState<string | null>(null);
+  // El último pedido de código falló: la tarjeta no puede decir que lo enviamos.
+  const [requestFailed, setRequestFailed] = useState(false);
   const [showWaitlist, setShowWaitlist] = useState(false);
   const [waitlisted, setWaitlisted] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -56,6 +58,7 @@ export function LoginPage() {
     setError(null);
     setShowWaitlist(false);
     setWaitlisted(false);
+    setRequestFailed(false);
     try {
       const result = await command('auth.otp_request', { email });
       if (result.waitlisted) {
@@ -64,6 +67,7 @@ export function LoginPage() {
       }
       setStep('code');
     } catch (cause) {
+      setRequestFailed(true);
       setError(cause instanceof ApiError ? (errorMessages[cause.code] ?? 'No pudimos enviar el código. Intenta de nuevo.') : 'No pudimos enviar el código. Intenta de nuevo.');
     } finally {
       setBusy(false);
@@ -117,7 +121,11 @@ export function LoginPage() {
           <CardHeader className="px-5">
             <CardTitle className="text-lg">{titles[step]}</CardTitle>
             <CardDescription>
-              {step === 'code' ? `Te enviamos un código a ${email}` : descriptions[step]}
+              {step === 'code'
+                ? requestFailed
+                  ? `No pudimos enviar el código a ${email}`
+                  : `Te enviamos un código a ${email}`
+                : descriptions[step]}
             </CardDescription>
           </CardHeader>
           <CardContent className="px-5">

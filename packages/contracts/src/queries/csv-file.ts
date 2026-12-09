@@ -8,6 +8,8 @@ export const csvFileFields = z.object({
   category: CsvTarget,
   columns_hash: z.string(),
   row_count: z.number().int().min(0),
+  /** Rows the upload skipped as already stored on the connection. */
+  duplicate_count: z.number().int().min(0),
   status: CsvFileStatus,
   loaded_count: z.number().int().min(0),
   failed_count: z.number().int().min(0),

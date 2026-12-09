@@ -35,7 +35,7 @@ export function csvMapper(payload: unknown): LeadInput {
       contacts.push({ kind, value, label: header.toLowerCase() });
     }
   }
-  if (contacts.length === 0) throw new Error('no phone or email');
+  if (contacts.length === 0) throw new Error('sin teléfono ni correo');
 
   const attributes: Record<string, unknown> = {};
   for (const header of mapping.attributes) {
@@ -85,7 +85,7 @@ export function csvLeadMapper(payload: unknown): LeadInput {
   ] as const) {
     for (const entry of contactValues(value)) contacts.push({ kind, value: entry });
   }
-  if (contacts.length === 0) throw new Error('no phone or email');
+  if (contacts.length === 0) throw new Error('sin teléfono ni correo');
 
   const consent = record(values.consent);
   return {

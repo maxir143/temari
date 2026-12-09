@@ -20,7 +20,7 @@ delimiter (`,` `;` or tab) from the first non-empty line.
 - `source` is always `csv`.
 
 Empty contact cells are skipped. With no phone or email the mapper throws
-`no phone or email`, so that row ends `blocked` and can be replayed after the
+`sin teléfono ni correo`, so that row ends `blocked` and can be replayed after the
 mapping is fixed. Headers named in the mapping must exist in the file; an unknown
 one is `invalid_input` on the command itself.
 

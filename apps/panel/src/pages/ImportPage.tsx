@@ -44,6 +44,7 @@ import {
 import { SourceTrace } from '../features/import/SourceTrace';
 import {
   countsLabel,
+  duplicatesLabel,
   FILE_STATUS_LABELS,
   FILE_STATUS_VARIANTS,
   isSettled,
@@ -53,7 +54,15 @@ import { downloadTemplate } from '../features/import/templates';
 import { useDebounced } from '../features/import/useDebounced';
 
 type View = 'list' | 'wizard' | 'file';
-type Step = 'upload' | 'mapping' | 'preview' | 'test' | 'confirm' | 'progress' | 'results';
+type Step =
+  | 'upload'
+  | 'mapping'
+  | 'preview'
+  | 'test'
+  | 'confirm'
+  | 'progress'
+  | 'results'
+  | 'nothing';
 
 const STEPS: { id: Step; label: string }[] = [
   { id: 'upload', label: 'Subir archivo' },
@@ -90,6 +99,8 @@ export function ImportPage() {
   const [seed, setSeed] = useState(randomSeed);
   const [offset, setOffset] = useState(0);
   const [test, setTest] = useState<CsvTestResult | null>(null);
+  // Lo que el servidor guardó al subir: filas nuevas y filas que ya existían.
+  const [uploaded, setUploaded] = useState<{ row_count: number; duplicate_count: number } | null>(null);
 
   // Detalle del historial.
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -157,6 +168,7 @@ export function ImportPage() {
     onSuccess: async (result, input) => {
       const suggestion = result.suggested_template;
       setFileId(result.file_id);
+      setUploaded({ row_count: result.row_count, duplicate_count: result.duplicate_count });
       // El contrato no devuelve las columnas: se leen del texto con el mismo criterio del servidor.
       setColumns(parseHeaderRow(input.csv, input.delimiter));
       setFields(suggestion ? fieldsFromMapping(input.category, suggestion.mapping) : emptyFields(input.category));
@@ -166,7 +178,8 @@ export function ImportPage() {
       setSeed(randomSeed());
       setOffset(0);
       setTest(null);
-      setStep('mapping');
+      // Todas las filas ya estaban importadas: no hay nada que mapear ni cargar.
+      setStep(result.row_count === 0 && result.duplicate_count > 0 ? 'nothing' : 'mapping');
       setView('wizard');
       await queryClient.invalidateQueries({ queryKey: importKeys.files });
     },
@@ -212,6 +225,7 @@ export function ImportPage() {
     setSeed(randomSeed());
     setOffset(0);
     setTest(null);
+    setUploaded(null);
     setFileError(null);
     uploadMutation.reset();
     testMutation.reset();
@@ -244,6 +258,7 @@ export function ImportPage() {
     setProvenTemplate(null);
     setFileId(null);
     setTest(null);
+    setUploaded(null);
     uploadMutation.reset();
   }
 
@@ -287,6 +302,7 @@ export function ImportPage() {
       setFileName(file.name);
       setProvenTemplate(null);
       setTest(null);
+      setUploaded(null);
       setAdjusting(true);
       setSeed(randomSeed());
       setOffset(0);
@@ -334,7 +350,15 @@ export function ImportPage() {
           </p>
         </div>
         {view !== 'wizard' && (
-          <Button onClick={resetWizard}>Nueva importación</Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => downloadTemplate('lead')}>
+              Descargar plantilla leads
+            </Button>
+            <Button variant="outline" size="sm" onClick={() => downloadTemplate('property')}>
+              Descargar plantilla propiedades
+            </Button>
+            <Button onClick={resetWizard}>Nueva importación</Button>
+          </div>
         )}
       </div>
 
@@ -349,7 +373,7 @@ export function ImportPage() {
           ? 'Historial de importaciones'
           : view === 'file'
             ? 'Detalle del archivo'
-            : STEPS.find((item) => item.id === step)?.label}
+            : STEPS.find((item) => item.id === step)?.label ?? 'Nada por importar'}
       </h2>
 
       {view === 'list' && (
@@ -466,6 +490,15 @@ export function ImportPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
+            {uploaded && uploaded.duplicate_count > 0 && (
+              <p role="status" className="border border-border bg-card p-3 text-sm">
+                {duplicatesLabel(uploaded.duplicate_count)}. Se{' '}
+                {uploaded.row_count === 1
+                  ? 'cargará 1 fila nueva'
+                  : `cargarán ${uploaded.row_count} filas nuevas`}
+                .
+              </p>
+            )}
             {provenTemplate ? (
               <p role="status" className="border border-border bg-card p-3 text-sm">
                 Plantilla probada aplicada: <span className="font-semibold">{provenTemplate}</span>. Las
@@ -528,6 +561,28 @@ export function ImportPage() {
               </Button>
               <Button disabled={issues.length > 0} onClick={() => setStep('preview')}>
                 Continuar
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {view === 'wizard' && step === 'nothing' && uploaded && (
+        <Card className="gap-4">
+          <CardHeader>
+            <CardTitle>Nada por importar</CardTitle>
+            <CardDescription>
+              {fileName || 'Tu archivo'} no aporta filas nuevas a esta cuenta.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <p role="status" className="border border-border bg-card p-3 text-sm">
+              {duplicatesLabel(uploaded.duplicate_count)}. No hay nada que mapear ni cargar.
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <Button onClick={resetWizard}>Importar otro archivo</Button>
+              <Button variant="outline" onClick={() => setView('list')}>
+                Volver al historial
               </Button>
             </div>
           </CardContent>
@@ -627,16 +682,23 @@ export function ImportPage() {
             )}
 
             {test?.passed && (
-              <p role="status" className="border border-green p-3 text-sm">
-                Prueba superada: no encontramos filas con errores. Ya puedes cargar el archivo.
-              </p>
+              <div role="status" className="space-y-1 border border-green p-3 text-sm">
+                <p>
+                  Prueba superada: sin errores de mapeo en {test.tested}{' '}
+                  {test.tested === 1 ? 'fila probada' : 'filas probadas'}. Ya puedes cargar el archivo.
+                </p>
+                <p className="text-muted-foreground">
+                  La prueba solo mira el mapeo: las filas sin teléfono ni correo pueden fallar al
+                  cargar y quedan marcadas para reintentar.
+                </p>
+              </div>
             )}
 
             {test && !test.passed && (
               <div className="space-y-3">
                 <p role="alert" className="border border-destructive p-3 text-sm text-destructive">
                   La prueba encontró {test.error_rows.length}{' '}
-                  {test.error_rows.length === 1 ? 'fila con errores' : 'filas con errores'}.
+                  {test.error_rows.length === 1 ? 'fila con errores' : 'filas con errores'} de mapeo.
                 </p>
                 {test.error_rows.length > 0 && (
                   <div className="overflow-x-auto border border-border">

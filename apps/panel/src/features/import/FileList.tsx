@@ -2,7 +2,7 @@ import type { CsvTarget } from '@temari/contracts';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import type { CsvFile } from './api';
-import { countsLabel, FILE_STATUS_LABELS, FILE_STATUS_VARIANTS, shortDate } from './status';
+import { fileRowsLabel, FILE_STATUS_LABELS, FILE_STATUS_VARIANTS, shortDate } from './status';
 
 export const CATEGORY_LABELS: Record<CsvTarget, string> = { lead: 'Leads', property: 'Propiedades' };
 
@@ -56,7 +56,7 @@ export function FileList({
                 </Badge>
               </td>
               <td className="px-2 py-2 text-xs text-muted-foreground">
-                {countsLabel(file.loaded_count, file.failed_count)} de {file.row_count}
+                {fileRowsLabel(file)}
               </td>
               <td className="px-2 py-2 font-mono text-xs text-muted-foreground">
                 {shortDate(file.created_at)}

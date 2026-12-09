@@ -267,9 +267,11 @@ export const csvFileUploadHandler: Handler = async (tx, input, ctx) => {
   }
 
   const rowCount = insertedIds.length;
+  const duplicateCount = csv.rows.length - rowCount;
   if (rowCount !== csv.rows.length) {
     await tx.update(csvFiles).set({
       rowCount,
+      duplicateCount,
       status: rowCount === 0 ? 'loaded' : status,
       updatedAt: new Date(),
     }).where(eq(csvFiles.id, fileId));
@@ -280,6 +282,7 @@ export const csvFileUploadHandler: Handler = async (tx, input, ctx) => {
     output: {
       file_id: fileId,
       row_count: rowCount,
+      duplicate_count: duplicateCount,
       columns_hash: hash,
       suggested_template: template
         ? {

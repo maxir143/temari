@@ -1,7 +1,7 @@
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import type { CsvFile, CsvFileRow } from './api';
-import { countsLabel, LOAD_STATE_LABELS, LOAD_STATE_VARIANTS, testSummaryLabel } from './status';
+import { countsLabel, duplicatesLabel, LOAD_STATE_LABELS, LOAD_STATE_VARIANTS, testSummaryLabel } from './status';
 
 /**
  * Resultado de una carga y sus filas. La misma vista sirve al asistente y al
@@ -34,7 +34,7 @@ export function FileResults({
           <dd className="font-semibold">{file.loaded_count}</dd>
         </div>
         <div>
-          <dt className="text-xs text-muted-foreground">Filas fallidas</dt>
+          <dt className="text-xs text-muted-foreground">Fallidas al cargar</dt>
           <dd className="font-semibold">{file.failed_count}</dd>
         </div>
         <div>
@@ -44,9 +44,17 @@ export function FileResults({
       </dl>
 
       <p className="text-sm text-muted-foreground">
-        {countsLabel(file.loaded_count, file.failed_count)} de {file.row_count}.
+        {file.row_count === 0 && file.duplicate_count > 0
+          ? duplicatesLabel(file.duplicate_count)
+          : `${countsLabel(file.loaded_count, file.failed_count)} de ${file.row_count}.`}
         {testSummaryLabel(file) && ` ${testSummaryLabel(file)}`}
       </p>
+
+      {file.row_count > 0 && file.duplicate_count > 0 && (
+        <p role="status" className="border border-border bg-card p-3 text-sm">
+          {duplicatesLabel(file.duplicate_count)}.
+        </p>
+      )}
 
       <div className="flex flex-wrap gap-2">
         {settled && (

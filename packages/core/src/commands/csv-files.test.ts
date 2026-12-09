@@ -64,6 +64,7 @@ async function upload(db: Db, category: 'lead' | 'property' = 'lead', body = csv
   return executeCommand(db, 'csv_file.upload', { name: 'export.csv', category, csv: body }, category === 'lead' ? writeCtx : propertyCtx) as Promise<{
     file_id: string;
     row_count: number;
+    duplicate_count: number;
     columns_hash: string;
     suggested_template: {
       template_id: string | null;
@@ -148,6 +149,7 @@ describe('csv_file.upload', () => {
 
     expect(result).toMatchObject({
       row_count: 5,
+      duplicate_count: 0,
       columns_hash: columnsHash(headers),
     });
     const [file] = await db.select().from(csvFiles);
@@ -169,6 +171,29 @@ describe('csv_file.upload', () => {
       row_index: 1,
     });
     expect(await db.select().from(outbox)).toEqual([]);
+  });
+
+  it('stores nothing and reports every row as duplicate when the same file is uploaded again', async () => {
+    await upload(db);
+
+    const second = await upload(db);
+
+    expect(second).toMatchObject({ row_count: 0, duplicate_count: 5 });
+    const [file] = await db.select().from(csvFiles).where(eq(csvFiles.id, second.file_id));
+    expect(file).toMatchObject({ status: 'loaded', rowCount: 0, duplicateCount: 5 });
+    expect(await db.select().from(inboundRecords)).toHaveLength(5);
+  });
+
+  it('counts only the rows the connection did not already have', async () => {
+    const twoRows = csv.split('\n').slice(0, 3).join('\n');
+    await upload(db, 'lead', twoRows);
+
+    const second = await upload(db);
+
+    expect(second).toMatchObject({ row_count: 3, duplicate_count: 2 });
+    const [file] = await db.select().from(csvFiles).where(eq(csvFiles.id, second.file_id));
+    expect(file).toMatchObject({ status: 'pending_mapping', rowCount: 3, duplicateCount: 2 });
+    expect(await db.select().from(inboundRecords)).toHaveLength(5);
   });
 
   it('suggests a mapping from the header synonyms when no template matches', async () => {

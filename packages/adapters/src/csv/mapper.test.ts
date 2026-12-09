@@ -47,7 +47,7 @@ describe('csvMapper', () => {
     expect(() => csvMapper({
       row: { Phone: '', Email: '  ' },
       mapping: { phones: ['Phone'], emails: ['Email'] },
-    })).toThrow('no phone or email');
+    })).toThrow('sin teléfono ni correo');
   });
 });
 

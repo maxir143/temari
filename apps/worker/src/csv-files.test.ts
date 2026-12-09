@@ -84,7 +84,7 @@ describe('CSV file load through the worker', () => {
     const rows = await db.select().from(schema.inboundRecords);
     const failed = rows.filter((row) => row.loadState === 'failed');
     expect(failed).toHaveLength(1);
-    expect(failed[0]?.loadErrors).toEqual(['no phone or email']);
+    expect(failed[0]?.loadErrors).toEqual(['sin teléfono ni correo']);
     expect(rows.filter((row) => row.loadState === 'loaded')).toHaveLength(2);
   });
 

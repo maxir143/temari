@@ -64,7 +64,10 @@ export const csvFileUpload = {
   }),
   output: z.object({
     file_id: z.uuid(),
+    /** Rows actually stored; a re-upload of known rows stores none. */
     row_count: z.number().int().min(0),
+    /** Parsed rows skipped because the connection already had them. */
+    duplicate_count: z.number().int().min(0),
     columns_hash: z.string().length(64),
     suggested_template: csvSuggestedTemplate.nullable(),
   }),

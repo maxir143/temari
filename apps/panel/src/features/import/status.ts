@@ -42,13 +42,32 @@ export function startBlockedReason(test: CsvTestResult | null): string | null {
   return null;
 }
 
-/** Resumen guardado por la última prueba, si la hubo. */
+/**
+ * Resumen guardado por la última prueba, si la hubo. La prueba solo ve el mapeo:
+ * sus errores son de mapeo, nunca las fallas de la carga asíncrona.
+ */
 export function testSummaryLabel(file: CsvFile): string | null {
   if (file.test_state === 'untested' || !file.test_summary) return null;
   const { tested, error_rows } = file.test_summary;
   const rows = `${tested} ${tested === 1 ? 'fila probada' : 'filas probadas'}`;
-  const errors = `${error_rows.length} ${error_rows.length === 1 ? 'con errores' : 'con errores'}`;
-  return `Prueba: ${rows} · ${errors}.`;
+  if (error_rows.length === 0) return `Prueba: sin errores de mapeo en ${rows}.`;
+  return `Errores de mapeo en la prueba: ${error_rows.length} de ${rows}.`;
+}
+
+/** Filas que ya existían de una importación anterior: el servidor las omite al subir. */
+export function duplicatesLabel(count: number): string {
+  return count === 1
+    ? '1 fila ya estaba importada antes y se omitió'
+    : `${count} filas ya estaban importadas antes y se omitieron`;
+}
+
+/** Celda de filas del historial: nunca "0 cargadas de 0" cuando todo vino duplicado. */
+export function fileRowsLabel(file: CsvFile): string {
+  const counts = file.row_count === 0 && file.duplicate_count > 0
+    ? null
+    : `${countsLabel(file.loaded_count, file.failed_count)} de ${file.row_count}`;
+  const duplicates = file.duplicate_count > 0 ? duplicatesLabel(file.duplicate_count) : null;
+  return [counts, duplicates].filter(Boolean).join(' · ');
 }
 
 export function countsLabel(loaded: number, failed: number): string {

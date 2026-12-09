@@ -419,6 +419,8 @@ export const csvFiles = pgTable('csv_files', {
   /** sha256 of the trimmed, sorted header names: binds one mapping template. */
   columnsHash: text('columns_hash').notNull(),
   rowCount: integer('row_count').notNull(),
+  /** Rows the upload skipped as duplicates of records already on the connection. */
+  duplicateCount: integer('duplicate_count').notNull().default(0),
   status: text('status').notNull().default('pending_mapping'),
   /** The mapping this file was tested with; `csv_file.start` loads exactly this one. */
   mapping: jsonb('mapping').$type<CsvMapping>(),
