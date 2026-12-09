@@ -1,9 +1,12 @@
 import {
   CSV_TARGET_FIELDS,
+  TRANSFORM_OP_META,
   type CsvFieldMapping,
   type CsvMapping,
   type CsvTarget,
   type CsvTransform,
+  type CsvValueKind,
+  type TransformOpName,
 } from '@temari/contracts';
 
 /** The jsonb root each kind keeps unmapped columns in; never a mapping target. */
@@ -24,7 +27,36 @@ export type FieldTrace = {
   steps?: Array<{ op: string; before: unknown; after: unknown }>;
 };
 
-type TransformResult = { value: unknown; error?: undefined } | { value?: undefined; error: string };
+export type TransformResult =
+  | { value: unknown; error?: undefined }
+  | { value?: undefined; error: string };
+
+/** Every op is handled above; a new union member must fail here instead of returning undefined. */
+function assertNever(op: never): never {
+  throw new Error(`unknown transform op: ${String((op as { op?: string }).op)}`);
+}
+
+/** Whether `op` can run on a value of `prevOutput`; an `any` input takes everything. */
+export function canChain(prevOutput: CsvValueKind, op: TransformOpName): boolean {
+  const { input } = TRANSFORM_OP_META[op];
+  return input === 'any' || input === prevOutput;
+}
+
+/** Fields whose transform chain reads a kind the previous op does not produce. */
+export function invalidChains(mapping: CsvMapping): string[] {
+  const errors: string[] = [];
+  for (const field of mapping.fields) {
+    // A raw CSV cell is text, so every chain starts there.
+    let kind: CsvValueKind = 'text';
+    for (const transform of field.transforms ?? []) {
+      if (!canChain(kind, transform.op)) {
+        errors.push(`${field.target}: ${transform.op} no puede leer ${kind}`);
+      }
+      kind = TRANSFORM_OP_META[transform.op].output;
+    }
+  }
+  return errors;
+}
 
 function setPath(target: Record<string, unknown>, path: string, value: unknown): void {
   const parts = path.split('.');
@@ -121,10 +153,10 @@ function parseDate(text: string, format?: string): TransformResult {
   return { error: `invalid date: ${text}` };
 }
 
-function applyTransform(
+export function applyTransform(
   transform: CsvTransform,
   value: unknown,
-  row: Record<string, string>,
+  row: Record<string, string> = {},
 ): TransformResult {
   const text = value === null || value === undefined ? '' : String(value);
   switch (transform.op) {
@@ -158,6 +190,8 @@ function applyTransform(
         ? { error: `unmapped value: ${text}` }
         : { value: mapped };
     }
+    default:
+      return assertNever(transform);
   }
 }
 

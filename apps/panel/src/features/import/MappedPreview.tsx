@@ -1,11 +1,9 @@
-import type { CsvTarget, csvPreview } from '@temari/contracts';
-import type { z } from 'zod';
+import type { CsvTarget } from '@temari/contracts';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
+import type { CsvPreviewResult } from './api';
 import { previewErrorMessage } from './errors';
 import { fieldLabel, type FieldDraft } from './mapping';
-
-type PreviewOutput = z.output<(typeof csvPreview)['output']>;
 
 /** Raíz jsonb donde el motor guarda las columnas sin mapear, por tipo. */
 const PRESERVED: Record<CsvTarget, { key: string; label: string }> = {
@@ -38,7 +36,7 @@ export function MappedPreview({
   error,
   onRetry,
 }: {
-  data: PreviewOutput | undefined;
+  data: CsvPreviewResult | undefined;
   fields: FieldDraft[];
   target: CsvTarget;
   isPending: boolean;
@@ -68,17 +66,17 @@ export function MappedPreview({
   // La vista previa solo trae los primeros registros: los errores de filas posteriores
   // se resuelven al importar, donde la fila con error se omite.
   const mapped = fields.filter((field) => field.columns.length > 0);
-  const rowsWithErrors = data.sample.filter((row) => row.errors.length > 0).length;
+  const rowsWithErrors = data.rows.filter((row) => row.errors.length > 0).length;
   const preserved = PRESERVED[target];
-  const hasPreserved = data.sample.some(
+  const hasPreserved = data.rows.some(
     (row) => typeof row.values[preserved.key] === 'object' && row.values[preserved.key] !== null,
   );
 
   return (
     <div className="space-y-3">
       <p className="text-sm text-muted-foreground">
-        {data.row_count} {data.row_count === 1 ? 'fila' : 'filas'} en el archivo · muestra de{' '}
-        {data.sample.length} · {mapped.length} {mapped.length === 1 ? 'campo mapeado' : 'campos mapeados'}
+        {data.total} {data.total === 1 ? 'fila' : 'filas'} en el archivo · muestra de{' '}
+        {data.rows.length} · {mapped.length} {mapped.length === 1 ? 'campo mapeado' : 'campos mapeados'}
         {rowsWithErrors > 0 && ` · ${rowsWithErrors} con errores`}
       </p>
 
@@ -110,7 +108,7 @@ export function MappedPreview({
         </div>
       )}
 
-      {mapped.length === 0 || data.sample.length === 0 ? (
+      {mapped.length === 0 || data.rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">No hay filas para mostrar.</p>
       ) : (
         <div className="overflow-x-auto border border-border">
@@ -133,9 +131,9 @@ export function MappedPreview({
               </tr>
             </thead>
             <tbody>
-              {data.sample.map((row) => (
-                <tr key={row.row} className="border-b border-border last:border-b-0 align-top">
-                  <th scope="row" className="px-2 py-1 font-mono text-muted-foreground">{row.row}</th>
+              {data.rows.map((row) => (
+                <tr key={row.row_index} className="border-b border-border last:border-b-0 align-top">
+                  <th scope="row" className="px-2 py-1 font-mono text-muted-foreground">{row.row_index}</th>
                   {mapped.map((field) => {
                     const value = readPath(row.values, field.target);
                     const fromDefault = field.defaultValue !== '' && formatValue(value) === field.defaultValue;

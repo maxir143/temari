@@ -10,7 +10,10 @@ const legacyPayloadSchema = z.object({
   mapping: leadCsvMapping,
 });
 
-/** Map `{ row, mapping }` from a legacy task `lead.import_csv` inbound record to a lead.ingest input. */
+/**
+ * Map `{ row, mapping }` from a legacy `lead.import_csv` inbound record to a lead.ingest input.
+ * shortcut: the legacy payload shape survives only for records stored before the csv_file.* pipeline, drop it once no pending inbound record carries `mapping`.
+ */
 export function csvMapper(payload: unknown): LeadInput {
   const { row, mapping } = legacyPayloadSchema.parse(payload);
 

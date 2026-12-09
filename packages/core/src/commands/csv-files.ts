@@ -3,9 +3,12 @@ import {
   csvFileRetry,
   csvFileSettle,
   csvFileStart,
+  csvFileTest,
   csvFileUpload,
   csvTransformPreview,
+  suggestCsvMapping,
   type CsvFileStatus,
+  type CsvFileTestSummary,
   type CsvMapping,
   type CsvTarget,
 } from '@temari/contracts';
@@ -14,8 +17,8 @@ import { chunks } from '../db/chunks.ts';
 import { csvFiles, csvMappings, inboundRecords } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
-import { columnsHash } from '../ingestion/csv-parse.ts';
-import { csvRowPayload } from '../ingestion/csv-files.ts';
+import { columnsHash, parseCsv, type CsvDelimiter } from '../ingestion/csv-parse.ts';
+import { csvRowPayload, type CsvRowPayload } from '../ingestion/csv-files.ts';
 import {
   applyMapping,
   mappingColumnErrors,
@@ -26,13 +29,22 @@ import type { CommandContext, EmittedEvent, Handler, Tx } from '../pipeline.ts';
 import {
   checkMapping,
   csvConnectionId,
-  parseOrThrow,
   requirePropertyScope,
 } from './csv-import.ts';
 
 const INSERT_CHUNK = 500;
+const TEST_ROWS = 100;
+const SUGGESTED_TEMPLATE_NAME = 'Sugerencia automática';
 
 type CsvFileRow = typeof csvFiles.$inferSelect;
+
+function parseUpload(text: string, delimiter?: CsvDelimiter) {
+  try {
+    return parseCsv(text, delimiter);
+  } catch (error) {
+    throw new CommandError('invalid_input', error instanceof Error ? error.message : 'invalid CSV');
+  }
+}
 
 function requireProperty(ctx: CommandContext, category: CsvTarget): void {
   if (category === 'property') requirePropertyScope(ctx);
@@ -144,15 +156,78 @@ function statusAfterLoad(loaded: number, failed: number, pending: number): CsvFi
   return loaded === 0 ? 'failed' : 'partial';
 }
 
+/** Every stored row of the file, in upload order. */
+async function storedRows(tx: Tx, fileId: string): Promise<CsvRowPayload[]> {
+  const stored = await tx
+    .select({ payload: inboundRecords.payload })
+    .from(inboundRecords)
+    .where(eq(inboundRecords.csvFileId, fileId))
+    .orderBy(asc(inboundRecords.id));
+  return stored.map((row) => csvRowPayload(row.payload));
+}
+
+function valueAt(values: Record<string, unknown>, path: string): unknown {
+  let node: unknown = values;
+  for (const part of path.split('.')) {
+    if (typeof node !== 'object' || node === null) return undefined;
+    node = (node as Record<string, unknown>)[part];
+  }
+  return node;
+}
+
+/**
+ * The gate: map up to 100 seeded rows through the real pipeline and report what it
+ * rejected. Deterministic for one seed; writes nothing.
+ */
+function testRows(
+  rows: CsvRowPayload[],
+  mapping: CsvMapping,
+  category: CsvTarget,
+  seed: number,
+): CsvFileTestSummary {
+  const picked = seededShuffle(rows.length, seed)
+    .slice(0, TEST_ROWS)
+    .map((index) => rows[index]!);
+  const errorRows: CsvFileTestSummary['error_rows'] = [];
+  const counts = new Map(mapping.fields.map((field) => [field.target, 0]));
+  for (const { row, row_index: rowIndex } of picked) {
+    const mapped = applyMapping(row, mapping, category);
+    if (mapped.errors.length > 0) errorRows.push({ row_index: rowIndex, errors: mapped.errors });
+    for (const field of mapping.fields) {
+      const value = valueAt(mapped.values, field.target);
+      if (value !== null && value !== undefined && value !== '') {
+        counts.set(field.target, counts.get(field.target)! + 1);
+      }
+    }
+  }
+  // The pick is seeded; the report stays in file order.
+  errorRows.sort((left, right) => left.row_index - right.row_index);
+  return {
+    tested: picked.length,
+    error_rows: errorRows,
+    column_summary: [...counts].map(([target, count]) => ({ target, count })),
+  };
+}
+
+/** A test passes when no sampled row was rejected. */
+function testPassed(test: CsvFileTestSummary): boolean {
+  return test.error_rows.length === 0;
+}
+
 export const csvFileUploadHandler: Handler = async (tx, input, ctx) => {
   const parsed = csvFileUpload.input.parse(input);
   if (!ctx.accountId) throw new CommandError('forbidden');
   requireProperty(ctx, parsed.category);
 
-  const csv = parseOrThrow(parsed.csv);
+  const csv = parseUpload(parsed.csv, parsed.delimiter);
   const hash = columnsHash(csv.headers);
   const template = await findTemplate(tx, ctx.accountId, parsed.category, hash);
   const fileId = newId();
+  const rows = csv.rows.map((row, index) => ({ row, row_index: index + 1 }));
+  // Auto-load is earned: the proven template must map the first 100 rows cleanly too.
+  const autoTest = template?.proven ? testRows(rows, template.mapping, parsed.category, 0) : null;
+  const autoLoad = autoTest !== null && testPassed(autoTest);
+  const status: CsvFileStatus = autoLoad ? 'loading' : 'pending_mapping';
 
   await tx.insert(csvFiles).values({
     id: fileId,
@@ -161,7 +236,11 @@ export const csvFileUploadHandler: Handler = async (tx, input, ctx) => {
     category: parsed.category,
     columnsHash: hash,
     rowCount: csv.rows.length,
-    status: template ? 'loading' : 'pending_mapping',
+    status,
+    mapping: autoLoad ? template!.mapping : null,
+    testState: autoTest ? (autoLoad ? 'passed' : 'failed') : 'untested',
+    testSummary: autoTest,
+    testRunAt: autoTest ? new Date() : null,
   });
 
   const connectionId = await csvConnectionId(tx, ctx.accountId);
@@ -188,24 +267,37 @@ export const csvFileUploadHandler: Handler = async (tx, input, ctx) => {
   }
 
   const rowCount = insertedIds.length;
-  if (rowCount !== csv.rows.length || !template) {
+  if (rowCount !== csv.rows.length) {
     await tx.update(csvFiles).set({
       rowCount,
-      status: rowCount === 0 ? 'loaded' : template ? 'loading' : 'pending_mapping',
+      status: rowCount === 0 ? 'loaded' : status,
       updatedAt: new Date(),
     }).where(eq(csvFiles.id, fileId));
   }
 
+  const suggestion = suggestCsvMapping(parsed.category, csv.headers);
   return {
     output: {
       file_id: fileId,
       row_count: rowCount,
       columns_hash: hash,
       suggested_template: template
-        ? { template_id: template.id, name: template.name, mapping: template.mapping }
-        : null,
+        ? {
+          template_id: template.id,
+          name: template.name,
+          mapping: template.mapping,
+          proven: template.proven,
+        }
+        : suggestion
+          ? {
+            template_id: null,
+            name: SUGGESTED_TEMPLATE_NAME,
+            mapping: suggestion,
+            proven: false,
+          }
+          : null,
     },
-    events: template && rowCount > 0 ? [loadEvent(ctx.accountId, fileId)] : [],
+    events: autoLoad && rowCount > 0 ? [loadEvent(ctx.accountId, fileId)] : [],
   };
 };
 
@@ -231,15 +323,54 @@ export const csvFileRetagHandler: Handler = async (tx, input, ctx) => {
     ));
 
   const template = await findTemplate(tx, ctx.accountId, parsed.category, file.columnsHash);
-  const status: CsvFileStatus = template ? 'loading' : 'pending_mapping';
+  // A proven template may re-load the file, but only through the same test gate.
+  const autoTest = template?.proven
+    ? testRows(await storedRows(tx, file.id), template.mapping, parsed.category, 0)
+    : null;
+  const autoLoad = autoTest !== null && testPassed(autoTest);
+  const status: CsvFileStatus = autoLoad ? 'loading' : 'pending_mapping';
   await tx.update(csvFiles)
-    .set({ category: parsed.category, status, updatedAt: new Date() })
+    .set({
+      category: parsed.category,
+      status,
+      mapping: autoLoad ? template!.mapping : null,
+      testState: autoTest ? (autoLoad ? 'passed' : 'failed') : 'untested',
+      testSummary: autoTest,
+      testRunAt: autoTest ? new Date() : null,
+      updatedAt: new Date(),
+    })
     .where(eq(csvFiles.id, file.id));
 
   return {
     output: { file_id: file.id, status },
-    events: template ? [loadEvent(ctx.accountId, file.id)] : [],
+    events: autoLoad ? [loadEvent(ctx.accountId, file.id)] : [],
   };
+};
+
+/** The mandatory gate: store the mapping, test 100 rows against it, load nothing. */
+export const csvFileTestHandler: Handler = async (tx, input, ctx) => {
+  const parsed = csvFileTest.input.parse(input);
+  if (!ctx.accountId) throw new CommandError('forbidden');
+
+  const file = await loadFile(tx, ctx.accountId, parsed.file_id);
+  const category = file.category as CsvTarget;
+  requireProperty(ctx, category);
+  checkMapping(parsed.mapping, category);
+
+  const test = testRows(await storedRows(tx, file.id), parsed.mapping, category, parsed.seed);
+  const passed = testPassed(test);
+
+  await tx.update(csvFiles)
+    .set({
+      mapping: parsed.mapping,
+      testState: passed ? 'passed' : 'failed',
+      testSummary: test,
+      testRunAt: new Date(),
+      updatedAt: new Date(),
+    })
+    .where(eq(csvFiles.id, file.id));
+
+  return { output: { ...test, passed }, events: [] };
 };
 
 export const csvFileStartHandler: Handler = async (tx, input, ctx) => {
@@ -247,13 +378,14 @@ export const csvFileStartHandler: Handler = async (tx, input, ctx) => {
   if (!ctx.accountId) throw new CommandError('forbidden');
 
   const file = await loadFile(tx, ctx.accountId, parsed.file_id);
-  requireProperty(ctx, file.category as CsvTarget);
-  if (parsed.mapping) {
-    checkMapping(parsed.mapping, file.category as CsvTarget);
-    await saveTemplate(tx, ctx.accountId, file, parsed.mapping);
-  } else {
-    await resolveMapping(tx, ctx.accountId, file, parsed);
+  const category = file.category as CsvTarget;
+  requireProperty(ctx, category);
+  // Hard gate: the mapping this file was tested with is the only one it may load.
+  if (file.testState !== 'passed' || !file.mapping) {
+    throw new CommandError('invalid_input', 'file has not passed its mapping test');
   }
+  checkMapping(file.mapping, category);
+  await saveTemplate(tx, ctx.accountId, file, file.mapping);
 
   await tx.update(csvFiles)
     .set({ status: 'loading', updatedAt: new Date() })
@@ -328,13 +460,7 @@ export const csvTransformPreviewHandler: Handler = async (tx, input, ctx) => {
   const file = await loadFile(tx, ctx.accountId, parsed.file_id);
   const mapping = await resolveMapping(tx, ctx.accountId, file, parsed);
 
-  const stored = await tx
-    .select({ payload: inboundRecords.payload })
-    .from(inboundRecords)
-    .where(eq(inboundRecords.csvFileId, file.id))
-    .orderBy(asc(inboundRecords.id));
-
-  const rows = stored.map((row) => csvRowPayload(row.payload));
+  const rows = await storedRows(tx, file.id);
   const headers = rows[0] ? Object.keys(rows[0].row) : [];
   const window = seededShuffle(rows.length, parsed.seed)
     .slice(parsed.offset, parsed.offset + parsed.size);

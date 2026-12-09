@@ -49,6 +49,12 @@ async function uploadedFileId(db: Db): Promise<string> {
   return result.file_id;
 }
 
+/** The gate is mandatory: a file only loads after its mapping passed the test. */
+async function startFile(db: Db, fileId: string, mapping = leadMapping): Promise<void> {
+  await executeCommand(db, 'csv_file.test', { file_id: fileId, mapping }, ctx);
+  await executeCommand(db, 'csv_file.start', { file_id: fileId }, ctx);
+}
+
 describe('CSV file load through the worker', () => {
   let db: Db;
 
@@ -64,7 +70,7 @@ describe('CSV file load through the worker', () => {
 
   it('loads the valid rows, flags the failing one and leaves the file partial', async () => {
     const fileId = await uploadedFileId(db);
-    await executeCommand(db, 'csv_file.start', { file_id: fileId, mapping: leadMapping }, ctx);
+    await startFile(db, fileId);
     await drain(db);
 
     expect(await db.select().from(schema.leads)).toHaveLength(2);
@@ -84,7 +90,7 @@ describe('CSV file load through the worker', () => {
 
   it('marks the template proven once a run loaded something', async () => {
     const fileId = await uploadedFileId(db);
-    await executeCommand(db, 'csv_file.start', { file_id: fileId, mapping: leadMapping }, ctx);
+    await startFile(db, fileId);
     await drain(db);
 
     const [template] = await db.select().from(schema.csvMappings);
@@ -93,7 +99,7 @@ describe('CSV file load through the worker', () => {
 
   it('auto-loads a later upload of the same header set', async () => {
     const first = await uploadedFileId(db);
-    await executeCommand(db, 'csv_file.start', { file_id: first, mapping: leadMapping }, ctx);
+    await startFile(db, first);
     await drain(db);
 
     const second = await executeCommand(db, 'csv_file.upload', {
@@ -116,7 +122,7 @@ describe('CSV file load through the worker', () => {
 
   it('retries the failed rows without touching the loaded ones', async () => {
     const fileId = await uploadedFileId(db);
-    await executeCommand(db, 'csv_file.start', { file_id: fileId, mapping: leadMapping }, ctx);
+    await startFile(db, fileId);
     await drain(db);
 
     await executeCommand(db, 'csv_file.retry', { file_id: fileId, scope: 'failed' }, ctx);
@@ -130,7 +136,7 @@ describe('CSV file load through the worker', () => {
 
   it('retag requeues the failed rows under the new category', async () => {
     const fileId = await uploadedFileId(db);
-    await executeCommand(db, 'csv_file.start', { file_id: fileId, mapping: leadMapping }, ctx);
+    await startFile(db, fileId);
     await drain(db);
 
     await executeCommand(db, 'csv_mapping.save', {
@@ -139,6 +145,8 @@ describe('CSV file load through the worker', () => {
       mapping: propertyMapping,
       columns_hash: (await db.select().from(schema.csvFiles))[0]!.columnsHash,
     }, ctx);
+    // Only a proven template may re-load the file under another category, and only if it passes.
+    await db.update(schema.csvMappings).set({ proven: true });
     const retagged = await executeCommand(db, 'csv_file.retag', {
       file_id: fileId, category: 'property',
     }, ctx) as { status: string };

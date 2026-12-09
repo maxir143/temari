@@ -12,17 +12,5 @@ export const leadCsvMapping = z.object({
   { message: 'at least one phone or email header is required' },
 );
 
+/** Legacy `lead.import_csv` payload shape; only stored inbound records still carry it. */
 export type LeadCsvMapping = z.infer<typeof leadCsvMapping>;
-
-export const leadImportCsv = {
-  name: 'lead.import_csv',
-  input: z.object({
-    csv: z.string().min(1).max(5_000_000),
-    mapping: leadCsvMapping,
-  }),
-  output: z.object({
-    rows: z.number().int().min(0),
-    accepted: z.number().int().min(0),
-    duplicates: z.number().int().min(0),
-  }),
-} as const;

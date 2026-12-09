@@ -1,6 +1,12 @@
-import type { CsvMapping } from '@temari/contracts';
+import { TRANSFORM_OP_META, csvTransform, type CsvMapping } from '@temari/contracts';
 import { describe, expect, it } from 'vitest';
-import { applyMapping, unmappedHeaders } from './transforms.ts';
+import {
+  applyMapping,
+  applyTransform,
+  canChain,
+  invalidChains,
+  unmappedHeaders,
+} from './transforms.ts';
 
 function map(row: Record<string, string>, mapping: CsvMapping, target: 'lead' | 'property' = 'lead') {
   return applyMapping(row, mapping, target);
@@ -310,5 +316,59 @@ describe('applyMapping', () => {
 
     expect(unmappedHeaders(mapping, ['Móvil', 'Teléfono', 'Calle', 'Número', 'Colonia']))
       .toEqual(['Colonia']);
+  });
+});
+
+describe('transform op registry', () => {
+  // Derived from the union, so adding an op without a meta entry fails here.
+  const ops = csvTransform.options.map((option) => option.shape.op.value);
+
+  it('describes every op in the union and nothing else', () => {
+    expect([...ops].sort()).toEqual(Object.keys(TRANSFORM_OP_META).sort());
+  });
+
+  it('runs every declared example through the engine', () => {
+    for (const [op, meta] of Object.entries(TRANSFORM_OP_META)) {
+      const transform = csvTransform.parse({ op, ...meta.example.args });
+      const result = applyTransform(transform, meta.example.value, meta.example.row ?? {});
+
+      expect({ op, result }).toEqual({ op, result: { value: meta.example.out } });
+    }
+  });
+
+  it('labels every op in Spanish with an example', () => {
+    for (const meta of Object.values(TRANSFORM_OP_META)) {
+      expect(meta.label.trim()).not.toBe('');
+      expect(meta.example.out).not.toBe('');
+    }
+  });
+});
+
+describe('canChain', () => {
+  it('lets text ops follow each other and refuses a text op after a number', () => {
+    expect(canChain('text', 'trim')).toBe(true);
+    expect(canChain('number', 'trim')).toBe(false);
+    expect(canChain('text', 'parse_number')).toBe(true);
+    expect(canChain('date', 'parse_number')).toBe(false);
+  });
+
+  it('accepts an any-input op after any kind', () => {
+    expect(canChain('number', 'concat')).toBe(true);
+  });
+
+  it('reports the fields whose chain reads the wrong kind', () => {
+    const mapping: CsvMapping = {
+      fields: [
+        { target: 'name', columns: ['Nombre'], mode: 'single', transforms: [{ op: 'trim' }] },
+        {
+          target: 'operations.sale.price',
+          columns: ['Precio'],
+          mode: 'single',
+          transforms: [{ op: 'parse_number' }, { op: 'trim' }],
+        },
+      ],
+    };
+
+    expect(invalidChains(mapping)).toEqual(['operations.sale.price: trim no puede leer number']);
   });
 });

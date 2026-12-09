@@ -1,6 +1,6 @@
 {
-  "id": "23559660-fd09-457e-b035-4bb7ad06d962",
-  "prevId": "c42798fe-458e-4abe-a392-a3f1243da15e",
+  "id": "b0ea02a1-aaa7-4649-ac53-aafc3f8faccb",
+  "prevId": "b0ea02a1-aaa7-4649-ac53-aafc3f8faccb",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -510,13 +510,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'permanent'"
-        },
         "last_used_at": {
           "name": "last_used_at",
           "type": "timestamp with time zone",
@@ -541,6 +534,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "now()"
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'permanent'"
         }
       },
       "indexes": {},
@@ -948,6 +948,249 @@
       },
       "isRLSEnabled": false
     },
+    "public.csv_files": {
+      "name": "csv_files",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "category": {
+          "name": "category",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "columns_hash": {
+          "name": "columns_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "row_count": {
+          "name": "row_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'pending_mapping'"
+        },
+        "loaded_count": {
+          "name": "loaded_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "failed_count": {
+          "name": "failed_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "csv_files_account_updated_id_idx": {
+          "name": "csv_files_account_updated_id_idx",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "updated_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "csv_files_account_id_accounts_id_fk": {
+          "name": "csv_files_account_id_accounts_id_fk",
+          "tableFrom": "csv_files",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "csv_files_category_check": {
+          "name": "csv_files_category_check",
+          "value": "\"csv_files\".\"category\" in ('lead', 'property')"
+        },
+        "csv_files_status_check": {
+          "name": "csv_files_status_check",
+          "value": "\"csv_files\".\"status\" in ('pending_mapping', 'loading', 'loaded', 'partial', 'failed')"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.csv_mappings": {
+      "name": "csv_mappings",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target": {
+          "name": "target",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "mapping": {
+          "name": "mapping",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "columns_hash": {
+          "name": "columns_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "proven": {
+          "name": "proven",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "csv_mappings_account_id_accounts_id_fk": {
+          "name": "csv_mappings_account_id_accounts_id_fk",
+          "tableFrom": "csv_mappings",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "csv_mappings_account_target_name_key": {
+          "name": "csv_mappings_account_target_name_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "account_id",
+            "target",
+            "name"
+          ]
+        },
+        "csv_mappings_account_target_columns_hash_key": {
+          "name": "csv_mappings_account_target_columns_hash_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "account_id",
+            "target",
+            "columns_hash"
+          ]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "csv_mappings_target_check": {
+          "name": "csv_mappings_target_check",
+          "value": "\"csv_mappings\".\"target\" in ('lead', 'property')"
+        }
+      },
+      "isRLSEnabled": false
+    },
     "public.idempotency_keys": {
       "name": "idempotency_keys",
       "schema": "",
@@ -1126,6 +1369,24 @@
           "primaryKey": false,
           "notNull": true
         },
+        "csv_file_id": {
+          "name": "csv_file_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "load_state": {
+          "name": "load_state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "load_errors": {
+          "name": "load_errors",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "dedup_key": {
           "name": "dedup_key",
           "type": "text",
@@ -1191,7 +1452,29 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "inbound_records_csv_file_id_idx": {
+          "name": "inbound_records_csv_file_id_idx",
+          "columns": [
+            {
+              "expression": "csv_file_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "inbound_records_account_id_accounts_id_fk": {
           "name": "inbound_records_account_id_accounts_id_fk",
@@ -1212,6 +1495,19 @@
           "tableTo": "connections",
           "columnsFrom": [
             "connection_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "inbound_records_csv_file_id_csv_files_id_fk": {
+          "name": "inbound_records_csv_file_id_csv_files_id_fk",
+          "tableFrom": "inbound_records",
+          "tableTo": "csv_files",
+          "columnsFrom": [
+            "csv_file_id"
           ],
           "columnsTo": [
             "id"
@@ -1257,6 +1553,10 @@
         "inbound_records_blocked_phase_check": {
           "name": "inbound_records_blocked_phase_check",
           "value": "\"inbound_records\".\"blocked_phase\" in ('transform', 'load')"
+        },
+        "inbound_records_load_state_check": {
+          "name": "inbound_records_load_state_check",
+          "value": "\"inbound_records\".\"load_state\" in ('pending', 'loaded', 'failed')"
         }
       },
       "isRLSEnabled": false
@@ -3023,65 +3323,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.setup_state": {
-      "name": "setup_state",
-      "schema": "",
-      "columns": {
-        "account_id": {
-          "name": "account_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "guide_started_at": {
-          "name": "guide_started_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "exchanged_at": {
-          "name": "exchanged_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "setup_state_account_id_accounts_id_fk": {
-          "name": "setup_state_account_id_accounts_id_fk",
-          "tableFrom": "setup_state",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.users": {
       "name": "users",
       "schema": "",
@@ -3265,6 +3506,65 @@
           "value": "\"webhook_subscriptions\".\"status\" in ('active', 'disabled')"
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.setup_state": {
+      "name": "setup_state",
+      "schema": "",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "guide_started_at": {
+          "name": "guide_started_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "exchanged_at": {
+          "name": "exchanged_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "setup_state_account_id_accounts_id_fk": {
+          "name": "setup_state_account_id_accounts_id_fk",
+          "tableFrom": "setup_state",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
       "isRLSEnabled": false
     }
   },

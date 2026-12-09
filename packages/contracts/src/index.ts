@@ -8,6 +8,7 @@ export * from './commands/auth.ts';
 export * from './commands/connection.ts';
 export * from './commands/conversation.ts';
 export * from './commands/csv.ts';
+export * from './csv-suggest.ts';
 export * from './commands/csv-file.ts';
 export * from './commands/inbound.ts';
 export * from './commands/lead-import.ts';

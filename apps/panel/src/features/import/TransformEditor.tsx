@@ -1,4 +1,4 @@
-import type { CsvTransform } from '@temari/contracts';
+import { TRANSFORM_OP_META, type CsvTransform, type CsvValueKind } from '@temari/contracts';
 import { X } from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -10,18 +10,13 @@ import {
   SelectValue,
 } from '../../components/ui/select';
 
-const OP_LABELS: Record<CsvTransform['op'], string> = {
-  trim: 'Recortar espacios',
-  lower: 'Minúsculas',
-  upper: 'Mayúsculas',
-  parse_number: 'Número',
-  parse_date: 'Fecha',
-  parse_bool: 'Booleano',
-  concat: 'Concatenar columnas',
-  split: 'Dividir valor',
-  replace: 'Reemplazar texto',
-  enum_remap: 'Equivalencias',
-};
+// Los ops admiten lo que produce el anterior: ver TRANSFORM_OP_META (contracts).
+// Las celdas crudas son texto, así que toda cadena empieza ahí — igual que invalidChains en core.
+function currentKind(transforms: CsvTransform[]): CsvValueKind {
+  let kind: CsvValueKind = 'text';
+  for (const transform of transforms) kind = TRANSFORM_OP_META[transform.op].output;
+  return kind;
+}
 
 const OP_ORDER: CsvTransform['op'][] = [
   'trim',
@@ -278,7 +273,12 @@ export function TransformEditor({
   idPrefix: string;
   onChange: (next: CsvTransform[]) => void;
 }) {
-  const available = OP_ORDER.filter((op) => !transforms.some((transform) => transform.op === op));
+  const kind = currentKind(transforms);
+  const available = OP_ORDER.filter(
+    (op) =>
+      !transforms.some((transform) => transform.op === op) &&
+      (TRANSFORM_OP_META[op].input === 'any' || TRANSFORM_OP_META[op].input === kind),
+  );
 
   return (
     <div className="space-y-2">
@@ -291,12 +291,12 @@ export function TransformEditor({
             <li key={`${transform.op}-${index}`} className="space-y-2 border border-border bg-card px-2 py-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-[11px] uppercase tracking-[0.06em]">
-                  {OP_LABELS[transform.op]}
+                  {TRANSFORM_OP_META[transform.op].label}
                 </span>
                 <Button
                   variant="ghost"
                   size="icon-xs"
-                  aria-label={`Quitar transformación ${OP_LABELS[transform.op]}`}
+                  aria-label={`Quitar transformación ${TRANSFORM_OP_META[transform.op].label}`}
                   onClick={() => onChange(transforms.filter((_, position) => position !== index))}
                 >
                   <X aria-hidden="true" />
@@ -329,7 +329,7 @@ export function TransformEditor({
           <SelectContent>
             {available.map((op) => (
               <SelectItem key={op} value={op}>
-                {OP_LABELS[op]}
+                {TRANSFORM_OP_META[op].label}
               </SelectItem>
             ))}
           </SelectContent>

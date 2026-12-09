@@ -92,7 +92,7 @@ const SETUP_GUIDE = `1. Llama setup.start una vez: marca el arranque y es idempo
 2. Configura el modelo: secret.set con la clave del proveedor y luego model_slot.set con slot "chat".
 3. Define horarios con availability.set.
 4. Crea un webhook con webhook.create para recibir eventos.
-5. Carga el primer lead con lead.ingest o lead.import_csv.
+5. Carga el primer lead con lead.ingest o sube un CSV en Importaciones.
 6. Pide a una persona que intercambie tu clave de configuración por una permanente en /ajustes/agente; no puedes hacerlo tú.
 Consulta setup.status después de cada paso: los pasos se derivan del estado real de la cuenta.`;
 
@@ -101,7 +101,7 @@ const DOMAIN_RESOURCES = {
     uri: 'temari://imports',
     title: 'Importar leads',
     description: 'CSV y alta de leads',
-    body: 'csv.preview muestra las columnas detectadas; csv.import crea los leads. Para un lead suelto usa lead.ingest.',
+    body: 'csv_file.upload guarda las filas y csv_file.start las carga con una plantilla de mapeo; lead.ingest crea un lead suelto.',
   },
   'byok-guide': {
     uri: 'temari://byok',

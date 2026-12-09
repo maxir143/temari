@@ -167,36 +167,18 @@ describe('api app', () => {
     expect(await forbidden.json()).toEqual({ error: 'forbidden' });
   });
 
-  it('imports CSV rows through the generated command route', async () => {
+  it('gives csv_file.upload the CSV body limit, not the default one', async () => {
     const key = (await signup()).api_key;
     const headers = { ...json, Authorization: `Bearer ${key}` };
-    const csv = 'name,email\nMarta Escobar Griego,Yamileth.CarreroCarreon@nearbpo.com\n';
-    const body = JSON.stringify({
-      csv,
-      mapping: { name: 'name', emails: ['email'] },
-    });
-    const send = () => app.request('/v1/commands/lead.import_csv', {
-      method: 'POST', headers, body,
-    });
-
-    const first = await send();
-    expect(first.status).toBe(200);
-    expect(await first.json()).toEqual({ rows: 1, accepted: 1, duplicates: 0 });
-
-    const again = await send();
-    expect(again.status).toBe(200);
-    expect(await again.json()).toEqual({ rows: 1, accepted: 0, duplicates: 1 });
-
-    const bad = await app.request('/v1/commands/lead.import_csv', {
+    // Over the 1 MB default, under the 6 MB CSV ceiling: only the route's own limit passes it.
+    const res = await app.request('/v1/commands/csv_file.upload', {
       method: 'POST',
       headers,
-      body: JSON.stringify({
-        csv,
-        mapping: { name: 'missing', emails: ['email'] },
-      }),
+      body: JSON.stringify({ csv: 'a'.repeat(1_500_000) }),
     });
-    expect(bad.status).toBe(400);
-    expect((await bad.json() as { error?: string }).error).toBe('invalid_input');
+
+    expect(res.status).toBe(400);
+    expect((await res.json() as { error?: string }).error).toBe('invalid_input');
   });
 
   it('does not publish internal command routes', async () => {

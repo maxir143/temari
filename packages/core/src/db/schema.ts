@@ -1,6 +1,6 @@
 import type {
-  Actor, ConversationMeta, CsvMapping, EventEnvelope, MessageMeta, PropertyLabels,
-  PropertyMetadata, SecretMetadata,
+  Actor, ConversationMeta, CsvFileTestSummary, CsvMapping, EventEnvelope, MessageMeta,
+  PropertyLabels, PropertyMetadata, SecretMetadata,
 } from '@temari/contracts';
 import { sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
@@ -420,6 +420,12 @@ export const csvFiles = pgTable('csv_files', {
   columnsHash: text('columns_hash').notNull(),
   rowCount: integer('row_count').notNull(),
   status: text('status').notNull().default('pending_mapping'),
+  /** The mapping this file was tested with; `csv_file.start` loads exactly this one. */
+  mapping: jsonb('mapping').$type<CsvMapping>(),
+  /** Gate before any load: untested until `csv_file.test` (or an auto-load) ran. */
+  testState: text('test_state').notNull().default('untested'),
+  testSummary: jsonb('test_summary').$type<CsvFileTestSummary>(),
+  testRunAt: timestamp('test_run_at', { withTimezone: true }),
   loadedCount: integer('loaded_count').notNull().default(0),
   failedCount: integer('failed_count').notNull().default(0),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -430,6 +436,7 @@ export const csvFiles = pgTable('csv_files', {
     'csv_files_status_check',
     sql`${t.status} in ('pending_mapping', 'loading', 'loaded', 'partial', 'failed')`,
   ),
+  check('csv_files_test_state_check', sql`${t.testState} in ('untested', 'passed', 'failed')`),
   index('csv_files_account_updated_id_idx').on(t.accountId, t.updatedAt, t.id),
 ]);
 

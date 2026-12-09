@@ -9,13 +9,40 @@ export type CsvFileStatus = z.infer<typeof CsvFileStatus>;
 export const CsvLoadState = z.enum(['pending', 'loaded', 'failed']);
 export type CsvLoadState = z.infer<typeof CsvLoadState>;
 
-/** The saved template bound to a column hash; returned on upload when the hash is known. */
+/** Whether the file's mapping has survived the mandatory pre-load test. */
+export const CsvTestState = z.enum(['untested', 'passed', 'failed']);
+export type CsvTestState = z.infer<typeof CsvTestState>;
+
+/** Delimiter of a non-comma export; detection picks one when the upload omits it. */
+export const CsvDelimiter = z.enum([',', ';', '\t']);
+export type CsvDelimiter = z.infer<typeof CsvDelimiter>;
+
+/**
+ * A template offered on upload: the hash-bound saved one (`template_id` set, may
+ * already be `proven`) or one built on the fly from header synonyms (`template_id` null).
+ */
 export const csvSuggestedTemplate = z.object({
-  template_id: z.uuid(),
+  template_id: z.uuid().nullable(),
   name: z.string(),
   mapping: csvMapping,
+  proven: z.boolean(),
 });
 export type CsvSuggestedTemplate = z.infer<typeof csvSuggestedTemplate>;
+
+/** What the pre-load test found; stored on the file and returned by `csv_file.test`. */
+export const csvFileTestSummary = z.object({
+  tested: z.number().int().min(0),
+  error_rows: z.array(z.object({
+    row_index: z.number().int().min(1),
+    errors: z.array(z.string()),
+  })),
+  /** Rows the mapping filled with a non-empty value, per target path. */
+  column_summary: z.array(z.object({
+    target: z.string(),
+    count: z.number().int().min(0),
+  })),
+});
+export type CsvFileTestSummary = z.infer<typeof csvFileTestSummary>;
 
 const templateSelectionFields = {
   template_id: z.uuid().optional(),
@@ -33,6 +60,7 @@ export const csvFileUpload = {
     name: z.string().trim().min(1).max(200),
     category: CsvTarget,
     csv: z.string().min(1).max(5_000_000),
+    delimiter: CsvDelimiter.optional(),
   }),
   output: z.object({
     file_id: z.uuid(),
@@ -49,11 +77,24 @@ export const csvFileRetag = {
   output: z.object({ file_id: z.uuid(), status: CsvFileStatus }),
 } as const;
 
-/** The approval step: attach a mapping to the file and start the async load. */
+/**
+ * The mandatory gate: map up to 100 seeded rows through the full pipeline and store
+ * the verdict on the file. Writes no inbound record.
+ */
+export const csvFileTest = {
+  name: 'csv_file.test',
+  input: z.object({
+    file_id: z.uuid(),
+    mapping: csvMapping,
+    seed: z.number().int().min(0).max(4_294_967_295).default(0),
+  }),
+  output: csvFileTestSummary.extend({ passed: z.boolean() }),
+} as const;
+
+/** The approval step: load the file with the mapping its passed test stored. */
 export const csvFileStart = {
   name: 'csv_file.start',
-  input: z.object({ file_id: z.uuid(), ...templateSelectionFields })
-    .refine(exactlyOneTemplate, templateSelectionMessage),
+  input: z.object({ file_id: z.uuid() }),
   output: z.object({ file_id: z.uuid(), status: CsvFileStatus }),
 } as const;
 

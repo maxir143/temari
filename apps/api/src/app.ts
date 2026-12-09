@@ -84,9 +84,6 @@ export function createApp({ db, web, handlers }: CreateAppOptions) {
     onError: (c) => c.json({ error: 'payload_too_large' }, 413),
   });
   const largeBodyCommands = new Set([
-    '/v1/commands/lead.import_csv',
-    '/v1/commands/csv.preview',
-    '/v1/commands/csv.import',
     '/v1/commands/csv_file.upload',
   ]);
   app.use('/v1/*', (c, next) => (

@@ -14,8 +14,51 @@ export function columnsHash(headers: string[]): string {
   return sha256Hex(headers.map((header) => header.trim()).sort().join('\n'));
 }
 
+/** The separators a spreadsheet app writes; tab is the TSV/paste case. */
+export type CsvDelimiter = ',' | ';' | '\t';
+
+/**
+ * Pick the delimiter from the first non-empty line, ignoring separators inside
+ * quotes. Spanish Excel exports ; and pasted tables tab; a tie or no candidate
+ * stays comma.
+ */
+export function detectDelimiter(input: string): CsvDelimiter {
+  const text = input.startsWith('\uFEFF') ? input.slice(1) : input;
+  const counts: Record<CsvDelimiter, number> = { ',': 0, ';': 0, '\t': 0 };
+  let quoted = false;
+  let content = false;
+
+  for (let i = 0; i < text.length; i += 1) {
+    const char = text[i]!;
+    if (char === '"') {
+      if (quoted && text[i + 1] === '"') {
+        i += 1;
+        content = true;
+        continue;
+      }
+      quoted = !quoted;
+      content = true;
+      continue;
+    }
+    if (quoted) {
+      content = true;
+      continue;
+    }
+    if (char === '\r' || char === '\n') {
+      if (content) break;
+      continue;
+    }
+    if (char === ',' || char === ';' || char === '\t') counts[char] += 1;
+    if (char.trim() !== '') content = true;
+  }
+
+  const best = (Object.keys(counts) as CsvDelimiter[]).reduce((winner, candidate) =>
+    counts[candidate] > counts[winner] ? candidate : winner);
+  return counts[best] > 0 ? best : ',';
+}
+
 /** Parse an RFC 4180 CSV into header names and row objects. */
-export function parseCsv(input: string): ParsedCsv {
+export function parseCsv(input: string, delimiter: CsvDelimiter = detectDelimiter(input)): ParsedCsv {
   const text = input.startsWith('\uFEFF') ? input.slice(1) : input;
   const records: string[][] = [];
   let record: string[] = [];
@@ -61,7 +104,7 @@ export function parseCsv(input: string): ParsedCsv {
       if (field.length > 0) throw new Error('unexpected quote in CSV field');
       quoted = true;
       markTouched();
-    } else if (char === ',') {
+    } else if (char === delimiter) {
       record.push(field);
       field = '';
       markTouched();

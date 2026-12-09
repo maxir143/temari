@@ -1,9 +1,10 @@
 import { appointmentBook, appointmentCancel, availabilitySet } from './commands/activity.ts';
 import { modelSlotClear, modelSlotSet } from './commands/model-slot.ts';
 import { propertyMerge, propertyUpsert } from './commands/property.ts';
-import { csvImport, csvMappingDelete, csvMappingSave, csvPreview } from './commands/csv.ts';
+import { csvMappingDelete, csvMappingSave } from './commands/csv.ts';
 import {
-  csvFileRetag, csvFileRetry, csvFileSettle, csvFileStart, csvFileUpload, csvTransformPreview,
+  csvFileRetag, csvFileRetry, csvFileSettle, csvFileStart, csvFileTest, csvFileUpload,
+  csvTransformPreview,
 } from './commands/csv-file.ts';
 import { secretRemove, secretRotate, secretSet } from './commands/secret.ts';
 import {
@@ -21,7 +22,6 @@ import { apikeyIssue, apikeyRevoke, apikeySetupIssue, apikeyExchange } from './c
 import { authLogout, authOtpRequest, authOtpVerify } from './commands/auth.ts';
 import { connectionCreate, connectionDisable } from './commands/connection.ts';
 import { inboundAccept, inboundLoad, inboundReplay, inboundTransform } from './commands/inbound.ts';
-import { leadImportCsv } from './commands/lead-import.ts';
 import { leadOptIn, leadOptOut, leadOptOutResolve } from './commands/lead-opt-out.ts';
 import { leadIngest, leadReopen, leadTrash } from './commands/lead.ts';
 import { waitlistJoin } from './commands/waitlist.ts';
@@ -87,13 +87,11 @@ export const commands = {
   [apikeyExchange.name]: apikeyExchange,
   [setupStart.name]: setupStart,
   [leadIngest.name]: leadIngest,
-  [leadImportCsv.name]: leadImportCsv,
-  [csvPreview.name]: csvPreview,
-  [csvImport.name]: csvImport,
   [csvMappingSave.name]: csvMappingSave,
   [csvMappingDelete.name]: csvMappingDelete,
   [csvFileUpload.name]: csvFileUpload,
   [csvFileRetag.name]: csvFileRetag,
+  [csvFileTest.name]: csvFileTest,
   [csvFileStart.name]: csvFileStart,
   [csvFileRetry.name]: csvFileRetry,
   [csvTransformPreview.name]: csvTransformPreview,

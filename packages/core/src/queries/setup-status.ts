@@ -2,6 +2,7 @@ import { setupStatus } from '@temari/contracts';
 import { and, eq, isNull } from 'drizzle-orm';
 import {
   agentAvailability,
+  csvFiles,
   leads,
   modelSlots,
   setupState,
@@ -53,13 +54,19 @@ export const setupStatusHandler: QueryHandler = async (tx, input, ctx) => {
     .from(leads)
     .where(eq(leads.accountId, accountId))
     .limit(1);
+  // An uploaded CSV counts even before its rows load: the tenant did import.
+  const [file] = await tx
+    .select({ id: csvFiles.id })
+    .from(csvFiles)
+    .where(eq(csvFiles.accountId, accountId))
+    .limit(1);
 
   const done: Record<StepKey, boolean> = {
     guide_started: state !== undefined,
     model_configured: chatSlot !== undefined,
     availability_set: availability !== undefined,
     webhook_created: webhook !== undefined,
-    first_lead: lead !== undefined,
+    first_lead: lead !== undefined || file !== undefined,
     key_exchanged: state?.exchangedAt != null,
   };
   const hints: Record<StepKey, string> = {
@@ -67,7 +74,7 @@ export const setupStatusHandler: QueryHandler = async (tx, input, ctx) => {
     model_configured: 'Conecta tu proveedor y asigna el modelo del slot chat.',
     availability_set: 'Define los horarios en que el agente puede agendar.',
     webhook_created: 'Crea un webhook para recibir los eventos de tu cuenta.',
-    first_lead: 'Carga tu primer lead con lead.ingest o lead.import_csv.',
+    first_lead: 'Carga tu primer lead con lead.ingest o sube un CSV en Importaciones.',
     key_exchanged: 'Una persona cambia la clave de configuración por una permanente.',
   };
 

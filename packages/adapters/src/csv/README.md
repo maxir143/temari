@@ -1,13 +1,17 @@
 # CSV import
 
-`lead.import_csv` accepts the file text and a header mapping. Its handler parses
-the text with `parseCsv` (`packages/core/src/ingestion/csv-parse.ts`), validates
-the mapped headers and emits `temari.inbound.received.v1` for each stored row;
-the worker maps those records to `lead.ingest` with `csvMapper`.
+`csv_file.upload` stores the raw rows and emits `temari.inbound.received.v1` per
+row; the worker maps them to `lead.ingest` / `property.upsert` with
+`csvSourceMapper`, which reads the already-mapped `values` of the payload.
 
-`parseCsv` reads the first row as headers and returns one object per data row. It
-handles BOM, LF/CRLF, quoted commas, doubled quotes and newlines inside quoted
-fields.
+`csvSourceMapper` still accepts the stored `{ row, mapping }` payload of the
+removed `lead.import_csv` command and maps it with `csvMapper`, so inbound
+records created before the `csv_file.*` pipeline keep loading.
+
+`parseCsv` (`packages/core/src/ingestion/csv-parse.ts`) reads the first row as
+headers and returns one object per data row. It handles BOM, LF/CRLF, quoted
+separators, doubled quotes and newlines inside quoted fields, and detects the
+delimiter (`,` `;` or tab) from the first non-empty line.
 
 `csvMapper({ row, mapping })` runs in the worker and turns a stored inbound payload into `lead.ingest`:
 - name: the `name` header, else `first_name` + `last_name`;

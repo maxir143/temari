@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseCsv } from './csv-parse.ts';
+import { detectDelimiter, parseCsv } from './csv-parse.ts';
 
 const NAME = 'Marta Escobar Griego';
 const EMAIL = 'Yamileth.CarreroCarreon@nearbpo.com';
@@ -80,5 +80,41 @@ describe('parseCsv', () => {
   it('rejects a headerless file and an unterminated quote', () => {
     expect(() => parseCsv('')).toThrow('no header row');
     expect(() => parseCsv(`name,email\n"${NAME},${EMAIL}`)).toThrow('unterminated');
+  });
+});
+
+describe('detectDelimiter', () => {
+  it('picks the separator the header line uses', () => {
+    expect(detectDelimiter('name;email;phone\nMarta;marta@example.com;5297513644\n')).toBe(';');
+    expect(detectDelimiter('name,email,phone\nMarta,marta@example.com,5297513644\n')).toBe(',');
+    expect(detectDelimiter('name\temail\tphone\nMarta\tmarta@example.com\t5297513644\n')).toBe('\t');
+  });
+
+  it('ignores separators inside quoted sections and a BOM', () => {
+    expect(detectDelimiter('\uFEFF\"Polanco, CDMX\";\"Casa, Roma\"\n')).toBe(';');
+    expect(detectDelimiter('\"a;b\",c\n')).toBe(',');
+    expect(detectDelimiter('a\t"b,c"\n')).toBe('\t');
+  });
+
+  it('falls back to comma on a tie, an empty first line or a single column', () => {
+    expect(detectDelimiter('a,b;c\n')).toBe(',');
+    expect(detectDelimiter('\n\nname;email\nMarta;marta@example.com\n')).toBe(';');
+    expect(detectDelimiter('name\nMarta\n')).toBe(',');
+    expect(detectDelimiter('')).toBe(',');
+  });
+
+  it('parses a semicolon file with quoted fields through parseCsv', () => {
+    const parsed = parseCsv('name;price\n"Casa, Roma";"1.234,56"\n');
+
+    expect(parsed).toEqual({
+      headers: ['name', 'price'],
+      rows: [{ name: 'Casa, Roma', price: '1.234,56' }],
+    });
+  });
+
+  it('honours an explicit delimiter over the detected one', () => {
+    const parsed = parseCsv('name;price\nCasa;100\n', ';');
+
+    expect(parsed.rows).toEqual([{ name: 'Casa', price: '100' }]);
   });
 });

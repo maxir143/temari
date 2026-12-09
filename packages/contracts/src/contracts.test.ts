@@ -3,6 +3,8 @@ import { events, queries } from './catalog.ts';
 import { authOtpVerify } from './commands/auth.ts';
 import { connectionCreate } from './commands/connection.ts';
 import { csvFieldMapping } from './commands/csv.ts';
+import { csvFileStart, csvFileTest, csvFileUpload } from './commands/csv-file.ts';
+import { suggestCsvMapping } from './csv-suggest.ts';
 import { leadIngest } from './commands/lead.ts';
 import { ConnectionSource, Email } from './common.ts';
 import { EventEnvelope } from './envelope.ts';
@@ -116,5 +118,38 @@ describe('contracts', () => {
     expect(field({ ...base, columns: ['A', 'B'], mode: 'concat' })).toBe(false);
     expect(field({ ...base, columns: ['A', 'B'], mode: 'concat', separator: ', ' })).toBe(true);
     expect(field({ ...base, columns: ['A'], mode: 'concat', separator: ', ' })).toBe(false);
+  });
+
+  it('loads a csv file only by its own tested mapping', () => {
+    const fileId = '018f0000-0000-7000-8000-00000000000a';
+    const mapping = { fields: [{ target: 'name', columns: ['Nombre'] }] };
+
+    expect(csvFileStart.input.safeParse({ file_id: fileId }).success).toBe(true);
+    // The mapping comes from the file: a payload one is dropped, never used.
+    expect(csvFileStart.input.parse({ file_id: fileId, mapping })).toEqual({ file_id: fileId });
+    expect(csvFileTest.input.safeParse({ file_id: fileId, mapping }).data?.seed).toBe(0);
+    expect(csvFileTest.input.safeParse({ file_id: fileId }).success).toBe(false);
+  });
+
+  it('accepts the three spreadsheet delimiters on csv_file.upload', () => {
+    const upload = (delimiter?: unknown) => csvFileUpload.input.safeParse({
+      name: 'export.csv', category: 'lead', csv: 'a\n1', delimiter,
+    }).success;
+
+    expect(upload(undefined)).toBe(true);
+    expect(upload(';')).toBe(true);
+    expect(upload('\t')).toBe(true);
+    expect(upload('|')).toBe(false);
+  });
+
+  it('suggests a mapping from header synonyms, ignoring case and accents', () => {
+    expect(suggestCsvMapping('lead', ['TELÉFONO', 'Nombre', 'Recámaras'])).toEqual({
+      fields: [
+        { target: 'name', columns: ['Nombre'], mode: 'single' },
+        { target: 'contacts.phone', columns: ['TELÉFONO'], mode: 'single' },
+      ],
+    });
+    // One header feeds one target only, and nothing matching leaves no suggestion.
+    expect(suggestCsvMapping('lead', ['Recámaras'])).toBeNull();
   });
 });

@@ -38,6 +38,105 @@ export const csvTransform = z.discriminatedUnion('op', [
 ]);
 export type CsvTransform = z.infer<typeof csvTransform>;
 
+/** What a value kind is, for chaining an op after another op's result. */
+export type CsvValueKind = 'text' | 'number' | 'date' | 'boolean';
+
+/** The kind an op accepts; `any` means it ignores the incoming value (`concat` reads other columns). */
+export type CsvTransformInput = CsvValueKind | 'any';
+
+export type TransformOpName = CsvTransform['op'];
+
+/**
+ * One entry per op: the kind it reads and writes, its Spanish label and a real
+ * example. The panel renders the picker from this, and a core test runs every
+ * example through the engine, so an op without a working example cannot ship.
+ */
+export type CsvTransformMeta = {
+  input: CsvTransformInput;
+  output: CsvValueKind;
+  label: string;
+  example: {
+    value: string;
+    /** Extra op props, e.g. `format` or `separator`. */
+    args?: Record<string, unknown>;
+    /** Row for an op that reads other columns (`concat`). */
+    row?: Record<string, string>;
+    out: unknown;
+  };
+};
+
+export const TRANSFORM_OP_META: Record<TransformOpName, CsvTransformMeta> = {
+  trim: {
+    input: 'text',
+    output: 'text',
+    label: 'Quitar espacios',
+    example: { value: '  Casa Roma  ', out: 'Casa Roma' },
+  },
+  lower: {
+    input: 'text',
+    output: 'text',
+    label: 'Minúsculas',
+    example: { value: 'Polanco, CDMX', out: 'polanco, cdmx' },
+  },
+  upper: {
+    input: 'text',
+    output: 'text',
+    label: 'Mayúsculas',
+    example: { value: 'sí', out: 'SÍ' },
+  },
+  parse_number: {
+    input: 'text',
+    output: 'number',
+    label: 'Número',
+    example: { value: '1.234,56', out: 1234.56 },
+  },
+  parse_date: {
+    input: 'text',
+    output: 'date',
+    label: 'Fecha',
+    example: { value: '31/12/2026', args: { format: 'dd/mm/yyyy' }, out: '2026-12-31T00:00:00.000Z' },
+  },
+  parse_bool: {
+    input: 'text',
+    output: 'boolean',
+    label: 'Sí o no',
+    example: { value: 'sí', out: true },
+  },
+  concat: {
+    input: 'any',
+    output: 'text',
+    label: 'Unir columnas',
+    example: {
+      value: '',
+      args: { separator: ' ', from: ['Nombre', 'Apellido'] },
+      row: { Nombre: 'Ana', Apellido: 'Ruiz' },
+      out: 'Ana Ruiz',
+    },
+  },
+  split: {
+    input: 'text',
+    output: 'text',
+    label: 'Partir texto',
+    example: { value: 'Polanco, CDMX', args: { separator: ', ', index: 1 }, out: 'CDMX' },
+  },
+  replace: {
+    input: 'text',
+    output: 'text',
+    label: 'Reemplazar',
+    example: { value: 'MX-01', args: { find: 'MX-', replaceWith: '' }, out: '01' },
+  },
+  enum_remap: {
+    input: 'text',
+    output: 'text',
+    label: 'Equivalencia',
+    example: {
+      value: 'Vendido',
+      args: { map: { Vendido: 'closed', Disponible: 'available' } },
+      out: 'closed',
+    },
+  },
+};
+
 /** How the origin columns become one value before the transforms run. */
 export const csvSourceMode = z.enum(['single', 'chain', 'concat']);
 export type CsvSourceMode = z.infer<typeof csvSourceMode>;
@@ -115,12 +214,6 @@ export const CSV_TARGET_FIELDS: Record<CsvTarget, CsvTargetField[]> = {
   ],
 };
 
-const csvSource = z.object({
-  target: CsvTarget,
-  csv: z.string().min(1).max(5_000_000),
-  mapping: csvMapping,
-});
-
 /** Where one target's value came from, and what each transform op did to it. */
 export const csvFieldTrace = z.object({
   source: z.object({
@@ -137,34 +230,6 @@ export type CsvFieldTrace = z.infer<typeof csvFieldTrace>;
 
 export const csvTrace = z.record(z.string(), csvFieldTrace);
 export type CsvTrace = z.infer<typeof csvTrace>;
-
-/** Dry run: parse and map without writing anything. */
-export const csvPreview = {
-  name: 'csv.preview',
-  input: csvSource.extend({ trace: z.boolean().optional() }),
-  output: z.object({
-    headers: z.array(z.string()),
-    row_count: z.number().int().min(0),
-    sample: z.array(z.object({
-      row: z.number().int().min(1),
-      values: z.record(z.string(), z.unknown()),
-      errors: z.array(z.string()),
-      trace: csvTrace.optional(),
-    })),
-    column_errors: z.array(z.string()),
-    unmapped: z.array(z.string()),
-  }),
-} as const;
-
-/** Parse, map every row, and hand neutral values to the worker for load. */
-export const csvImport = {
-  name: 'csv.import',
-  input: csvSource,
-  output: z.object({
-    imported: z.number().int().min(0),
-    skipped: z.number().int().min(0),
-  }),
-} as const;
 
 /**
  * Upsert by id when given, else by (account, target, columns_hash) when one is given,

@@ -10,13 +10,13 @@ import { createAuthOtpRequestHandler } from './auth-otp-request.ts';
 import { createAuthOtpVerifyHandler } from './auth-otp-verify.ts';
 import { connectionCreateHandler } from './connection-create.ts';
 import { connectionDisableHandler } from './connection-disable.ts';
-import { csvImportHandler, csvPreviewHandler } from './csv-import.ts';
 import { csvMappingDeleteHandler, csvMappingSaveHandler } from './csv-mapping.ts';
 import {
   csvFileRetagHandler,
   csvFileRetryHandler,
   csvFileSettleHandler,
   csvFileStartHandler,
+  csvFileTestHandler,
   csvFileUploadHandler,
   csvTransformPreviewHandler,
 } from './csv-files.ts';
@@ -25,7 +25,6 @@ import { inboundLoadHandler } from './inbound-load.ts';
 import { inboundReplayHandler } from './inbound-replay.ts';
 import { inboundTransformHandler } from './inbound-transform.ts';
 import { laneResumeHandler } from './lane-resume.ts';
-import { leadImportCsvHandler } from './lead-import-csv.ts';
 import { leadOptInHandler } from './lead-opt-in.ts';
 import { leadOptOutHandler } from './lead-opt-out.ts';
 import { leadOptOutResolveHandler } from './lead-opt-out-resolve.ts';
@@ -86,13 +85,11 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'appointment.book': appointmentBookHandler,
     'appointment.cancel': appointmentCancelHandler,
     'lead.ingest': leadIngestHandler,
-    'lead.import_csv': leadImportCsvHandler,
-    'csv.preview': csvPreviewHandler,
-    'csv.import': csvImportHandler,
     'csv_mapping.save': csvMappingSaveHandler,
     'csv_mapping.delete': csvMappingDeleteHandler,
     'csv_file.upload': csvFileUploadHandler,
     'csv_file.retag': csvFileRetagHandler,
+    'csv_file.test': csvFileTestHandler,
     'csv_file.start': csvFileStartHandler,
     'csv_file.retry': csvFileRetryHandler,
     'csv.transform_preview': csvTransformPreviewHandler,

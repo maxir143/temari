@@ -22,39 +22,9 @@ export function emptyField(target: string): FieldDraft {
   return { target, columns: [], mode: 'single', separator: '', transforms: [], defaultValue: '', nullIf: '' };
 }
 
-/** Un encabezado real siempre gana; el mapa solo evita 200 selects a mano. */
-const SYNONYMS: Record<string, string[]> = {
-  name: ['nombre', 'name', 'nombre completo', 'titulo', 'title'],
-  source_ref: ['referencia', 'ref', 'source_ref'],
-  'contacts.phone': ['telefono', 'phone', 'celular', 'movil', 'whatsapp'],
-  'contacts.email': ['correo', 'email', 'e-mail', 'mail'],
-  'consent.marketing': ['consentimiento marketing', 'marketing'],
-  'consent.whatsapp': ['consentimiento whatsapp', 'consentimiento'],
-  'external.external_id': ['id externo', 'external_id', 'id'],
-  kind: ['tipo', 'kind', 'tipo de propiedad'],
-  subtype: ['subtipo', 'subtype'],
-  status: ['estado', 'status'],
-  latitude: ['latitud', 'latitude', 'lat'],
-  longitude: ['longitud', 'longitude', 'lng', 'lon'],
-  'operations.sale.price': ['precio', 'precio venta', 'price'],
-  'operations.sale.currency': ['moneda', 'moneda venta', 'currency'],
-  'operations.rental.price': ['precio renta', 'precio alquiler', 'rent price'],
-  'operations.rental.currency': ['moneda renta', 'moneda alquiler', 'rent currency'],
-};
-
-function normalize(text: string): string {
-  return text.trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-}
-
-/** Una fila por campo de destino, con la columna que coincide con su nombre preseleccionada. */
-export function fieldsForTarget(target: CsvTarget, columns: string[]): FieldDraft[] {
-  const used = new Set<string>();
-  return CSV_TARGET_FIELDS[target].map((field) => {
-    const synonyms = SYNONYMS[field.path] ?? [];
-    const column = columns.find((header) => !used.has(header) && synonyms.includes(normalize(header)));
-    if (column !== undefined) used.add(column);
-    return { ...emptyField(field.path), columns: column === undefined ? [] : [column] };
-  });
+/** Una fila por campo de destino. El servidor sugiere el mapeo al subir el archivo. */
+export function emptyFields(target: CsvTarget): FieldDraft[] {
+  return CSV_TARGET_FIELDS[target].map((field) => emptyField(field.path));
 }
 
 /** Un mapeo guardado se aplica sobre las filas fijas de su tipo; lo demás queda sin mapear. */

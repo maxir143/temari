@@ -21,11 +21,3 @@ export function importErrorMessage(error: unknown, fallback: string): string {
 export function previewErrorMessage(error: unknown): string {
   return importErrorMessage(error, 'No pudimos revisar el archivo. Inténtalo de nuevo.');
 }
-
-export function mappingsErrorMessage(error: unknown): string {
-  return importErrorMessage(error, 'No pudimos cargar tus mapeos guardados.');
-}
-
-export function saveMappingErrorMessage(error: unknown): string {
-  return importErrorMessage(error, 'No pudimos guardar el mapeo. Inténtalo de nuevo.');
-}

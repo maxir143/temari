@@ -1,6 +1,6 @@
 import { z } from 'zod';
-import { CsvTarget } from '../commands/csv.ts';
-import { CsvFileStatus, CsvLoadState } from '../commands/csv-file.ts';
+import { CsvTarget, csvMapping } from '../commands/csv.ts';
+import { CsvFileStatus, CsvLoadState, CsvTestState, csvFileTestSummary } from '../commands/csv-file.ts';
 
 export const csvFileFields = z.object({
   id: z.uuid(),
@@ -11,6 +11,11 @@ export const csvFileFields = z.object({
   status: CsvFileStatus,
   loaded_count: z.number().int().min(0),
   failed_count: z.number().int().min(0),
+  /** The mapping the file was tested with; null until `csv_file.test` stores one. */
+  mapping: csvMapping.nullable(),
+  test_state: CsvTestState,
+  test_summary: csvFileTestSummary.nullable(),
+  test_run_at: z.iso.datetime().nullable(),
   created_at: z.iso.datetime(),
   updated_at: z.iso.datetime(),
 });

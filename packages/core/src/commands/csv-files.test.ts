@@ -1,7 +1,8 @@
 import type { CsvMapping } from '@temari/contracts';
+import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../db/client.ts';
-import { accounts, csvFiles, inboundRecords, outbox } from '../db/schema.ts';
+import { accounts, csvFiles, csvMappings, inboundRecords, outbox } from '../db/schema.ts';
 import { columnsHash } from '../ingestion/csv-parse.ts';
 import { executeCommand, type CommandContext } from '../pipeline.ts';
 import { executeQuery } from '../queries/pipeline.ts';
@@ -32,6 +33,22 @@ const propertyMapping: CsvMapping = {
   ],
 };
 
+/** Every seventh row's price is not a number: a mapping that fails on part of the file. */
+const bigCsv = [
+  'Nombre,Correo,Precio',
+  ...Array.from({ length: 150 }, (_, index) =>
+    `Casa ${index + 1},casa${index + 1}@example.test,${index % 7 === 0 ? 'n/a' : index + 100}`),
+].join('\n');
+
+const priceMapping: CsvMapping = {
+  fields: [{
+    target: 'source_ref',
+    columns: ['Precio'],
+    mode: 'single',
+    transforms: [{ op: 'parse_number' }],
+  }],
+};
+
 function ctx(scopes: CommandContext['scopes'], actor: CommandContext['actor'] = { type: 'api_key', id: 'test_key' }): CommandContext {
   return { accountId, actor, correlationId: 'cmd_test', scopes };
 }
@@ -43,14 +60,70 @@ const systemCtx = ctx([], { type: 'system', id: 'worker' });
 
 const headers = ['Nombre', 'Correo', 'Recámaras'];
 
-async function upload(db: Db, category: 'lead' | 'property' = 'lead') {
-  return executeCommand(db, 'csv_file.upload', { name: 'export.csv', category, csv }, category === 'lead' ? writeCtx : propertyCtx) as Promise<{
+async function upload(db: Db, category: 'lead' | 'property' = 'lead', body = csv) {
+  return executeCommand(db, 'csv_file.upload', { name: 'export.csv', category, csv: body }, category === 'lead' ? writeCtx : propertyCtx) as Promise<{
     file_id: string;
     row_count: number;
     columns_hash: string;
-    suggested_template: { template_id: string; name: string; mapping: CsvMapping } | null;
+    suggested_template: {
+      template_id: string | null;
+      name: string;
+      mapping: CsvMapping;
+      proven: boolean;
+    } | null;
   }>;
 }
+
+type TestResult = {
+  tested: number;
+  passed: boolean;
+  error_rows: { row_index: number; errors: string[] }[];
+  column_summary: { target: string; count: number }[];
+};
+
+function runTest(db: Db, fileId: string, runMapping: CsvMapping, seed?: number) {
+  return executeCommand(db, 'csv_file.test', {
+    file_id: fileId,
+    mapping: runMapping,
+    ...(seed === undefined ? {} : { seed }),
+  }, writeCtx) as Promise<TestResult>;
+}
+
+/** The mapping is only persisted as a template once a test passed and start is called. */
+async function passTestAndStart(db: Db, fileId: string, runMapping: CsvMapping) {
+  await runTest(db, fileId, runMapping);
+  return executeCommand(db, 'csv_file.start', { file_id: fileId }, writeCtx);
+}
+
+async function markProven(db: Db, target: 'lead' | 'property') {
+  await db.update(csvMappings).set({ proven: true }).where(eq(csvMappings.target, target));
+}
+
+describe('csv_files gate columns', () => {
+  it('defaults the test state to untested and rejects an unknown state', async () => {
+    const db = await createTestDb();
+    await db.insert(accounts).values({
+      id: accountId, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+    });
+    await db.insert(csvFiles).values({
+      id: crypto.randomUUID(),
+      accountId,
+      name: 'export.csv',
+      category: 'lead',
+      columnsHash: columnsHash(headers),
+      rowCount: 0,
+    });
+
+    const [file] = await db.select().from(csvFiles);
+    expect(file).toMatchObject({
+      testState: 'untested', mapping: null, testSummary: null, testRunAt: null,
+    });
+    // The CHECK is the only thing stopping a state no gate understands.
+    await expect(
+      db.update(csvFiles).set({ testState: 'approved' }),
+    ).rejects.toThrow(/Failed query/);
+  });
+});
 
 describe('columnsHash', () => {
   it('is order and whitespace insensitive but header-name sensitive', () => {
@@ -70,19 +143,20 @@ describe('csv_file.upload', () => {
     });
   });
 
-  it('stores every row raw and waits for a mapping when no template matches the hash', async () => {
+  it('stores every row raw, untouched by the test gate, when no template matches the hash', async () => {
     const result = await upload(db);
 
     expect(result).toMatchObject({
       row_count: 5,
       columns_hash: columnsHash(headers),
-      suggested_template: null,
     });
     const [file] = await db.select().from(csvFiles);
     expect(file).toMatchObject({
       name: 'export.csv',
       category: 'lead',
       status: 'pending_mapping',
+      testState: 'untested',
+      mapping: null,
       rowCount: 5,
       loadedCount: 0,
       failedCount: 0,
@@ -97,21 +171,91 @@ describe('csv_file.upload', () => {
     expect(await db.select().from(outbox)).toEqual([]);
   });
 
-  it('starts loading immediately when a template is bound to the same hash', async () => {
+  it('suggests a mapping from the header synonyms when no template matches', async () => {
+    const result = await upload(db);
+
+    expect(result.suggested_template).toEqual({
+      template_id: null,
+      name: 'Sugerencia automática',
+      proven: false,
+      mapping: {
+        fields: [
+          { target: 'name', columns: ['Nombre'], mode: 'single' },
+          { target: 'contacts.email', columns: ['Correo'], mode: 'single' },
+        ],
+      },
+    });
+  });
+
+  it('prefers the saved template of the same hash over the synonym suggestion', async () => {
     await executeCommand(db, 'csv_mapping.save', {
       target: 'lead',
-      name: 'export.csv',
+      name: 'guardada',
       mapping,
       columns_hash: columnsHash(headers),
     }, writeCtx);
 
     const result = await upload(db);
 
-    expect(result.suggested_template).toMatchObject({ name: 'export.csv', mapping });
+    expect(result.suggested_template).toMatchObject({
+      name: 'guardada',
+      mapping,
+      proven: false,
+    });
+    expect(result.suggested_template?.template_id).toEqual(expect.any(String));
     const [file] = await db.select().from(csvFiles);
-    expect(file?.status).toBe('loading');
+    // A template that never loaded is a suggestion: the file waits for a test.
+    expect(file?.status).toBe('pending_mapping');
+    expect(await db.select().from(outbox)).toEqual([]);
+  });
+
+  it('auto-loads through a proven template once its inline test passes', async () => {
+    await executeCommand(db, 'csv_mapping.save', {
+      target: 'lead',
+      name: 'export.csv',
+      mapping,
+      columns_hash: columnsHash(headers),
+    }, writeCtx);
+    await db.update(csvMappings).set({ proven: true });
+
+    const result = await upload(db);
+
+    const [file] = await db.select().from(csvFiles);
+    expect(file).toMatchObject({
+      status: 'loading',
+      testState: 'passed',
+      mapping,
+    });
+    expect(file?.testSummary).toMatchObject({ tested: 5, error_rows: [] });
+    expect(file?.testRunAt).toBeInstanceOf(Date);
+    expect(result.suggested_template).toMatchObject({ proven: true });
     const events = await db.select().from(outbox);
     expect(events.map((event) => event.type)).toEqual(['temari.csv.file_load.v1']);
+  });
+
+  it('keeps a proven template from auto-loading when its inline test fails', async () => {
+    const failing: CsvMapping = {
+      fields: [{
+        target: 'source_ref',
+        columns: ['Nombre'],
+        mode: 'single',
+        transforms: [{ op: 'parse_number' }],
+      }],
+    };
+    await executeCommand(db, 'csv_mapping.save', {
+      target: 'lead',
+      name: 'rota',
+      mapping: failing,
+      columns_hash: columnsHash(headers),
+    }, writeCtx);
+    await db.update(csvMappings).set({ proven: true });
+
+    await upload(db);
+
+    const [file] = await db.select().from(csvFiles);
+    expect(file).toMatchObject({ status: 'pending_mapping', testState: 'failed' });
+    expect(file?.testSummary?.error_rows).toHaveLength(5);
+    expect(await db.select().from(outbox)).toEqual([]);
   });
 
   it('refuses a property upload without the inventory right', async () => {
@@ -120,14 +264,110 @@ describe('csv_file.upload', () => {
     }, writeCtx)).rejects.toMatchObject({ code: 'forbidden' });
   });
 
-  it('lists the file for the account', async () => {
+  it('lists the file for the account, with its test state and no summary yet', async () => {
     const { file_id } = await upload(db);
     const listed = await executeQuery(db, 'csv_file.list', {}, readCtx) as {
-      items: { id: string; name: string; status: string }[];
+      items: { id: string; name: string; status: string; test_state: string; test_summary: unknown; mapping: unknown }[];
     };
     expect(listed.items).toEqual([
-      expect.objectContaining({ id: file_id, name: 'export.csv', status: 'pending_mapping' }),
+      expect.objectContaining({
+        id: file_id,
+        name: 'export.csv',
+        status: 'pending_mapping',
+        test_state: 'untested',
+        test_summary: null,
+        mapping: null,
+      }),
     ]);
+  });
+});
+
+describe('csv_file.test', () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await createTestDb();
+    await db.insert(accounts).values({
+      id: accountId, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+    });
+  });
+
+  it('passes every row of a small file and stores the mapping on the file', async () => {
+    const { file_id } = await upload(db);
+    const before = await db.select().from(outbox);
+
+    const result = await runTest(db, file_id, mapping);
+
+    expect(result).toEqual({
+      tested: 5,
+      passed: true,
+      error_rows: [],
+      column_summary: [
+        { target: 'name', count: 5 },
+        { target: 'contacts.email', count: 5 },
+      ],
+    });
+    const [file] = await db.select().from(csvFiles);
+    expect(file).toMatchObject({
+      status: 'pending_mapping',
+      testState: 'passed',
+      mapping,
+    });
+    expect(file?.testSummary).toEqual({
+      tested: 5,
+      error_rows: [],
+      column_summary: result.column_summary,
+    });
+    // The gate reads; it never loads.
+    const rows = await db.select().from(inboundRecords);
+    expect(rows.every((row) => row.loadState === 'pending')).toBe(true);
+    expect(await db.select().from(outbox)).toEqual(before);
+  });
+
+  it('counts the rows a target filled: an empty cell is null, not an error', async () => {
+    const { file_id } = await upload(db);
+
+    const result = await runTest(db, file_id, {
+      fields: [{
+        target: 'source_ref',
+        columns: ['Recámaras'],
+        mode: 'single',
+        transforms: [{ op: 'parse_number' }],
+      }],
+    });
+
+    // Row 3 has an empty bedroom count: null, and it does not fail the gate.
+    expect(result).toMatchObject({ tested: 5, passed: true, error_rows: [] });
+    expect(result.column_summary).toEqual([{ target: 'source_ref', count: 4 }]);
+    const [file] = await db.select().from(csvFiles);
+    expect(file?.testState).toBe('passed');
+  });
+
+  it('tests at most 100 rows and is deterministic for one seed', async () => {
+    const { file_id } = await upload(db, 'lead', bigCsv);
+
+    const first = await runTest(db, file_id, priceMapping, 7);
+    const again = await runTest(db, file_id, priceMapping, 7);
+    const other = await runTest(db, file_id, priceMapping, 8);
+
+    expect(first.tested).toBe(100);
+    expect(first.passed).toBe(false);
+    expect(first.error_rows.length).toBeGreaterThan(0);
+    expect(again).toEqual(first);
+    // Another seed samples other rows, so the failing set moves.
+    expect(other.error_rows).not.toEqual(first.error_rows);
+  });
+
+  it('needs the write scope and a known target', async () => {
+    const { file_id } = await upload(db);
+
+    await expect(executeCommand(db, 'csv_file.test', {
+      file_id, mapping,
+    }, readCtx)).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(executeCommand(db, 'csv_file.test', {
+      file_id,
+      mapping: { fields: [{ target: 'nope', columns: ['Nombre'], mode: 'single' }] },
+    }, writeCtx)).rejects.toMatchObject({ code: 'invalid_input' });
   });
 });
 
@@ -232,11 +472,36 @@ describe('csv_file start, retag and retry', () => {
     });
   });
 
-  it('start saves the mapping as a template bound to the hash and emits the load job', async () => {
+  it('start refuses a file whose test never ran', async () => {
     const { file_id } = await upload(db);
-    const result = await executeCommand(db, 'csv_file.start', {
-      file_id, mapping,
-    }, writeCtx) as { status: string };
+
+    await expect(executeCommand(db, 'csv_file.start', { file_id }, writeCtx))
+      .rejects.toMatchObject({ code: 'invalid_input' });
+    const [file] = await db.select().from(csvFiles);
+    expect(file?.status).toBe('pending_mapping');
+    expect(await db.select().from(outbox)).toEqual([]);
+  });
+
+  it('start refuses a file whose test failed', async () => {
+    const { file_id } = await upload(db);
+    await runTest(db, file_id, {
+      fields: [{
+        target: 'source_ref',
+        columns: ['Nombre'],
+        mode: 'single',
+        transforms: [{ op: 'parse_number' }],
+      }],
+    });
+
+    await expect(executeCommand(db, 'csv_file.start', { file_id }, writeCtx))
+      .rejects.toMatchObject({ code: 'invalid_input' });
+    const [file] = await db.select().from(csvFiles);
+    expect(file?.status).toBe('pending_mapping');
+  });
+
+  it('start loads the tested mapping, saving it as a template bound to the hash', async () => {
+    const { file_id } = await upload(db);
+    const result = await passTestAndStart(db, file_id, mapping) as { status: string };
 
     expect(result.status).toBe('loading');
     const listed = await executeQuery(db, 'csv_mapping.list', {}, readCtx) as {
@@ -264,12 +529,12 @@ describe('csv_file start, retag and retry', () => {
 
     expect(retagged.status).toBe('pending_mapping');
     const [file] = await db.select().from(csvFiles);
-    expect(file?.category).toBe('lead');
+    expect(file).toMatchObject({ category: 'lead', testState: 'untested', mapping: null });
     const rows = await db.select().from(inboundRecords);
     expect(rows.every((row) => row.loadState === 'pending')).toBe(true);
   });
 
-  it('retag loads at once when the new category already has a template for the hash', async () => {
+  it('retag loads at once when the new category has a proven template for the hash', async () => {
     const { file_id } = await upload(db);
     await executeCommand(db, 'csv_mapping.save', {
       target: 'property',
@@ -277,11 +542,14 @@ describe('csv_file start, retag and retry', () => {
       mapping: propertyMapping,
       columns_hash: columnsHash(headers),
     }, propertyCtx);
+    await markProven(db, 'property');
 
     const retagged = await executeCommand(db, 'csv_file.retag', {
       file_id, category: 'property',
     }, propertyCtx) as { status: string };
     expect(retagged.status).toBe('loading');
+    const [file] = await db.select().from(csvFiles);
+    expect(file).toMatchObject({ testState: 'passed', mapping: propertyMapping });
   });
 
   it('retry without a template is refused, with one it queues the file again', async () => {
@@ -289,7 +557,7 @@ describe('csv_file start, retag and retry', () => {
     await expect(executeCommand(db, 'csv_file.retry', { file_id }, writeCtx))
       .rejects.toMatchObject({ code: 'invalid_input' });
 
-    await executeCommand(db, 'csv_file.start', { file_id, mapping }, writeCtx);
+    await passTestAndStart(db, file_id, mapping);
     await executeCommand(db, 'csv_file.settle', { file_id }, systemCtx);
 
     const retried = await executeCommand(db, 'csv_file.retry', {
