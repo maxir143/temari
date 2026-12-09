@@ -32,6 +32,8 @@ export const inboundTransformHandler: Handler = async (tx, input, ctx) => {
         status: 'blocked',
         reason: parsed.error,
         blockedPhase: 'transform',
+        // A CSV file row is flagged in place; the file itself keeps loading.
+        ...(record.csvFileId ? { loadState: 'failed', loadErrors: [parsed.error] } : {}),
         updatedAt: new Date(),
       })
       .where(eq(inboundRecords.id, record.id));

@@ -28,6 +28,23 @@ Move every inbound payload through the three [ETL phases](../glossary.md) — ex
 - **Replay of a `transformed` record resumes at load from the stored neutral lead** — a lost or terminally failed load event must not repeat the vendor call made in transform.
 - **Never log payloads, keys or code** — raw personal data belongs in the Inbound record only.
 - **CSV import accepts at most 5,000 data rows** — why: TODO(owner).
+- **Any CSV header row is accepted: a repeated name is renamed (`name_2`)** — refusing the file loses the whole import over one column name.
+- **A CSV row that fails a transform is skipped and counted, never fatal** — one bad cell must not stop the other rows, and `csv.preview` shows the same errors before the import.
+- **One CSV mapping targets one kind, lead or property; only known target paths are accepted** — a typo must not silently drop a column, and the panel builds its target list from the same whitelist.
+- **A mapping writes dotted canonical target paths; the jsonb roots are never a target** — only the fields in `CSV_TARGET_FIELDS` are mappable, so a wide CSV does not clutter the mapping.
+- **A field reads its value from `columns` by `mode`: `single` one column, `chain` the first non-empty column in order, `concat` the non-empty ones joined by `separator`; the transforms then run on that resolved value** — a file with three phone columns maps without a JS snippet, and `default` stays the fallback for an all-empty source.
+- **Every column of a chain or concat source counts as mapped** — a column listed as a fallback must not also land in the preserved jsonb dump.
+- **`trace: true` makes `csv.preview` and `csv.transform_preview` return, per field, the source columns and each op's `before → after`** — the panel shows the live sample strip, and a load pays nothing for it.
+- **Every unmapped column is preserved automatically in the kind's jsonb root (lead `attributes`, property `metadata`), a whole-cell JSON object or array parsed, any other cell kept as text, an empty cell skipped** — a column nobody mapped must not lose its data; the panel shows the list from `csv.preview`.
+- **`property.upsert` takes at most 12 scalar metadata entries, so the dump is clamped to them; the raw row keeps the rest** — a preserved column must not block the load.
+- **A CSV file is stored raw at upload: every row becomes an inbound record with `csv_file_id` and `load_state = pending`, before any mapping exists** — an upload must survive a mapper fix, and the extract phase never waits on the user.
+- **The template key is `sha256` over the trimmed, sorted header names; one template per (account, category, columns hash)** — the same columns in another order reuse the approved mapping, a renamed column does not.
+- **An upload whose column hash already has a template starts loading at once; otherwise it waits in `pending_mapping` until `csv_file.start` approves a mapping** — the first file needs a preview, later files of the same shape must not.
+- **`csv.transform_preview` is a seeded deterministic window over the file, never a write; the load itself only runs in the worker** — the user approves exactly what the load will do, and no row is mapped twice by a preview.
+- **A CSV row that fails mapping, the mapper or the target is marked `failed` with its errors and skipped** — one bad row must not abort the file or repeat the other rows.
+- **The file settles only when no row is pending: `loaded`, `partial` or `failed`; a template becomes `proven` once a run loaded a row** — progress must be readable without counting rows, and only a template that actually worked auto-loads.
+- **The worker loads at most 500 pending rows per run and re-emits the file event while rows remain** — a large file drains over several runs instead of one long transaction.
+- **`csv_file.retag` and `csv_file.retry` requeue rows without touching loaded ones** — the category was wrong, not the data already loaded.
 
 ## Decisions
 

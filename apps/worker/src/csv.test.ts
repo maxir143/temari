@@ -65,6 +65,54 @@ describe('CSV import through the worker', () => {
     expect(await db.select().from(schema.inboundRecords)).toHaveLength(3);
   });
 
+  it('drains a property import into an inventory row with a csv external ref', async () => {
+    const propertyCtx: CommandContext = {
+      ...ctx,
+      scopes: ['leads:write', 'properties:write'],
+    };
+    const propertyCsv = 'Nombre,Clase,Estado,Recámaras\nCasa Roma,casa,disponible,3\n';
+    const propertyMapping = {
+      fields: [
+        { target: 'name', columns: ['Nombre'], mode: 'single' },
+        { target: 'kind', columns: ['Clase'], mode: 'single' },
+        { target: 'status', columns: ['Estado'], mode: 'single' },
+      ],
+    };
+
+    expect(await executeCommand(db, 'csv.import', {
+      target: 'property',
+      csv: propertyCsv,
+      mapping: propertyMapping,
+    }, propertyCtx)).toEqual({ imported: 1, skipped: 0 });
+
+    const subs = createSubscribers({
+      db,
+      mailer: { send: vi.fn() },
+      mappers: createMappers(),
+    });
+    for (let pass = 0; pass < 5; pass += 1) {
+      if (await drainOnce(db, subs) === 0) break;
+    }
+
+    const properties = await db.select().from(schema.properties);
+    expect(properties).toHaveLength(1);
+    expect(properties[0]).toMatchObject({
+      name: 'Casa Roma',
+      kind: 'house',
+      status: 'available',
+    });
+    const refs = await db.select().from(schema.propertyExternalRefs);
+    expect(refs).toEqual([
+      expect.objectContaining({
+        source: 'csv',
+        externalId: 'csv:1',
+        propertyId: properties[0]!.id,
+        metadata: { Recámaras: '3' },
+      }),
+    ]);
+    expect((await db.select().from(schema.inboundRecords))[0]?.status).toBe('loaded');
+  });
+
   it('never writes row contents to the console on success or block', async () => {
     const secret = 'SENSITIVE_CSV_VALUE_4d0c';
     const spies = (['log', 'info', 'warn', 'error'] as const).map((level) =>

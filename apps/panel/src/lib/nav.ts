@@ -3,7 +3,7 @@
 // Una ruta anidada es conjunta: se anida solo si guarda relación con su padre,
 // con convención tipo REST (colección + recurso: /conversaciones/:leadId).
 // Mantener este árbol como única fuente de navegación.
-import { Inbox, MessageCircle, Settings2 } from 'lucide-react';
+import { Inbox, MessageCircle, Settings2, Upload } from 'lucide-react';
 
 export type NavChild = { to: string; label: string };
 export type NavDomain = {
@@ -16,6 +16,7 @@ export type NavDomain = {
 export const navDomains: NavDomain[] = [
   { to: '/conversaciones', label: 'Conversaciones', icon: Inbox },
   { to: '/chat', label: 'Chat de prueba', icon: MessageCircle },
+  { to: '/importaciones', label: 'Importaciones', icon: Upload },
   {
     to: '/ajustes',
     label: 'Ajustes',

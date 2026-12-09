@@ -55,16 +55,15 @@ describe('parseCsv', () => {
     }
   });
 
-  it('rejects duplicate header names with invalid_input naming the header', () => {
-    try {
-      parseCsv('name,email,name\nMarta,one@example.com,Adan\n');
-      throw new Error('expected duplicate header to throw');
-    } catch (error) {
-      expect(error).toMatchObject({
-        code: 'invalid_input',
-        message: 'Duplicate CSV header: name',
-      });
-    }
+  it('renames duplicate header names instead of refusing the file', () => {
+    const parsed = parseCsv('name,email,name,name_2\nMarta,one@example.com,Adan,Ana\n');
+    expect(parsed.headers).toEqual(['name', 'email', 'name_2', 'name_2_2']);
+    expect(parsed.rows[0]).toEqual({
+      name: 'Marta',
+      email: 'one@example.com',
+      name_2: 'Adan',
+      name_2_2: 'Ana',
+    });
   });
 
   it('throws invalid_input as soon as data row 5001 starts', () => {

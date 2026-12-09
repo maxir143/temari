@@ -19,6 +19,7 @@ erDiagram
   MESSAGE["Message"]
   CONNECTION["Connection"]
   INBOUND_RECORD["Inbound record"]
+  CSV_MAPPING["CSV mapping"]
   ACTIVITY["Activity"]
   AVAILABILITY["Availability"]
   PROPERTY["Property"]
@@ -50,6 +51,7 @@ erDiagram
   CONVERSATION ||--o{ MESSAGE : contains
   CONVERSATION ||--o{ SESSION_MEMORY : remembers
   CONNECTION ||--o{ INBOUND_RECORD : receives
+  ACCOUNT ||--o{ CSV_MAPPING : saves
   LEAD |o--o{ INBOUND_RECORD : "mapped from"
   LEAD ||--o{ ACTIVITY : schedules
   USER |o--o{ ACTIVITY : assigned
@@ -134,7 +136,7 @@ stateDiagram-v2
 ```mermaid
 stateDiagram-v2
     [*] --> received : inbound.accept · integration · raw payload stored before mapping
-    received --> transformed : inbound.transform · system · neutral lead stored
+    received --> transformed : inbound.transform · system · neutral lead or property stored
     transformed --> loaded : inbound.load · system · lead.ingest from stored lead
     received --> blocked : inbound.transform · system · error provided, phase recorded
     transformed --> blocked : inbound.load · system · error provided, phase recorded
@@ -142,6 +144,16 @@ stateDiagram-v2
     blocked --> transformed : inbound.replay · user|api_key · load failed, no live received event
 ```
 Replay re-emits only when no live event of the type it would re-emit is queued or processing — a received event when resuming transform, a transformed one when resuming load ([inbound-replay.ts:27](../packages/core/src/commands/inbound-replay.ts#L27)).
+
+### 3.6b CSV file — [ingestion](domains/ingestion.md)
+```mermaid
+stateDiagram-v2
+    [*] --> pending_mapping : csv_file.upload · no template for the column hash
+    loading --> loaded : csv_file.settle · no row pending, none failed
+    loading --> partial : csv_file.settle · some loaded, some failed
+    loading --> failed : csv_file.settle · every row failed
+```
+An upload whose hash has a template starts `loading`; `csv_file.start` approves one for a `pending_mapping` file; settle re-emits while rows remain; retry and retag requeue rows and keep the loaded ones. A row is an inbound record with `csv_file_id` and `load_state`, so the existing transform and load phases run per row.
 
 ### 3.7 Connection
 ```mermaid

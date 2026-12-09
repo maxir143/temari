@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { events, queries } from './catalog.ts';
 import { authOtpVerify } from './commands/auth.ts';
 import { connectionCreate } from './commands/connection.ts';
+import { csvFieldMapping } from './commands/csv.ts';
 import { leadIngest } from './commands/lead.ts';
 import { ConnectionSource, Email } from './common.ts';
 import { EventEnvelope } from './envelope.ts';
@@ -102,5 +103,18 @@ describe('contracts', () => {
     const result = Email.safeParse(' Foo@Bar.com ');
     expect(result.success).toBe(true);
     if (result.success) expect(result.data).toBe('foo@bar.com');
+  });
+
+  it('validates the source mode of a csv field mapping', () => {
+    const field = (value: unknown) => csvFieldMapping.safeParse(value).success;
+    const base = { target: 'name' };
+
+    expect(field({ ...base, columns: ['Nombre'] })).toBe(true);
+    expect(field({ ...base, columns: ['Nombre', 'Nombre 2'] })).toBe(false);
+    expect(field({ ...base, columns: [] })).toBe(false);
+    expect(field({ ...base, columns: ['A', 'B'], mode: 'chain' })).toBe(true);
+    expect(field({ ...base, columns: ['A', 'B'], mode: 'concat' })).toBe(false);
+    expect(field({ ...base, columns: ['A', 'B'], mode: 'concat', separator: ', ' })).toBe(true);
+    expect(field({ ...base, columns: ['A'], mode: 'concat', separator: ', ' })).toBe(false);
   });
 });

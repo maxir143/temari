@@ -9,6 +9,16 @@ import { createAuthOtpRequestHandler } from './auth-otp-request.ts';
 import { createAuthOtpVerifyHandler } from './auth-otp-verify.ts';
 import { connectionCreateHandler } from './connection-create.ts';
 import { connectionDisableHandler } from './connection-disable.ts';
+import { csvImportHandler, csvPreviewHandler } from './csv-import.ts';
+import { csvMappingDeleteHandler, csvMappingSaveHandler } from './csv-mapping.ts';
+import {
+  csvFileRetagHandler,
+  csvFileRetryHandler,
+  csvFileSettleHandler,
+  csvFileStartHandler,
+  csvFileUploadHandler,
+  csvTransformPreviewHandler,
+} from './csv-files.ts';
 import { inboundAcceptHandler } from './inbound-accept.ts';
 import { inboundLoadHandler } from './inbound-load.ts';
 import { inboundReplayHandler } from './inbound-replay.ts';
@@ -72,6 +82,16 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'appointment.cancel': appointmentCancelHandler,
     'lead.ingest': leadIngestHandler,
     'lead.import_csv': leadImportCsvHandler,
+    'csv.preview': csvPreviewHandler,
+    'csv.import': csvImportHandler,
+    'csv_mapping.save': csvMappingSaveHandler,
+    'csv_mapping.delete': csvMappingDeleteHandler,
+    'csv_file.upload': csvFileUploadHandler,
+    'csv_file.retag': csvFileRetagHandler,
+    'csv_file.start': csvFileStartHandler,
+    'csv_file.retry': csvFileRetryHandler,
+    'csv.transform_preview': csvTransformPreviewHandler,
+    'csv_file.settle': csvFileSettleHandler,
     'lead.trash': leadTrashHandler,
     'lead.reopen': leadReopenHandler,
     'lead.opt_out': leadOptOutHandler,

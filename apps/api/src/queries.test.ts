@@ -74,10 +74,14 @@ describe('query routes', () => {
 
   it('requires a bearer key on every generated query route', async () => {
     for (const name of Object.keys(queries)) {
-      const body = name === 'lead.get' || name === 'lead.messages'
-        ? { lead_id: leadId }
-        : name === 'secret.get' ? { secret_id: leadId }
-          : name === 'property.get' ? { property_id: leadId } : {};
+      const bodies: Record<string, unknown> = {
+        'lead.get': { lead_id: leadId },
+        'lead.messages': { lead_id: leadId },
+        'secret.get': { secret_id: leadId },
+        'property.get': { property_id: leadId },
+        'csv_file.get': { file_id: leadId },
+      };
+      const body = { ...(bodies[name] as Record<string, unknown> | undefined) };
       const res = await post(`/v1/queries/${name}`, body);
       expect(res.status).toBe(401);
       expect(await res.json()).toEqual({ error: 'unauthorized' });

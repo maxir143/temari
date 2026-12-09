@@ -5,6 +5,9 @@ import { ProtectedRoute } from './components/protected-route';
 const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
 const InboxPage = lazy(() => import('./pages/InboxPage').then((m) => ({ default: m.InboxPage })));
 const ChatPage = lazy(() => import('./pages/ChatPage').then((m) => ({ default: m.ChatPage })));
+const ImportPage = lazy(() =>
+  import('./pages/ImportPage').then((m) => ({ default: m.ImportPage })),
+);
 const LeadPage = lazy(() => import('./pages/LeadPage').then((m) => ({ default: m.LeadPage })));
 const SettingsPage = lazy(() =>
   import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
@@ -47,6 +50,7 @@ export function App() {
         </Route>
         <Route path="/leads/:leadId" element={<LeadRedirect />} />
         <Route path="/chat" element={withLoading(<ChatPage />)} />
+        <Route path="/importaciones" element={withLoading(<ImportPage />)} />
         <Route path="/ajustes" element={withLoading(<SettingsPage />)}>
           <Route index element={<Navigate to="/ajustes/claves" replace />} />
           <Route path="claves" element={withLoading(<SecretsTab />)} />

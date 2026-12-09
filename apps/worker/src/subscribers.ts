@@ -25,6 +25,7 @@ import {
   type AssistantSubscriberDeps,
 } from './assistant/triggers.ts';
 import type { Mailer } from './email.ts';
+import { createCsvFileSubscribers } from './csv-files.ts';
 import { createLaneSubscribers } from './lanes.ts';
 import type { Mapper, Mappers } from './mappers.ts';
 import {
@@ -158,6 +159,12 @@ export function createSubscribers({
       const key = type as EventType;
       subscribers[key] = [...(subscribers[key] ?? []), ...handlers];
     }
+  }
+
+  const csvFiles = createCsvFileSubscribers({ db, handlers });
+  for (const [type, handlers] of Object.entries(csvFiles)) {
+    const key = type as EventType;
+    subscribers[key] = [...(subscribers[key] ?? []), ...handlers];
   }
 
   if (mailer) {

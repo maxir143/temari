@@ -1,4 +1,4 @@
-import { csvMapper } from '@temari/adapters';
+import { csvSourceMapper } from '@temari/adapters';
 import { inboundReceivedV1, leadIngest, propertyUpsert } from '@temari/contracts';
 
 type LeadIngestInput = ReturnType<typeof leadIngest.input.parse>;
@@ -17,6 +17,7 @@ export type Mappers = Partial<Record<InboundSource, Mapper>>;
 /** CSV is the only inbound source that needs a payload translation. */
 export function createMappers(): Mappers {
   return {
-    csv: async (payload) => ({ lead: await csvMapper(payload) }),
+    // One mapper, two neutral shapes: the payload target decides lead or property.
+    csv: async (payload) => csvSourceMapper(payload),
   };
 }

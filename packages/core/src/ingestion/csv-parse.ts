@@ -1,8 +1,18 @@
 import { CommandError } from '../errors.ts';
+import { sha256Hex } from '../identity.ts';
 
 export type ParsedCsv = { headers: string[]; rows: Record<string, string>[] };
 
 export const MAX_CSV_ROWS = 5000;
+
+/**
+ * The template key for one header set: sha256 over the trimmed header names joined
+ * with newlines after sorting. Deterministic across uploads — the same columns in a
+ * different order (or with stray spaces) bind the same template, a renamed column does not.
+ */
+export function columnsHash(headers: string[]): string {
+  return sha256Hex(headers.map((header) => header.trim()).sort().join('\n'));
+}
 
 /** Parse an RFC 4180 CSV into header names and row objects. */
 export function parseCsv(input: string): ParsedCsv {
@@ -66,16 +76,24 @@ export function parseCsv(input: string): ParsedCsv {
   if (quoted) throw new Error('unterminated quoted CSV field');
   if (touched) pushRecord();
 
-  const headers = records[0];
-  if (!headers || headers.every((header) => header === '')) {
+  const rawHeaders = records[0];
+  if (!rawHeaders || rawHeaders.every((header) => header === '')) {
     throw new Error('CSV has no header row');
   }
+  // Any CSV is accepted: a repeated header is renamed (name, name_2) instead of refused.
+  const headers: string[] = [];
   const seen = new Set<string>();
-  for (const header of headers) {
-    if (seen.has(header)) {
-      throw new CommandError('invalid_input', `Duplicate CSV header: ${header}`);
+  for (const header of rawHeaders) {
+    if (!seen.has(header)) {
+      seen.add(header);
+      headers.push(header);
+      continue;
     }
-    seen.add(header);
+    let suffix = 2;
+    while (seen.has(`${header}_${suffix}`)) suffix += 1;
+    const renamed = `${header}_${suffix}`;
+    seen.add(renamed);
+    headers.push(renamed);
   }
 
   const rows = records.slice(1).map((values) => {

@@ -2,6 +2,9 @@ import type { QueryName } from '@temari/contracts';
 import { accountMeHandler } from './account-me.ts';
 import { availabilityListHandler } from './availability-list.ts';
 import { connectionListHandler } from './connection-list.ts';
+import { csvMappingListHandler } from './csv-mapping-list.ts';
+import { csvFileGetHandler } from './csv-file-get.ts';
+import { csvFileListHandler } from './csv-file-list.ts';
 import { eventListHandler } from './event-list.ts';
 import { laneListHandler } from './lane-list.ts';
 import { leadGetHandler } from './lead-get.ts';
@@ -22,6 +25,9 @@ export const defaultQueryHandlers = {
   'property.list': propertyListHandler,
   'availability.list': availabilityListHandler,
   'connection.list': connectionListHandler,
+  'csv_mapping.list': csvMappingListHandler,
+  'csv_file.list': csvFileListHandler,
+  'csv_file.get': csvFileGetHandler,
   'event.list': eventListHandler,
   'lead.list': leadListHandler,
   'lead.get': leadGetHandler,

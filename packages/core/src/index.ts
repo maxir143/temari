@@ -33,6 +33,14 @@ export {
 } from './inbound/index.ts';
 
 export {
+  loadCsvFileWork,
+  csvRowPayload,
+  CSV_LOAD_BATCH,
+  type CsvFileWork,
+} from './ingestion/csv-files.ts';
+export { applyMapping } from './ingestion/transforms.ts';
+
+export {
   loadModelSlot,
   countRecentAssistantReplies,
   loadAssistantContext,

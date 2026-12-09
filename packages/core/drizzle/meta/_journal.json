@@ -15,6 +15,20 @@
       "when": 1796786183135,
       "tag": "0001_ordinary_orphan",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796794042073,
+      "tag": "0002_familiar_gunslinger",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1796798146391,
+      "tag": "0003_flashy_the_renegades",
+      "breakpoints": true
     }
   ]
 }

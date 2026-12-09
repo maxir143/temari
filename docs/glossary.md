@@ -67,7 +67,7 @@ Structure (relations, state machines) lives in model.md.
 - **Inbound record** — a raw payload stored verbatim before any mapping, deduplicated by the provider dedup key per connection (a canonical payload hash is the fallback when no key is supplied); states `received → transformed → loaded`, or `blocked` at the failed phase, where replay resumes.
 - **ETL phase** — one of `extract | transform | load`; the record carries the phase that failed so replay resumes there.
 - **Quarantined inbound** — an unparseable body kept encrypted under `SECRETS_KEY`, deduped by body hash and readable only by the platform operator; it has no `account_id` because the account is unknown until the body parses.
-- **Mapping** — a per-account declarative transform from an inbound record to a command. (planned, phase 1) Today only the built-in default mappers exist.
+- **Mapping** — a per-account declarative transform from an inbound record to a command. CSV mappings are saved per account (`csv_mappings`) and applied to one target kind; other sources use the built-in default mapper.
 - **Mailbox lease** — a bounded claim of one mailbox by one poller; cursor writes are fenced by owner and expected cursor.
 - **Cursor** — the provider position of the last read mailbox item: a Gmail history id, a Graph deltaLink or a first-sync date.
 - **Model call** — one logged LLM request with model, slot, tokens, latency and outcome; no prompt or reply text is stored.

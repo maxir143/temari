@@ -1,6 +1,6 @@
 import type {
-  Actor, ConversationMeta, EventEnvelope, MessageMeta, PropertyLabels, PropertyMetadata,
-  SecretMetadata,
+  Actor, ConversationMeta, CsvMapping, EventEnvelope, MessageMeta, PropertyLabels,
+  PropertyMetadata, SecretMetadata,
 } from '@temari/contracts';
 import { sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
@@ -395,6 +395,31 @@ export const messages = pgTable(
   ],
 );
 
+/** One uploaded CSV: the extract phase's file handle and its load progress. */
+export const csvFiles = pgTable('csv_files', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id')
+    .notNull()
+    .references(() => accounts.id),
+  name: text('name').notNull(),
+  category: text('category').notNull(),
+  /** sha256 of the trimmed, sorted header names: binds one mapping template. */
+  columnsHash: text('columns_hash').notNull(),
+  rowCount: integer('row_count').notNull(),
+  status: text('status').notNull().default('pending_mapping'),
+  loadedCount: integer('loaded_count').notNull().default(0),
+  failedCount: integer('failed_count').notNull().default(0),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check('csv_files_category_check', sql`${t.category} in ('lead', 'property')`),
+  check(
+    'csv_files_status_check',
+    sql`${t.status} in ('pending_mapping', 'loading', 'loaded', 'partial', 'failed')`,
+  ),
+  index('csv_files_account_updated_id_idx').on(t.accountId, t.updatedAt, t.id),
+]);
+
 export const inboundRecords = pgTable(
   'inbound_records',
   {
@@ -406,6 +431,10 @@ export const inboundRecords = pgTable(
       .notNull()
       .references(() => connections.id),
     source: text('source').notNull(),
+    /** Set on CSV file rows only; other sources leave it null. */
+    csvFileId: uuid('csv_file_id').references(() => csvFiles.id),
+    loadState: text('load_state'),
+    loadErrors: jsonb('load_errors').$type<string[]>(),
     dedupKey: text('dedup_key').notNull(),
     payload: jsonb('payload').notNull(),
     status: text('status').notNull().default('received'),
@@ -422,9 +451,34 @@ export const inboundRecords = pgTable(
     // shortcut: mapped stays in the CHECK for one deploy; drop it in the next migration once no running build writes it.
     check('inbound_records_status_check', sql`${t.status} in ('received', 'mapped', 'transformed', 'loaded', 'blocked')`),
     check('inbound_records_blocked_phase_check', sql`${t.blockedPhase} in ('transform', 'load')`),
+    check('inbound_records_load_state_check', sql`${t.loadState} in ('pending', 'loaded', 'failed')`),
     unique('inbound_records_connection_dedup_key_key').on(t.connectionId, t.dedupKey),
+    index('inbound_records_csv_file_id_idx').on(t.csvFileId, t.id),
   ],
 );
+
+/** A saved CSV mapping per account: the origin-to-target field plan for one import target. */
+export const csvMappings = pgTable('csv_mappings', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id')
+    .notNull()
+    .references(() => accounts.id),
+  target: text('target').notNull(),
+  name: text('name').notNull(),
+  mapping: jsonb('mapping').$type<CsvMapping>().notNull(),
+  /** The header set this template was approved for; null on hand-saved mappings. */
+  columnsHash: text('columns_hash'),
+  /** Set once a load run finished with at least one loaded row; enables auto-load. */
+  proven: boolean('proven').notNull().default(false),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check('csv_mappings_target_check', sql`${t.target} in ('lead', 'property')`),
+  unique('csv_mappings_account_target_name_key').on(t.accountId, t.target, t.name),
+  // Nullable: several hand-saved mappings may exist without a hash, one per hash at most.
+  unique('csv_mappings_account_target_columns_hash_key')
+    .on(t.accountId, t.target, t.columnsHash),
+]);
 
 // shortcut: no retention purge and no operator UI, add both before onboarding external accounts.
 // Platform-level: no account_id and no tenant RLS — the account is unknown until the body parses.

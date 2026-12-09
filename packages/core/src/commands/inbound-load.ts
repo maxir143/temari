@@ -50,6 +50,7 @@ export const inboundLoadHandler: Handler = async (tx, input, ctx) => {
         status: 'blocked',
         reason: error.message,
         blockedPhase: 'load',
+        ...(record.csvFileId ? { loadState: 'failed', loadErrors: [error.message] } : {}),
         updatedAt: new Date(),
       })
       .where(eq(inboundRecords.id, record.id));
@@ -70,6 +71,7 @@ export const inboundLoadHandler: Handler = async (tx, input, ctx) => {
       leadId: loadedProperty ? null : result.output.lead_id,
       reason: null,
       blockedPhase: null,
+      ...(record.csvFileId ? { loadState: 'loaded', loadErrors: null } : {}),
       updatedAt: new Date(),
     })
     .where(eq(inboundRecords.id, record.id));

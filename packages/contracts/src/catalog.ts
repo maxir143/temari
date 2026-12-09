@@ -1,6 +1,10 @@
 import { appointmentBook, appointmentCancel, availabilitySet } from './commands/activity.ts';
 import { modelSlotClear, modelSlotSet } from './commands/model-slot.ts';
 import { propertyMerge, propertyUpsert } from './commands/property.ts';
+import { csvImport, csvMappingDelete, csvMappingSave, csvPreview } from './commands/csv.ts';
+import {
+  csvFileRetag, csvFileRetry, csvFileSettle, csvFileStart, csvFileUpload, csvTransformPreview,
+} from './commands/csv-file.ts';
 import { secretRemove, secretRotate, secretSet } from './commands/secret.ts';
 import {
   leadAssistantClaim,
@@ -25,6 +29,8 @@ import { webhookCreate, webhookDelete, webhookFanout } from './commands/webhook.
 import { accountMe } from './queries/account-me.ts';
 import { modelSlotList } from './queries/model-slot.ts';
 import { propertyGet, propertyList } from './queries/property.ts';
+import { csvMappingList } from './queries/csv-mapping.ts';
+import { csvFileGet, csvFileList } from './queries/csv-file.ts';
 import { secretGet, secretList } from './queries/secret.ts';
 import { availabilityList } from './queries/availability.ts';
 import { connectionList } from './queries/connection.ts';
@@ -39,6 +45,7 @@ import { appointmentBookedV1, appointmentCancelledV1 } from './events/activity.t
 import { laneClosedV1, laneOpenedV1 } from './events/lane.ts';
 import { authOtpRequestedV1 } from './events/auth.ts';
 import { inboundBlockedV1, inboundReceivedV1, inboundTransformedV1 } from './events/inbound.ts';
+import { csvFileLoadV1 } from './events/csv.ts';
 import {
   leadAssistantResumedV1,
   leadHandedOffV1,
@@ -75,6 +82,16 @@ export const commands = {
   [apikeyRevoke.name]: apikeyRevoke,
   [leadIngest.name]: leadIngest,
   [leadImportCsv.name]: leadImportCsv,
+  [csvPreview.name]: csvPreview,
+  [csvImport.name]: csvImport,
+  [csvMappingSave.name]: csvMappingSave,
+  [csvMappingDelete.name]: csvMappingDelete,
+  [csvFileUpload.name]: csvFileUpload,
+  [csvFileRetag.name]: csvFileRetag,
+  [csvFileStart.name]: csvFileStart,
+  [csvFileRetry.name]: csvFileRetry,
+  [csvTransformPreview.name]: csvTransformPreview,
+  [csvFileSettle.name]: csvFileSettle,
   [leadTrash.name]: leadTrash,
   [leadReopen.name]: leadReopen,
   [leadOptOut.name]: leadOptOut,
@@ -116,6 +133,9 @@ export const queries = {
   [leadMessages.name]: leadMessages,
   [webhookList.name]: webhookList,
   [laneList.name]: laneList,
+  [csvMappingList.name]: csvMappingList,
+  [csvFileList.name]: csvFileList,
+  [csvFileGet.name]: csvFileGet,
 };
 
 export const events = {
@@ -137,6 +157,7 @@ export const events = {
   [inboundReceivedV1.type]: inboundReceivedV1,
   [inboundTransformedV1.type]: inboundTransformedV1,
   [inboundBlockedV1.type]: inboundBlockedV1,
+  [csvFileLoadV1.type]: csvFileLoadV1,
   [propertyIngestedV1.type]: propertyIngestedV1,
   [propertyUpdatedV1.type]: propertyUpdatedV1,
   [propertyMergedV1.type]: propertyMergedV1,
