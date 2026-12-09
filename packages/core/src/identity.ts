@@ -34,6 +34,9 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'auth.logout': 'leads:read',
   'apikey.issue': 'apikeys:write',
   'apikey.revoke': 'apikeys:write',
+  'apikey.setup_issue': 'leads:read',
+  'apikey.exchange': 'leads:read',
+  'setup.start': 'leads:read',
   'availability.set': 'leads:write',
   'appointment.book': 'leads:write',
   'appointment.cancel': 'leads:write',
@@ -68,6 +71,8 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
 
 export const QUERY_ACCESS: Record<QueryName, Scope> = {
   'account.me': 'leads:read',
+  'setup.status': 'leads:read',
+  'apikey.list': 'leads:read',
   'secret.get': 'connections:write',
   'secret.list': 'connections:write',
   'model_slot.list': 'connections:write',
@@ -216,6 +221,7 @@ export async function insertApiKey(
     userId: string;
     name: string;
     scopes: Scope[];
+    kind?: 'permanent' | 'setup';
     expiresAt?: Date;
   },
 ): Promise<{ api_key_id: string; api_key: string; prefix: string }> {
@@ -229,6 +235,7 @@ export async function insertApiKey(
     prefix: apiKey.slice(0, 12),
     keyHash: sha256Hex(apiKey),
     scopes: input.scopes,
+    kind: input.kind ?? 'permanent',
     expiresAt: input.expiresAt,
   });
   return { api_key_id: id, api_key: apiKey, prefix: apiKey.slice(0, 12) };

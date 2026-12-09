@@ -3,6 +3,7 @@ import { createOtpHasher } from '../identity.ts';
 import type { Handler } from '../pipeline.ts';
 import type { SecretKey } from '../secrets.ts';
 import { apikeyIssueHandler } from './apikey-issue.ts';
+import { apikeyExchangeHandler, apikeySetupIssueHandler } from './apikey-setup.ts';
 import { appointmentBookHandler } from './appointment-book.ts';
 import { appointmentCancelHandler } from './appointment-cancel.ts';
 import { createAuthOtpRequestHandler } from './auth-otp-request.ts';
@@ -36,6 +37,7 @@ import { propertyMergeHandler } from './property-merge.ts';
 import { propertyUpsertHandler } from './property-upsert.ts';
 import { availabilitySetHandler } from './availability-set.ts';
 import { apikeyRevokeHandler } from './apikey-revoke.ts';
+import { setupStartHandler } from './setup-start.ts';
 import { authLogoutHandler } from './auth-logout.ts';
 import { secretRemoveHandler } from './secret-remove.ts';
 import { createSecretRotateHandler } from './secret-rotate.ts';
@@ -67,6 +69,9 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'auth.logout': authLogoutHandler,
     'apikey.issue': apikeyIssueHandler,
     'apikey.revoke': apikeyRevokeHandler,
+    'apikey.setup_issue': apikeySetupIssueHandler,
+    'apikey.exchange': apikeyExchangeHandler,
+    'setup.start': setupStartHandler,
     'availability.set': availabilitySetHandler,
     'appointment.book': appointmentBookHandler,
     'appointment.cancel': appointmentCancelHandler,

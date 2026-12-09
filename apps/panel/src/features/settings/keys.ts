@@ -8,6 +8,8 @@ export const settingsKeys = {
   modelSlots: ['settings', 'model-slots'] as const,
   webhooks: ['settings', 'webhooks'] as const,
   eventTypes: ['settings', 'event-types'] as const,
+  agentKeys: ['settings', 'agent-keys'] as const,
+  setupStatus: ['settings', 'setup-status'] as const,
 };
 
 export const fetchConnections = () => query('connection.list', {});

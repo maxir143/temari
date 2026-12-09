@@ -18,6 +18,7 @@ import { cors } from 'hono/cors';
 import { HTTPException } from 'hono/http-exception';
 import { z } from 'zod';
 import { DEFAULT_ORIGINS, expireStaleSession, requestKey, SESSION_COOKIE, sessionCookieOptions } from './auth.ts';
+import { handleMcpRequest, MCP_PATH } from './mcp.ts';
 
 const ErrorResponse = z.object({
   error: z.string(),
@@ -124,6 +125,24 @@ export function createApp({ db, web, handlers }: CreateAppOptions) {
       correlationId,
     };
   };
+
+  // MCP is a keyed agent surface only: no session cookie, no browser origin.
+  app.all(MCP_PATH, async (c) => {
+    const apiKey = /^Bearer (tmr_\S+)$/.exec(c.req.header('Authorization') ?? '')?.[1];
+    const authenticated = apiKey ? await authenticateApiKey(db, apiKey) : null;
+    if (!authenticated) return c.json({ error: 'unauthorized' }, 401);
+    return handleMcpRequest(
+      db,
+      c.req.raw,
+      {
+        accountId: authenticated.accountId,
+        actor: authenticated.actor,
+        scopes: authenticated.scopes,
+        correlationId: c.req.header('x-request-id') ?? newId(),
+      },
+      handlers,
+    );
+  });
 
   app.get('/health', async (c) => {
     try {

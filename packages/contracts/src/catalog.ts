@@ -24,6 +24,7 @@ import { waitlistJoin } from './commands/waitlist.ts';
 import { webhookCreate, webhookDelete, webhookFanout } from './commands/webhook.ts';
 import { accountMe } from './queries/account-me.ts';
 import { setupStatus } from './queries/setup.ts';
+import { apikeyList } from './queries/apikey-list.ts';
 import { setupStart } from './commands/setup.ts';
 import { modelSlotList } from './queries/model-slot.ts';
 import { propertyGet, propertyList } from './queries/property.ts';
@@ -109,6 +110,7 @@ export const commands = {
 export const queries = {
   [accountMe.name]: accountMe,
   [setupStatus.name]: setupStatus,
+  [apikeyList.name]: apikeyList,
   [secretGet.name]: secretGet,
   [secretList.name]: secretList,
   [modelSlotList.name]: modelSlotList,

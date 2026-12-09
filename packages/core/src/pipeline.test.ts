@@ -437,7 +437,12 @@ describe('executeCommand', () => {
 
     it('lists exactly the commands whose output can carry a secret or key', () => {
       expect(commandsWithSecretOutput()).toEqual([
-        'apikey.issue', 'auth.otp_verify', 'connection.create', 'webhook.create',
+        'apikey.exchange',
+        'apikey.issue',
+        'apikey.setup_issue',
+        'auth.otp_verify',
+        'connection.create',
+        'webhook.create',
       ]);
     });
 
