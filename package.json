@@ -10,6 +10,8 @@
     "dev": "bash scripts/dev.sh",
     "dev:stop": "bash scripts/stack.sh dev:stop",
     "main": "bash scripts/deploy.sh takeover",
+    "restart": "bash scripts/stack.sh restart",
+    "db:reset": "bash scripts/stack.sh db:reset",
     "stack": "bash scripts/stack.sh",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --no-sort --if-present test",

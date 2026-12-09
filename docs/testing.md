@@ -43,7 +43,7 @@ Prefer deep modules: a narrow public interface hiding auth, retries, mapping and
 ## E2E gate
 
 - Read `apps/panel/e2e/README.md` first; drive local dev only — no credentials path exists elsewhere.
-- Use the port of record: `E2E_BASE_URL` when set, otherwise the ports `scripts/e2e.sh` boots. Never assume a literal `localhost:3000` — parallel stacks own their ports.
+- Use the port of record: `E2E_BASE_URL` when set, otherwise the ports `scripts/e2e.sh` boots. Never assume a literal `localhost:3100` — parallel stacks own their ports.
 - Login reads the OTP from the worker/dev log, never from the DB or a dev-only bypass.
 - Zero edits to `src/`, no commit/push, no tests/build/lint/format inside a drive — the drive is report-only.
 - Plan branches before driving; an assertion is the contract — never loosen one to make a run pass; a wrong assertion is a finding.

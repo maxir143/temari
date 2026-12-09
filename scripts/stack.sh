@@ -81,6 +81,11 @@ dev_health_ok() {
 
 start_dev() {
   load_env
+  # Idempotent: a second `pnpm dev` must not race the first for the ports.
+  if [[ -f "$PIDFILE" ]] && kill -0 "$(cat "$PIDFILE" 2>/dev/null)" 2>/dev/null; then
+    stop_dev
+  fi
+  stop_astro
   # Claim the ports before stopping staging so a cron tick cannot race us.
   set_mode dev
   trap 'stop_dev' EXIT INT TERM
@@ -119,7 +124,7 @@ start_dev() {
   printf '%s\n' "$pid" > "$PIDFILE"
   set_mode dev
 
-  echo "dev: api :3000 | panel :8080 | landing :8081 | postgres :5432"
+  echo "dev: api :3100 | panel :8080 | landing :8081 | postgres :5432"
   echo "dev: OTP codes print in the worker output; stop with pnpm dev:stop"
   wait "$pid"
 }
@@ -140,7 +145,7 @@ status() {
       if dev_health_ok; then echo 'health:   dev ok'; else echo 'health:   dev DOWN'; fi
       ;;
     main)
-      if curl -fsS --max-time 3 "${PUBLIC_URL:-http://localhost:3000}/health" >/dev/null 2>&1; then
+      if curl -fsS --max-time 3 "${PUBLIC_URL:-http://localhost:3100}/health" >/dev/null 2>&1; then
         echo 'health:   main ok'
       else
         echo 'health:   main DOWN'
@@ -154,8 +159,41 @@ case "${1:-status}" in
   dev) start_dev ;;
   dev:stop) stop_dev ;;
   status) status ;;
+    db:reset)  # Wipe the dev Postgres volume and re-migrate from scratch.
+    was_dev=0
+    [[ "$(mode)" == dev ]] && was_dev=1
+    load_env
+    (( was_dev )) && stop_dev
+    docker compose -p "$DEV_PROJECT" down -v
+    docker compose -p "$DEV_PROJECT" up -d postgres
+    i=0 ready=1
+    for i in $(seq 1 30); do
+      if docker compose -p "$DEV_PROJECT" exec -T postgres \
+          pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null 2>&1; then
+        ready=0; break
+      fi
+      sleep 1
+    done
+    if (( ready != 0 )); then
+      echo "stack: dev postgres did not become ready" >&2
+      exit 1
+    fi
+    DATABASE_URL="postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@localhost:5432/${POSTGRES_DB}" \
+      pnpm --filter @temari/core db:migrate
+    if (( was_dev )); then exec "$0" dev; fi
+    ;;
+  restart)  # Restart whichever mode is active; dev stays in the foreground.
+    case "$(mode)" in
+      dev) stop_dev; exec "$0" dev ;;
+      main) exec "$(dirname "$0")/deploy.sh" force ;;
+      *)
+        printf 'stack: nothing to restart; start with pnpm dev or pnpm main\n' >&2
+        exit 1
+        ;;
+    esac
+    ;;
   *)
-    printf 'usage: %s [dev|dev:stop|status]\n' "$0" >&2
+    printf 'usage: %s [dev|dev:stop|main|restart|db:reset|status]\n' "$0" >&2
     exit 2
     ;;
 esac

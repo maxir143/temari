@@ -11,11 +11,11 @@ export BUN_CHROME_PATH=$HOME/.local/chrome-deps/chrome  # host-specific wrapper
 pnpm e2e                    # boots project temari-e2e, runs, tears it down
 E2E_KEEP=1 pnpm e2e         # leave the stack up for debugging
 E2E_BASE_URL=http://localhost:8080 pnpm e2e  # use an existing stack; no compose
-E2E_BASE_URL=http://localhost:8080 E2E_API_URL=http://localhost:3000 pnpm e2e  # external stack, explicit API
+E2E_BASE_URL=http://localhost:8080 E2E_API_URL=http://localhost:3100 pnpm e2e  # external stack, explicit API
 ```
 
 `E2E_API_URL` is the API origin the tests call (webhook signatures, injected commands).
-It defaults to `http://localhost:3000` when unset. External stacks must set **both**
+It defaults to `http://localhost:3100` when unset. External stacks must set **both**
 `E2E_BASE_URL` (panel origin) and `E2E_API_URL` (API origin), since their ports are not
 fixed. The worker must run with `EMAIL_PROVIDER=console` in a compose project named
 `temari-e2e` (override with `E2E_COMPOSE_PROJECT`). The exit code of `pnpm e2e` is the
@@ -57,7 +57,7 @@ The incrementing suffix keeps repeated step names from clobbering each other.
 
 Zero edits to `src/`, no commit or push, no tests/build/lint/format while driving. The caller fixes and re-walks; cap at 3 rounds, then report what still fails.
 
-- Use the ports of record — `E2E_BASE_URL` and `E2E_API_URL` when set, otherwise the ports `scripts/e2e.sh` boots; never assume a literal `localhost:3000` (parallel stacks own their ports).
+- Use the ports of record — `E2E_BASE_URL` and `E2E_API_URL` when set, otherwise the ports `scripts/e2e.sh` boots; never assume a literal `localhost:3100` (parallel stacks own their ports).
 - OTP comes from the worker log (`EMAIL_PROVIDER=console`), never from the DB or a bypass.
 - Plan branches before driving. An assertion is the contract: never loosen one to make a run pass — a wrong assertion is a finding.
 - Create data through the UI; insert rows directly only when the UI cannot produce the shape, and never touch a row you did not create.

@@ -13,9 +13,9 @@ COPY packages/contracts/package.json packages/contracts/
 COPY packages/core/package.json packages/core/
 RUN pnpm install --frozen-lockfile
 COPY . .
-ARG VITE_API_URL=http://localhost:3000
+ARG VITE_API_URL=http://localhost:3100
 ARG VITE_LANDING_URL=http://localhost:8081
-ARG PUBLIC_API_URL=http://localhost:3000
+ARG PUBLIC_API_URL=http://localhost:3100
 ARG PUBLIC_PANEL_URL=http://localhost:8080
 ENV VITE_API_URL=$VITE_API_URL \
     VITE_LANDING_URL=$VITE_LANDING_URL \
@@ -33,7 +33,7 @@ FROM node:24-slim AS api
 WORKDIR /app
 COPY --from=build /repo/apps/api/dist/server.js ./server.js
 USER node
-EXPOSE 3000
+EXPOSE 3100
 CMD ["node", "server.js"]
 
 FROM node:24-slim AS worker
