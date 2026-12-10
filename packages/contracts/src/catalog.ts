@@ -3,8 +3,8 @@ import { modelSlotClear, modelSlotSet } from './commands/model-slot.ts';
 import { propertyMerge, propertyUpsert } from './commands/property.ts';
 import { csvMappingDelete, csvMappingSave } from './commands/csv.ts';
 import {
-  csvFileRetag, csvFileRetry, csvFileSettle, csvFileStart, csvFileTest, csvFileUpload,
-  csvTransformPreview,
+  csvFileRetag, csvFileRetry, csvFileSettle, csvFileSetStrategy, csvFileStart, csvFileTest,
+  csvFileUpload, csvTransformPreview,
 } from './commands/csv-file.ts';
 import { secretRemove, secretRotate, secretSet } from './commands/secret.ts';
 import {
@@ -92,6 +92,7 @@ export const commands = {
   [csvFileUpload.name]: csvFileUpload,
   [csvFileRetag.name]: csvFileRetag,
   [csvFileTest.name]: csvFileTest,
+  [csvFileSetStrategy.name]: csvFileSetStrategy,
   [csvFileStart.name]: csvFileStart,
   [csvFileRetry.name]: csvFileRetry,
   [csvTransformPreview.name]: csvTransformPreview,

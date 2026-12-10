@@ -29,6 +29,8 @@ const OP_ORDER: CsvTransform['op'][] = [
   'split',
   'replace',
   'enum_remap',
+  'default',
+  'empty_if',
 ];
 
 function newTransform(op: CsvTransform['op']): CsvTransform {
@@ -41,6 +43,10 @@ function newTransform(op: CsvTransform['op']): CsvTransform {
       return { op, find: '', replaceWith: '' };
     case 'enum_remap':
       return { op, map: {} };
+    case 'default':
+      return { op, value: '' };
+    case 'empty_if':
+      return { op, values: [] };
     case 'parse_date':
       return { op };
     case 'trim':
@@ -253,6 +259,36 @@ function TransformArgs({
       );
     case 'enum_remap':
       return <EnumRemapEditor transform={transform} idPrefix={idPrefix} onChange={onChange} />;
+    case 'default':
+      return (
+        <Input
+          aria-label="Valor por defecto"
+          placeholder="valor cuando la celda viene vacía"
+          maxLength={500}
+          value={transform.value}
+          className="h-7 text-xs"
+          onChange={(event) => onChange({ ...transform, value: event.target.value })}
+        />
+      );
+    case 'empty_if':
+      return (
+        <Input
+          aria-label="Valores que cuentan como vacío"
+          placeholder="N/A, -, sin dato"
+          value={transform.values.join(', ')}
+          className="h-7 text-xs"
+          onChange={(event) =>
+            onChange({
+              ...transform,
+              values: event.target.value
+                .split(',')
+                .map((value) => value.trim())
+                .filter(Boolean)
+                .slice(0, 20),
+            })
+          }
+        />
+      );
     case 'trim':
     case 'lower':
     case 'upper':

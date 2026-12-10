@@ -28,11 +28,11 @@ describe('applyMapping', () => {
       });
   });
 
-  it('turns an empty cell into null, and uses the default when one is set', () => {
+  it('turns an empty cell into null, and the default op fills it', () => {
     const mapping: CsvMapping = {
       fields: [
         { target: 'subtype', columns: ['Tipo'], mode: 'single' },
-        { target: 'kind', columns: ['Clase'], mode: 'single', default: 'casa' },
+        { target: 'kind', columns: ['Clase'], mode: 'single', transforms: [{ op: 'default', value: 'casa' }] },
       ],
     };
 
@@ -40,13 +40,51 @@ describe('applyMapping', () => {
       .toEqual({ subtype: null, kind: 'casa' });
   });
 
-  it('turns a nullIf match into null even when a default exists', () => {
+  it('does not let the default op override a non-empty cell', () => {
     const mapping: CsvMapping = {
-      fields: [{ target: 'subtype', columns: ['Tipo'], mode: 'single', nullIf: ['N/A', '-'], default: 'casa' }],
+      fields: [{
+        target: 'kind',
+        columns: ['Clase'], mode: 'single',
+        transforms: [{ op: 'default', value: 'casa' }],
+      }],
     };
 
-    expect(map({ Tipo: 'N/A' }, mapping, 'property').values).toEqual({ subtype: null });
-    expect(map({ Tipo: '-' }, mapping, 'property').values).toEqual({ subtype: null });
+    expect(map({ Clase: 'terreno' }, mapping, 'property').values).toEqual({ kind: 'terreno' });
+  });
+
+  it('empties a cell whose value matches empty_if, ignoring case and spaces', () => {
+    const mapping: CsvMapping = {
+      fields: [{
+        target: 'subtype',
+        columns: ['Tipo'], mode: 'single',
+        transforms: [{ op: 'empty_if', values: ['-', 'N/A'] }],
+      }],
+    };
+
+    expect(map({ Tipo: ' n/a ' }, mapping, 'property').values).toEqual({ subtype: null });
+    expect(map({ Tipo: 'Casa' }, mapping, 'property').values).toEqual({ subtype: 'Casa' });
+  });
+
+  it('runs the chain after empty_if, so a default or parse can follow it', () => {
+    const mapping: CsvMapping = {
+      fields: [{
+        target: 'operations.sale.price',
+        columns: ['Precio'],
+        mode: 'single',
+        transforms: [{ op: 'empty_if', values: ['N/A'] }, { op: 'default', value: '0' }, { op: 'parse_number' }],
+      }],
+    };
+
+    expect(map({ Precio: 'N/A' }, mapping, 'property').values)
+      .toEqual({ operations: { sale: { price: 0 } } });
+    expect(invalidChains({
+      fields: [{
+        target: 'price',
+        columns: ['Precio'],
+        mode: 'single',
+        transforms: [{ op: 'empty_if', values: ['N/A'] }, { op: 'parse_number' }],
+      }],
+    })).toEqual([]);
   });
 
   it('parses Spanish and English grouped numbers', () => {
@@ -139,46 +177,15 @@ describe('applyMapping', () => {
     });
   });
 
-  it('preserves unmapped lead columns in attributes: raw text, parsed JSON, empty skipped', () => {
+  it('drops the columns no mapping reads', () => {
     const mapping: CsvMapping = {
       fields: [{ target: 'contacts.email', columns: ['Correo'], mode: 'single' }],
     };
 
     expect(map(
-      { Correo: 'marta@example.test', Presupuesto: '{"max":3}', Zona: 'Roma', Nota: '  ' },
+      { Correo: 'marta@example.test', Presupuesto: '{"max":3}', Zona: 'Roma' },
       mapping,
-    ).values).toEqual({
-      contacts: { email: 'marta@example.test' },
-      attributes: { Presupuesto: { max: 3 }, Zona: 'Roma' },
-    });
-  });
-
-  it('preserves unmapped property columns in metadata and keeps a bad JSON cell as text', () => {
-    const mapping: CsvMapping = {
-      fields: [{ target: 'name', columns: ['Nombre'], mode: 'single' }],
-    };
-
-    expect(map({ Nombre: 'Casa Roma', Recámaras: '3', Extras: '[1,2]', Roto: '{oops' }, mapping, 'property')
-      .values).toEqual({
-        name: 'Casa Roma',
-        metadata: { Recámaras: '3', Extras: [1, 2], Roto: '{oops' },
-      });
-  });
-
-  it('keeps explicitly mapped targets separate from the preserved dump', () => {
-    const mapping: CsvMapping = {
-      fields: [
-        { target: 'contacts.phone', columns: ['Teléfono'], mode: 'single' },
-        { target: 'name', columns: ['Nombre'], mode: 'single' },
-      ],
-    };
-
-    expect(map({ Nombre: 'Marta', Teléfono: '5297513644', Colonia: 'Roma' }, mapping).values)
-      .toEqual({
-        name: 'Marta',
-        contacts: { phone: '5297513644' },
-        attributes: { Colonia: 'Roma' },
-      });
+    ).values).toEqual({ contacts: { email: 'marta@example.test' } });
   });
 
   it('joins and splits cells, and replaces text', () => {
@@ -206,14 +213,14 @@ describe('applyMapping', () => {
       .toEqual({ contacts: { phone: '5297513644', email: null } });
   });
 
-  it('falls back to the default when every chain column is empty', () => {
+  it('fills an empty chain with the default op', () => {
     const mapping: CsvMapping = {
       fields: [
         {
           target: 'contacts.phone',
           columns: ['Móvil', 'Teléfono'],
           mode: 'chain',
-          default: 'sin teléfono',
+          transforms: [{ op: 'default', value: 'sin teléfono' }],
         },
       ],
     };
@@ -229,13 +236,13 @@ describe('applyMapping', () => {
           target: 'name',
           columns: ['Calle', 'Número', 'Colonia'],
           mode: 'concat',
-          separator: ', ',
+          separator: ',',
         },
       ],
     };
 
     expect(map({ Calle: 'Roma', Número: ' 42 ', Colonia: '' }, mapping).values)
-      .toEqual({ name: 'Roma, 42' });
+      .toEqual({ name: 'Roma,42' });
     expect(map({ Calle: '', Número: '', Colonia: '' }, mapping).values).toEqual({ name: null });
   });
 
@@ -339,7 +346,7 @@ describe('transform op registry', () => {
   it('labels every op in Spanish with an example', () => {
     for (const meta of Object.values(TRANSFORM_OP_META)) {
       expect(meta.label.trim()).not.toBe('');
-      expect(meta.example.out).not.toBe('');
+      expect(meta.example).toHaveProperty('out');
     }
   });
 });

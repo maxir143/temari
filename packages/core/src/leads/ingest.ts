@@ -11,7 +11,79 @@ type Input = z.infer<typeof leadIngest.input>;
 type NormalizedContact = { kind: 'phone' | 'email'; value: string; label?: string };
 type Result = { output: { lead_id: string; created: boolean }; events: EmittedEvent[] };
 
-export async function ingestLead(tx: Tx, input: Input, ctx: CommandContext): Promise<Result> {
+/** What a matched lead gets from the new inquiry: nothing (`merge`), only its blanks, or the new values. */
+export type IngestStrategy = 'merge' | 'fill_blanks' | 'overwrite';
+
+/** Fill or overwrite a matched lead; contacts are added, never removed or edited. */
+async function applyStrategy(
+  tx: Tx,
+  accountId: string,
+  leadId: string,
+  input: Input,
+  contacts: NormalizedContact[],
+  strategy: IngestStrategy,
+): Promise<void> {
+  const [lead] = await tx
+    .select({ name: leads.name, attributes: leads.attributes })
+    .from(leads)
+    .where(eq(leads.id, leadId))
+    .limit(1);
+  if (!lead) return;
+
+  const stored = await tx
+    .select({ kind: leadContacts.kind, value: leadContacts.value })
+    .from(leadContacts)
+    .where(and(eq(leadContacts.accountId, accountId), eq(leadContacts.leadId, leadId)));
+  const held = new Set(stored.map((contact) => `${contact.kind}:${contact.value}`));
+  const fresh = contacts.filter((contact) => !held.has(`${contact.kind}:${contact.value}`));
+  if (fresh.length > 0) {
+    const firstPhone = stored.some((contact) => contact.kind === 'phone')
+      ? null
+      : fresh.find((contact) => contact.kind === 'phone');
+    const firstEmail = stored.some((contact) => contact.kind === 'email')
+      ? null
+      : fresh.find((contact) => contact.kind === 'email');
+    await tx.insert(leadContacts).values(fresh.map((contact) => ({
+      id: newId(),
+      accountId,
+      leadId,
+      kind: contact.kind,
+      value: contact.value,
+      label: contact.label ?? null,
+      isPrimary: contact === firstPhone || contact === firstEmail,
+    })));
+  }
+
+  const patch: { name?: string; attributes?: Record<string, unknown>; updatedAt?: Date } = {};
+  const currentName = lead.name ?? null;
+  const name = input.name ?? null;
+  if (strategy === 'overwrite' && name !== null && name !== currentName) patch.name = name;
+  if (strategy === 'fill_blanks' && !currentName && name) patch.name = name;
+
+  const attributes = { ...(lead.attributes as Record<string, unknown>) };
+  for (const [key, value] of Object.entries(input.attributes ?? {})) {
+    if (value === null || value === undefined) continue;
+    const current = attributes[key];
+    const empty = current === null || current === undefined || current === '';
+    if (strategy === 'overwrite' || empty) attributes[key] = value;
+  }
+  if (JSON.stringify(attributes) !== JSON.stringify(lead.attributes)) {
+    patch.attributes = attributes;
+  }
+
+  if (Object.keys(patch).length > 0) {
+    await tx.update(leads)
+      .set({ ...patch, updatedAt: new Date() })
+      .where(eq(leads.id, leadId));
+  }
+}
+
+export async function ingestLead(
+  tx: Tx,
+  input: Input,
+  ctx: CommandContext,
+  strategy: IngestStrategy = 'merge',
+): Promise<Result> {
   const accountId = ctx.accountId;
   if (!accountId) throw new CommandError('forbidden');
 
@@ -100,6 +172,9 @@ export async function ingestLead(tx: Tx, input: Input, ctx: CommandContext): Pro
   const conflictLeadIds = [...new Set(
     matches.map((match) => match.leadId).filter((id) => id !== leadId),
   )];
+  if (strategy !== 'merge') {
+    await applyStrategy(tx, accountId, leadId, input, contacts, strategy);
+  }
   await tx.insert(leadInquiries).values({ ...inquiry, leadId, conflictLeadIds });
 
   return {

@@ -1,0 +1,2 @@
+ALTER TABLE "csv_files" ADD COLUMN "duplicate_strategy" text DEFAULT 'merge' NOT NULL;--> statement-breakpoint
+ALTER TABLE "csv_files" ADD CONSTRAINT "csv_files_duplicate_strategy_check" CHECK ("csv_files"."duplicate_strategy" in ('merge', 'fill_blanks', 'overwrite'));

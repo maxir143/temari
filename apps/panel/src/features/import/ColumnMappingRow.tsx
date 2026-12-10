@@ -1,5 +1,12 @@
-import type { CsvFieldTrace, CsvSourceMode, CsvTarget } from '@temari/contracts';
+import {
+  CSV_SEPARATOR_OPTIONS,
+  type CsvFieldTrace,
+  type CsvSeparator,
+  type CsvSourceMode,
+  type CsvTarget,
+} from '@temari/contracts';
 import { ArrowDown, ArrowUp, X } from 'lucide-react';
+import { useState } from 'react';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -16,6 +23,11 @@ import { TransformEditor } from './TransformEditor';
 import { columnLabel, fieldLabel, MODE_LABELS, type FieldDraft } from './mapping';
 
 const MODES: CsvSourceMode[] = ['single', 'chain', 'concat'];
+
+/** Buscar columnas sin importar mayúsculas ni acentos. */
+function normalize(value: string): string {
+  return value.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+}
 
 export function ColumnMappingRow({
   field,
@@ -36,6 +48,11 @@ export function ColumnMappingRow({
 }) {
   const id = `csv-target-${field.target.replaceAll('.', '-')}`;
   const available = columns.filter((column) => !field.columns.includes(column));
+  const [search, setSearch] = useState('');
+  const matches = available.filter((column) => normalize(column).includes(normalize(search.trim())));
+  // Con archivos de cientos de columnas solo se listan las primeras hasta que se busca.
+  const shown = matches.slice(0, search.trim() === '' ? 8 : 30);
+  const addDisabled = available.length === 0 || field.columns.length >= 5;
 
   function setMode(mode: CsvSourceMode) {
     // Cambiar a una sola columna deja la primera: el resto deja de leerse.
@@ -49,6 +66,7 @@ export function ColumnMappingRow({
   function addColumn(column: string) {
     if (column === '' || field.columns.includes(column) || field.columns.length >= 5) return;
     onChange({ ...field, columns: [...field.columns, column] });
+    setSearch('');
   }
 
   function move(index: number, delta: -1 | 1) {
@@ -91,34 +109,55 @@ export function ColumnMappingRow({
             {field.mode === 'concat' && (
               <div className="space-y-1">
                 <Label htmlFor={`${id}-separator`}>Separador</Label>
-                <Input
-                  id={`${id}-separator`}
-                  value={field.separator}
-                  placeholder=", "
-                  maxLength={10}
-                  aria-invalid={field.columns.length > 0 && field.separator === ''}
-                  className="h-7 w-24 font-mono text-xs"
-                  onChange={(event) => onChange({ ...field, separator: event.target.value })}
-                />
+                <Select
+                  value={field.separator === '' ? 'none' : field.separator}
+                  onValueChange={(value) =>
+                    onChange({ ...field, separator: (value === 'none' ? '' : value) as CsvSeparator })
+                  }
+                >
+                  <SelectTrigger id={`${id}-separator`} size="sm" className="w-44">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {CSV_SEPARATOR_OPTIONS.map((option) => (
+                      <SelectItem key={option.label} value={option.value || 'none'}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
             )}
 
             <div className="space-y-1">
-              <Label htmlFor={`${id}-add`}>Añadir columna</Label>
-              <Select
-                value=""
-                disabled={available.length === 0 || field.columns.length >= 5}
-                onValueChange={addColumn}
-              >
-                <SelectTrigger id={`${id}-add`} size="sm" className="w-48">
-                  <SelectValue placeholder="Elegir columna" />
-                </SelectTrigger>
-                <SelectContent>
-                  {available.map((column) => (
-                    <SelectItem key={column} value={column}>{columnLabel(column)}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <Label htmlFor={`${id}-search`}>Añadir columna</Label>
+              <Input
+                id={`${id}-search`}
+                value={search}
+                placeholder="Buscar columna"
+                disabled={addDisabled}
+                className="h-7 w-48 text-xs"
+                onChange={(event) => setSearch(event.target.value)}
+              />
+              {!addDisabled && (
+                <ul aria-label="Columnas disponibles" className="max-h-40 w-56 overflow-y-auto border border-border">
+                  {matches.length === 0 ? (
+                    <li className="px-2 py-1 text-xs text-muted-foreground">Sin coincidencias</li>
+                  ) : (
+                    shown.map((column) => (
+                      <li key={column}>
+                        <button
+                          type="button"
+                          className="w-full truncate px-2 py-1 text-left font-mono text-xs hover:bg-muted"
+                          onClick={() => addColumn(column)}
+                        >
+                          {columnLabel(column)}
+                        </button>
+                      </li>
+                    ))
+                  )}
+                </ul>
+              )}
             </div>
           </div>
 
@@ -178,31 +217,6 @@ export function ColumnMappingRow({
               error={sampleError}
             />
           )}
-        </div>
-
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="space-y-1">
-            <Label htmlFor={`${id}-default`}>Valor por defecto (opcional)</Label>
-            <Input
-              id={`${id}-default`}
-              value={field.defaultValue}
-              placeholder="si el origen viene vacío"
-              maxLength={500}
-              className="h-7 w-44 text-xs"
-              onChange={(event) => onChange({ ...field, defaultValue: event.target.value })}
-            />
-          </div>
-
-          <div className="space-y-1">
-            <Label htmlFor={`${id}-nullif`}>Tratar como vacío (opcional)</Label>
-            <Input
-              id={`${id}-nullif`}
-              value={field.nullIf}
-              placeholder="N/A, -, sin dato"
-              className="h-7 w-48 text-xs"
-              onChange={(event) => onChange({ ...field, nullIf: event.target.value })}
-            />
-          </div>
         </div>
 
         <TransformEditor

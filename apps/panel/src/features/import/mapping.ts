@@ -1,6 +1,8 @@
 import {
+  CSV_REQUIRED_GROUPS,
   CSV_TARGET_FIELDS,
   type CsvMapping,
+  type CsvSeparator,
   type CsvSourceMode,
   type CsvTarget,
   type CsvTransform,
@@ -12,14 +14,12 @@ export type FieldDraft = {
   /** Columnas de origen, en orden de prioridad: cadena y concatenación leen todas. */
   columns: string[];
   mode: CsvSourceMode;
-  separator: string;
+  separator: CsvSeparator;
   transforms: CsvTransform[];
-  defaultValue: string;
-  nullIf: string;
 };
 
 export function emptyField(target: string): FieldDraft {
-  return { target, columns: [], mode: 'single', separator: '', transforms: [], defaultValue: '', nullIf: '' };
+  return { target, columns: [], mode: 'single', separator: ' ', transforms: [] };
 }
 
 /** Una fila por campo de destino. El servidor sugiere el mapeo al subir el archivo. */
@@ -38,20 +38,10 @@ export function fieldsFromMapping(target: CsvTarget, saved: CsvMapping): FieldDr
       // Un mapeo guardado antes de los modos de origen vuelve a "una columna".
       columns: field.columns ?? [],
       mode: field.mode ?? 'single',
-      separator: field.separator ?? '',
+      separator: field.separator ?? ' ',
       transforms: field.transforms ?? [],
-      defaultValue: field.default ?? '',
-      nullIf: (field.nullIf ?? []).join(', '),
     };
   });
-}
-
-function nullIfValues(field: FieldDraft): string[] {
-  return field.nullIf
-    .split(',')
-    .map((value) => value.trim())
-    .filter(Boolean)
-    .slice(0, 20);
 }
 
 /** Transformaciones a medio configurar: no se envían al servidor hasta completarse. */
@@ -70,6 +60,12 @@ export function transformIssues(transforms: CsvTransform[]): string[] {
     if (transform.op === 'enum_remap' && Object.keys(transform.map).length === 0) {
       issues.push('Agrega al menos una equivalencia de valores.');
     }
+    if (transform.op === 'default' && transform.value === '') {
+      issues.push('Indica el valor por defecto.');
+    }
+    if (transform.op === 'empty_if' && transform.values.length === 0) {
+      issues.push('Indica al menos un valor para tratar como vacío.');
+    }
   }
   return issues;
 }
@@ -80,7 +76,6 @@ export function buildMapping(fields: FieldDraft[]): CsvMapping {
       .filter((field) => field.columns.length > 0)
       .filter((field) => transformIssues(field.transforms).length === 0)
       .map((field) => {
-        const nullIf = nullIfValues(field);
         // `single` guarda solo la columna elegida; el resto de modos respeta el orden.
         const columns = field.mode === 'single' ? field.columns.slice(0, 1) : field.columns;
         return {
@@ -89,19 +84,16 @@ export function buildMapping(fields: FieldDraft[]): CsvMapping {
           mode: field.mode,
           ...(field.mode === 'concat' ? { separator: field.separator } : {}),
           ...(field.transforms.length > 0 ? { transforms: field.transforms } : {}),
-          ...(field.defaultValue !== '' ? { default: field.defaultValue } : {}),
-          ...(nullIf.length > 0 ? { nullIf } : {}),
         };
       }),
   };
 }
 
-/** Una columna de origen es obligatoria, y concatenar necesita dos y un separador. */
+/** Una columna de origen es obligatoria, y concatenar necesita dos. */
 export function sourceIssues(field: FieldDraft): string[] {
   if (field.columns.length === 0) return [];
-  if (field.mode === 'concat') {
-    if (field.columns.length < 2) return ['Concatenar necesita al menos dos columnas.'];
-    if (field.separator === '') return ['Indica el separador de las columnas concatenadas.'];
+  if (field.mode === 'concat' && field.columns.length < 2) {
+    return ['Concatenar necesita al menos dos columnas.'];
   }
   return [];
 }
@@ -123,6 +115,21 @@ export function mappingIssues(fields: FieldDraft[]): string[] {
 
 export function fieldLabel(target: CsvTarget, path: string): string {
   return CSV_TARGET_FIELDS[target].find((field) => field.path === path)?.label ?? path;
+}
+
+/**
+ * Campos requeridos que el mapeo actual no cubre: un grupo se cumple si alguna de
+ * sus rutas está mapeada. El servidor rechaza la prueba por lo mismo.
+ */
+export function requiredGroupIssues(target: CsvTarget, fields: FieldDraft[]): string[] {
+  const mapped = new Set(fields.filter((field) => field.columns.length > 0).map((field) => field.target));
+  return CSV_REQUIRED_GROUPS.filter((group) => group.target === target)
+    .filter((group) => !group.anyOf.some((path) => mapped.has(path)))
+    .map((group) =>
+      `Falta campo requerido: ${group.message} — mapea ${group.anyOf
+        .map((path) => fieldLabel(target, path))
+        .join(' o ')}`,
+    );
 }
 
 /** Solo para elegir columnas de origen en `concat`. */

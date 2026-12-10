@@ -35,7 +35,12 @@ export const inboundLoadHandler: Handler = async (tx, input, ctx) => {
   try {
     const lead = leadIngest.input.safeParse(record.transformed);
     if (lead.success) {
-      result = await ingestLead(tx, { ...lead.data, inbound_record_id: record.id }, ctx);
+      result = await ingestLead(
+        tx,
+        { ...lead.data, inbound_record_id: record.id },
+        ctx,
+        parsed.duplicate_strategy,
+      );
     } else {
       const property = propertyUpsert.input.safeParse(record.transformed);
       if (!property.success) throw new CommandError('invalid_input', 'stored transformed record is invalid');

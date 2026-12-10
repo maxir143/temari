@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { CsvTarget, csvMapping } from '../commands/csv.ts';
-import { CsvFileStatus, CsvLoadState, CsvTestState, csvFileTestSummary } from '../commands/csv-file.ts';
+import { CsvFileStatus, CsvDuplicateStrategy, CsvLoadState, CsvTestState, csvFileTestSummary } from '../commands/csv-file.ts';
 
 export const csvFileFields = z.object({
   id: z.uuid(),
@@ -11,6 +11,8 @@ export const csvFileFields = z.object({
   /** Rows the upload skipped as already stored on the connection. */
   duplicate_count: z.number().int().min(0),
   status: CsvFileStatus,
+  /** What the load does when a row's contact already belongs to a lead. */
+  duplicate_strategy: CsvDuplicateStrategy,
   loaded_count: z.number().int().min(0),
   failed_count: z.number().int().min(0),
   /** The mapping the file was tested with; null until `csv_file.test` stores one. */

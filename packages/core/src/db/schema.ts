@@ -422,6 +422,8 @@ export const csvFiles = pgTable('csv_files', {
   /** Rows the upload skipped as duplicates of records already on the connection. */
   duplicateCount: integer('duplicate_count').notNull().default(0),
   status: text('status').notNull().default('pending_mapping'),
+  /** What a load does when a row's contact already belongs to a lead. */
+  duplicateStrategy: text('duplicate_strategy').notNull().default('merge'),
   /** The mapping this file was tested with; `csv_file.start` loads exactly this one. */
   mapping: jsonb('mapping').$type<CsvMapping>(),
   /** Gate before any load: untested until `csv_file.test` (or an auto-load) ran. */
@@ -439,6 +441,10 @@ export const csvFiles = pgTable('csv_files', {
     sql`${t.status} in ('pending_mapping', 'loading', 'loaded', 'partial', 'failed')`,
   ),
   check('csv_files_test_state_check', sql`${t.testState} in ('untested', 'passed', 'failed')`),
+  check(
+    'csv_files_duplicate_strategy_check',
+    sql`${t.duplicateStrategy} in ('merge', 'fill_blanks', 'overwrite')`,
+  ),
   index('csv_files_account_updated_id_idx').on(t.accountId, t.updatedAt, t.id),
 ]);
 

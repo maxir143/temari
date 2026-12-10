@@ -46,6 +46,7 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'csv_file.upload': 'leads:write',
   'csv_file.retag': 'leads:write',
   'csv_file.test': 'leads:write',
+  'csv_file.set_strategy': 'leads:write',
   'csv_file.start': 'leads:write',
   'csv_file.retry': 'leads:write',
   'csv.transform_preview': 'leads:read',

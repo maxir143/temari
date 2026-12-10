@@ -17,6 +17,10 @@ export type CsvTestState = z.infer<typeof CsvTestState>;
 export const CsvDelimiter = z.enum([',', ';', '\t']);
 export type CsvDelimiter = z.infer<typeof CsvDelimiter>;
 
+/** What a load does when a row's phone or email already belongs to a lead. */
+export const CsvDuplicateStrategy = z.enum(['merge', 'fill_blanks', 'overwrite']);
+export type CsvDuplicateStrategy = z.infer<typeof CsvDuplicateStrategy>;
+
 /**
  * A template offered on upload: the hash-bound saved one (`template_id` set, may
  * already be `proven`) or one built on the fly from header synonyms (`template_id` null).
@@ -41,6 +45,17 @@ export const csvFileTestSummary = z.object({
     target: z.string(),
     count: z.number().int().min(0),
   })),
+  /** Contact collisions the load would hit; a warning, never a failure. Capped at 50 each. */
+  duplicates: z.object({
+    in_file: z.array(z.object({
+      row_index: z.number().int().min(1),
+      other_row_index: z.number().int().min(1),
+    })),
+    existing: z.array(z.object({
+      row_index: z.number().int().min(1),
+      lead_count: z.number().int().min(0),
+    })),
+  }),
 });
 export type CsvFileTestSummary = z.infer<typeof csvFileTestSummary>;
 
@@ -61,6 +76,7 @@ export const csvFileUpload = {
     category: CsvTarget,
     csv: z.string().min(1).max(5_000_000),
     delimiter: CsvDelimiter.optional(),
+    duplicate_strategy: CsvDuplicateStrategy.default('merge'),
   }),
   output: z.object({
     file_id: z.uuid(),
@@ -99,6 +115,13 @@ export const csvFileStart = {
   name: 'csv_file.start',
   input: z.object({ file_id: z.uuid() }),
   output: z.object({ file_id: z.uuid(), status: CsvFileStatus }),
+} as const;
+
+/** Pick what a load does with rows whose contact already belongs to a lead. */
+export const csvFileSetStrategy = {
+  name: 'csv_file.set_strategy',
+  input: z.object({ file_id: z.uuid(), duplicate_strategy: CsvDuplicateStrategy }),
+  output: z.object({ file_id: z.uuid(), duplicate_strategy: CsvDuplicateStrategy }),
 } as const;
 
 /** Reset failed rows (or every non-loaded row) to pending and load them again. */

@@ -19,6 +19,10 @@ delimiter (`,` `;` or tab) from the first non-empty line.
 - attributes: the `attributes` headers, keyed by header name;
 - `source` is always `csv`.
 
+The `csv_file.*` path maps only the targets its mapping names: a column with no
+target is dropped by the engine and never reaches `lead.ingest` or
+`property.upsert` (no attributes, no external metadata).
+
 Empty contact cells are skipped. With no phone or email the mapper throws
 `sin teléfono ni correo`, so that row ends `blocked` and can be replayed after the
 mapping is fixed. Headers named in the mapping must exist in the file; an unknown

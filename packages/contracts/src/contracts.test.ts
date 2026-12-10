@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { events, queries } from './catalog.ts';
 import { authOtpVerify } from './commands/auth.ts';
 import { connectionCreate } from './commands/connection.ts';
-import { csvFieldMapping } from './commands/csv.ts';
+import { CSV_REQUIRED_GROUPS, CSV_SEPARATOR_OPTIONS, csvFieldMapping } from './commands/csv.ts';
 import { csvFileStart, csvFileTest, csvFileUpload } from './commands/csv-file.ts';
 import { suggestCsvMapping } from './csv-suggest.ts';
 import { leadIngest } from './commands/lead.ts';
@@ -116,8 +116,34 @@ describe('contracts', () => {
     expect(field({ ...base, columns: [] })).toBe(false);
     expect(field({ ...base, columns: ['A', 'B'], mode: 'chain' })).toBe(true);
     expect(field({ ...base, columns: ['A', 'B'], mode: 'concat' })).toBe(false);
-    expect(field({ ...base, columns: ['A', 'B'], mode: 'concat', separator: ', ' })).toBe(true);
-    expect(field({ ...base, columns: ['A'], mode: 'concat', separator: ', ' })).toBe(false);
+    expect(field({ ...base, columns: ['A', 'B'], mode: 'concat', separator: ',' })).toBe(true);
+    expect(field({ ...base, columns: ['A', 'B'], mode: 'concat', separator: '' })).toBe(true);
+    expect(field({ ...base, columns: ['A', 'B'], mode: 'concat', separator: ', ' })).toBe(false);
+    expect(field({ ...base, columns: ['A'], mode: 'concat', separator: ',' })).toBe(false);
+  });
+
+  it('offers one labeled entry per allowed separator', () => {
+    expect(CSV_SEPARATOR_OPTIONS.map((option) => option.value)).toEqual([' ', ',', ';', '-', '|', '']);
+    for (const option of CSV_SEPARATOR_OPTIONS) {
+      expect(option.label.trim()).not.toBe('');
+    }
+    expect(CSV_SEPARATOR_OPTIONS[1]?.label).toBe('Coma (,)');
+  });
+
+  it('keeps the required target groups per kind', () => {
+    expect(CSV_REQUIRED_GROUPS.filter((group) => group.target === 'lead'))
+      .toEqual([{ target: 'lead', anyOf: ['contacts.phone', 'contacts.email'], message: 'Se necesita teléfono o correo' }]);
+    expect(CSV_REQUIRED_GROUPS.filter((group) => group.target === 'property').map((group) => group.anyOf))
+      .toEqual([['name'], ['kind']]);
+  });
+
+  it('takes default and empty_if as chain ops instead of field props', () => {
+    const field = (value: unknown) => csvFieldMapping.safeParse(value).success;
+    const base = { target: 'name', columns: ['Nombre'] };
+
+    expect(field({ ...base, transforms: [{ op: 'default', value: 'Casa' }, { op: 'empty_if', values: ['N/A'] }] })).toBe(true);
+    expect(field({ ...base, transforms: [{ op: 'default', value: '' }] })).toBe(false);
+    expect(field({ ...base, transforms: [{ op: 'empty_if', values: [] }] })).toBe(false);
   });
 
   it('loads a csv file only by its own tested mapping', () => {

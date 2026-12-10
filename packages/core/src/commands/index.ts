@@ -14,6 +14,7 @@ import { csvMappingDeleteHandler, csvMappingSaveHandler } from './csv-mapping.ts
 import {
   csvFileRetagHandler,
   csvFileRetryHandler,
+  csvFileSetStrategyHandler,
   csvFileSettleHandler,
   csvFileStartHandler,
   csvFileTestHandler,
@@ -91,6 +92,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'csv_file.retag': csvFileRetagHandler,
     'csv_file.test': csvFileTestHandler,
     'csv_file.start': csvFileStartHandler,
+    'csv_file.set_strategy': csvFileSetStrategyHandler,
     'csv_file.retry': csvFileRetryHandler,
     'csv.transform_preview': csvTransformPreviewHandler,
     'csv_file.settle': csvFileSettleHandler,

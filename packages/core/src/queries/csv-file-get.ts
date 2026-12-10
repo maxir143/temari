@@ -50,6 +50,7 @@ export const csvFileGetHandler: QueryHandler = async (tx, input, ctx) => {
       columns_hash: file.columnsHash,
       row_count: file.rowCount,
       duplicate_count: file.duplicateCount,
+      duplicate_strategy: file.duplicateStrategy,
       status: file.status,
       loaded_count: file.loadedCount,
       failed_count: file.failedCount,

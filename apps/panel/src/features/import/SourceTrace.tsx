@@ -17,6 +17,8 @@ const OP_LABELS: Record<string, string> = {
   split: 'dividir',
   replace: 'reemplazar',
   enum_remap: 'equivalencias',
+  default: 'valor por defecto',
+  empty_if: 'vacío si',
 };
 
 /**

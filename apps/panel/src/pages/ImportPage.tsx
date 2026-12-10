@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import type { CsvTarget } from '@temari/contracts';
+import { type CsvTarget, type CsvDuplicateStrategy } from '@temari/contracts';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
@@ -19,6 +19,7 @@ import {
   fetchCsvFiles,
   previewCsvFile,
   retryCsvFile,
+  setCsvFileStrategy,
   startCsvFile,
   testCsvFile,
   uploadCsvFile,
@@ -39,6 +40,7 @@ import {
   fieldLabel,
   fieldsFromMapping,
   mappingIssues,
+  requiredGroupIssues,
   type FieldDraft,
 } from '../features/import/mapping';
 import { SourceTrace } from '../features/import/SourceTrace';
@@ -78,6 +80,13 @@ const STEPS: { id: Step; label: string }[] = [
 const MAX_CSV_CHARS = 5_000_000;
 const PREVIEW_SIZE = 10;
 
+/** Qué hace la carga con una fila cuyo contacto ya pertenece a un lead. */
+const STRATEGY_LABELS: Record<CsvDuplicateStrategy, string> = {
+  merge: 'Unir',
+  fill_blanks: 'Completar blancos',
+  overwrite: 'Sobrescribir',
+};
+
 function randomSeed(): number {
   return Math.floor(Math.random() * 4_294_967_295);
 }
@@ -101,6 +110,8 @@ export function ImportPage() {
   const [test, setTest] = useState<CsvTestResult | null>(null);
   // Lo que el servidor guardó al subir: filas nuevas y filas que ya existían.
   const [uploaded, setUploaded] = useState<{ row_count: number; duplicate_count: number } | null>(null);
+  // Estrategia elegida en el paso de prueba; null = la del archivo en el servidor.
+  const [strategyOverride, setStrategyOverride] = useState<CsvDuplicateStrategy | null>(null);
 
   // Detalle del historial.
   const [detailId, setDetailId] = useState<string | null>(null);
@@ -115,7 +126,9 @@ export function ImportPage() {
 
   const filesQuery = useQuery({ queryKey: importKeys.files, queryFn: fetchCsvFiles });
   const wizardTracking = view === 'wizard' && (step === 'progress' || step === 'results');
-  const activeFileId = view === 'file' ? detailId : wizardTracking ? fileId : null;
+  // El paso de prueba también lee el archivo: la estrategia de duplicados vive ahí.
+  const wizardReading = wizardTracking || (view === 'wizard' && step === 'test');
+  const activeFileId = view === 'file' ? detailId : wizardReading ? fileId : null;
 
   const fileQuery = useQuery({
     queryKey: importKeys.file(activeFileId ?? 'none'),
@@ -136,6 +149,7 @@ export function ImportPage() {
 
   const mapping = useMemo(() => buildMapping(fields), [fields]);
   const issues = useMemo(() => mappingIssues(fields), [fields]);
+  const requiredIssues = useMemo(() => requiredGroupIssues(category, fields), [category, fields]);
   const mappingKey = useMemo(() => JSON.stringify(mapping), [mapping]);
   const debouncedKey = useDebounced(mappingKey, 400);
   const debouncedMapping = useMemo(() => JSON.parse(debouncedKey) as typeof mapping, [debouncedKey]);
@@ -178,6 +192,7 @@ export function ImportPage() {
       setSeed(randomSeed());
       setOffset(0);
       setTest(null);
+      setStrategyOverride(null);
       // Todas las filas ya estaban importadas: no hay nada que mapear ni cargar.
       setStep(result.row_count === 0 && result.duplicate_count > 0 ? 'nothing' : 'mapping');
       setView('wizard');
@@ -196,6 +211,17 @@ export function ImportPage() {
     gcTime: 0,
     onSuccess: async () => {
       setStep('progress');
+      await queryClient.invalidateQueries({ queryKey: importKeys.files });
+    },
+  });
+
+  // Se dispara al elegir; no toca el resultado del test, solo la carga siguiente.
+  const strategyMutation = useMutation({
+    mutationFn: (input: { fileId: string; strategy: CsvDuplicateStrategy }) =>
+      setCsvFileStrategy(input.fileId, input.strategy),
+    gcTime: 0,
+    onSuccess: async (_result, input) => {
+      await queryClient.invalidateQueries({ queryKey: importKeys.file(input.fileId) });
       await queryClient.invalidateQueries({ queryKey: importKeys.files });
     },
   });
@@ -226,11 +252,13 @@ export function ImportPage() {
     setOffset(0);
     setTest(null);
     setUploaded(null);
+    setStrategyOverride(null);
     setFileError(null);
     uploadMutation.reset();
     testMutation.reset();
     startMutation.reset();
     retryMutation.reset();
+    strategyMutation.reset();
   }
 
   async function onFileChange(event: ChangeEvent<HTMLInputElement>) {
@@ -259,6 +287,7 @@ export function ImportPage() {
     setFileId(null);
     setTest(null);
     setUploaded(null);
+    setStrategyOverride(null);
     uploadMutation.reset();
   }
 
@@ -303,6 +332,7 @@ export function ImportPage() {
       setProvenTemplate(null);
       setTest(null);
       setUploaded(null);
+      setStrategyOverride(null);
       setAdjusting(true);
       setSeed(randomSeed());
       setOffset(0);
@@ -328,7 +358,10 @@ export function ImportPage() {
 
   const mappedCount = mapping.fields.length;
   const mappedColumns = new Set(mapping.fields.flatMap((field) => field.columns));
-  const unmappedCount = columns.filter((column) => !mappedColumns.has(column)).length;
+  const unmappedColumns = columns.filter((column) => !mappedColumns.has(column));
+  const unmappedCount = unmappedColumns.length;
+  const duplicateStrategy: CsvDuplicateStrategy =
+    strategyOverride ?? fileQuery.data?.file.duplicate_strategy ?? 'merge';
   const sampleRow = preview.data?.rows[0];
   const previewRows = preview.data?.rows ?? [];
   const startBlocked = startBlockedReason(test) !== null;
@@ -506,11 +539,36 @@ export function ImportPage() {
                 falta volver a mapear.
               </p>
             ) : (
-              <p className="text-sm text-muted-foreground">
-                {mappedCount} {mappedCount === 1 ? 'campo mapeado' : 'campos mapeados'} ·{' '}
-                {unmappedCount} {unmappedCount === 1 ? 'columna sin mapear' : 'columnas sin mapear'}
-                {unmappedCount > 0 && ' (se guardan en cada registro, sin perder el valor original)'}.
-              </p>
+              <div className="space-y-1">
+                <p className="text-sm text-muted-foreground">
+                  {mappedCount} {mappedCount === 1 ? 'campo mapeado' : 'campos mapeados'} ·{' '}
+                  {unmappedCount} {unmappedCount === 1 ? 'columna sin mapear' : 'columnas sin mapear'}
+                  {unmappedCount > 0 && ' (no se guardan)'}.
+                </p>
+                {unmappedCount > 0 && (
+                  <details className="text-xs text-muted-foreground">
+                    <summary className="cursor-pointer">Ver columnas</summary>
+                    <ul className="mt-1 flex flex-wrap gap-1">
+                      {unmappedColumns.map((column) => (
+                        <li key={column} className="border border-border px-1 font-mono">
+                          {column.trim() === '' ? '(columna sin nombre)' : column}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+              </div>
+            )}
+
+            {requiredIssues.length > 0 && (
+              <div role="alert" className="space-y-1 border border-destructive p-3 text-sm text-destructive">
+                <p className="font-semibold">Mapeo incompleto:</p>
+                <ul className="list-disc pl-5">
+                  {requiredIssues.map((issue) => (
+                    <li key={issue}>{issue}</li>
+                  ))}
+                </ul>
+              </div>
             )}
 
             {issues.length > 0 && (
@@ -680,6 +738,57 @@ export function ImportPage() {
                 {importErrorMessage(testMutation.error, 'No pudimos probar el archivo. Inténtalo de nuevo.')}
               </p>
             )}
+
+            {test &&
+              (test.duplicates.in_file.length > 0 || test.duplicates.existing.length > 0) && (
+                <div className="space-y-2 border border-border bg-card p-3 text-sm">
+                  <p role="status">
+                    {[
+                      test.duplicates.in_file.length > 0
+                        ? `${test.duplicates.in_file.length} ${
+                            test.duplicates.in_file.length === 1
+                              ? 'par de filas duplicadas'
+                              : 'pares de filas duplicadas'
+                          } en el archivo`
+                        : null,
+                      test.duplicates.existing.length > 0
+                        ? `${test.duplicates.existing.length} ${
+                            test.duplicates.existing.length === 1
+                              ? 'fila coincide'
+                              : 'filas coinciden'
+                          } con leads ya cargados`
+                        : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Label htmlFor="csv-duplicate-strategy">Al cargar duplicados</Label>
+                    <Select
+                      value={duplicateStrategy}
+                      onValueChange={(value) => {
+                        const next = value as CsvDuplicateStrategy;
+                        setStrategyOverride(next);
+                        if (fileId) strategyMutation.mutate({ fileId, strategy: next });
+                      }}
+                    >
+                      <SelectTrigger id="csv-duplicate-strategy" size="sm" className="w-48">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {Object.entries(STRATEGY_LABELS).map(([value, label]) => (
+                          <SelectItem key={value} value={value}>{label}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  {strategyMutation.isError && (
+                    <p role="alert" className="text-destructive">
+                      {importErrorMessage(strategyMutation.error, 'No pudimos guardar la estrategia.')}
+                    </p>
+                  )}
+                </div>
+              )}
 
             {test?.passed && (
               <div role="status" className="space-y-1 border border-green p-3 text-sm">

@@ -134,6 +134,53 @@ describe('CSV file load through the worker', () => {
     expect(await db.select().from(schema.leads)).toHaveLength(2);
   });
 
+  it('passes the file duplicate strategy to the lead loader', async () => {
+    const duplicateCsv = [
+      'Nombre,Correo,Telefono',
+      'Marta Escobar,marta@example.test,55 1234 5678',
+    ].join('\n');
+    const strategyMapping = {
+      fields: [
+        { target: 'name', columns: ['Nombre'], mode: 'single' },
+        { target: 'contacts.email', columns: ['Correo'], mode: 'single' },
+        { target: 'contacts.phone', columns: ['Telefono'], mode: 'single' },
+      ],
+    };
+
+    for (const strategy of ['merge', 'fill_blanks', 'overwrite'] as const) {
+      const local = await createTestDb();
+      await local.insert(schema.accounts).values({
+        id: accountId, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+      });
+      await executeCommand(local, 'lead.ingest', {
+        name: 'Ana',
+        contacts: [{ kind: 'email', value: 'marta@example.test' }],
+        source: 'api',
+      }, ctx);
+      const { file_id: fileId } = await executeCommand(local, 'csv_file.upload', {
+        name: 'export.csv', category: 'lead', csv: duplicateCsv,
+      }, ctx) as { file_id: string };
+      await executeCommand(local, 'csv_file.set_strategy', {
+        file_id: fileId, duplicate_strategy: strategy,
+      }, ctx);
+      await executeCommand(local, 'csv_file.test', {
+        file_id: fileId, mapping: strategyMapping,
+      }, ctx);
+      await executeCommand(local, 'csv_file.start', { file_id: fileId }, ctx);
+      await drain(local);
+
+      const [lead] = await local.select().from(schema.leads);
+      const contacts = await local.select().from(schema.leadContacts);
+      expect([strategy, lead?.name, contacts.length]).toEqual([
+        strategy,
+        strategy === 'overwrite' ? 'Marta Escobar' : 'Ana',
+        strategy === 'merge' ? 1 : 2,
+      ]);
+      const [file] = await local.select().from(schema.csvFiles);
+      expect(file).toMatchObject({ status: 'loaded', loadedCount: 1 });
+    }
+  });
+
   it('retag requeues the failed rows under the new category', async () => {
     const fileId = await uploadedFileId(db);
     await startFile(db, fileId);

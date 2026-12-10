@@ -91,7 +91,6 @@ export function csvLeadMapper(payload: unknown): LeadInput {
   return {
     ...(textValue(values.name) ? { name: textValue(values.name) } : {}),
     ...(textValue(values.source_ref) ? { source_ref: textValue(values.source_ref) } : {}),
-    ...(record(values.attributes) ? { attributes: record(values.attributes) } : {}),
     ...(consent && Object.keys(consent).length > 0
       ? {
         consent: {
@@ -138,23 +137,6 @@ function propertyKind(value: string | undefined): PropertyInput['kind'] {
   return kind;
 }
 
-/**
- * The preserved metadata dump is arbitrary CSV columns; `property.upsert` takes
- * at most 12 scalar entries. Non-scalars become JSON text, the raw row keeps the rest.
- * shortcut: only the first 12 unmapped columns reach external metadata, widen the
- * contract when a full column dump has to be queryable.
- */
-function propertyMetadata(value: unknown): NonNullable<PropertyInput['external']>['metadata'] {
-  const out: Record<string, string | number | boolean> = {};
-  for (const [key, entry] of Object.entries(record(value) ?? {}).slice(0, 12)) {
-    const name = key.slice(0, 40);
-    if (typeof entry === 'string') out[name] = entry.slice(0, 500);
-    else if (typeof entry === 'number' || typeof entry === 'boolean') out[name] = entry;
-    else if (entry !== null && entry !== undefined) out[name] = JSON.stringify(entry).slice(0, 500);
-  }
-  return Object.keys(out).length > 0 ? out : undefined;
-}
-
 function numberValue(value: unknown): number | undefined {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   const text = textValue(value);
@@ -184,7 +166,6 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
 
   const externalValues = record(values.external);
   const externalId = textValue(externalValues?.external_id) ?? `csv:${row_index}`;
-  const metadata = propertyMetadata(values.metadata);
   const status = textValue(values.status);
 
   return {
@@ -192,7 +173,6 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
       source: 'csv',
       external_id: externalId,
       observed_at: new Date().toISOString(),
-      ...(metadata ? { metadata } : {}),
     },
     kind,
     ...(textValue(values.subtype) ? { subtype: textValue(values.subtype) } : {}),

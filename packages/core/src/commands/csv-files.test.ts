@@ -80,6 +80,10 @@ type TestResult = {
   passed: boolean;
   error_rows: { row_index: number; errors: string[] }[];
   column_summary: { target: string; count: number }[];
+  duplicates: {
+    in_file: { row_index: number; other_row_index: number }[];
+    existing: { row_index: number; lead_count: number }[];
+  };
 };
 
 function runTest(db: Db, fileId: string, runMapping: CsvMapping, seed?: number) {
@@ -331,6 +335,7 @@ describe('csv_file.test', () => {
         { target: 'name', count: 5 },
         { target: 'contacts.email', count: 5 },
       ],
+      duplicates: { in_file: [], existing: [] },
     });
     const [file] = await db.select().from(csvFiles);
     expect(file).toMatchObject({
@@ -342,6 +347,7 @@ describe('csv_file.test', () => {
       tested: 5,
       error_rows: [],
       column_summary: result.column_summary,
+      duplicates: { in_file: [], existing: [] },
     });
     // The gate reads; it never loads.
     const rows = await db.select().from(inboundRecords);
@@ -353,17 +359,23 @@ describe('csv_file.test', () => {
     const { file_id } = await upload(db);
 
     const result = await runTest(db, file_id, {
-      fields: [{
-        target: 'source_ref',
-        columns: ['Recámaras'],
-        mode: 'single',
-        transforms: [{ op: 'parse_number' }],
-      }],
+      fields: [
+        { target: 'contacts.email', columns: ['Correo'], mode: 'single' },
+        {
+          target: 'source_ref',
+          columns: ['Recámaras'],
+          mode: 'single',
+          transforms: [{ op: 'parse_number' }],
+        },
+      ],
     });
 
     // Row 3 has an empty bedroom count: null, and it does not fail the gate.
     expect(result).toMatchObject({ tested: 5, passed: true, error_rows: [] });
-    expect(result.column_summary).toEqual([{ target: 'source_ref', count: 4 }]);
+    expect(result.column_summary).toEqual([
+      { target: 'contacts.email', count: 5 },
+      { target: 'source_ref', count: 4 },
+    ]);
     const [file] = await db.select().from(csvFiles);
     expect(file?.testState).toBe('passed');
   });
@@ -392,6 +404,103 @@ describe('csv_file.test', () => {
     await expect(executeCommand(db, 'csv_file.test', {
       file_id,
       mapping: { fields: [{ target: 'nope', columns: ['Nombre'], mode: 'single' }] },
+    }, writeCtx)).rejects.toMatchObject({ code: 'invalid_input' });
+  });
+
+  it('rejects every row when a required target group is unmapped', async () => {
+    const { file_id } = await upload(db);
+
+    const result = await runTest(db, file_id, {
+      fields: [{ target: 'name', columns: ['Nombre'], mode: 'single' }],
+    });
+
+    expect(result.passed).toBe(false);
+    expect(result.error_rows).toEqual(Array.from({ length: 5 }, (_, index) => ({
+      row_index: index + 1,
+      errors: ['Mapeo incompleto — Se necesita teléfono o correo'],
+    })));
+    const [file] = await db.select().from(csvFiles);
+    expect(file?.testState).toBe('failed');
+  });
+
+  it('warns about an in-file contact collision without failing the test', async () => {
+    const { file_id } = await upload(db, 'lead', [
+      'Nombre,Correo',
+      'Ana,ana@example.test',
+      'Ana otra,ana@example.test',
+      'Luis,luis@example.test',
+    ].join('\n'));
+
+    const result = await runTest(db, file_id, mapping);
+
+    expect(result.passed).toBe(true);
+    expect(result.error_rows).toEqual([]);
+    expect(result.duplicates).toEqual({
+      in_file: [{ row_index: 2, other_row_index: 1 }],
+      existing: [],
+    });
+  });
+
+  it('warns when a row\'s contact already belongs to a lead', async () => {
+    await executeCommand(db, 'lead.ingest', {
+      name: 'Ana',
+      contacts: [{ kind: 'email', value: 'marta@example.test' }],
+      source: 'api',
+    }, writeCtx);
+    const { file_id } = await upload(db);
+
+    const result = await runTest(db, file_id, mapping);
+
+    expect(result.passed).toBe(true);
+    expect(result.duplicates.existing).toEqual([{ row_index: 1, lead_count: 1 }]);
+  });
+
+  it('reports no duplicates when every row was already stored', async () => {
+    await upload(db);
+    const { file_id, row_count: rowCount } = await upload(db);
+    expect(rowCount).toBe(0);
+
+    const result = await runTest(db, file_id, mapping);
+
+    expect(result).toMatchObject({
+      tested: 0,
+      passed: true,
+      duplicates: { in_file: [], existing: [] },
+    });
+  });
+});
+
+describe('csv_file.set_strategy', () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await createTestDb();
+    await db.insert(accounts).values({
+      id: accountId, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+    });
+  });
+
+  it('stores the strategy while the file waits for a mapping', async () => {
+    const { file_id } = await upload(db);
+    const listed = await executeQuery(db, 'csv_file.list', {}, readCtx) as {
+      items: { duplicate_strategy: string }[];
+    };
+    expect(listed.items[0]?.duplicate_strategy).toBe('merge');
+
+    const result = await executeCommand(db, 'csv_file.set_strategy', {
+      file_id, duplicate_strategy: 'fill_blanks',
+    }, writeCtx) as { duplicate_strategy: string };
+    expect(result.duplicate_strategy).toBe('fill_blanks');
+    const [file] = await db.select().from(csvFiles);
+    expect(file?.duplicateStrategy).toBe('fill_blanks');
+  });
+
+  it('refuses to change the strategy once the file started loading', async () => {
+    const { file_id } = await upload(db);
+    await passTestAndStart(db, file_id, mapping);
+
+    await expect(executeCommand(db, 'csv_file.set_strategy', {
+      file_id, duplicate_strategy: 'overwrite',
     }, writeCtx)).rejects.toMatchObject({ code: 'invalid_input' });
   });
 });

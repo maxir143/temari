@@ -9,12 +9,6 @@ import {
   type TransformOpName,
 } from '@temari/contracts';
 
-/** The jsonb root each kind keeps unmapped columns in; never a mapping target. */
-export const PRESERVED_ROOT: Record<CsvTarget, string> = {
-  lead: 'attributes',
-  property: 'metadata',
-};
-
 export type MappedRow = {
   values: Record<string, unknown>;
   errors: string[];
@@ -190,6 +184,16 @@ export function applyTransform(
         ? { error: `unmapped value: ${text}` }
         : { value: mapped };
     }
+    case 'default':
+      return { value: text === '' ? transform.value : value };
+    case 'empty_if': {
+      const lowered = text.trim().toLowerCase();
+      return {
+        value: transform.values.some((candidate) => candidate.trim().toLowerCase() === lowered)
+          ? ''
+          : text,
+      };
+    }
     default:
       return assertNever(transform);
   }
@@ -220,18 +224,15 @@ function applyField(
       resolved: trimmed === '' ? null : raw,
     };
   }
-  // nullIf is an explicit "no value" sentinel: it wins over the default.
-  if ((field.nullIf ?? []).includes(trimmed)) return { value: null };
-
   const transforms = field.transforms ?? [];
   const empty = trimmed === '';
-  // An empty cell with no default skips the transforms, unless one joins other columns.
-  if (empty && field.default === undefined
-    && !transforms.some((transform) => transform.op === 'concat')) {
+  // An empty cell skips the chain unless an op fills it itself or joins other columns.
+  if (empty && !transforms.some((transform) => transform.op === 'concat'
+    || TRANSFORM_OP_META[transform.op].runsOnEmpty === true)) {
     return { value: null };
   }
 
-  let value: unknown = empty ? field.default ?? '' : raw;
+  let value: unknown = empty ? '' : raw;
 
   for (const transform of transforms) {
     const before = value;
@@ -246,39 +247,11 @@ function applyField(
   return { value };
 }
 
-/**
- * Columns no mapping reads are preserved verbatim in the kind's jsonb root, so
- * a wide CSV loses nothing. Only a whole-cell JSON object/array is parsed; any
- * other cell stays the raw string, and an empty cell is left out.
- */
-export function preserveUnmapped(
-  row: Record<string, string>,
-  mapping: CsvMapping,
-  _target: CsvTarget,
-): Record<string, unknown> {
-  const preserved: Record<string, unknown> = {};
-  for (const header of unmappedHeaders(mapping, Object.keys(row))) {
-    const text = (row[header] ?? '').trim();
-    if (text === '') continue;
-    let value: unknown = text;
-    if (/^[[{]/.test(text)) {
-      try {
-        const parsed: unknown = JSON.parse(text);
-        if (typeof parsed === 'object' && parsed !== null) value = parsed;
-      } catch {
-        // Not JSON: keep the cell text as it came.
-      }
-    }
-    preserved[header] = value;
-  }
-  return preserved;
-}
-
 /** Map one CSV row to the neutral values a target needs. A bad cell becomes null + an error. */
 export function applyMapping(
   row: Record<string, string>,
   mapping: CsvMapping,
-  target: CsvTarget,
+  _target: CsvTarget,
   opts?: { trace?: boolean },
 ): MappedRow {
   const values: Record<string, unknown> = {};
@@ -296,21 +269,8 @@ export function applyMapping(
     }
   }
 
-  const root = PRESERVED_ROOT[target];
-  const preserved = preserveUnmapped(row, mapping, target);
-  const explicit = values[root];
-  if (Object.keys(preserved).length > 0) {
-    // An explicitly mapped key under the same root still wins.
-    values[root] = {
-      ...preserved,
-      ...(typeof explicit === 'object' && explicit !== null && !Array.isArray(explicit)
-        ? explicit as Record<string, unknown>
-        : {}),
-    };
-  }
   return trace ? { values, errors, trace } : { values, errors };
 }
-
 /** Mapping fields whose origin columns (any of them) are not in the header row. */
 export function mappingColumnErrors(mapping: CsvMapping, headers: string[]): string[] {
   const known = new Set(headers);

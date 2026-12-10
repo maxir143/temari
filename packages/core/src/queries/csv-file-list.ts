@@ -20,6 +20,7 @@ export const csvFileListHandler: QueryHandler = async (tx, input, ctx) => {
       columns_hash: row.columnsHash,
       row_count: row.rowCount,
       duplicate_count: row.duplicateCount,
+      duplicate_strategy: row.duplicateStrategy,
       status: row.status,
       loaded_count: row.loadedCount,
       failed_count: row.failedCount,

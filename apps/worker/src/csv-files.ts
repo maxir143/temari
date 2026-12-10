@@ -3,6 +3,7 @@ import {
   accountFromSource,
   csvFileLoadV1,
   type CommandName,
+  type CsvDuplicateStrategy,
   type CsvTarget,
   type EventEnvelope,
   type EventType,
@@ -48,6 +49,7 @@ export async function loadCsvFileBatch(
   const ctx = workerContext(accountId, envelope);
   const mapping = work.template.mapping;
   const category = work.file.category as CsvTarget;
+  const strategy = work.file.duplicateStrategy as CsvDuplicateStrategy;
 
   for (const row of work.rows) {
     const { row: values, row_index: rowIndex } = csvRowPayload(row.payload);
@@ -71,7 +73,11 @@ export async function loadCsvFileBatch(
         inbound_record_id: row.id,
         ...neutral,
       }, ctx, handlers);
-      await executeCommand(db, 'inbound.load', { inbound_record_id: row.id }, ctx, handlers);
+      await executeCommand(db, 'inbound.load', {
+        inbound_record_id: row.id,
+        // Properties upsert by external_id; ingest ignores it there.
+        duplicate_strategy: strategy,
+      }, ctx, handlers);
     } catch (error) {
       // One row the mapper or the target rejects is flagged and skipped; the file keeps loading.
       if (error instanceof RetryableError) throw error;

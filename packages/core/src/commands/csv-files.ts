@@ -1,7 +1,9 @@
 import {
+  CSV_REQUIRED_GROUPS,
   csvFileRetag,
   csvFileRetry,
   csvFileSettle,
+  csvFileSetStrategy,
   csvFileStart,
   csvFileTest,
   csvFileUpload,
@@ -14,9 +16,10 @@ import {
 } from '@temari/contracts';
 import { and, asc, eq, inArray, ne } from 'drizzle-orm';
 import { chunks } from '../db/chunks.ts';
-import { csvFiles, csvMappings, inboundRecords } from '../db/schema.ts';
+import { accounts, csvFiles, csvMappings, inboundRecords, leadContacts } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
+import { normalizeEmail, normalizePhone } from '../leads/normalize.ts';
 import { columnsHash, parseCsv, type CsvDelimiter } from '../ingestion/csv-parse.ts';
 import { csvRowPayload, type CsvRowPayload } from '../ingestion/csv-files.ts';
 import {
@@ -34,6 +37,7 @@ import {
 
 const INSERT_CHUNK = 500;
 const TEST_ROWS = 100;
+const DUPLICATE_ROWS = 50;
 const SUGGESTED_TEMPLATE_NAME = 'Sugerencia automática';
 
 type CsvFileRow = typeof csvFiles.$inferSelect;
@@ -175,37 +179,142 @@ function valueAt(values: Record<string, unknown>, path: string): unknown {
   return node;
 }
 
+/** Normalized phone/email of one sampled row, ready to compare with stored contacts. */
+type RowContacts = { row_index: number; contacts: Array<{ kind: 'phone' | 'email'; value: string }> };
+
+async function rowContacts(
+  tx: Tx,
+  accountId: string,
+  picked: Array<{ row_index: number; values: Record<string, unknown> }>,
+): Promise<RowContacts[]> {
+  const [account] = await tx
+    .select({ country: accounts.country })
+    .from(accounts)
+    .where(eq(accounts.id, accountId))
+    .limit(1);
+  if (!account) return [];
+
+  return picked.map(({ row_index: rowIndex, values }) => {
+    const contacts: RowContacts['contacts'] = [];
+    const phone = valueAt(values, 'contacts.phone');
+    const email = valueAt(values, 'contacts.email');
+    if (typeof phone === 'string' && phone.trim()) {
+      const normalized = normalizePhone(phone, account.country);
+      if (normalized) contacts.push({ kind: 'phone', value: normalized });
+    }
+    if (typeof email === 'string' && email.trim()) {
+      const normalized = normalizeEmail(email);
+      if (normalized) contacts.push({ kind: 'email', value: normalized });
+    }
+    return { row_index: rowIndex, contacts };
+  });
+}
+
+/**
+ * Contact collisions a lead load would hit. A warning only: the first row of a pair
+ * wins in-file, and an existing lead's count says how many leads share the contact.
+ */
+async function findDuplicates(
+  tx: Tx,
+  accountId: string,
+  picked: Array<{ row_index: number; values: Record<string, unknown> }>,
+): Promise<CsvFileTestSummary['duplicates']> {
+  const rows = await rowContacts(tx, accountId, picked);
+
+  const firstRow = new Map<string, number>();
+  const inFile: CsvFileTestSummary['duplicates']['in_file'] = [];
+  for (const row of rows) {
+    for (const contact of row.contacts) {
+      const key = `${contact.kind}:${contact.value}`;
+      const other = firstRow.get(key);
+      if (other === undefined) {
+        firstRow.set(key, row.row_index);
+      } else if (inFile.length < DUPLICATE_ROWS) {
+        inFile.push({ row_index: row.row_index, other_row_index: other });
+      }
+    }
+  }
+
+  const values = [...new Set(rows.flatMap((row) => row.contacts.map((contact) => contact.value)))];
+  const existing: CsvFileTestSummary['duplicates']['existing'] = [];
+  if (values.length === 0) return { in_file: inFile, existing };
+
+  const stored = await tx
+    .select({ kind: leadContacts.kind, value: leadContacts.value, leadId: leadContacts.leadId })
+    .from(leadContacts)
+    .where(and(
+      eq(leadContacts.accountId, accountId),
+      inArray(leadContacts.kind, ['phone', 'email']),
+      inArray(leadContacts.value, values),
+    ));
+  const leadsByContact = new Map<string, Set<string>>();
+  for (const contact of stored) {
+    const key = `${contact.kind}:${contact.value}`;
+    const leadIds = leadsByContact.get(key) ?? new Set<string>();
+    leadIds.add(contact.leadId);
+    leadsByContact.set(key, leadIds);
+  }
+
+  for (const row of rows) {
+    if (existing.length >= DUPLICATE_ROWS) break;
+    const leadIds = new Set<string>();
+    for (const contact of row.contacts) {
+      for (const leadId of leadsByContact.get(`${contact.kind}:${contact.value}`) ?? []) {
+        leadIds.add(leadId);
+      }
+    }
+    if (leadIds.size > 0) existing.push({ row_index: row.row_index, lead_count: leadIds.size });
+  }
+
+  return { in_file: inFile, existing };
+}
+
 /**
  * The gate: map up to 100 seeded rows through the real pipeline and report what it
  * rejected. Deterministic for one seed; writes nothing.
  */
-function testRows(
+async function testRows(
+  tx: Tx,
+  accountId: string,
   rows: CsvRowPayload[],
   mapping: CsvMapping,
   category: CsvTarget,
   seed: number,
-): CsvFileTestSummary {
+): Promise<CsvFileTestSummary> {
   const picked = seededShuffle(rows.length, seed)
     .slice(0, TEST_ROWS)
-    .map((index) => rows[index]!);
+    .map((index) => rows[index]!)
+    // File order keeps the duplicate report stable across seeds.
+    .sort((left, right) => left.row_index - right.row_index);
+  // A required target nobody mapped rejects every row: the load would hit it too.
+  const mapped = new Set(mapping.fields.map((field) => field.target));
+  const missing = CSV_REQUIRED_GROUPS
+    .filter((group) => group.target === category && !group.anyOf.some((path) => mapped.has(path)))
+    .map((group) => `Mapeo incompleto — ${group.message}`);
+
   const errorRows: CsvFileTestSummary['error_rows'] = [];
   const counts = new Map(mapping.fields.map((field) => [field.target, 0]));
+  const values: Array<{ row_index: number; values: Record<string, unknown> }> = [];
   for (const { row, row_index: rowIndex } of picked) {
-    const mapped = applyMapping(row, mapping, category);
-    if (mapped.errors.length > 0) errorRows.push({ row_index: rowIndex, errors: mapped.errors });
+    const result = applyMapping(row, mapping, category);
+    const errors = [...missing, ...result.errors];
+    if (errors.length > 0) errorRows.push({ row_index: rowIndex, errors });
+    values.push({ row_index: rowIndex, values: result.values });
     for (const field of mapping.fields) {
-      const value = valueAt(mapped.values, field.target);
+      const value = valueAt(result.values, field.target);
       if (value !== null && value !== undefined && value !== '') {
         counts.set(field.target, counts.get(field.target)! + 1);
       }
     }
   }
-  // The pick is seeded; the report stays in file order.
-  errorRows.sort((left, right) => left.row_index - right.row_index);
   return {
     tested: picked.length,
     error_rows: errorRows,
     column_summary: [...counts].map(([target, count]) => ({ target, count })),
+    // Properties upsert by external_id, so only leads can collide on a contact.
+    duplicates: category === 'lead'
+      ? await findDuplicates(tx, accountId, values)
+      : { in_file: [], existing: [] },
   };
 }
 
@@ -225,7 +334,9 @@ export const csvFileUploadHandler: Handler = async (tx, input, ctx) => {
   const fileId = newId();
   const rows = csv.rows.map((row, index) => ({ row, row_index: index + 1 }));
   // Auto-load is earned: the proven template must map the first 100 rows cleanly too.
-  const autoTest = template?.proven ? testRows(rows, template.mapping, parsed.category, 0) : null;
+  const autoTest = template?.proven
+    ? await testRows(tx, ctx.accountId, rows, template.mapping, parsed.category, 0)
+    : null;
   const autoLoad = autoTest !== null && testPassed(autoTest);
   const status: CsvFileStatus = autoLoad ? 'loading' : 'pending_mapping';
 
@@ -237,6 +348,7 @@ export const csvFileUploadHandler: Handler = async (tx, input, ctx) => {
     columnsHash: hash,
     rowCount: csv.rows.length,
     status,
+    duplicateStrategy: parsed.duplicate_strategy,
     mapping: autoLoad ? template!.mapping : null,
     testState: autoTest ? (autoLoad ? 'passed' : 'failed') : 'untested',
     testSummary: autoTest,
@@ -328,7 +440,7 @@ export const csvFileRetagHandler: Handler = async (tx, input, ctx) => {
   const template = await findTemplate(tx, ctx.accountId, parsed.category, file.columnsHash);
   // A proven template may re-load the file, but only through the same test gate.
   const autoTest = template?.proven
-    ? testRows(await storedRows(tx, file.id), template.mapping, parsed.category, 0)
+    ? await testRows(tx, ctx.accountId, await storedRows(tx, file.id), template.mapping, parsed.category, 0)
     : null;
   const autoLoad = autoTest !== null && testPassed(autoTest);
   const status: CsvFileStatus = autoLoad ? 'loading' : 'pending_mapping';
@@ -360,7 +472,7 @@ export const csvFileTestHandler: Handler = async (tx, input, ctx) => {
   requireProperty(ctx, category);
   checkMapping(parsed.mapping, category);
 
-  const test = testRows(await storedRows(tx, file.id), parsed.mapping, category, parsed.seed);
+  const test = await testRows(tx, ctx.accountId, await storedRows(tx, file.id), parsed.mapping, category, parsed.seed);
   const passed = testPassed(test);
 
   await tx.update(csvFiles)
@@ -397,6 +509,26 @@ export const csvFileStartHandler: Handler = async (tx, input, ctx) => {
   return {
     output: { file_id: file.id, status: 'loading' as const },
     events: [loadEvent(ctx.accountId, file.id)],
+  };
+};
+
+/** Pick the duplicate strategy while the file still waits for a mapping. */
+export const csvFileSetStrategyHandler: Handler = async (tx, input, ctx) => {
+  const parsed = csvFileSetStrategy.input.parse(input);
+  if (!ctx.accountId) throw new CommandError('forbidden');
+
+  const file = await loadFile(tx, ctx.accountId, parsed.file_id);
+  if (file.status !== 'pending_mapping') {
+    throw new CommandError('invalid_input', 'file is no longer editable');
+  }
+
+  await tx.update(csvFiles)
+    .set({ duplicateStrategy: parsed.duplicate_strategy, updatedAt: new Date() })
+    .where(eq(csvFiles.id, file.id));
+
+  return {
+    output: { file_id: file.id, duplicate_strategy: parsed.duplicate_strategy },
+    events: [],
   };
 };
 

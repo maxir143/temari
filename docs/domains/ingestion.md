@@ -35,7 +35,7 @@ Move every inbound payload through the three [ETL phases](../glossary.md) — ex
 - **A field reads its value from `columns` by `mode`: `single` one column, `chain` the first non-empty column in order, `concat` the non-empty ones joined by `separator`; the transforms then run on that resolved value** — a file with three phone columns maps without a JS snippet, and `default` stays the fallback for an all-empty source.
 - **Every column of a chain or concat source counts as mapped** — a column listed as a fallback must not also land in the preserved jsonb dump.
 - **`trace: true` makes `csv.transform_preview` return, per field, the source columns and each op's `before → after`** — the panel shows the live sample strip, and a load pays nothing for it.
-- **Every unmapped column is preserved automatically in the kind's jsonb root (lead `attributes`, property `metadata`), a whole-cell JSON object or array parsed, any other cell kept as text, an empty cell skipped** — a column nobody mapped must not lose its data; the panel folds them into a count in the mapping summary.
+- **An unmapped column is not saved; the raw row in `inbound_records.payload.row` is the backfill structure** — a wide file must not dump vendor garbage into a lead, and a later mapping recovers the cell from the stored row.
 - **The CSV delimiter is auto-detected (`;`, tab) from the header line and can be overridden at upload** — spreadsheets exported on this market arrive semicolon-separated and must parse without a manual step.
 - **Every transform op declares its input and output kind in `TRANSFORM_OP_META`; a chain op that cannot read the previous output is refused server-side and filtered in the panel** — a dead chain must fail at config time, not at load.
 - **Upload suggests a mapping from canonical header synonyms; a proven columns-hash template takes precedence** — auto-mapping is a service concern: the panel shows the suggestion, it never re-derives it.
@@ -50,6 +50,10 @@ Move every inbound payload through the three [ETL phases](../glossary.md) — ex
 - **A CSV row that fails mapping, the mapper or the target is marked `failed` with its errors and skipped** — one bad row must not abort the file or repeat the other rows.
 - **The file settles only when no row is pending: `loaded`, `partial` or `failed`; a template becomes `proven` once a run loaded a row** — progress must be readable without counting rows, and only a template that actually worked auto-loads.
 - **The worker loads at most 500 pending rows per run and re-emits the file event while rows remain** — a large file drains over several runs instead of one long transaction.
+- **`CSV_REQUIRED_GROUPS` gates the test: a mapping that hits none of a group's paths gives every row `Mapeo incompleto — …`** — a file with no phone and no email cannot load a lead, so start stays blocked until a required target is mapped.
+- **A file carries one duplicate strategy, `merge` by default; `fill_blanks` fills only empty lead fields, `overwrite` replaces them** — one import's intent is chosen once, and today's append-inquiry behavior stays the default. Properties upsert by `external_id` and ignore it.
+- **`csv_file.set_strategy` is refused once the file left `pending_mapping`** — a strategy changed after start would apply to half a file.
+- **The test reports contact collisions in-file and against existing leads, capped at 50 rows each, and still passes** — a duplicate is a decision for the strategy, not a reason to block the file.
 - **`csv_file.retag` and `csv_file.retry` requeue rows without touching loaded ones** — the category was wrong, not the data already loaded.
 
 ## Decisions

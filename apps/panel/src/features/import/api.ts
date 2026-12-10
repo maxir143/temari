@@ -1,10 +1,12 @@
 import {
   csvFileGet,
   csvFileList,
+  csvFileSetStrategy,
   csvFileUpload,
   csvFileTest,
   csvTransformPreview,
   type CsvDelimiter,
+  type CsvDuplicateStrategy,
   type CsvFileStatus,
   type CsvLoadState,
   type CsvMapping,
@@ -14,7 +16,7 @@ import type { z } from 'zod';
 import { command, query } from '../../lib/api';
 
 // Los tipos de la página son los del contrato: si el backend cambia, el panel no compila.
-export type { CsvDelimiter, CsvFileStatus, CsvLoadState };
+export type { CsvDelimiter, CsvDuplicateStrategy, CsvFileStatus, CsvLoadState };
 export type CsvFile = z.output<(typeof csvFileList)['output']>['items'][number];
 export type CsvFileRow = z.output<(typeof csvFileGet)['output']>['rows'][number];
 export type CsvFileDetail = z.output<(typeof csvFileGet)['output']>;
@@ -42,6 +44,11 @@ export function startCsvFile(fileId: string) {
 
 export function retryCsvFile(fileId: string, scope: 'failed' | 'all') {
   return command('csv_file.retry', { file_id: fileId, scope });
+}
+
+/** Qué hacer con una fila cuyo contacto ya pertenece a un lead; solo antes de cargar. */
+export function setCsvFileStrategy(fileId: string, duplicate_strategy: CsvDuplicateStrategy) {
+  return command(csvFileSetStrategy.name, { file_id: fileId, duplicate_strategy });
 }
 
 export function previewCsvFile(input: {

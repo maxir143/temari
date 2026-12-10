@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { CsvDuplicateStrategy } from './csv-file.ts';
 import { leadIngest } from './lead.ts';
 import { propertyUpsert } from './property.ts';
 
@@ -31,7 +32,11 @@ export const inboundTransform = {
 
 export const inboundLoad = {
   name: 'inbound.load',
-  input: z.object({ inbound_record_id: z.uuid() }),
+  input: z.object({
+    inbound_record_id: z.uuid(),
+    /** What a lead load does when the contact already belongs to a lead; csv files pass theirs. */
+    duplicate_strategy: CsvDuplicateStrategy.optional(),
+  }),
   output: z.object({
     status: z.enum(['loaded', 'blocked']),
     lead_id: z.uuid().optional(),

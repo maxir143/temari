@@ -35,6 +35,11 @@ export const csvTransform = z.discriminatedUnion('op', [
     map: z.record(z.string().max(120), z.string().max(500)),
     default: z.string().max(500).optional(),
   }),
+  z.object({ op: z.literal('default'), value: z.string().min(1).max(500) }),
+  z.object({
+    op: z.literal('empty_if'),
+    values: z.array(z.string().min(1).max(100)).min(1).max(20),
+  }),
 ]);
 export type CsvTransform = z.infer<typeof csvTransform>;
 
@@ -63,6 +68,8 @@ export type CsvTransformMeta = {
     row?: Record<string, string>;
     out: unknown;
   };
+  /** The op fills an empty cell itself, so the chain runs even when the cell is empty. */
+  runsOnEmpty?: true;
 };
 
 export const TRANSFORM_OP_META: Record<TransformOpName, CsvTransformMeta> = {
@@ -135,11 +142,38 @@ export const TRANSFORM_OP_META: Record<TransformOpName, CsvTransformMeta> = {
       out: 'closed',
     },
   },
+  default: {
+    input: 'any',
+    output: 'text',
+    label: 'Valor por defecto',
+    runsOnEmpty: true,
+    example: { value: '', args: { value: 'Casa' }, out: 'Casa' },
+  },
+  empty_if: {
+    input: 'text',
+    output: 'text',
+    label: 'Vacío si',
+    example: { value: 'N/A', args: { values: ['-', 'N/A'] }, out: '' },
+  },
 };
 
 /** How the origin columns become one value before the transforms run. */
 export const csvSourceMode = z.enum(['single', 'chain', 'concat']);
 export type CsvSourceMode = z.infer<typeof csvSourceMode>;
+
+/** The separators a `concat` mapping may use; `''` joins with nothing. */
+export const csvSeparator = z.enum([' ', ',', ';', '-', '|', '']);
+export type CsvSeparator = z.infer<typeof csvSeparator>;
+
+/** Picker entries for `csvFieldMapping.separator`; the label shows the raw character. */
+export const CSV_SEPARATOR_OPTIONS: { value: CsvSeparator; label: string }[] = [
+  { value: ' ', label: 'Espacio (espacio)' },
+  { value: ',', label: 'Coma (,)' },
+  { value: ';', label: 'Punto y coma (;)' },
+  { value: '-', label: 'Guion (-)' },
+  { value: '|', label: 'Barra (|)' },
+  { value: '', label: 'Sin separador' },
+];
 
 /**
  * `single` reads one column; `chain` the first non-empty column in order;
@@ -151,10 +185,8 @@ export const csvFieldMapping = z.object({
   /** Origin header names, in priority order; stays flat. */
   columns: z.array(z.string().trim().min(1).max(120)).min(1).max(5),
   mode: csvSourceMode.default('single'),
-  separator: z.string().max(10).optional(),
+  separator: csvSeparator.optional(),
   transforms: z.array(csvTransform).max(10).optional(),
-  default: z.string().max(500).optional(),
-  nullIf: z.array(z.string().max(100)).min(1).max(20).optional(),
 }).superRefine((value, ctx) => {
   if (value.mode === 'single' && value.columns.length !== 1) {
     ctx.addIssue({ code: 'custom', path: ['columns'], message: 'single mode takes exactly one column' });
@@ -188,7 +220,7 @@ export type CsvTargetField = {
  * The fields a mapping may target, per kind. Derived from `lead.ingest` /
  * `property.upsert`; the panel builds one row per entry from this list.
  * The jsonb roots (`attributes`, `metadata`, `location_labels`) are never
- * mapped: unmapped columns are fed into them automatically by the engine.
+ * mapped: a column with no target is dropped, never stored.
  */
 export const CSV_TARGET_FIELDS: Record<CsvTarget, CsvTargetField[]> = {
   lead: [
@@ -213,6 +245,20 @@ export const CSV_TARGET_FIELDS: Record<CsvTarget, CsvTargetField[]> = {
     { path: 'operations.rental.currency', label: 'Moneda renta', type: 'string' },
   ],
 };
+
+/**
+ * Targets a tested mapping must cover for a file to load: at least one of
+ * `anyOf` has to be mapped. `csv_file.test` reports the missing ones.
+ */
+export const CSV_REQUIRED_GROUPS: {
+  target: CsvTarget;
+  anyOf: string[];
+  message: string;
+}[] = [
+  { target: 'lead', anyOf: ['contacts.phone', 'contacts.email'], message: 'Se necesita teléfono o correo' },
+  { target: 'property', anyOf: ['name'], message: 'El título es requerido' },
+  { target: 'property', anyOf: ['kind'], message: 'El tipo de propiedad es requerido' },
+];
 
 /** Where one target's value came from, and what each transform op did to it. */
 export const csvFieldTrace = z.object({

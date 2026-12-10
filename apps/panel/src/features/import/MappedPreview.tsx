@@ -1,15 +1,8 @@
 import type { CsvTarget } from '@temari/contracts';
-import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import type { CsvPreviewResult } from './api';
 import { previewErrorMessage } from './errors';
 import { fieldLabel, type FieldDraft } from './mapping';
-
-/** Raíz jsonb donde el motor guarda las columnas sin mapear, por tipo. */
-const PRESERVED: Record<CsvTarget, { key: string; label: string }> = {
-  lead: { key: 'attributes', label: 'Atributos sin mapear' },
-  property: { key: 'metadata', label: 'Metadatos sin mapear' },
-};
 
 function readPath(values: Record<string, unknown>, path: string): unknown {
   let node: unknown = values;
@@ -67,10 +60,6 @@ export function MappedPreview({
   // se resuelven al importar, donde la fila con error se omite.
   const mapped = fields.filter((field) => field.columns.length > 0);
   const rowsWithErrors = data.rows.filter((row) => row.errors.length > 0).length;
-  const preserved = PRESERVED[target];
-  const hasPreserved = data.rows.some(
-    (row) => typeof row.values[preserved.key] === 'object' && row.values[preserved.key] !== null,
-  );
 
   return (
     <div className="space-y-3">
@@ -91,23 +80,6 @@ export function MappedPreview({
         </div>
       )}
 
-      {data.unmapped.length > 0 && (
-        <div className="border border-border p-3 text-sm">
-          <p className="text-muted-foreground">
-            {data.unmapped.length}{' '}
-            {data.unmapped.length === 1 ? 'columna sin mapear se guardará' : 'columnas sin mapear se guardarán'}{' '}
-            en {preserved.label.toLowerCase()} de cada registro, sin perder el valor original.
-          </p>
-          <div className="mt-1 flex flex-wrap gap-1">
-            {data.unmapped.map((column) => (
-              <Badge key={column} variant="outline" className="font-mono text-xs normal-case">
-                {column || '(sin nombre)'}
-              </Badge>
-            ))}
-          </div>
-        </div>
-      )}
-
       {mapped.length === 0 || data.rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">No hay filas para mostrar.</p>
       ) : (
@@ -122,11 +94,6 @@ export function MappedPreview({
                     {fieldLabel(target, field.target)}
                   </th>
                 ))}
-                {hasPreserved && (
-                  <th scope="col" className="px-2 py-1 font-mono text-[11px] uppercase text-muted-foreground">
-                    {preserved.label}
-                  </th>
-                )}
                 <th scope="col" className="px-2 py-1 font-mono text-[11px] uppercase text-muted-foreground">Errores</th>
               </tr>
             </thead>
@@ -136,7 +103,6 @@ export function MappedPreview({
                   <th scope="row" className="px-2 py-1 font-mono text-muted-foreground">{row.row_index}</th>
                   {mapped.map((field) => {
                     const value = readPath(row.values, field.target);
-                    const fromDefault = field.defaultValue !== '' && formatValue(value) === field.defaultValue;
                     return (
                       <td key={field.target} className="px-2 py-1 font-mono break-all">
                         {value === null || value === undefined ? (
@@ -144,28 +110,9 @@ export function MappedPreview({
                         ) : (
                           formatValue(value)
                         )}
-                        {fromDefault && (
-                          <Badge variant="secondary" className="ml-1 normal-case">por defecto</Badge>
-                        )}
                       </td>
                     );
                   })}
-                  {hasPreserved && (
-                    <td className="px-2 py-1 font-mono break-all">
-                      {typeof row.values[preserved.key] === 'object' && row.values[preserved.key] !== null ? (
-                        <details>
-                          <summary className="cursor-pointer text-muted-foreground">
-                            {`<json> ${Object.keys(row.values[preserved.key] as object).length}`}
-                          </summary>
-                          <pre className="mt-1 whitespace-pre-wrap">
-                            {JSON.stringify(row.values[preserved.key], null, 1)}
-                          </pre>
-                        </details>
-                      ) : (
-                        <span className="text-muted-foreground">—</span>
-                      )}
-                    </td>
-                  )}
                   <td className="px-2 py-1 text-destructive">
                     {row.errors.length === 0 ? '' : row.errors.join(' · ')}
                   </td>

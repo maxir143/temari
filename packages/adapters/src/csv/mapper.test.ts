@@ -55,7 +55,7 @@ describe('csvSourceMapper', () => {
   const values = {
     row: { Nombre: 'Casa Roma' },
     row_index: 7,
-    values: { name: 'Casa Roma', kind: 'casa', status: 'vendido', metadata: { rooms: 3 } },
+    values: { name: 'Casa Roma', kind: 'casa', status: 'vendido' },
   };
 
   it('maps pre-mapped values to a lead neutral shape', () => {
@@ -75,8 +75,19 @@ describe('csvSourceMapper', () => {
         contacts: [{ kind: 'email', value: 'marta@example.test' }],
         source: 'csv',
         consent: { marketing: true },
-        attributes: { budget: 3 },
       },
+    });
+  });
+
+  it('ignores the values of columns no mapping read', () => {
+    const mapped = csvSourceMapper({
+      row_index: 1,
+      target: 'lead',
+      values: { contacts: { phone: '5297513644' }, attributes: { budget: 3 } },
+    });
+
+    expect(mapped).toEqual({
+      lead: { contacts: [{ kind: 'phone', value: '5297513644' }], source: 'csv' },
     });
   });
 
@@ -86,39 +97,12 @@ describe('csvSourceMapper', () => {
     };
 
     expect(mapped.property).toMatchObject({
-      external: { source: 'csv', external_id: 'csv:7', metadata: { rooms: 3 } },
+      external: { source: 'csv', external_id: 'csv:7' },
       kind: 'house',
       name: 'Casa Roma',
       status: 'closed',
     });
     expect(mapped.property).not.toHaveProperty('metadata');
-  });
-
-  it('clamps the preserved metadata dump to the scalar entries property.upsert accepts', () => {
-    const metadata: Record<string, unknown> = { Recámaras: '3' };
-    for (let index = 0; index < 15; index += 1) metadata[`extra_${index}`] = 'x';
-    metadata.Extras = { tags: ['a'] };
-
-    const mapped = csvSourceMapper({
-      row_index: 2,
-      target: 'property',
-      values: { name: 'Casa Roma', kind: 'casa', metadata },
-    }) as { property: { external: { metadata: Record<string, unknown> } } };
-
-    const kept = Object.entries(mapped.property.external.metadata);
-    expect(kept).toHaveLength(12);
-    expect(kept[0]).toEqual(['Recámaras', '3']);
-    expect(kept[11]).toEqual(['extra_10', 'x']);
-  });
-
-  it('serializes a non-scalar preserved cell as JSON text', () => {
-    const mapped = csvSourceMapper({
-      row_index: 3,
-      target: 'property',
-      values: { name: 'Casa Roma', kind: 'casa', metadata: { Extras: [1, 2] } },
-    }) as { property: { external: { metadata: Record<string, unknown> } } };
-
-    expect(mapped.property.external.metadata).toEqual({ Extras: '[1,2]' });
   });
 
   it('keeps the legacy row and mapping payload working', () => {
