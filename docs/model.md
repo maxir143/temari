@@ -23,8 +23,9 @@ erDiagram
   ACTIVITY["Activity"]
   AVAILABILITY["Availability"]
   PROPERTY["Property"]
+  PROJECT["Project"]
   PROPERTY_OPERATION["Property operation"]
-  PROPERTY_SPEC["Property spec"]
+  PROPERTY_SPEC["Spec / Amenity"]
   EXTERNAL_REF["External ref"]
   WEBHOOK_SUBSCRIPTION["Webhook subscription"]
   ACCOUNT_SECRET["Account secret"]
@@ -56,6 +57,7 @@ erDiagram
   LEAD ||--o{ ACTIVITY : schedules
   USER |o--o{ ACTIVITY : assigned
   ACCOUNT ||--o{ PROPERTY : holds
+  PROJECT ||--o{ PROPERTY : groups
   PROPERTY ||--o{ PROPERTY : parents
   PROPERTY ||--o{ PROPERTY_OPERATION : offers
   PROPERTY ||--o{ PROPERTY_SPEC : describes
@@ -191,10 +193,8 @@ stateDiagram-v2
 | Quarantine is the only row without `account_id` | The account is unknown until the body parses; an operator must still see unparseable leads | [ingestion.md](domains/ingestion.md) |
 
 ## 5. Planned (not built)
-- Phase 1 — [Deal](glossary.md): no deal table; [Deal stage](glossary.md): target machine in §3.8, no transition config; [Owner](glossary.md): no owner table or property FK.
-- Phase 1 — Lead assignment: no assignee field or command on a lead; Activity on a [Deal](glossary.md): activities are lead-only (`lead_id NOT NULL`); Activity `done`/complete: CHECK allows `done`, no command sets it.
-- Phase 1 — Activity `call` and `notification` kinds: CHECK allows them, only `appointment` is written; per-account declarative mapping (JSONata): adapters map in code today; MCP server: no surface; every conversation transport beyond the owned channel: only `internal` ships, `channel` and `meta` are the adaptation points ([Channel](glossary.md)).
-- Next milestone — Long-term memory across sessions: designed in [memory.md](domains/memory.md), no table and no command.
+- Phase 1 — [Deal](glossary.md): no deal table; [Deal stage](glossary.md): target machine in §3.8, no transition config; [Owner](glossary.md): no owner table or property FK. Lead assignment: no assignee field or command on a lead; Activity on a [Deal](glossary.md): activities are lead-only (`lead_id NOT NULL`); Activity `done`/complete: CHECK allows `done`, no command sets it. Activity `call` and `notification` kinds: CHECK allows them, only `appointment` is written.
+- Phase 1 — per-account declarative mapping (JSONata): adapters map in code today; MCP server: no surface; every conversation transport beyond the owned channel: only `internal` ships, `channel` and `meta` are the adaptation points ([Channel](glossary.md)).
+- Next milestone — Canonical [property shape](domains/properties.md), [vocabulary](domains/vocabulary.md) and projects are published in [contracts](../packages/contracts/src/property-shape.ts); storage, `property.upsert` and account vocabulary overrides are planned. Long-term memory across sessions: designed in [memory.md](domains/memory.md), no table and no command.
 - Phase 0 — Quiet hours: availability governs booking, not send times; Send rate limits: the 8-replies-per-24h stop is in the worker, not a send policy. Phase not set — `assistant.ask`: no read-only query command; Soft delete on commercial rows: webhook subscriptions have `deleted_at`, inventory rows do not.
-
 shortcut: diagrams are hand-written; generate them from one transition config per state machine once every machine has one (D5).

@@ -22,6 +22,8 @@ export * from './commands/secret.ts';
 export * from './commands/waitlist.ts';
 export * from './commands/webhook.ts';
 export * from './common.ts';
+export * from './property-shape.ts';
+export * from './vocabulary/index.ts';
 export * from './envelope.ts';
 export * from './message.ts';
 export * from './events/account.ts';
