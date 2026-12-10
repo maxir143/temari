@@ -79,6 +79,8 @@ describe('query routes', () => {
         'lead.messages': { lead_id: leadId },
         'secret.get': { secret_id: leadId },
         'property.get': { property_id: leadId },
+        'project.get': { project_id: leadId },
+        'vocabulary.get': { locale: 'es-MX' },
         'csv_file.get': { file_id: leadId },
       };
       const body = { ...(bodies[name] as Record<string, unknown> | undefined) };
@@ -118,6 +120,37 @@ describe('query routes', () => {
       messages: [],
       next_cursor: null,
     });
+  });
+
+  it('serves property queries in the canonical shape', async () => {
+    const upserted = await post('/v1/commands/property.upsert', {
+      external: { source: 'csv', external_id: 'CSV-1' },
+      kind: 'unit',
+      subtype: 'apartment',
+      use: 'residential',
+      name: 'Depa Roma',
+      status: 'available',
+      location: { latitude: 19.42, longitude: -99.16, address_public: 'Av. Reforma 120' },
+      financials: { operations: [{ type: 'sale', price: 8950000, currency: 'MXN' }] },
+      specs: [{ key: 'bedrooms', scope: 'unit', value: 2 }],
+    }, key);
+    expect(upserted.status).toBe(200);
+    const propertyId = ((await upserted.json()) as { property_id: string }).property_id;
+
+    const detail = await post('/v1/queries/property.get', { property_id: propertyId }, key);
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toMatchObject({
+      id: propertyId,
+      kind: 'unit',
+      subtype: 'apartment',
+      location: { latitude: 19.42, longitude: -99.16, address_public: 'Av. Reforma 120' },
+      financials: { operations: [{ type: 'sale', price: 8950000, currency: 'MXN' }] },
+      specs: [{ key: 'bedrooms', scope: 'unit', value: 2 }],
+    });
+
+    const list = await post('/v1/queries/property.list', { limit: 10 }, key);
+    expect(list.status).toBe(200);
+    expect(await list.json()).toMatchObject({ items: [{ id: propertyId, name: 'Depa Roma' }] });
   });
 
   it('maps not_found to 404 and invalid input to 400', async () => {

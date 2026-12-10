@@ -1,0 +1,93 @@
+import {
+  vocabularyEntry, vocabularyKeys,
+  type VocabularyLocale,
+} from '@temari/contracts';
+import { and, eq } from 'drizzle-orm';
+import { accountVocabulary } from '../db/schema.ts';
+import { newId } from '../ids.ts';
+import { canonicalHash } from '../serialization.ts';
+import type { Tx } from '../pipeline.ts';
+
+type SetInput = {
+  locale: VocabularyLocale;
+  key: string;
+  label: string;
+  plural?: string;
+  aliases?: string[];
+};
+
+/** Upsert the account's one override row per (locale, key); an identical set is a no-op. */
+export async function setVocabularyOverride(
+  tx: Tx, accountId: string, input: SetInput,
+): Promise<{ key: string; locale: VocabularyLocale; updated: boolean }> {
+  const [existing] = await tx.select().from(accountVocabulary).where(and(
+    eq(accountVocabulary.accountId, accountId),
+    eq(accountVocabulary.locale, input.locale),
+    eq(accountVocabulary.key, input.key),
+  )).limit(1);
+
+  const next = {
+    label: input.label,
+    plural: input.plural ?? null,
+    aliases: input.aliases ?? [],
+  };
+  const identical = existing && existing.label === next.label
+    && existing.plural === next.plural
+    && canonicalHash(existing.aliases) === canonicalHash(next.aliases);
+  if (identical) {
+    return { key: input.key, locale: input.locale, updated: false };
+  }
+
+  if (existing) {
+    await tx.update(accountVocabulary).set({ ...next, updatedAt: new Date() })
+      .where(eq(accountVocabulary.id, existing.id));
+  } else {
+    await tx.insert(accountVocabulary).values({
+      id: newId(), accountId, locale: input.locale, key: input.key, ...next,
+    });
+  }
+  return { key: input.key, locale: input.locale, updated: true };
+}
+
+/** Delete the account's override for (locale, key); nothing stored = nothing removed. */
+export async function resetVocabularyOverride(
+  tx: Tx, accountId: string, input: { locale: VocabularyLocale; key: string },
+): Promise<{ key: string; locale: VocabularyLocale; removed: boolean }> {
+  const removed = await tx.delete(accountVocabulary).where(and(
+    eq(accountVocabulary.accountId, accountId),
+    eq(accountVocabulary.locale, input.locale),
+    eq(accountVocabulary.key, input.key),
+  )).returning({ id: accountVocabulary.id });
+  return { key: input.key, locale: input.locale, removed: removed.length > 0 };
+}
+
+/**
+ * Every catalog key in the given locale: the base entry, replaced whole by the
+ * account's override when one exists. Overrides never add or remove keys.
+ */
+export async function loadVocabulary(
+  tx: Tx, accountId: string, locale: VocabularyLocale,
+): Promise<{ locale: VocabularyLocale; entries: Array<{
+  key: string; label: string; plural: string | null; aliases: string[]; overridden: boolean;
+}> }> {
+  const overrides = await tx.select().from(accountVocabulary).where(and(
+    eq(accountVocabulary.accountId, accountId),
+    eq(accountVocabulary.locale, locale),
+  ));
+  const byKey = new Map(overrides.map((row) => [row.key, row]));
+  const entries = vocabularyKeys().map((key) => {
+    const override = byKey.get(key);
+    if (override) {
+      return {
+        key, label: override.label, plural: override.plural,
+        aliases: override.aliases, overridden: true,
+      };
+    }
+    const base = vocabularyEntry(locale, key);
+    return {
+      key, label: base.label, plural: base.plural ?? null,
+      aliases: base.aliases ?? [], overridden: false,
+    };
+  });
+  return { locale, entries };
+}

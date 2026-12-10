@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CANONICAL_PROPERTY_KINDS,
   CanonicalSpecInput,
+  PropertyKind,
   ProjectFields,
   PropertyDelivery,
   PropertyFinancials,
@@ -37,6 +38,13 @@ describe('property shape', () => {
 
   it('refuses a member kind that has a parent', () => {
     expect(projectMemberAllowed('house', true)).toBe(false);
+  });
+
+  it('parses every canonical property kind, including development', () => {
+    for (const kind of CANONICAL_PROPERTY_KINDS) {
+      expect(PropertyKind.safeParse(kind).success).toBe(true);
+    }
+    expect(CANONICAL_PROPERTY_KINDS).toContain('development');
   });
 
   it('refuses a project name that is empty or blank', () => {
@@ -108,9 +116,10 @@ describe('property shape', () => {
     expect(PropertyLocation.safeParse({ latitude: 19.4, longitude: -99.1, precision: 'exact' }).success).toBe(true);
   });
 
-  it('refuses reveal_private_address without address_private', () => {
-    expect(PropertyLocation.safeParse({ reveal_private_address: true }).success).toBe(false);
-    expect(PropertyLocation.safeParse({ address_private: 'Calle 5 #12, int. 3', reveal_private_address: true }).success).toBe(true);
+  // reveal_private_address against stored values is enforced by the core command handler,
+  // not here, so a patch can opt in without re-sending the stored address.
+  it('accepts reveal_private_address alone (stored address checked by the core handler)', () => {
+    expect(PropertyLocation.safeParse({ reveal_private_address: true }).success).toBe(true);
   });
 
   it('refuses reveal_private_address with a blank address_private', () => {
@@ -120,11 +129,11 @@ describe('property shape', () => {
   it('accepts an address-only location without coordinates', () => {
     const parsed = PropertyLocation.parse({ address_public: 'Colonia Roma, CDMX' });
     expect(parsed.latitude).toBeUndefined();
-    expect(parsed.reveal_private_address).toBe(false);
+    expect(parsed.reveal_private_address).toBeUndefined();
   });
 
-  it('defaults reveal_private_address to false', () => {
-    expect(PropertyLocation.parse({ address_private: 'Calle 5 #12' }).reveal_private_address).toBe(false);
+  it('keeps omitted reveal_private_address undefined', () => {
+    expect(PropertyLocation.parse({ address_private: 'Calle 5 #12' }).reveal_private_address).toBeUndefined();
   });
 
   it('refuses date_precision without a date', () => {

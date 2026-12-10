@@ -24,6 +24,7 @@ erDiagram
   AVAILABILITY["Availability"]
   PROPERTY["Property"]
   PROJECT["Project"]
+  ACCOUNT_VOCABULARY["Vocabulary override"]
   PROPERTY_OPERATION["Property operation"]
   PROPERTY_SPEC["Spec / Amenity"]
   EXTERNAL_REF["External ref"]
@@ -58,6 +59,8 @@ erDiagram
   USER |o--o{ ACTIVITY : assigned
   ACCOUNT ||--o{ PROPERTY : holds
   PROJECT ||--o{ PROPERTY : groups
+  ACCOUNT ||--o{ PROJECT : holds
+  ACCOUNT ||--o{ ACCOUNT_VOCABULARY : overrides
   PROPERTY ||--o{ PROPERTY : parents
   PROPERTY ||--o{ PROPERTY_OPERATION : offers
   PROPERTY ||--o{ PROPERTY_SPEC : describes
@@ -92,7 +95,6 @@ stateDiagram-v2
     appointment --> trash : lead.trash · user|api_key · reason required
     trash --> new : lead.reopen · user|api_key · stage was trash
 ```
-`new --> contacted` is written by the first delivered reply (`message.reply`), because nothing else proves the lead was reached ([stage.ts](../packages/core/src/leads/stage.ts), [message-reply.ts](../packages/core/src/commands/message-reply.ts)). Booking on `trash` is refused — reopen first ([appointment-book.ts](../packages/core/src/commands/appointment-book.ts)).
 
 ### 3.2 Assistant state and opt-out intent — [assistant](domains/assistant.md), [conversations](domains/conversations.md)
 ```mermaid
@@ -145,7 +147,6 @@ stateDiagram-v2
     blocked --> received : inbound.replay · user|api_key · transform failed, no live received event
     blocked --> transformed : inbound.replay · user|api_key · load failed, no live received event
 ```
-Replay re-emits only when no live event of the type it would re-emit is queued or processing — a received event when resuming transform, a transformed one when resuming load ([inbound-replay.ts:27](../packages/core/src/commands/inbound-replay.ts#L27)).
 
 ### 3.6b CSV file — [ingestion](domains/ingestion.md)
 ```mermaid
@@ -155,7 +156,6 @@ stateDiagram-v2
     loading --> partial : csv_file.settle · some loaded, some failed
     loading --> failed : csv_file.settle · every row failed
 ```
-An upload whose hash has a template starts `loading`; `csv_file.start` approves one for a `pending_mapping` file; settle re-emits while rows remain; retry and retag requeue rows and keep the loaded ones. A row is an inbound record with `csv_file_id` and `load_state`, so the existing transform and load phases run per row.
 
 ### 3.7 Connection
 ```mermaid
@@ -195,6 +195,6 @@ stateDiagram-v2
 ## 5. Planned (not built)
 - Phase 1 — [Deal](glossary.md): no deal table; [Deal stage](glossary.md): target machine in §3.8, no transition config; [Owner](glossary.md): no owner table or property FK. Lead assignment: no assignee field or command on a lead; Activity on a [Deal](glossary.md): activities are lead-only (`lead_id NOT NULL`); Activity `done`/complete: CHECK allows `done`, no command sets it. Activity `call` and `notification` kinds: CHECK allows them, only `appointment` is written.
 - Phase 1 — per-account declarative mapping (JSONata): adapters map in code today; MCP server: no surface; every conversation transport beyond the owned channel: only `internal` ships, `channel` and `meta` are the adaptation points ([Channel](glossary.md)).
-- Next milestone — Canonical [property shape](domains/properties.md), [vocabulary](domains/vocabulary.md) and projects are published in [contracts](../packages/contracts/src/property-shape.ts); storage, `property.upsert` and account vocabulary overrides are planned. Long-term memory across sessions: designed in [memory.md](domains/memory.md), no table and no command.
+- Next milestone — Canonical [property shape](domains/properties.md), [vocabulary](domains/vocabulary.md) and projects are published in [contracts](../packages/contracts/src/property-shape.ts) and stored through their commands; places, geocoding and place search are planned. Long-term memory across sessions: designed in [memory.md](domains/memory.md), no table and no command.
 - Phase 0 — Quiet hours: availability governs booking, not send times; Send rate limits: the 8-replies-per-24h stop is in the worker, not a send policy. Phase not set — `assistant.ask`: no read-only query command; Soft delete on commercial rows: webhook subscriptions have `deleted_at`, inventory rows do not.
 shortcut: diagrams are hand-written; generate them from one transition config per state machine once every machine has one (D5).

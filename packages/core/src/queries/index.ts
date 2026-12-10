@@ -12,7 +12,9 @@ import { leadGetHandler } from './lead-get.ts';
 import { leadListHandler } from './lead-list.ts';
 import { leadMessagesHandler } from './lead-messages.ts';
 import { modelSlotListHandler } from './model-slot.ts';
+import { projectGetHandler, projectListHandler } from './project.ts';
 import { propertyGetHandler, propertyListHandler } from './property.ts';
+import { vocabularyGetHandler } from './vocabulary.ts';
 import { secretGetHandler, secretListHandler } from './secret.ts';
 import { setupStatusHandler } from './setup-status.ts';
 import { webhookListHandler } from './webhook-list.ts';
@@ -27,6 +29,9 @@ export const defaultQueryHandlers = {
   'model_slot.list': modelSlotListHandler,
   'property.get': propertyGetHandler,
   'property.list': propertyListHandler,
+  'project.get': projectGetHandler,
+  'project.list': projectListHandler,
+  'vocabulary.get': vocabularyGetHandler,
   'availability.list': availabilityListHandler,
   'connection.list': connectionListHandler,
   'csv_mapping.list': csvMappingListHandler,

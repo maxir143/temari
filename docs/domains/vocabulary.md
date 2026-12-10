@@ -18,6 +18,8 @@ Give the assistant and every account one central language: stable keys to reason
 - **A label is unique within its domain and locale** — a word must map back to exactly one key.
 - **A new locale is one delta file plus one locale value** — languages grow without touching keys.
 - **Accounts may override labels and aliases, never add, rename or remove keys** — wording is the account's, the type system is ours.
+- **An account override replaces one key's label, plural and aliases in one locale; reset restores the base** — overrides are per key, never partial merges.
+- **Lookup matches exact normalized words (case and accents ignored) against labels, plurals and aliases** — a near match must never silently pick a key.
 - **Prompts and tool descriptions carry keys; labels are rendered in place before the model call** — prompts stay stable while wording changes.
 - **A wording search maps free text to keys through labels and aliases** — the assistant turns "3 recámaras" into `spec.bedrooms`.
 

@@ -49,10 +49,6 @@ export const LeadSource = z.enum(['csv', 'api', 'manual']);
 export const PropertySource = z.enum(['manual', 'api', 'csv']);
 export type PropertySource = z.infer<typeof PropertySource>;
 
-/** The only construction kinds in the domain. Subclasses are free text, not new entity types. */
-export const PropertyKind = z.enum(['terrain', 'house', 'building', 'unit']);
-export type PropertyKind = z.infer<typeof PropertyKind>;
-
 export const PropertyStatus = z.enum(['draft', 'available', 'reserved', 'closed']);
 export type PropertyStatus = z.infer<typeof PropertyStatus>;
 

@@ -1,5 +1,6 @@
 import type { VocabularyEntry, VocabularyKey, VocabularyLocale } from './keys.ts';
 import { vocabularyKeys } from './keys.ts';
+import { VOCABULARY_LOCALES } from './keys.ts';
 import { EN_VOCABULARY } from './en.ts';
 import { EN_GB_VOCABULARY } from './en-GB.ts';
 import { ES_MX_VOCABULARY } from './es-MX.ts';
@@ -26,4 +27,37 @@ export function vocabularyEntry(locale: VocabularyLocale, key: VocabularyKey): V
     throw new Error(`unknown vocabulary key: ${key}`);
   }
   return DELTAS[locale]?.[key] ?? BASES[locale][key];
+}
+
+function normalizeWord(text: string): string {
+  return text.trim().toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
+}
+
+/** Every label, plural and alias a key resolves to across the given locales. */
+function resolvedWords(locale: VocabularyLocale, entry: VocabularyEntry): string[] {
+  const words = [entry.label, entry.plural ?? '', ...(entry.aliases ?? [])];
+  return words.filter((word) => word !== '');
+}
+
+/**
+ * Free wording → vocabulary keys. Exact match only, against labels, plurals and aliases
+ * in every locale. Without `domain`, every key takes part; ordering follows vocabularyKeys().
+ */
+export function vocabularyLookup(
+  text: string,
+  options?: { domain?: string; locales?: VocabularyLocale[] },
+): VocabularyKey[] {
+  const word = normalizeWord(text);
+  if (word === '') return [];
+  const locales = options?.locales ?? [...VOCABULARY_LOCALES];
+  const matches: VocabularyKey[] = [];
+  for (const key of vocabularyKeys()) {
+    if (options?.domain !== undefined && key.split('.').slice(0, -1).join('.') !== options.domain) continue;
+    if (locales.some((locale) => resolvedWords(locale, vocabularyEntry(locale, key)).some(
+      (candidate) => normalizeWord(candidate) === word,
+    ))) {
+      matches.push(key);
+    }
+  }
+  return matches;
 }

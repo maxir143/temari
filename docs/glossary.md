@@ -89,6 +89,7 @@ Structure (relations, state machines) lives in model.md.
 
 - **Vocabulary** — the per-locale labels and aliases of catalog keys; see [domains/vocabulary.md](domains/vocabulary.md).
 - **Vocabulary locale** — `en | en-GB | es-MX | es-ES`.
+- **Vocabulary override** — an account's own label, plural and aliases for one key in one locale.
 
 ## Market words (UI copy, never identifiers)
 

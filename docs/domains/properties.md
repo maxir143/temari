@@ -15,6 +15,7 @@ Give every other module one narrow way to store and find inventory. Domain rules
 - **A project groups root properties: developments, buildings, houses and terrains with no parent; it never holds a unit directly** — a project is the commercial umbrella, units belong to their building or development.
 - **A property belongs to at most one project; children reach it through their root** — one membership per tree, no copy to drift.
 - **A project carries only its name, description and developer name** — location, specs, amenities, operations and delivery stay on the properties that own them.
+- **A project is created and edited only through project commands; a property joins one through its project id** — one write path per entity (D1).
 - **A property kind is terrain, house, building, unit or development** — a closed kind vocabulary keeps matching, feeds and agent words stable.
 - **A unit's parent is a building or a development; a house, terrain or building may have a development as parent; a development has no parent** — vertical buildings and horizontal projects (gated houses, lot subdivisions) share one table.
 - **A property's kind cannot change after creation** — downstream matching assumes a stable construction type.
@@ -86,4 +87,4 @@ Give every other module one narrow way to store and find inventory. Domain rules
 
 ## Where to look
 
-- [write surface](../../packages/contracts/src/commands/property.ts), [read surface](../../packages/contracts/src/queries/property.ts), [catalogs](../../packages/contracts/src/property-shape.ts), [vocabulary](vocabulary.md), [hidden rules](../../packages/core/src/inventory/property.ts).
+- [write surface](../../packages/contracts/src/commands/property.ts), [read surface](../../packages/contracts/src/queries/property.ts), [project write surface](../../packages/contracts/src/commands/project.ts), [project read surface](../../packages/contracts/src/queries/project.ts), [catalogs](../../packages/contracts/src/property-shape.ts), [vocabulary](vocabulary.md), [hidden rules](../../packages/core/src/inventory/property.ts).

@@ -1,31 +1,20 @@
 import { z } from 'zod';
 import {
-  OperationType,
-  PropertyKind,
-  PropertyLabels,
-  PropertyMetadata,
   PropertySource,
   PropertyStatus,
-  SpecScope,
+  PropertyMetadata,
 } from '../common.ts';
-
-export const PropertyOperationInput = z.object({
-  type: OperationType,
-  price: z.number().min(0).max(1_000_000_000),
-  currency: z.string().trim().length(3).toUpperCase(),
-  terms: z.string().trim().max(200).optional(),
-});
-
-export const PropertySpecInput = z.object({
-  scope: SpecScope,
-  key: z.string().trim().min(1).max(60),
-  value_text: z.string().trim().max(500).optional(),
-  value_number: z.number().optional(),
-  unit: z.string().trim().max(20).optional(),
-}).refine(
-  (value) => (value.value_text === undefined) !== (value.value_number === undefined),
-  { message: 'exactly one of value_text or value_number is required' },
-);
+import {
+  CanonicalSpecInput,
+  PropertyDelivery,
+  PropertyDescription,
+  PropertyFinancials,
+  PropertyKind,
+  PropertyLocation,
+  PropertyPlacement,
+  PropertyUse,
+  subtypeAllowed,
+} from '../property-shape.ts';
 
 export const propertyUpsert = {
   name: 'property.upsert',
@@ -40,22 +29,33 @@ export const propertyUpsert = {
       metadata: PropertyMetadata.optional(),
     }).optional(),
     parent_id: z.uuid().nullable().optional(),
+    project_id: z.uuid().nullable().optional(),
     kind: PropertyKind,
+    use: PropertyUse.nullable().optional(),
+    // Free-form label, but restricted to the closed subtype list of the given kind.
     subtype: z.string().trim().max(60).nullable().optional(),
     name: z.string().trim().min(1).max(200),
+    description: PropertyDescription.nullable().optional(),
     // Absent means "keep the stored status"; creation still defaults to draft.
     status: PropertyStatus.optional(),
-    latitude: z.number().min(-90).max(90).nullable().optional(),
-    longitude: z.number().min(-180).max(180).nullable().optional(),
-    location_labels: PropertyLabels.optional(),
-    operations: z.array(PropertyOperationInput).max(4).optional(),
-    specs: z.array(PropertySpecInput).max(100).optional(),
+    location: PropertyLocation.optional(),
+    placement: PropertyPlacement.optional(),
+    delivery: PropertyDelivery.nullable().optional(),
+    financials: PropertyFinancials.optional(),
+    specs: z.array(CanonicalSpecInput).max(100).optional(),
   }).refine(
     (value) => Boolean(value.property_id || value.external),
     { message: 'property_id or external is required', path: ['external'] },
-  ).refine(
-    (value) => !value.operations || new Set(value.operations.map((op) => op.type)).size === value.operations.length,
-    { message: 'operations must have unique types', path: ['operations'] },
+  ).superRefine(
+    (value, ctx) => {
+      if (value.subtype !== undefined && value.subtype !== null && !subtypeAllowed(value.kind, value.subtype)) {
+        ctx.addIssue({
+          code: 'custom',
+          message: `subtype ${value.subtype} is not allowed for kind ${value.kind}`,
+          path: ['subtype'],
+        });
+      }
+    },
   ).refine(
     (value) => !value.specs || new Set(value.specs.map((spec) => `${spec.scope}:${spec.key}`)).size === value.specs.length,
     { message: 'specs must have unique scope and key', path: ['specs'] },

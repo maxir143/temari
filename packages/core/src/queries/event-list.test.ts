@@ -25,7 +25,7 @@ describe('event.list', () => {
     expect(values).not.toContain('temari.inbound.received.v1');
     expect(values).not.toContain('temari.auth.otp_requested.v1');
     expect(result.groups.map((group) => group.label)).toEqual([
-      'Leads', 'Citas', 'Mensajes', 'Bajas', 'Sistema', 'Propiedades',
+      'Leads', 'Citas', 'Mensajes', 'Bajas', 'Sistema', 'Propiedades', 'Proyectos',
     ]);
     expect(result.groups[2]?.events.map((event) => event.value)).toEqual([
       'temari.message.received.v1',

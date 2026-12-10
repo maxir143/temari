@@ -1,8 +1,11 @@
-import { propertyMerge, propertyUpsert } from '@temari/contracts';
+import {
+  parentKindAllowed, projectMemberAllowed, propertyMerge, propertyUpsert,
+  type PropertyKind,
+} from '@temari/contracts';
 import { and, asc, eq, or, sql, type SQL } from 'drizzle-orm';
 import type { z } from 'zod';
 import {
-  properties, propertyExternalRefs, propertyOperations, propertySpecs,
+  projects, properties, propertyExternalRefs, propertyOperations, propertySpecs,
 } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
@@ -14,6 +17,31 @@ type MergeInput = z.infer<typeof propertyMerge.input>;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+async function validateParentAndProject(
+  tx: Tx, accountId: string, input: Pick<UpsertInput, 'parent_id' | 'project_id' | 'kind'>,
+): Promise<void> {
+  if (input.parent_id) {
+    const [parent] = await tx.select({ kind: properties.kind }).from(properties).where(and(
+      eq(properties.id, input.parent_id),
+      eq(properties.accountId, accountId),
+    )).limit(1);
+    if (!parent || !parentKindAllowed(input.kind, parent.kind as PropertyKind)) {
+      throw new CommandError('invalid_input', 'invalid_parent');
+    }
+  }
+  if (input.project_id) {
+    // membership is structural: a unit is never a member, with or without a project row
+    if (!projectMemberAllowed(input.kind, Boolean(input.parent_id))) {
+      throw new CommandError('invalid_input', 'invalid_project_member');
+    }
+    const [project] = await tx.select({ id: projects.id }).from(projects).where(and(
+      eq(projects.id, input.project_id),
+      eq(projects.accountId, accountId),
+    )).limit(1);
+    if (!project) throw new CommandError('invalid_input', 'project_not_found');
+  }
 }
 
 type Result = {
@@ -76,15 +104,7 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     };
   }
 
-  if (input.parent_id) {
-    const [parent] = await tx.select({ kind: properties.kind }).from(properties).where(and(
-      eq(properties.id, input.parent_id),
-      eq(properties.accountId, accountId),
-    )).limit(1);
-    if (!parent || parent.kind !== 'building' || input.kind !== 'unit') {
-      throw new CommandError('invalid_input', 'invalid_parent');
-    }
-  }
+  await validateParentAndProject(tx, accountId, input);
 
   const fields: string[] = [];
   const patch: Partial<typeof properties.$inferInsert> = {};
@@ -98,18 +118,79 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     patch.status = input.status; fields.push('status');
   }
   if (!lifecycleScope) {
+    if (Object.hasOwn(input, 'use') && existing.use !== input.use) {
+      patch.use = input.use ?? null; fields.push('use');
+    }
     if (Object.hasOwn(input, 'subtype') && existing.subtype !== input.subtype) {
       patch.subtype = input.subtype ?? null; fields.push('subtype');
     }
-    if (Object.hasOwn(input, 'latitude') && existing.latitude !== input.latitude) {
-      patch.latitude = input.latitude ?? null; fields.push('latitude');
+    if (Object.hasOwn(input, 'description') && existing.description !== input.description) {
+      patch.description = input.description ?? null; fields.push('description');
     }
-    if (Object.hasOwn(input, 'longitude') && existing.longitude !== input.longitude) {
-      patch.longitude = input.longitude ?? null; fields.push('longitude');
+    if (Object.hasOwn(input, 'project_id') && existing.projectId !== input.project_id) {
+      patch.projectId = input.project_id ?? null; fields.push('project_id');
     }
-    if (input.location_labels
-      && canonicalHash(existing.locationLabels) !== canonicalHash(input.location_labels)) {
-      patch.locationLabels = input.location_labels; fields.push('location_labels');
+    const location = input.location;
+    if (location) {
+      let locationChanged = false;
+      if (Object.hasOwn(location, 'latitude')
+        && (existing.latitude !== location.latitude
+          || existing.longitude !== location.longitude)) {
+        patch.latitude = location.latitude ?? null;
+        patch.longitude = location.longitude ?? null;
+        // precision qualifies the point; without coordinates it must go too
+        if (location.latitude == null) patch.locationPrecision = null;
+        locationChanged = true;
+      }
+      if (Object.hasOwn(location, 'precision')
+        && existing.locationPrecision !== (location.precision ?? null)) {
+        patch.locationPrecision = location.precision ?? null; locationChanged = true;
+      }
+      if (Object.hasOwn(location, 'address_public')
+        && existing.addressPublic !== (location.address_public ?? null)) {
+        patch.addressPublic = location.address_public ?? null; locationChanged = true;
+      }
+      if (Object.hasOwn(location, 'address_private')
+        && existing.addressPrivate !== (location.address_private ?? null)) {
+        patch.addressPrivate = location.address_private ?? null; locationChanged = true;
+      }
+      if (Object.hasOwn(location, 'reveal_private_address')
+        && existing.revealPrivateAddress !== location.reveal_private_address) {
+        patch.revealPrivateAddress = location.reveal_private_address; locationChanged = true;
+      }
+      if (locationChanged) fields.push('location');
+    }
+    const placement = input.placement;
+    if (placement) {
+      let placementChanged = false;
+      if (Object.hasOwn(placement, 'floor') && existing.floor !== (placement.floor ?? null)) {
+        patch.floor = placement.floor ?? null; placementChanged = true;
+      }
+      if (Object.hasOwn(placement, 'tower') && existing.tower !== (placement.tower ?? null)) {
+        patch.tower = placement.tower ?? null; placementChanged = true;
+      }
+      if (placementChanged) fields.push('placement');
+    }
+    if (Object.hasOwn(input, 'delivery') && input.delivery !== undefined) {
+      const next = input.delivery === null ? null : {
+        stage: input.delivery.stage,
+        date: input.delivery.date ?? null,
+        date_precision: input.delivery.date_precision ?? null,
+        finish: input.delivery.finish ?? null,
+      };
+      const current = {
+        stage: existing.deliveryStage,
+        date: existing.deliveryDate,
+        date_precision: existing.deliveryDatePrecision,
+        finish: existing.deliveryFinish,
+      };
+      if (canonicalHash(current) !== canonicalHash(next)) {
+        patch.deliveryStage = next?.stage ?? null;
+        patch.deliveryDate = next?.date ?? null;
+        patch.deliveryDatePrecision = next?.date_precision ?? null;
+        patch.deliveryFinish = next?.finish ?? null;
+        fields.push('delivery');
+      }
     }
   }
   if (!lifecycleScope && observed && (!existing.lastSourceUpdateAt || observed > existing.lastSourceUpdateAt)) {
@@ -123,29 +204,42 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   }
 
   let operationsWritten = 0;
-  if (!lifecycleScope && input.operations) {
-    const next = input.operations.map((op) => ({
-      type: op.type, price: String(op.price), currency: op.currency, terms: op.terms ?? null,
+  if (!lifecycleScope && input.financials) {
+    const next = input.financials.operations.map((op) => ({
+      type: op.type, price: String(op.price), currency: op.currency,
+      price_basis: op.price_basis,
+      rental_period: op.type === 'rental' ? op.rental_period ?? 'month' : null,
+      includes: op.includes ?? [], financing: op.financing ?? [],
+      terms: op.terms ?? null,
     })).sort((a, b) => canonicalHash(a).localeCompare(canonicalHash(b)));
     const current = (await tx.select({
       type: propertyOperations.type, price: propertyOperations.price,
-      currency: propertyOperations.currency, terms: propertyOperations.terms,
+      currency: propertyOperations.currency, priceBasis: propertyOperations.priceBasis,
+      rentalPeriod: propertyOperations.rentalPeriod,
+      includes: propertyOperations.includes, financing: propertyOperations.financing,
+      terms: propertyOperations.terms,
     }).from(propertyOperations).where(and(
       eq(propertyOperations.propertyId, propertyId), eq(propertyOperations.accountId, accountId),
-    )).orderBy(asc(propertyOperations.type), asc(propertyOperations.price)))
+    )).orderBy(asc(propertyOperations.type), asc(propertyOperations.rentalPeriod)))
       .map((row) => ({
-        type: row.type, price: String(Number(row.price)), currency: row.currency, terms: row.terms,
-      }));
+        type: row.type, price: String(Number(row.price)), currency: row.currency,
+        price_basis: row.priceBasis, rental_period: row.rentalPeriod,
+        includes: row.includes, financing: row.financing, terms: row.terms,
+      }))
+      .sort((a, b) => canonicalHash(a).localeCompare(canonicalHash(b)));
     if (canonicalHash(current) !== canonicalHash(next)) {
       await tx.delete(propertyOperations).where(and(
         eq(propertyOperations.propertyId, propertyId), eq(propertyOperations.accountId, accountId),
       ));
       if (next.length > 0) {
         await tx.insert(propertyOperations).values(next.map((op) => ({
-          id: newId(), accountId, propertyId, ...op,
+          id: newId(), accountId, propertyId,
+          type: op.type, price: op.price, currency: op.currency,
+          priceBasis: op.price_basis, rentalPeriod: op.rental_period,
+          includes: op.includes, financing: op.financing, terms: op.terms,
         })));
       }
-      fields.push('operations');
+      fields.push('financials');
       operationsWritten = next.length;
     }
   }
@@ -153,22 +247,25 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   let specsWritten = 0;
   if (!lifecycleScope && input.specs) {
     const next = input.specs.map((spec) => ({
-      scope: spec.scope, key: spec.key, valueText: spec.value_text ?? null,
-      valueNumber: spec.value_number === undefined ? null : String(spec.value_number),
+      scope: spec.scope, key: spec.key,
+      valueText: typeof spec.value === 'string' ? spec.value : null,
+      valueNumber: typeof spec.value === 'number' ? String(spec.value) : null,
+      valueBoolean: typeof spec.value === 'boolean' ? spec.value : null,
       unit: spec.unit ?? null,
     })).sort((a, b) => canonicalHash(a).localeCompare(canonicalHash(b)));
     const current = (await tx.select({
       scope: propertySpecs.scope, key: propertySpecs.key,
       valueText: propertySpecs.valueText, valueNumber: propertySpecs.valueNumber,
-      unit: propertySpecs.unit,
+      valueBoolean: propertySpecs.valueBoolean, unit: propertySpecs.unit,
     }).from(propertySpecs).where(and(
       eq(propertySpecs.propertyId, propertyId), eq(propertySpecs.accountId, accountId),
     )).orderBy(asc(propertySpecs.scope), asc(propertySpecs.key)))
       .map((row) => ({
         scope: row.scope, key: row.key, valueText: row.valueText,
         valueNumber: row.valueNumber === null ? null : String(Number(row.valueNumber)),
-        unit: row.unit,
-      }));
+        valueBoolean: row.valueBoolean, unit: row.unit,
+      }))
+      .sort((a, b) => canonicalHash(a).localeCompare(canonicalHash(b)));
     if (canonicalHash(current) !== canonicalHash(next)) {
       await tx.delete(propertySpecs).where(and(
         eq(propertySpecs.propertyId, propertyId), eq(propertySpecs.accountId, accountId),
@@ -184,6 +281,17 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   }
 
   if (fields.length > 0) patch.updatedAt = new Date();
+  // reveal requires a private address to reveal; patch value wins over stored
+  const locationInput = !lifecycleScope ? input.location : undefined;
+  const revealNext = locationInput && Object.hasOwn(locationInput, 'reveal_private_address')
+    ? locationInput.reveal_private_address
+    : existing.revealPrivateAddress;
+  const addressPrivateNext = locationInput && Object.hasOwn(locationInput, 'address_private')
+    ? locationInput.address_private ?? null
+    : existing.addressPrivate;
+  if (revealNext && addressPrivateNext === null) {
+    throw new CommandError('invalid_input', 'reveal_requires_private_address');
+  }
   if (Object.keys(patch).length > 0) {
     await tx.update(properties).set(patch).where(and(
       eq(properties.id, propertyId), eq(properties.accountId, accountId),
@@ -246,14 +354,7 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   if (input.property_id) throw new CommandError('invalid_input', 'property_id not allowed on create');
   if (!input.external) throw new CommandError('invalid_input', 'external is required on create');
 
-  if (input.parent_id) {
-    const [parent] = await tx.select({ kind: properties.kind }).from(properties).where(and(
-      eq(properties.id, input.parent_id), eq(properties.accountId, accountId),
-    )).limit(1);
-    if (!parent || parent.kind !== 'building' || input.kind !== 'unit') {
-      throw new CommandError('invalid_input', 'invalid_parent');
-    }
-  }
+  await validateParentAndProject(tx, accountId, input);
 
   const propertyId = newId();
   const observed = input.external.observed_at ? new Date(input.external.observed_at) : null;
@@ -261,25 +362,45 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   const clocks = observed
     ? { [lifecycleScope ? 'lifecycle_observed_at' : 'detail_observed_at']: observed.toISOString() }
     : {};
+  const location = input.location;
+  // reveal requires a private address to reveal (same guard as upsert)
+  if (location?.reveal_private_address && (location.address_private ?? null) === null) {
+    throw new CommandError('invalid_input', 'reveal_requires_private_address');
+  }
   await tx.insert(properties).values({
     id: propertyId, accountId, parentId: input.parent_id ?? null,
-    kind: input.kind, subtype: input.subtype ?? null, name: input.name,
-    status: input.status ?? 'draft', latitude: input.latitude ?? null,
-    longitude: input.longitude ?? null, locationLabels: input.location_labels ?? {},
+    projectId: input.project_id ?? null,
+    kind: input.kind, use: input.use ?? null, subtype: input.subtype ?? null,
+    name: input.name, description: input.description ?? null,
+    status: input.status ?? 'draft',
+    latitude: location?.latitude ?? null, longitude: location?.longitude ?? null,
+    locationPrecision: location?.precision ?? null,
+    addressPublic: location?.address_public ?? null,
+    addressPrivate: location?.address_private ?? null,
+    revealPrivateAddress: location?.reveal_private_address ?? false,
+    floor: input.placement?.floor ?? null, tower: input.placement?.tower ?? null,
+    deliveryStage: input.delivery?.stage ?? null,
+    deliveryDate: input.delivery?.date ?? null,
+    deliveryDatePrecision: input.delivery?.date_precision ?? null,
+    deliveryFinish: input.delivery?.finish ?? null,
     metadata: clocks, lastSourceUpdateAt: lifecycleScope ? null : observed,
   });
 
-  if (input.operations?.length) {
-    await tx.insert(propertyOperations).values(input.operations.map((op) => ({
+  if (input.financials?.operations.length) {
+    await tx.insert(propertyOperations).values(input.financials.operations.map((op) => ({
       id: newId(), accountId, propertyId, type: op.type, price: String(op.price),
-      currency: op.currency, terms: op.terms ?? null,
+      currency: op.currency, priceBasis: op.price_basis,
+      rentalPeriod: op.type === 'rental' ? op.rental_period ?? 'month' : null,
+      includes: op.includes ?? [], financing: op.financing ?? [],
+      terms: op.terms ?? null,
     })));
   }
   if (input.specs?.length) {
     await tx.insert(propertySpecs).values(input.specs.map((spec) => ({
       id: newId(), accountId, propertyId, scope: spec.scope, key: spec.key,
-      valueText: spec.value_text ?? null,
-      valueNumber: spec.value_number === undefined ? null : String(spec.value_number),
+      valueText: typeof spec.value === 'string' ? spec.value : null,
+      valueNumber: typeof spec.value === 'number' ? String(spec.value) : null,
+      valueBoolean: typeof spec.value === 'boolean' ? spec.value : null,
       unit: spec.unit ?? null,
     })));
   }
@@ -293,7 +414,7 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   return {
     output: {
       property_id: propertyId, created: true, updated: false,
-      operations_written: input.operations?.length ?? 0,
+      operations_written: input.financials?.operations.length ?? 0,
       specs_written: input.specs?.length ?? 0,
     },
     events: [{
@@ -363,17 +484,28 @@ export async function mergeProperties(
   const sourceOps = await tx.select().from(propertyOperations)
     .where(and(eq(propertyOperations.accountId, accountId), eq(propertyOperations.propertyId, sourceId)));
   for (const op of sourceOps) {
-    const [conflict] = await tx.select().from(propertyOperations).where(and(
-      eq(propertyOperations.accountId, accountId),
-      eq(propertyOperations.propertyId, targetId),
-      eq(propertyOperations.type, op.type),
-    )).limit(1);
+    // one operation per type and rental period; the period decides which row conflicts
+    const conflictFilter = op.rentalPeriod === null
+      ? and(
+        eq(propertyOperations.accountId, accountId),
+        eq(propertyOperations.propertyId, targetId),
+        eq(propertyOperations.type, op.type),
+        sql`${propertyOperations.rentalPeriod} is null`,
+      )
+      : and(
+        eq(propertyOperations.accountId, accountId),
+        eq(propertyOperations.propertyId, targetId),
+        eq(propertyOperations.type, op.type),
+        eq(propertyOperations.rentalPeriod, op.rentalPeriod),
+      );
+    const [conflict] = await tx.select().from(propertyOperations).where(conflictFilter).limit(1);
     if (!conflict) {
       await tx.update(propertyOperations).set({ propertyId: targetId, updatedAt: new Date() })
         .where(eq(propertyOperations.id, op.id));
     } else if (op.updatedAt > conflict.updatedAt) {
       await tx.update(propertyOperations).set({
-        price: op.price, currency: op.currency, terms: op.terms, updatedAt: new Date(),
+        price: op.price, currency: op.currency, priceBasis: op.priceBasis,
+        includes: op.includes, financing: op.financing, terms: op.terms, updatedAt: new Date(),
       }).where(eq(propertyOperations.id, conflict.id));
       await tx.delete(propertyOperations).where(eq(propertyOperations.id, op.id));
     } else {
@@ -396,7 +528,7 @@ export async function mergeProperties(
     } else if (spec.updatedAt > conflict.updatedAt) {
       await tx.update(propertySpecs).set({
         valueText: spec.valueText, valueNumber: spec.valueNumber,
-        unit: spec.unit, updatedAt: new Date(),
+        valueBoolean: spec.valueBoolean, unit: spec.unit, updatedAt: new Date(),
       }).where(eq(propertySpecs.id, conflict.id));
       await tx.delete(propertySpecs).where(eq(propertySpecs.id, spec.id));
     } else {
@@ -419,16 +551,26 @@ export async function mergeProperties(
   };
 }
 
-/** Read helpers for the query handlers. Group specs are inherited at read time. */
+/** Read helpers for the query handlers. Group specs, delivery and location inherit from the parent at read time. */
 export async function loadProperty(tx: Tx, accountId: string, propertyId: string) {
   const [row] = await tx.select().from(properties).where(and(
     eq(properties.id, propertyId), eq(properties.accountId, accountId),
   )).limit(1);
   if (!row) return null;
 
-  const [ops, specs, refs] = await Promise.all([
+  const parentColumns = {
+    latitude: properties.latitude, longitude: properties.longitude,
+    locationPrecision: properties.locationPrecision,
+    addressPublic: properties.addressPublic, addressPrivate: properties.addressPrivate,
+    revealPrivateAddress: properties.revealPrivateAddress,
+    deliveryStage: properties.deliveryStage, deliveryDate: properties.deliveryDate,
+    deliveryDatePrecision: properties.deliveryDatePrecision,
+    deliveryFinish: properties.deliveryFinish,
+  };
+  const [ops, specs, refs, parentRows] = await Promise.all([
     tx.select().from(propertyOperations)
-      .where(and(eq(propertyOperations.propertyId, propertyId), eq(propertyOperations.accountId, accountId))),
+      .where(and(eq(propertyOperations.propertyId, propertyId), eq(propertyOperations.accountId, accountId)))
+      .orderBy(asc(propertyOperations.type), asc(propertyOperations.rentalPeriod)),
     tx.select().from(propertySpecs).where(and(
       eq(propertySpecs.accountId, accountId),
       or(
@@ -443,16 +585,30 @@ export async function loadProperty(tx: Tx, accountId: string, propertyId: string
     )),
     tx.select().from(propertyExternalRefs)
       .where(and(eq(propertyExternalRefs.propertyId, propertyId), eq(propertyExternalRefs.accountId, accountId))),
+    row.parentId
+      ? tx.select(parentColumns).from(properties).where(and(
+        eq(properties.id, row.parentId), eq(properties.accountId, accountId),
+      )).limit(1)
+      : Promise.resolve([]),
   ]);
+  const parent = parentRows[0];
+
+  // a unit with neither coordinates nor an address reads the parent's location
+  const hasOwnLocation = row.latitude !== null || row.addressPublic !== null || row.addressPrivate !== null;
+  const locationSource = hasOwnLocation || !parent ? row : parent;
 
   return {
     row,
     operations: ops.map((op) => ({
-      type: op.type, price: Number(op.price), currency: op.currency, terms: op.terms,
+      type: op.type, price: Number(op.price), currency: op.currency,
+      price_basis: op.priceBasis, rental_period: op.rentalPeriod,
+      includes: op.includes, financing: op.financing, terms: op.terms,
     })),
     specs: specs.map((spec) => ({
-      scope: spec.scope, key: spec.key, value_text: spec.valueText,
-      value_number: spec.valueNumber === null ? null : Number(spec.valueNumber),
+      scope: spec.scope, key: spec.key,
+      value: spec.valueBoolean !== null ? spec.valueBoolean
+        : spec.valueNumber !== null ? Number(spec.valueNumber)
+        : spec.valueText as string,
       unit: spec.unit, inherited: spec.propertyId !== propertyId,
     })),
     external_refs: refs.map((ref) => ({
@@ -460,15 +616,36 @@ export async function loadProperty(tx: Tx, accountId: string, propertyId: string
       observed_at: ref.observedAt ? ref.observedAt.toISOString() : null,
       metadata: ref.metadata,
     })),
+    location: {
+      latitude: locationSource.latitude, longitude: locationSource.longitude,
+      precision: locationSource.locationPrecision,
+      address_public: locationSource.addressPublic,
+      address_private: locationSource.addressPrivate,
+      reveal_private_address: locationSource.revealPrivateAddress,
+      inherited: locationSource !== row,
+    },
+    delivery: {
+      stage: row.deliveryStage ?? parent?.deliveryStage ?? null,
+      date: row.deliveryStage !== null ? row.deliveryDate : parent?.deliveryDate ?? null,
+      date_precision: row.deliveryStage !== null
+        ? row.deliveryDatePrecision
+        : parent?.deliveryDatePrecision ?? null,
+      finish: row.deliveryStage !== null ? row.deliveryFinish : parent?.deliveryFinish ?? null,
+      inherited: row.deliveryStage === null && row.parentId !== null,
+    },
   };
 }
 
 export function propertyFilters(accountId: string, filters: {
   kind?: string; status?: string; source?: string;
+  use?: string; subtype?: string; project_id?: string;
 }): SQL[] {
   const where: SQL[] = [eq(properties.accountId, accountId)];
   if (filters.kind) where.push(eq(properties.kind, filters.kind));
   if (filters.status) where.push(eq(properties.status, filters.status));
+  if (filters.use) where.push(eq(properties.use, filters.use));
+  if (filters.subtype) where.push(eq(properties.subtype, filters.subtype));
+  if (filters.project_id) where.push(eq(properties.projectId, filters.project_id));
   if (filters.source) where.push(sql`exists (
     select 1 from "property_external_refs" r
     where r.account_id = ${accountId} and r.property_id = "properties"."id" and r.source = ${filters.source}

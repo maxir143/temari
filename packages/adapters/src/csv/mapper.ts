@@ -1,4 +1,10 @@
-import { leadCsvMapping, leadIngest, propertyUpsert } from '@temari/contracts';
+import {
+  leadCsvMapping,
+  leadIngest,
+  propertyUpsert,
+  vocabularyLookup,
+  type VocabularyKey,
+} from '@temari/contracts';
 import { z } from 'zod';
 
 type LeadInput = ReturnType<typeof leadIngest.input.parse>;
@@ -104,18 +110,6 @@ export function csvLeadMapper(payload: unknown): LeadInput {
   };
 }
 
-const PROPERTY_KIND: Record<string, PropertyInput['kind']> = {
-  terrain: 'terrain',
-  terreno: 'terrain',
-  house: 'house',
-  casa: 'house',
-  building: 'building',
-  edificio: 'building',
-  unit: 'unit',
-  departamento: 'unit',
-  piso: 'unit',
-};
-
 const PROPERTY_STATUS: Record<string, NonNullable<PropertyInput['status']>> = {
   available: 'available',
   disponible: 'available',
@@ -131,10 +125,22 @@ const PROPERTY_STATUS: Record<string, NonNullable<PropertyInput['status']>> = {
   borrador: 'draft',
 };
 
+const SPEC_PATHS = [
+  'bedrooms', 'bathrooms', 'half_bathrooms', 'parking_spaces',
+  'built_area', 'lot_area', 'year_built',
+] as const;
+
+/** `terreno`/`casa` resolve as kind labels; `departamento` only as a unit subtype → unit. */
 function propertyKind(value: string | undefined): PropertyInput['kind'] {
-  const kind = value ? PROPERTY_KIND[value.toLowerCase()] : undefined;
-  if (!kind) throw new Error(`unknown property kind: ${value ?? ''}`);
-  return kind;
+  const text = value ?? '';
+  const key = vocabularyLookup(text, { domain: 'kind' })[0]
+    ?? vocabularyLookup(text).find((key) => key.startsWith('subtype.'));
+  if (key === undefined) throw new Error(`unknown property kind: ${text}`);
+  return key.split('.')[1] as PropertyInput['kind'];
+}
+
+function vocabularyDomainValue(key: VocabularyKey | undefined): string | undefined {
+  return key?.split('.').at(-1);
 }
 
 function numberValue(value: unknown): number | undefined {
@@ -153,16 +159,49 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
   if (!name) throw new Error('no property name');
   const kind = propertyKind(textValue(values.kind));
 
-  const operations: PropertyInput['operations'] = [];
-  const operationsValues = record(values.operations);
+  // Unknown subtype/use wording never refuses a row: it lands in the description.
+  const extras: string[] = [];
+  const subtypeText = textValue(values.subtype);
+  const subtype = subtypeText
+    ? vocabularyDomainValue(vocabularyLookup(subtypeText, { domain: `subtype.${kind}` })[0])
+    : undefined;
+  if (subtypeText && subtype === undefined) extras.push(subtypeText);
+  const useText = textValue(values.use);
+  const use = useText
+    ? vocabularyDomainValue(vocabularyLookup(useText, { domain: 'use' })[0]) as PropertyInput['use']
+    : undefined;
+  if (useText && use === undefined) extras.push(useText);
+  const description = textValue(values.description);
+  const fullDescription = extras.length > 0
+    ? [description, extras.join('; ')].filter(Boolean).join(' — ')
+    : description;
+
+  const operations: NonNullable<PropertyInput['financials']>['operations'] = [];
   for (const type of ['sale', 'rental'] as const) {
-    const operation = record(operationsValues?.[type]);
-    const price = numberValue(operation?.price);
+    const price = numberValue(values[`financials.${type}.price`]);
     if (price === undefined) continue;
-    const currency = textValue(operation?.currency)?.toUpperCase();
+    const currency = textValue(values[`financials.${type}.currency`])?.toUpperCase();
     if (!currency || currency.length !== 3) throw new Error(`${type} needs a 3-letter currency`);
-    operations.push({ type, price, currency });
+    operations.push({ type, price, currency, price_basis: 'total' });
   }
+
+  const specs: NonNullable<PropertyInput['specs']> = [];
+  for (const key of SPEC_PATHS) {
+    const value = numberValue(values[`specs.${key}`]);
+    if (value !== undefined) specs.push({ key, scope: 'unit', value, unit: undefined });
+  }
+
+  const latitude = numberValue(values['location.latitude']);
+  const longitude = numberValue(values['location.longitude']);
+  const addressPublic = textValue(values['location.address_public']);
+  // shortcut: a lone coordinate is dropped instead of stored; upgrade when a source pairs coords loosely
+  const location: PropertyInput['location'] = {
+    ...(latitude !== undefined && longitude !== undefined
+      ? { latitude, longitude }
+      : {}),
+    ...(addressPublic ? { address_public: addressPublic } : {}),
+    reveal_private_address: false,
+  };
 
   const externalValues = record(values.external);
   const externalId = textValue(externalValues?.external_id) ?? `csv:${row_index}`;
@@ -175,12 +214,14 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
       observed_at: new Date().toISOString(),
     },
     kind,
-    ...(textValue(values.subtype) ? { subtype: textValue(values.subtype) } : {}),
+    ...(subtype ? { subtype } : {}),
+    ...(use ? { use } : {}),
     name,
+    ...(fullDescription ? { description: fullDescription } : {}),
     status: status ? (PROPERTY_STATUS[status.toLowerCase()] ?? 'draft') : 'draft',
-    ...(numberValue(values.latitude) !== undefined ? { latitude: numberValue(values.latitude)! } : {}),
-    ...(numberValue(values.longitude) !== undefined ? { longitude: numberValue(values.longitude)! } : {}),
-    ...(operations.length > 0 ? { operations } : {}),
+    ...(Object.keys(location).length > 0 ? { location } : {}),
+    ...(operations.length > 0 ? { financials: { operations } } : {}),
+    ...(specs.length > 0 ? { specs } : {}),
   };
 }
 

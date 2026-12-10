@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../db/client.ts';
 import { accountA, accountB, freshDb } from '../conversations/test-support.ts';
-import { outbox } from '../db/schema.ts';
+import { outbox, projects } from '../db/schema.ts';
 import { executeCommand, executeQuery } from '../index.ts';
 import type { CommandContext } from '../pipeline.ts';
 
@@ -17,13 +17,13 @@ function context(accountId: string): CommandContext {
 const house = (name: string, observed_at?: string) => ({
   external: { source: 'csv' as const, external_id: `eb-${name}`, observed_at },
   kind: 'house' as const,
+  use: 'residential' as const,
   name,
   status: 'available' as const,
-  latitude: 19.4,
-  longitude: -99.1,
-  location_labels: { city: 'Ciudad de México', neighborhood: 'Roma' },
-  operations: [{ type: 'sale' as const, price: 2500000, currency: 'mxn' }],
-  specs: [{ scope: 'unit' as const, key: 'bedrooms', value_number: 2, unit: 'count' }],
+  subtype: 'detached' as const,
+  location: { latitude: 19.4, longitude: -99.1 },
+  financials: { operations: [{ type: 'sale' as const, price: 2500000, currency: 'mxn' }] },
+  specs: [{ scope: 'unit' as const, key: 'bedrooms', value: 2 }],
 });
 
 describe('inventory deep module', () => {
@@ -49,10 +49,10 @@ describe('inventory deep module', () => {
     expect(stale.updated).toBe(false);
 
     const row = await executeQuery(db, 'property.get', { property_id: first.property_id }, context(accountA)) as {
-      name: string; operations: unknown[]; specs: unknown[];
+      name: string; financials: { operations: unknown[] }; specs: unknown[];
     };
     expect(row.name).toBe('One updated');
-    expect(row.operations).toHaveLength(1);
+    expect(row.financials.operations).toHaveLength(1);
     expect(row.specs).toHaveLength(1);
 
     const other = await executeCommand(db, 'property.upsert', house('Two'), context(accountA)) as {
@@ -98,15 +98,15 @@ describe('inventory deep module', () => {
     const cleared = await executeCommand(db, 'property.upsert', {
       ...house('EmptyLists', '2026-01-02T00:00:00Z'),
       property_id: first.property_id,
-      operations: [],
+      financials: { operations: [] },
       specs: [],
     }, context(accountA)) as { updated: boolean };
     const stored = await executeQuery(db, 'property.get', {
       property_id: first.property_id,
-    }, context(accountA)) as { operations: unknown[]; specs: unknown[] };
+    }, context(accountA)) as { financials: { operations: unknown[] }; specs: unknown[] };
 
     expect(cleared.updated).toBe(true);
-    expect(stored.operations).toEqual([]);
+    expect(stored.financials.operations).toEqual([]);
     expect(stored.specs).toEqual([]);
   });
 
@@ -144,6 +144,63 @@ describe('inventory deep module', () => {
     expect(stored.status).toBe('available');
   });
 
+  it('keeps a stored reveal_private_address when a location patch omits it', async () => {
+    const first = await executeCommand(db, 'property.upsert', {
+      ...house('Reveal', '2026-01-01T00:00:00Z'),
+      location: {
+        latitude: 19.4, longitude: -99.1,
+        address_private: 'Calle 5 #12, int. 3', reveal_private_address: true,
+      },
+    }, context(accountA)) as { property_id: string };
+
+    await executeCommand(db, 'property.upsert', {
+      ...house('Reveal', '2026-01-02T00:00:00Z'),
+      property_id: first.property_id,
+      location: { address_public: 'Colonia Roma, CDMX' },
+    }, context(accountA));
+    const stored = await executeQuery(db, 'property.get', {
+      property_id: first.property_id,
+    }, context(accountA)) as { location: { reveal_private_address: boolean } };
+
+    expect(stored.location.reveal_private_address).toBe(true);
+  });
+
+  it('rejects reveal_private_address true without a stored private address', async () => {
+    const first = await executeCommand(db, 'property.upsert',
+      house('Revealless', '2026-01-01T00:00:00Z'), context(accountA)) as { property_id: string };
+
+    await expect(executeCommand(db, 'property.upsert', {
+      ...house('Revealless', '2026-01-02T00:00:00Z'),
+      property_id: first.property_id,
+      location: { reveal_private_address: true },
+    }, context(accountA))).rejects.toMatchObject({ code: 'invalid_input' });
+  });
+
+  it('rejects reveal_private_address true without address_private on create', async () => {
+    await expect(executeCommand(db, 'property.upsert', {
+      ...house('RevealCreate'),
+      location: { latitude: 19.4, longitude: -99.1, reveal_private_address: true },
+    }, context(accountA))).rejects.toMatchObject({ code: 'invalid_input' });
+  });
+
+  it('accepts a reveal_private_address patch when the private address is already stored', async () => {
+    const first = await executeCommand(db, 'property.upsert', {
+      ...house('RevealStored', '2026-01-01T00:00:00Z'),
+      location: { address_private: 'Calle 5 #12, int. 3' },
+    }, context(accountA)) as { property_id: string };
+
+    await executeCommand(db, 'property.upsert', {
+      ...house('RevealStored', '2026-01-02T00:00:00Z'),
+      property_id: first.property_id,
+      location: { reveal_private_address: true },
+    }, context(accountA));
+    const stored = await executeQuery(db, 'property.get', {
+      property_id: first.property_id,
+    }, context(accountA)) as { location: { reveal_private_address: boolean } };
+
+    expect(stored.location.reveal_private_address).toBe(true);
+  });
+
   it('applies a lifecycle update even when detail freshness is newer', async () => {
     const first = await executeCommand(db, 'property.upsert',
       house('Lifecycle', '2026-02-01T00:00:00Z'), context(accountA)) as { property_id: string };
@@ -164,11 +221,11 @@ describe('inventory deep module', () => {
     };
     const stored = await executeQuery(db, 'property.get', {
       property_id: first.property_id,
-    }, context(accountA)) as { status: string; operations: unknown[] };
+    }, context(accountA)) as { status: string; financials: { operations: unknown[] } };
 
     expect(changed.updated).toBe(true);
     expect(stored.status).toBe('closed');
-    expect(stored.operations).toHaveLength(1);
+    expect(stored.financials.operations).toHaveLength(1);
   });
 
   it('keeps lifecycle and detail clocks separate when status creates the property', async () => {
@@ -200,19 +257,6 @@ describe('inventory deep module', () => {
     expect(stored.status).toBe('closed');
   });
 
-  it('treats reordered location labels as the same value', async () => {
-    const first = await executeCommand(db, 'property.upsert',
-      house('Labels', '2026-01-02T00:00:00Z'), context(accountA)) as { property_id: string };
-
-    const replay = await executeCommand(db, 'property.upsert', {
-      ...house('Labels', '2026-01-02T00:00:00Z'),
-      property_id: first.property_id,
-      location_labels: { neighborhood: 'Roma', city: 'Ciudad de México' },
-    }, context(accountA)) as { updated: boolean };
-
-    expect(replay.updated).toBe(false);
-  });
-
   it('keeps units as properties and inherits group specs from the building', async () => {
     const building = await executeCommand(db, 'property.upsert', {
       external: { source: 'api', external_id: 'building-1' },
@@ -220,8 +264,8 @@ describe('inventory deep module', () => {
       name: 'Torre',
       status: 'available',
       specs: [
-        { scope: 'group', key: 'pool', value_text: 'yes' },
-        { scope: 'unit', key: 'building_only', value_text: 'x' },
+        { scope: 'group', key: 'pool', value: true },
+        { scope: 'unit', key: 'furnishing', value: 'unfurnished' },
       ],
     }, context(accountA)) as { property_id: string };
 
@@ -231,7 +275,7 @@ describe('inventory deep module', () => {
       kind: 'unit',
       name: 'Depto 1',
       status: 'available',
-      specs: [{ scope: 'unit', key: 'bedrooms', value_number: 2 }],
+      specs: [{ scope: 'unit', key: 'bedrooms', value: 2 }],
     }, context(accountA)) as { property_id: string };
 
     const row = await executeQuery(db, 'property.get', { property_id: unit.property_id }, context(accountA)) as {
@@ -242,7 +286,7 @@ describe('inventory deep module', () => {
       expect.objectContaining({ key: 'pool', inherited: true }),
       expect.objectContaining({ key: 'bedrooms', inherited: false }),
     ]));
-    expect(row.specs.some((spec) => spec.key === 'building_only')).toBe(false);
+    expect(row.specs.some((spec) => spec.key === 'furnishing')).toBe(false);
 
     const target = await executeCommand(db, 'property.upsert', house('MergeTarget'), context(accountA)) as {
       property_id: string;
@@ -266,10 +310,10 @@ describe('inventory deep module', () => {
       kind: 'house',
       name: 'Source',
       status: 'available',
-      operations: [{ type: 'rental', price: 12000, currency: 'mxn' }],
+      financials: { operations: [{ type: 'rental', price: 12000, currency: 'mxn' }] },
       specs: [
-        { scope: 'unit', key: 'bedrooms', value_number: 3 },
-        { scope: 'unit', key: 'parking', value_number: 1 },
+        { scope: 'unit', key: 'bedrooms', value: 3 },
+        { scope: 'unit', key: 'parking_spaces', value: 1 },
       ],
     }, context(accountA)) as { property_id: string };
 
@@ -279,16 +323,162 @@ describe('inventory deep module', () => {
     expect(merged.moved_refs).toBe(1);
 
     const row = await executeQuery(db, 'property.get', { property_id: target.property_id }, context(accountA)) as {
-      external_refs: unknown[]; operations: Array<{ type: string }>; specs: Array<{ key: string }>;
+      external_refs: unknown[]; financials: { operations: Array<{ type: string }> }; specs: Array<{ key: string }>;
     };
     expect(row.external_refs).toHaveLength(2);
-    expect(row.operations.map((op) => op.type).sort()).toEqual(['rental', 'sale']);
-    expect(row.specs.map((spec) => spec.key).sort()).toEqual(['bedrooms', 'parking']);
+    expect(row.financials.operations.map((op) => op.type).sort()).toEqual(['rental', 'sale']);
+    expect(row.specs.map((spec) => spec.key).sort()).toEqual(['bedrooms', 'parking_spaces']);
 
     const archived = await executeQuery(db, 'property.get', { property_id: source.property_id }, context(accountA)) as {
       status: string;
     };
     expect(archived.status).toBe('closed');
+  });
+
+  it('accepts a unit under a development and refuses a house under a building', async () => {
+    const development = await executeCommand(db, 'property.upsert', {
+      external: { source: 'api', external_id: 'dev-1' },
+      kind: 'development',
+      name: 'Fracc',
+      status: 'available',
+    }, context(accountA)) as { property_id: string };
+
+    const unit = await executeCommand(db, 'property.upsert', {
+      external: { source: 'api', external_id: 'dev-unit-1' },
+      parent_id: development.property_id,
+      kind: 'unit',
+      name: 'Casa modelo',
+      status: 'available',
+    }, context(accountA)) as { property_id: string };
+    const row = await executeQuery(db, 'property.get',
+      { property_id: unit.property_id }, context(accountA)) as { parent_id: string };
+    expect(row.parent_id).toBe(development.property_id);
+
+    const building = await executeCommand(db, 'property.upsert', {
+      external: { source: 'api', external_id: 'bld-1' },
+      kind: 'building',
+      name: 'Torre',
+      status: 'available',
+    }, context(accountA)) as { property_id: string };
+    await expect(executeCommand(db, 'property.upsert', {
+      external: { source: 'api', external_id: 'bad-house' },
+      parent_id: building.property_id, kind: 'house', name: 'Casa dentro', status: 'draft',
+    }, context(accountA))).rejects.toMatchObject({ message: 'invalid_parent' });
+  });
+
+  it('refuses unit project membership and unknown projects', async () => {
+    await expect(executeCommand(db, 'property.upsert', {
+      external: { source: 'api', external_id: 'unit-proj' },
+      kind: 'unit',
+      name: 'Depto',
+      status: 'available',
+      project_id: '01900000-0000-7000-8000-000000000001',
+    }, context(accountA))).rejects.toMatchObject({ message: 'invalid_project_member' });
+
+    await expect(executeCommand(db, 'property.upsert', {
+      external: { source: 'api', external_id: 'house-proj' },
+      kind: 'house',
+      name: 'Casa',
+      status: 'available',
+      project_id: '01900000-0000-7000-8000-000000000002',
+    }, context(accountA))).rejects.toMatchObject({ message: 'project_not_found' });
+  });
+
+  it('stores monthly and nightly rentals for one property without churn', async () => {
+    const financials = { operations: [
+      { type: 'rental' as const, price: 12000, currency: 'mxn' },
+      { type: 'rental' as const, price: 800, currency: 'mxn', rental_period: 'night' as const },
+    ] };
+    const created = await executeCommand(db, 'property.upsert', {
+      ...house('Rentals', '2026-01-01T00:00:00Z'),
+      financials,
+    }, context(accountA)) as { property_id: string; operations_written: number };
+    expect(created.operations_written).toBe(2);
+
+    const row = await executeQuery(db, 'property.get',
+      { property_id: created.property_id }, context(accountA)) as {
+      financials: { operations: Array<{ type: string; rental_period: string | null; price: number }> };
+    };
+    expect(row.financials.operations).toEqual([
+      expect.objectContaining({ type: 'rental', rental_period: 'month', price: 12000 }),
+      expect.objectContaining({ type: 'rental', rental_period: 'night', price: 800 }),
+    ]);
+
+    const replay = await executeCommand(db, 'property.upsert', {
+      ...house('Rentals', '2026-01-01T00:00:00Z'),
+      property_id: created.property_id,
+      financials,
+    }, context(accountA)) as { updated: boolean; operations_written: number };
+    expect(replay).toMatchObject({ updated: false, operations_written: 0 });
+  });
+
+  it('round-trips a boolean spec', async () => {
+    const created = await executeCommand(db, 'property.upsert', {
+      external: { source: 'api', external_id: 'bool-1' },
+      kind: 'unit',
+      name: 'Depto',
+      status: 'available',
+      specs: [{ scope: 'unit', key: 'terrace', value: true }],
+    }, context(accountA)) as { property_id: string };
+
+    const row = await executeQuery(db, 'property.get',
+      { property_id: created.property_id }, context(accountA)) as {
+      specs: Array<{ key: string; value: unknown; inherited: boolean }>;
+    };
+    expect(row.specs).toEqual([
+      expect.objectContaining({ key: 'terrace', value: true, inherited: false }),
+    ]);
+  });
+
+  it('reads parent delivery and location for a unit without its own', async () => {
+    const development = await executeCommand(db, 'property.upsert', {
+      external: { source: 'api', external_id: 'dev-loc' },
+      kind: 'development',
+      name: 'Fracc',
+      status: 'available',
+      location: { latitude: 20.5, longitude: -103.3, precision: 'neighborhood' as const },
+      delivery: { stage: 'presale' as const },
+    }, context(accountA)) as { property_id: string };
+    const unit = await executeCommand(db, 'property.upsert', {
+      external: { source: 'api', external_id: 'dev-unit-loc' },
+      parent_id: development.property_id,
+      kind: 'unit',
+      name: 'Depto 2',
+      status: 'available',
+    }, context(accountA)) as { property_id: string };
+
+    const row = await executeQuery(db, 'property.get',
+      { property_id: unit.property_id }, context(accountA)) as {
+      location: { latitude: number | null; precision: string | null };
+      location_inherited: boolean;
+      delivery: { stage: string; inherited: boolean } | null;
+    };
+    expect(row.location).toMatchObject({ latitude: 20.5, precision: 'neighborhood' });
+    expect(row.location_inherited).toBe(true);
+    expect(row.delivery).toMatchObject({ stage: 'presale', inherited: true });
+  });
+
+  it('clears delivery when the group is null', async () => {
+    const created = await executeCommand(db, 'property.upsert', {
+      external: { source: 'api', external_id: 'del-1' },
+      kind: 'house',
+      name: 'Casa',
+      status: 'available',
+      delivery: { stage: 'ready' as const },
+    }, context(accountA)) as { property_id: string };
+
+    await executeCommand(db, 'property.upsert', {
+      external: { source: 'api', external_id: 'del-1', observed_at: '2026-02-02T00:00:00Z' },
+      property_id: created.property_id,
+      kind: 'house',
+      name: 'Casa',
+      status: 'available',
+      delivery: null,
+    }, context(accountA));
+
+    const row = await executeQuery(db, 'property.get',
+      { property_id: created.property_id }, context(accountA)) as { delivery: unknown };
+    expect(row.delivery).toBeNull();
   });
 
   it('isolates inventory by account and filters the list by source', async () => {
@@ -304,5 +494,44 @@ describe('inventory deep module', () => {
     expect(list.items).toHaveLength(1);
     expect(list.items[0]).toMatchObject({ id: created.property_id, sources: ['csv'] });
     expect(list.next_cursor).toBeNull();
+  });
+
+  it('filters the list by use, subtype and project', async () => {
+    await executeCommand(db, 'property.upsert', house('Filter'), context(accountA)) as {
+      property_id: string;
+    };
+    await executeCommand(db, 'property.upsert', {
+      external: { source: 'csv', external_id: 'eb-shop' },
+      kind: 'house',
+      use: 'commercial',
+      name: 'Shop',
+      status: 'available',
+    }, context(accountA)) as { property_id: string };
+
+    const byUse = await executeQuery(db, 'property.list', { use: 'commercial' }, context(accountA)) as {
+      items: Array<{ id: string; use: string }>;
+    };
+    expect(byUse.items).toHaveLength(1);
+    expect(byUse.items[0]!.use).toBe('commercial');
+
+    const bySubtype = await executeQuery(db, 'property.list', { subtype: 'detached' }, context(accountA)) as {
+      items: Array<{ id: string }>;
+    };
+    expect(bySubtype.items).toHaveLength(1);
+
+    // fixture: project commands land in a later iteration, so the row is inserted directly
+    const inserted = await db.insert(projects)
+      .values({ id: crypto.randomUUID(), accountId: accountA, name: 'Fracc' }).returning();
+    const project = inserted[0]!;
+    const inProject = await executeCommand(db, 'property.upsert', {
+      ...house('InProject'),
+      project_id: project.id,
+    }, context(accountA)) as { property_id: string };
+
+    const byProject = await executeQuery(db, 'property.list', { project_id: project.id }, context(accountA)) as {
+      items: Array<{ id: string }>;
+    };
+    expect(byProject.items).toHaveLength(1);
+    expect(byProject.items[0]!.id).toBe(inProject.property_id);
   });
 });

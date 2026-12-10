@@ -1,16 +1,15 @@
 import { z } from 'zod';
 import { OperationType, SpecScope } from './common.ts';
 
-// shortcut: lives beside PropertyKind until core accepts development (slice 2), then replaces it.
 export const CANONICAL_PROPERTY_KINDS = ['terrain', 'house', 'building', 'unit', 'development'] as const;
-export const CanonicalPropertyKind = z.enum(CANONICAL_PROPERTY_KINDS);
-export type CanonicalPropertyKind = z.infer<typeof CanonicalPropertyKind>;
+export const PropertyKind = z.enum(CANONICAL_PROPERTY_KINDS);
+export type PropertyKind = z.infer<typeof PropertyKind>;
 
 /** Kinds a project may hold as members. `unit` is never a member. */
 export const PROJECT_MEMBER_KINDS = ['development', 'building', 'house', 'terrain'] as const;
 
-export function projectMemberAllowed(kind: CanonicalPropertyKind, hasParent: boolean): boolean {
-  return (PROJECT_MEMBER_KINDS as readonly CanonicalPropertyKind[]).includes(kind) && !hasParent;
+export function projectMemberAllowed(kind: PropertyKind, hasParent: boolean): boolean {
+  return (PROJECT_MEMBER_KINDS as readonly PropertyKind[]).includes(kind) && !hasParent;
 }
 
 /** Child kind → kinds allowed as its parent. `development` is always a root. */
@@ -22,8 +21,8 @@ export const PROPERTY_PARENT_KINDS = {
   development: [],
 } as const;
 
-export function parentKindAllowed(child: CanonicalPropertyKind, parent: CanonicalPropertyKind): boolean {
-  return (PROPERTY_PARENT_KINDS[child] as readonly CanonicalPropertyKind[]).includes(parent);
+export function parentKindAllowed(child: PropertyKind, parent: PropertyKind): boolean {
+  return (PROPERTY_PARENT_KINDS[child] as readonly PropertyKind[]).includes(parent);
 }
 
 export const PROPERTY_USES = ['residential', 'commercial', 'industrial', 'mixed', 'agricultural', 'tourist'] as const;
@@ -38,7 +37,7 @@ export const PROPERTY_SUBTYPES = {
   development: ['residential', 'commercial', 'mixed', 'tourist'],
 } as const;
 
-export function subtypeAllowed(kind: CanonicalPropertyKind, subtype: string): boolean {
+export function subtypeAllowed(kind: PropertyKind, subtype: string): boolean {
   return (PROPERTY_SUBTYPES[kind] as readonly string[]).includes(subtype);
 }
 
@@ -221,7 +220,7 @@ export const PropertyLocation = z.object({
   precision: z.enum(LOCATION_PRECISIONS).optional(),
   address_public: z.string().trim().min(1).max(500).optional(),
   address_private: z.string().trim().min(1).max(500).optional(),
-  reveal_private_address: z.boolean().default(false),
+  reveal_private_address: z.boolean().optional(),
 }).superRefine((location, ctx) => {
   if ((location.latitude == null) !== (location.longitude == null)) {
     ctx.addIssue({ code: 'custom', message: 'latitude and longitude must both be present or both absent', path: ['latitude'] });
@@ -229,9 +228,8 @@ export const PropertyLocation = z.object({
   if (location.precision !== undefined && location.latitude == null) {
     ctx.addIssue({ code: 'custom', message: 'precision requires coordinates', path: ['precision'] });
   }
-  if (location.reveal_private_address && location.address_private === undefined) {
-    ctx.addIssue({ code: 'custom', message: 'reveal_private_address requires address_private', path: ['reveal_private_address'] });
-  }
+  // reveal_private_address requires a stored address_private; the core command handler
+  // enforces that against stored values so a patch can opt in without re-sending it.
 });
 export type PropertyLocation = z.infer<typeof PropertyLocation>;
 

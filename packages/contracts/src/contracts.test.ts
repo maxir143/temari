@@ -6,8 +6,17 @@ import { CSV_REQUIRED_GROUPS, CSV_SEPARATOR_OPTIONS, csvFieldMapping } from './c
 import { csvFileStart, csvFileTest, csvFileUpload } from './commands/csv-file.ts';
 import { suggestCsvMapping } from './csv-suggest.ts';
 import { leadIngest } from './commands/lead.ts';
+import { propertyUpsert } from './commands/property.ts';
+import { projectUpsert } from './commands/project.ts';
+import { vocabularySet } from './commands/vocabulary.ts';
 import { ConnectionSource, Email } from './common.ts';
 import { EventEnvelope } from './envelope.ts';
+
+const propertyBase = {
+  property_id: '018f0000-0000-7000-8000-00000000000a',
+  kind: 'unit' as const,
+  name: 'Depa Reforma',
+};
 
 const validEnvelope = {
   specversion: '1.0',
@@ -177,5 +186,45 @@ describe('contracts', () => {
     });
     // One header feeds one target only, and nothing matching leaves no suggestion.
     expect(suggestCsvMapping('lead', ['Recámaras'])).toBeNull();
+  });
+
+  it('suggests the new property targets from their Spanish headers', () => {
+    expect(suggestCsvMapping('property', [
+      'Nombre', 'Tipo de propiedad', 'Uso', 'Dirección', 'M² construidos', 'Recámaras', 'Año de construcción',
+    ])).toEqual({
+      fields: [
+        { target: 'kind', columns: ['Tipo de propiedad'], mode: 'single' },
+        { target: 'use', columns: ['Uso'], mode: 'single' },
+        { target: 'name', columns: ['Nombre'], mode: 'single' },
+        { target: 'location.address_public', columns: ['Dirección'], mode: 'single' },
+        { target: 'specs.bedrooms', columns: ['Recámaras'], mode: 'single' },
+        { target: 'specs.built_area', columns: ['M² construidos'], mode: 'single' },
+        { target: 'specs.year_built', columns: ['Año de construcción'], mode: 'single' },
+      ],
+    });
+  });
+
+  it('refuses a subtype from another kind on property.upsert', () => {
+    expect(propertyUpsert.input.safeParse({ ...propertyBase, subtype: 'villa' }).success).toBe(false);
+    expect(propertyUpsert.input.safeParse({ ...propertyBase, subtype: 'apartment' }).success).toBe(true);
+  });
+
+  it('refuses duplicate spec scope:key on property.upsert', () => {
+    const spec = { key: 'bedrooms', scope: 'unit', value: 2 };
+    expect(propertyUpsert.input.safeParse({ ...propertyBase, specs: [spec, spec] }).success).toBe(false);
+    expect(propertyUpsert.input.safeParse({
+      ...propertyBase,
+      specs: [spec, { key: 'bathrooms', scope: 'unit', value: 1 }],
+    }).success).toBe(true);
+  });
+
+  it('refuses an unknown vocabulary key on vocabulary.set', () => {
+    expect(vocabularySet.input.safeParse({ locale: 'es-MX', key: 'spec.not_a_spec', label: 'X' }).success).toBe(false);
+    expect(vocabularySet.input.safeParse({ locale: 'es-MX', key: 'spec.pool', label: 'Alberca' }).success).toBe(true);
+  });
+
+  it('refuses a blank project name on project.upsert', () => {
+    expect(projectUpsert.input.safeParse({ name: '   ' }).success).toBe(false);
+    expect(projectUpsert.input.safeParse({ name: 'Torres del Sol' }).success).toBe(true);
   });
 });

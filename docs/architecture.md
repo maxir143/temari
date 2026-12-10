@@ -31,7 +31,8 @@ Temari ships no vendor connectors. The conversation is Temari's own entity, one 
 | leads | `lead.ingest`, `lead.trash`, `lead.reopen`, `lead.handoff`, `lead.opt_out`, `lead.opt_in` | dedup, guarded stage, assignment, assistant trigger |
 | deals (planned) | `deal.open`, `deal.advance`, `deal.lose` | stage rules, loss reason, activity creation |
 | activities | `appointment.book`, `appointment.cancel`, `availability.set`; `activity.schedule`, `activity.log`, `activity.complete` (planned) | reminders, calendar sync, notifications |
-| inventory | `property.upsert`, `property.merge`, `property.get`, `property.list` | external-ref dedupe, parent/unit rules, operations, specs, location labels, media/document/party side effects |
+| inventory | `property.upsert`, `property.merge`, `property.get`, `property.list`, `project.upsert`, `project.get`, `project.list` | external-ref dedupe, parent and project rules, financials, catalog-checked specs, inheritance, media/document/party side effects |
+| vocabulary | `vocabulary.set`, `vocabulary.reset`, `vocabulary.get` | base dictionaries, account overrides, lookup |
 | conversations | `message.receive`, `message.reply`, `conversation.remember` | one session per lead, opt-out gate, session memory; a transport adds a sender |
 | assistant | `assistant.run(lead)`, `assistant.ask(prompt, scope)` (planned) | prompts, model routing, tools, guardrails, evals |
 | ingestion | `source.connect`, `inbound.accept(raw)` | raw storage, hash dedup, mapping, replay |

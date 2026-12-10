@@ -7,6 +7,7 @@ import {
   VOCABULARY_LOCALES,
   vocabularyEntry,
   vocabularyKeys,
+  vocabularyLookup,
 } from './index.ts';
 import type { VocabularyKey } from './index.ts';
 
@@ -63,5 +64,19 @@ describe('vocabulary', () => {
   it('throws on an unknown key', () => {
     expect(() => vocabularyEntry('en', 'spec.not_a_spec' as VocabularyKey)).toThrow();
     expect(() => vocabularyEntry('en', 'bedrooms' as VocabularyKey)).toThrow();
+  });
+
+  it('resolves a labeled word to its key, ignoring case and accents', () => {
+    expect(vocabularyLookup('Departamento', { domain: 'subtype.unit' })).toEqual(['subtype.unit.apartment']);
+    expect(vocabularyLookup('ALBERCA', { domain: 'spec' })).toEqual(['spec.pool']);
+  });
+
+  it('resolves a locale-specific word only where it lives', () => {
+    expect(vocabularyLookup('piso', { domain: 'subtype.unit', locales: ['es-ES'] })).toEqual(['subtype.unit.apartment']);
+    expect(vocabularyLookup('piso', { domain: 'subtype.unit', locales: ['en'] })).toEqual([]);
+  });
+
+  it('returns nothing for an unknown word', () => {
+    expect(vocabularyLookup('zeppelin', { domain: 'spec' })).toEqual([]);
   });
 });
