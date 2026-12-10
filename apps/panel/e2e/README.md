@@ -21,6 +21,28 @@ fixed. The worker must run with `EMAIL_PROVIDER=console` in a compose project na
 `temari-e2e` (override with `E2E_COMPOSE_PROJECT`). The exit code of `pnpm e2e` is the
 exit code of `bun test`.
 
+## Walks
+
+A walk is a real-browser user path — login, history, wizard, load — committed as
+`walks.e2e.test.ts` (six CSV-import walks today). `pnpm e2e` runs them with the rest of
+the suite; there is no separate command and no flag.
+
+They are deterministic because the stack is fresh: `pnpm e2e` boots its own compose
+project on an empty Postgres volume, and the walks log in as the fixed accounts
+`e2e-walk1..6@ejemplo.test`, allowlisted in `scripts/e2e.sh`. A walk that needs a
+run-stamped account in this mode is a fixture trap.
+
+Against a long-lived dev stack (files and learned templates persist) set
+`E2E_WALK_TAG=<tag>` to suffix the accounts, and `E2E_WORKER_LOG=<path>` so the OTP comes
+from the dev worker's log file instead of the compose `worker` log (`otpCode`).
+
+Driver and artifacts are the same as the flows above: `Bun.WebView`, `BUN_CHROME_PATH`,
+`apps/panel/e2e/artifacts/`.
+
+Report-only: each assertion prints `PASS`/`FAIL` and the walk always finishes, so the
+exit code proves nothing — read the log, all green is the gate. A `FAIL` is a finding:
+diagnose it, fix it in its own ITER, and never patch the walk to hide an app bug.
+
 ## Selector rule
 
 Find controls only by accessible role + name (`byRole`, `click`, `fill`). `byRole`

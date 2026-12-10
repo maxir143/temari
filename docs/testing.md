@@ -55,3 +55,12 @@ Prefer deep modules: a narrow public interface hiding auth, retries, mapping and
 - Severity floor: blocking and major are bugs; minor, UX, UI, copy, i18n, a11y and perf go to deferred findings.
 - Report sections: Scope tested / Passed / Bugs / Unlabeled / Deferred findings / Artifacts. `None` when empty; each bug carries severity, one-line repro, evidence and suspected `file:line` — the caller owns root cause.
 - Cap three rounds; then stop and report what still fails.
+
+## Walks (e2e walks del panel)
+
+- A walk is a committed real-browser user path (`apps/panel/e2e/walks.e2e.test.ts`), not a unit behavior — it encodes what a user does through the UI, so it earns a file where a flow does not.
+- Walks are deterministic because the stack is fresh: own compose project, empty Postgres volume per `pnpm e2e` run, fixed accounts allowlisted in `scripts/e2e.sh` — an assertion that depends on a previous run is a fixture trap.
+- `E2E_WALK_TAG` and `E2E_WORKER_LOG` are the only escape hatches, for a long-lived dev stack — the compose stack needs neither.
+- CI does not run walks, same as the rest of e2e — they need compose, a real Chrome and minutes, and CI owns typecheck plus unit tests.
+- A panel flow change that a walk covers updates that walk in the same change — a stale walk fails on the next run and hides the real regression.
+- Walks report `PASS`/`FAIL` per assertion and always finish — the exit code proves nothing, so all green is the gate and any `FAIL` is a finding reported, never a reason to loosen the walk.
