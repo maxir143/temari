@@ -37,6 +37,8 @@ Structure (relations, state machines) lives in model.md.
 - **Financials** — the operations a property is offered under.
 - **Property operation** — one `sale` (ownership transfer) or `rental` (use allowance) row under a property's financials; a rental carries a rental period and rental includes, a sale carries sale financing. One property can hold both.
 - **Fraction** — a unit of subtype fraction: one sellable share of usage in a development.
+- **Rollup** — the read-time summary of a container's units: totals, availability and from-price.
+- **Property card** — the compact property summary the assistant reads.
 - **External ref** — the external-source identity of a property, unique per account and source. Several refs can point to one property after a user merge.
 - **Location** — a property's coordinates (canonical, public) with a precision, plus free-text public and private addresses; place names derive from the coordinates.
 - **Place** — a named area or point in the places database (country, state, municipality, neighborhood, point of interest) with a boundary when it has one; shared by all accounts.

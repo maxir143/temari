@@ -18,6 +18,42 @@ import {
   SALE_FINANCING,
 } from '../property-shape.ts';
 
+/** Aggregate offer for a container (development or building): unit counts and the entry prices. */
+export const Rollup = z.object({
+  units_total: z.int(),
+  units_available: z.int(),
+  from_prices: z.array(z.object({
+    type: OperationType,
+    rental_period: z.enum(RENTAL_PERIODS).nullable(),
+    price: z.number(),
+    currency: z.string(),
+  })),
+});
+
+/** Search-result card: the fields a buyer-facing surface needs, nothing more. */
+export const PropertyCard = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  kind: PropertyKind,
+  subtype: z.string().nullable(),
+  use: PropertyUse.nullable(),
+  address_public: z.string().nullable(),
+  delivery_stage: z.enum(DELIVERY_STAGES).nullable(),
+  operations: z.array(z.object({
+    type: OperationType,
+    price: z.number(),
+    currency: z.string(),
+    rental_period: z.enum(RENTAL_PERIODS).nullable(),
+  })),
+  specs: z.object({
+    bedrooms: z.number().nullable(),
+    bathrooms: z.number().nullable(),
+    built_area: z.number().nullable(),
+    lot_area: z.number().nullable(),
+  }),
+  rollup: Rollup.nullable(),
+});
+
 /** Read shape of a stored property row. Place names are absent: they derive from coordinates at read. */
 export const PropertyFields = z.object({
   id: z.uuid(),
@@ -49,6 +85,7 @@ export const propertyGet = {
   name: 'property.get',
   input: z.object({ property_id: z.uuid() }),
   output: PropertyFields.extend({
+    rollup: Rollup.nullable(),
     location_inherited: z.boolean(),
     delivery: z.object({
       stage: z.enum(DELIVERY_STAGES),
@@ -83,6 +120,27 @@ export const propertyGet = {
       metadata: PropertyMetadata,
     })),
   }),
+} as const;
+
+export const propertySearch = {
+  name: 'property.search',
+  input: z.object({
+    operation: OperationType.optional(),
+    rental_period: z.enum(RENTAL_PERIODS).optional(),
+    kind: PropertyKind.optional(),
+    subtype: z.string().max(60).optional(),
+    use: PropertyUse.optional(),
+    bedrooms_min: z.int().min(0).max(20).optional(),
+    price_min: z.number().min(0).optional(),
+    price_max: z.number().min(0).optional(),
+    currency: z.string().length(3).transform((currency) => currency.toUpperCase()).optional(),
+    project_id: z.uuid().optional(),
+    limit: z.int().min(1).max(10).default(5),
+  }).refine(
+    (value) => value.price_min === undefined || value.price_max === undefined || value.price_min <= value.price_max,
+    { message: 'price_min must be <= price_max', path: ['price_min'] },
+  ),
+  output: z.object({ items: z.array(PropertyCard) }),
 } as const;
 
 export const propertyList = {

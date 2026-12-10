@@ -29,7 +29,7 @@ export function vocabularyEntry(locale: VocabularyLocale, key: VocabularyKey): V
   return DELTAS[locale]?.[key] ?? BASES[locale][key];
 }
 
-function normalizeWord(text: string): string {
+export function normalizeVocabularyText(text: string): string {
   return text.trim().toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
 }
 
@@ -47,14 +47,14 @@ export function vocabularyLookup(
   text: string,
   options?: { domain?: string; locales?: VocabularyLocale[] },
 ): VocabularyKey[] {
-  const word = normalizeWord(text);
+  const word = normalizeVocabularyText(text);
   if (word === '') return [];
   const locales = options?.locales ?? [...VOCABULARY_LOCALES];
   const matches: VocabularyKey[] = [];
   for (const key of vocabularyKeys()) {
     if (options?.domain !== undefined && key.split('.').slice(0, -1).join('.') !== options.domain) continue;
     if (locales.some((locale) => resolvedWords(locale, vocabularyEntry(locale, key)).some(
-      (candidate) => normalizeWord(candidate) === word,
+      (candidate) => normalizeVocabularyText(candidate) === word,
     ))) {
       matches.push(key);
     }

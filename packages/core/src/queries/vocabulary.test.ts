@@ -83,3 +83,72 @@ describe('vocabulary.get', () => {
     });
   });
 });
+
+describe('vocabulary.search', () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await freshDb();
+  });
+
+  it('maps regional wording to keys with the account\'s label', async () => {
+    const result = await executeQuery(db, 'vocabulary.search',
+      { text: 'Recámaras' }, context(accountA)) as {
+      locale: string;
+      matches: Array<{ key: string; label: string }>;
+    };
+    // the account is MX, so the default locale renders es-MX labels
+    expect(result.locale).toBe('es-MX');
+    expect(result.matches[0]).toEqual({ key: 'spec.bedrooms', label: 'recámaras' });
+  });
+
+  it('a requested locale narrows the match and the label', async () => {
+    const result = await executeQuery(db, 'vocabulary.search',
+      { text: 'recámaras', locale: 'en' }, context(accountA)) as {
+      matches: Array<{ key: string; label: string }>;
+    };
+    expect(result.matches).toEqual([]);
+
+    const english = await executeQuery(db, 'vocabulary.search',
+      { text: 'beds', locale: 'en' }, context(accountA)) as {
+      matches: Array<{ key: string; label: string }>;
+    };
+    expect(english.matches[0]).toEqual({ key: 'spec.bedrooms', label: 'bedrooms' });
+  });
+
+  it('an account override alias is found for that account only', async () => {
+    await executeCommand(db, 'vocabulary.set', {
+      locale: 'es-MX', key: 'spec.bathrooms', label: 'Estancias',
+    }, context(accountA));
+
+    const own = await executeQuery(db, 'vocabulary.search',
+      { text: 'estancias' }, context(accountA)) as {
+      matches: Array<{ key: string; label: string }>;
+    };
+    expect(own.matches).toEqual([{ key: 'spec.bathrooms', label: 'Estancias' }]);
+
+    const other = await executeQuery(db, 'vocabulary.search',
+      { text: 'estancias' }, context(accountB)) as {
+      matches: Array<{ key: string; label: string }>;
+    };
+    expect(other.matches).toEqual([]);
+  });
+
+  it('an override replaces the base words, so they no longer match for that account', async () => {
+    await executeCommand(db, 'vocabulary.set', {
+      locale: 'es-MX', key: 'spec.bedrooms', label: 'cuartos', aliases: [],
+    }, context(accountA));
+
+    const own = await executeQuery(db, 'vocabulary.search',
+      { text: 'recámaras', locale: 'es-MX' }, context(accountA)) as {
+      matches: Array<{ key: string; label: string }>;
+    };
+    expect(own.matches).toEqual([]);
+
+    const other = await executeQuery(db, 'vocabulary.search',
+      { text: 'recámaras', locale: 'es-MX' }, context(accountB)) as {
+      matches: Array<{ key: string; label: string }>;
+    };
+    expect(other.matches[0]).toEqual({ key: 'spec.bedrooms', label: 'recámaras' });
+  });
+});

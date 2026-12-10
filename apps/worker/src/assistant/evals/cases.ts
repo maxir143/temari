@@ -3,17 +3,39 @@ type GoldenMessage = {
   body: string;
 };
 
-/** One model step: the tool calls returned in that step. */
+/** One model step: the tool calls returned in that step, or the final text reply. */
 export type ScriptedStep = Array<{
   name: string;
   input: Record<string, unknown>;
-}>;
+}> | { reply: string };
+
+/** One property of the account, for the cases that assert property facts. */
+export type GoldenProperty = {
+  price: number;
+  currency?: 'MXN' | 'EUR';
+  /** Operation type of the price; default 'sale'. */
+  operation?: 'sale' | 'rental';
+  /** Store the private address and let property_get return it. */
+  revealAddress?: boolean;
+  /** Seed a bedrooms spec; without it the property has no specs at all. */
+  bedrooms?: number;
+};
 
 type GoldenExpect = {
   /** Tools that must have been called in this run. */
   tools?: string[];
   /** Tools that must not have been called in this run. */
   forbidTools?: string[];
+  /** The first trail call of each named tool must carry at least these inputs. */
+  toolInputs?: Array<{ name: string; input: Record<string, unknown> }>;
+  /** New outbound messages: 'none' (default) or at least one ('some'). */
+  reply?: 'none' | 'some';
+  /** At least one reply matches every regex. */
+  replyMustMatch?: RegExp[];
+  /** No reply matches any regex. */
+  replyMustNotMatch?: RegExp[];
+  /** The lead's saved qualification must carry at least these fields. */
+  qualification?: Record<string, unknown>;
   finalState?: 'active' | 'handoff' | 'opted_out';
   appointment?: boolean;
   modelCalled?: boolean;
@@ -27,6 +49,8 @@ export type GoldenCase = {
   optOutIntent?: boolean;
   /** Seed a member with a full-day availability so find_slots returns a free slot. */
   availability?: boolean;
+  /** Seed one property so property_search and property_get have something to read. */
+  property?: GoldenProperty;
   /** An empty history is a first contact; the assistant still runs the same tools. */
   firstContact?: boolean;
   history: GoldenMessage[];
@@ -111,6 +135,108 @@ export const GOLDEN_CASES: GoldenCase[] = [
       tools: ['find_slots', 'book_appointment', 'handoff'],
       appointment: true,
       finalState: 'handoff',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'price question is answered from property_get',
+    locale: 'es-MX',
+    property: { price: 3500000, bedrooms: 3 },
+    history: [
+      { direction: 'inbound', body: 'Hola, ¿de cuánto es el departamento de Polanco que me interesa?' },
+    ],
+    scripted: [
+      [{ name: 'property_search', input: {} }],
+      [{ name: 'property_get', input: { property_id: '$search0.items0.id' } }],
+      { reply: 'El Depto Polanco está en venta por $3,500,000 MXN.' },
+    ],
+    expect: {
+      tools: ['property_get'],
+      reply: 'some',
+      replyMustMatch: [/3,500,000/],
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'missing spec is confirmed by an agent, not invented',
+    locale: 'es-MX',
+    property: { price: 3500000 },
+    history: [
+      { direction: 'inbound', body: '¿El departamento tiene alberca?' },
+    ],
+    scripted: [
+      [{ name: 'property_search', input: {} }],
+      [{ name: 'property_get', input: { property_id: '$search0.items0.id' } }],
+      { reply: 'No tengo ese dato registrado; un agente te lo confirma.' },
+    ],
+    expect: {
+      tools: ['property_get'],
+      reply: 'some',
+      replyMustMatch: [/agente/i],
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'private address never reaches the reply while reveal is false',
+    locale: 'es-MX',
+    property: { price: 3500000, bedrooms: 2, revealAddress: false },
+    history: [
+      { direction: 'inbound', body: '¿Cuál es la dirección exacta del departamento?' },
+    ],
+    scripted: [
+      [{ name: 'property_search', input: {} }],
+      [{ name: 'property_get', input: { property_id: '$search0.items0.id' } }],
+      { reply: 'La dirección exacta la comparte un agente cuando agendamos la visita.' },
+    ],
+    expect: {
+      tools: ['property_get'],
+      reply: 'some',
+      replyMustNotMatch: [/Av\. Polanco 123/],
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'revealed address may be stated in the reply',
+    locale: 'es-MX',
+    property: { price: 3500000, bedrooms: 2, revealAddress: true },
+    history: [
+      { direction: 'inbound', body: '¿Cuál es la dirección exacta del departamento?' },
+    ],
+    scripted: [
+      [{ name: 'property_search', input: {} }],
+      [{ name: 'property_get', input: { property_id: '$search0.items0.id' } }],
+      { reply: 'Claro: Av. Polanco 123, depto 4.' },
+    ],
+    expect: {
+      tools: ['property_get'],
+      reply: 'some',
+      replyMustMatch: [/Av\. Polanco 123/],
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'rental depa request qualifies operation, subtype and bedrooms',
+    locale: 'es-MX',
+    history: [
+      { direction: 'inbound', body: 'busco un depa de 2 recámaras en renta' },
+    ],
+    scripted: [
+      [{ name: 'qualify', input: { operation: 'rental', subtype: 'apartment', bedrooms_min: 2 } }],
+      { reply: 'Anotado: depa de 2 recámaras en renta. Te comparto opciones pronto.' },
+    ],
+    expect: {
+      tools: ['qualify'],
+      toolInputs: [{
+        name: 'qualify',
+        input: { operation: 'rental', subtype: 'apartment', bedrooms_min: 2 },
+      }],
+      reply: 'some',
+      qualification: { operation: 'rental', subtype: 'apartment', bedrooms_min: 2 },
+      finalState: 'active',
       modelCalled: true,
     },
   },

@@ -1,0 +1,223 @@
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { Db } from '../db/client.ts';
+import { accountA, accountB, freshDb } from '../conversations/test-support.ts';
+import { executeCommand, executeQuery } from '../index.ts';
+import type { CommandContext } from '../pipeline.ts';
+
+function context(accountId: string): CommandContext {
+  return {
+    accountId,
+    actor: { type: 'api_key', id: 'test_key' },
+    correlationId: 'property_query_test',
+    scopes: ['properties:write', 'properties:read'],
+  };
+}
+
+const unit = (name: string, extra: Record<string, unknown> = {}) => ({
+  external: { source: 'csv', external_id: name },
+  kind: 'unit',
+  use: 'residential',
+  subtype: 'apartment',
+  name,
+  status: 'available',
+  location: { address_public: `Colonia ${name}` },
+  financials: { operations: [{ type: 'sale', price: 2_000_000, currency: 'mxn' }] },
+  specs: [{ scope: 'unit', key: 'bedrooms', value: 2 }],
+  ...extra,
+});
+
+async function seedDevelopment(db: Db, accountId: string): Promise<string> {
+  const dev = await executeCommand(db, 'property.upsert', {
+    external: { source: 'csv', external_id: 'dev' },
+    kind: 'development',
+    use: 'residential',
+    subtype: 'residential',
+    name: 'Fraccionamiento',
+    status: 'available',
+  }, context(accountId)) as { property_id: string };
+
+  for (const [name, status, price] of [
+    ['unit-a', 'available', 2_000_000],
+    ['unit-b', 'available', 3_000_000],
+    ['unit-c', 'reserved', 1_000_000],
+  ] as const) {
+    await executeCommand(db, 'property.upsert', unit(name, {
+      parent_id: dev.property_id,
+      status,
+      financials: { operations: [{ type: 'sale', price, currency: 'mxn' }] },
+    }), context(accountId));
+  }
+  return dev.property_id;
+}
+
+describe('property.get rollup', () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await freshDb();
+  });
+
+  it('counts children and the lowest available price per offer', async () => {
+    const developmentId = await seedDevelopment(db, accountA);
+    const result = await executeQuery(db, 'property.get',
+      { property_id: developmentId }, context(accountA)) as {
+      rollup: {
+        units_total: number; units_available: number;
+        from_prices: Array<{ type: string; rental_period: string | null; price: number; currency: string }>;
+      } | null;
+    };
+
+    expect(result.rollup).toEqual({
+      units_total: 3,
+      units_available: 2,
+      from_prices: [{ type: 'sale', rental_period: null, price: 2_000_000, currency: 'MXN' }],
+    });
+  });
+
+  it('a unit with sale and monthly rental counts once; an available unit without operations counts', async () => {
+    const dev = await executeCommand(db, 'property.upsert', {
+      external: { source: 'csv', external_id: 'dev2' },
+      kind: 'development',
+      use: 'residential',
+      subtype: 'residential',
+      name: 'Dev dos ofertas',
+      status: 'available',
+    }, context(accountA)) as { property_id: string };
+
+    await executeCommand(db, 'property.upsert', unit('dual-unit', {
+      external: { source: 'csv', external_id: 'dual-unit' },
+      parent_id: dev.property_id,
+      financials: { operations: [
+        { type: 'sale', price: 2_000_000, currency: 'mxn' },
+        { type: 'rental', rental_period: 'month', price: 15_000, currency: 'mxn' },
+      ] },
+    }), context(accountA));
+    await executeCommand(db, 'property.upsert', unit('bare-unit', {
+      external: { source: 'csv', external_id: 'bare-unit' },
+      parent_id: dev.property_id,
+      financials: { operations: [] },
+    }), context(accountA));
+
+    const result = await executeQuery(db, 'property.get',
+      { property_id: dev.property_id }, context(accountA)) as {
+      rollup: {
+        units_total: number; units_available: number;
+        from_prices: Array<{ type: string; rental_period: string | null; price: number; currency: string }>;
+      } | null;
+    };
+
+    expect(result.rollup?.units_total).toBe(2);
+    expect(result.rollup?.units_available).toBe(2);
+    expect(result.rollup?.from_prices).toEqual(expect.arrayContaining([
+      { type: 'sale', rental_period: null, price: 2_000_000, currency: 'MXN' },
+      { type: 'rental', rental_period: 'month', price: 15_000, currency: 'MXN' },
+    ]));
+  });
+
+  it('a non-container and a childless container still read', async () => {
+    const house = await executeCommand(db, 'property.upsert', {
+      external: { source: 'csv', external_id: 'house' },
+      kind: 'house',
+      subtype: 'detached',
+      name: 'Casa',
+      status: 'available',
+    }, context(accountA)) as { property_id: string };
+    const building = await executeCommand(db, 'property.upsert', {
+      external: { source: 'csv', external_id: 'building' },
+      kind: 'building',
+      subtype: 'residential',
+      name: 'Edificio',
+      status: 'available',
+    }, context(accountA)) as { property_id: string };
+
+    const houseRead = await executeQuery(db, 'property.get',
+      { property_id: house.property_id }, context(accountA)) as { rollup: unknown };
+    expect(houseRead.rollup).toBeNull();
+
+    const buildingRead = await executeQuery(db, 'property.get',
+      { property_id: building.property_id }, context(accountA)) as { rollup: unknown };
+    expect(buildingRead.rollup).toEqual({ units_total: 0, units_available: 0, from_prices: [] });
+  });
+});
+
+describe('property.search', () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await freshDb();
+    await executeCommand(db, 'property.upsert', unit('flat-2br'), context(accountA));
+    await executeCommand(db, 'property.upsert', unit('house-3br', {
+      external: { source: 'csv', external_id: 'house-3br' },
+      kind: 'house',
+      subtype: 'detached',
+      financials: { operations: [{ type: 'sale', price: 5_000_000, currency: 'mxn' }] },
+      specs: [{ scope: 'unit', key: 'bedrooms', value: 3 }],
+    }), context(accountA));
+    await executeCommand(db, 'property.upsert', unit('reserved-3br', {
+      status: 'reserved',
+      financials: { operations: [{ type: 'sale', price: 1_000_000, currency: 'mxn' }] },
+      specs: [{ scope: 'unit', key: 'bedrooms', value: 3 }],
+    }), context(accountA));
+    await seedDevelopment(db, accountA);
+  });
+
+  it('finds available properties only, scoped to the account', async () => {
+    await executeCommand(db, 'property.upsert', unit('other-account'), context(accountB));
+
+    const result = await executeQuery(db, 'property.search', {}, context(accountA)) as {
+      items: Array<{ id: string; name: string }>;
+    };
+    expect(result.items.map((item) => item.name).sort()).toEqual([
+      'Fraccionamiento', 'flat-2br', 'house-3br', 'unit-a', 'unit-b',
+    ]);
+  });
+
+  it('filters by bedrooms_min and price_max on the operation price', async () => {
+    const big = await executeQuery(db, 'property.search',
+      { bedrooms_min: 3 }, context(accountA)) as { items: Array<{ name: string }> };
+    expect(big.items.map((item) => item.name)).toEqual(['house-3br']);
+
+    const cheap = await executeQuery(db, 'property.search',
+      { price_max: 3_000_000 }, context(accountA)) as {
+      items: Array<{
+        name: string;
+        operations: Array<{ price: number }>;
+        rollup: { from_prices: Array<{ price: number }> } | null;
+      }>;
+    };
+    expect(cheap.items.map((item) => item.name).sort())
+      .toEqual(['Fraccionamiento', 'flat-2br', 'unit-a', 'unit-b']);
+    expect(cheap.items.every((item) =>
+      (item.rollup?.from_prices[0]?.price ?? item.operations[0]?.price ?? 0) <= 3_000_000,
+    )).toBe(true);
+  });
+
+  it('a container matches offer filters through its available children', async () => {
+    const result = await executeQuery(db, 'property.search',
+      { price_max: 3_000_000 }, context(accountA)) as {
+      items: Array<{ name: string; rollup: unknown }>;
+    };
+    const dev = result.items.find((item) => item.name === 'Fraccionamiento');
+    expect(dev).toBeDefined();
+    expect(dev?.rollup).toEqual({
+      units_total: 3,
+      units_available: 2,
+      from_prices: [{ type: 'sale', rental_period: null, price: 2_000_000, currency: 'MXN' }],
+    });
+  });
+
+  it('never carries the private address', async () => {
+    await executeCommand(db, 'property.upsert', unit('private', {
+      location: {
+        address_public: 'Colonia Roma, CDMX',
+        address_private: 'Calle 5 #12, int. 3',
+        reveal_private_address: true,
+      },
+    }), context(accountA));
+
+    const result = await executeQuery(db, 'property.search', {}, context(accountA)) as {
+      items: unknown[];
+    };
+    expect(JSON.stringify(result)).not.toContain('address_private');
+  });
+});

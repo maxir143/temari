@@ -33,9 +33,9 @@ import { setupStatus } from './queries/setup.ts';
 import { apikeyList } from './queries/apikey-list.ts';
 import { setupStart } from './commands/setup.ts';
 import { modelSlotList } from './queries/model-slot.ts';
-import { propertyGet, propertyList } from './queries/property.ts';
+import { propertyGet, propertyList, propertySearch } from './queries/property.ts';
 import { projectGet, projectList } from './queries/project.ts';
-import { vocabularyGet } from './queries/vocabulary.ts';
+import { vocabularyGet, vocabularySearch } from './queries/vocabulary.ts';
 import { csvMappingList } from './queries/csv-mapping.ts';
 import { csvFileGet, csvFileList } from './queries/csv-file.ts';
 import { secretGet, secretList } from './queries/secret.ts';
@@ -140,9 +140,11 @@ export const queries = {
   [modelSlotList.name]: modelSlotList,
   [propertyGet.name]: propertyGet,
   [propertyList.name]: propertyList,
+  [propertySearch.name]: propertySearch,
   [projectGet.name]: projectGet,
   [projectList.name]: projectList,
   [vocabularyGet.name]: vocabularyGet,
+  [vocabularySearch.name]: vocabularySearch,
   [availabilityList.name]: availabilityList,
   [connectionList.name]: connectionList,
   [eventList.name]: eventList,

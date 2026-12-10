@@ -33,6 +33,7 @@ Give every other module one narrow way to store and find inventory. Domain rules
 - **A spec is a characteristic of the property itself (unit scope); an amenity is a characteristic shared through the parent (group scope)** — one key may be both: a house's own pool vs a building's shared pool.
 - **Only amenities come from the parent; specs never inherit** — a unit's rooms and areas are its own.
 - **A value derivable from other values is never stored** — total area, price per m², fraction counts are computed at read; typed copies drift.
+- **A container (building, development) reports units total, units available and the lowest available price per operation, computed at read** — rollups are derived, never stored.
 - **Recurring costs (maintenance fee, property tax) are specs with a currency per month or year** — they describe the asset, whatever the offer.
 - **Sale and rental are operations under financials; rental period, rental includes and sale financing belong to their operation** — they describe the offer, not the asset.
 - **One operation per type and rental period** — a property can be rented monthly and nightly at once, never twice monthly.

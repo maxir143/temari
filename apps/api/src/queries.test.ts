@@ -81,6 +81,7 @@ describe('query routes', () => {
         'property.get': { property_id: leadId },
         'project.get': { project_id: leadId },
         'vocabulary.get': { locale: 'es-MX' },
+        'vocabulary.search': { text: 'baño' },
         'csv_file.get': { file_id: leadId },
       };
       const body = { ...(bodies[name] as Record<string, unknown> | undefined) };

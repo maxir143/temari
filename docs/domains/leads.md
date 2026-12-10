@@ -22,6 +22,7 @@ One [Lead](../glossary.md) per [Account](../glossary.md), found by any of its ph
 - **`lead.ingest` accepts at most 10 contacts** — why: TODO(owner).
 - **Invalid contacts are skipped; the call is rejected only when none remain** — a Lead without a reachable contact cannot move the first-contact metric.
 - **Lead search uses trigram GIN indexes on name and contact value** — `ILIKE '%q%'` cannot use a btree.
+- **Qualification stores catalog keys (operation, kind, subtype, use, minimum bedrooms and bathrooms) next to the lead's own words** — matching needs keys; the lead's words stay for humans. Zone stays text until place search exists.
 
 ## Lead stage
 

@@ -6,6 +6,8 @@ import { CSV_REQUIRED_GROUPS, CSV_SEPARATOR_OPTIONS, csvFieldMapping } from './c
 import { csvFileStart, csvFileTest, csvFileUpload } from './commands/csv-file.ts';
 import { suggestCsvMapping } from './csv-suggest.ts';
 import { leadIngest } from './commands/lead.ts';
+import { leadQualify } from './commands/assistant.ts';
+import { propertySearch } from './queries/property.ts';
 import { propertyUpsert } from './commands/property.ts';
 import { projectUpsert } from './commands/project.ts';
 import { vocabularySet } from './commands/vocabulary.ts';
@@ -202,6 +204,19 @@ describe('contracts', () => {
         { target: 'specs.year_built', columns: ['Año de construcción'], mode: 'single' },
       ],
     });
+  });
+
+  it('refuses a subtype from another kind on lead.qualify, accepting it alone', () => {
+    const leadId = { lead_id: '018f0000-0000-7000-8000-00000000000a' };
+    expect(leadQualify.input.safeParse({ ...leadId, subtype: 'villa', kind: 'unit' }).success).toBe(false);
+    expect(leadQualify.input.safeParse({ ...leadId, subtype: 'villa' }).success).toBe(true);
+  });
+
+  it('refuses price_min > price_max and limit 11 on property.search', () => {
+    expect(propertySearch.input.safeParse({ price_min: 10, price_max: 5 }).success).toBe(false);
+    expect(propertySearch.input.safeParse({ price_min: 5, price_max: 10 }).success).toBe(true);
+    expect(propertySearch.input.safeParse({ limit: 11 }).success).toBe(false);
+    expect(propertySearch.input.parse({}).limit).toBe(5);
   });
 
   it('refuses a subtype from another kind on property.upsert', () => {
