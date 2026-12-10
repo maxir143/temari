@@ -144,6 +144,75 @@ describe('inventory deep module', () => {
     expect(stored.status).toBe('available');
   });
 
+  it('clears address_public, address_private and floor with null on a patch', async () => {
+    const first = await executeCommand(db, 'property.upsert', {
+      ...house('Clearable', '2026-01-01T00:00:00Z'),
+      location: {
+        latitude: 19.4, longitude: -99.1,
+        address_public: 'Colonia Roma, CDMX', address_private: 'Calle 5 #12, int. 3',
+      },
+      placement: { floor: 3, tower: 'A' },
+    }, context(accountA)) as { property_id: string };
+
+    await executeCommand(db, 'property.upsert', {
+      ...house('Clearable', '2026-01-02T00:00:00Z'),
+      property_id: first.property_id,
+      location: { address_public: null, address_private: null },
+      placement: { floor: null },
+    }, context(accountA)) as { updated: boolean };
+    const stored = await executeQuery(db, 'property.get', {
+      property_id: first.property_id,
+    }, context(accountA)) as {
+      location: { address_public: string | null; address_private: string | null };
+      placement: { floor: number | null; tower: string | null };
+    };
+
+    expect(stored.location.address_public).toBeNull();
+    expect(stored.location.address_private).toBeNull();
+    expect(stored.placement.floor).toBeNull();
+    expect(stored.placement.tower).toBe('A');
+  });
+
+  it('refuses clearing address_private while reveal_private_address stays true', async () => {
+    const first = await executeCommand(db, 'property.upsert', {
+      ...house('RevealClear', '2026-01-01T00:00:00Z'),
+      location: {
+        latitude: 19.4, longitude: -99.1,
+        address_private: 'Calle 5 #12, int. 3', reveal_private_address: true,
+      },
+    }, context(accountA)) as { property_id: string };
+
+    await expect(executeCommand(db, 'property.upsert', {
+      ...house('RevealClear', '2026-01-02T00:00:00Z'),
+      property_id: first.property_id,
+      location: { address_private: null },
+    }, context(accountA))).rejects.toMatchObject({ message: 'reveal_requires_private_address' });
+  });
+
+  it('clears address_private together with reveal_private_address false', async () => {
+    const first = await executeCommand(db, 'property.upsert', {
+      ...house('RevealOff', '2026-01-01T00:00:00Z'),
+      location: {
+        latitude: 19.4, longitude: -99.1,
+        address_private: 'Calle 5 #12, int. 3', reveal_private_address: true,
+      },
+    }, context(accountA)) as { property_id: string };
+
+    await executeCommand(db, 'property.upsert', {
+      ...house('RevealOff', '2026-01-02T00:00:00Z'),
+      property_id: first.property_id,
+      location: { address_private: null, reveal_private_address: false },
+    }, context(accountA)) as { updated: boolean };
+    const stored = await executeQuery(db, 'property.get', {
+      property_id: first.property_id,
+    }, context(accountA)) as {
+      location: { address_private: string | null; reveal_private_address: boolean };
+    };
+
+    expect(stored.location.address_private).toBeNull();
+    expect(stored.location.reveal_private_address).toBe(false);
+  });
+
   it('keeps a stored reveal_private_address when a location patch omits it', async () => {
     const first = await executeCommand(db, 'property.upsert', {
       ...house('Reveal', '2026-01-01T00:00:00Z'),

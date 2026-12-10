@@ -170,8 +170,15 @@ export const propertyListHandler: QueryHandler = async (tx, input, ctx) => {
 
   const page = rows.slice(0, parsed.limit);
   const last = page.at(-1);
+  const containerIds = page
+    .filter((row) => (CONTAINER_KINDS as readonly string[]).includes(row.kind))
+    .map((row) => row.id);
+  const rollups = await rollupFor(tx, ctx.accountId, containerIds);
   return {
     items: page.map((row) => ({
+      rollup: (CONTAINER_KINDS as readonly string[]).includes(row.kind)
+        ? rollups.get(row.id) ?? EMPTY_ROLLUP
+        : null,
       id: row.id,
       parent_id: row.parentId,
       project_id: row.projectId,

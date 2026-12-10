@@ -140,6 +140,36 @@ describe('property.get rollup', () => {
   });
 });
 
+describe('property.list rollup', () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await freshDb();
+  });
+
+  it('a listed development carries its rollup, a listed unit has null', async () => {
+    await seedDevelopment(db, accountA);
+    const result = await executeQuery(db, 'property.list', {}, context(accountA)) as {
+      items: Array<{
+        name: string;
+        rollup: {
+          units_total: number; units_available: number;
+          from_prices: Array<{ price: number; currency: string }>;
+        } | null;
+      }>;
+    };
+
+    const development = result.items.find((item) => item.name === 'Fraccionamiento');
+    expect(development?.rollup).toEqual({
+      units_total: 3,
+      units_available: 2,
+      from_prices: [{ type: 'sale', rental_period: null, price: 2_000_000, currency: 'MXN' }],
+    });
+    const listedUnit = result.items.find((item) => item.name === 'unit-a');
+    expect(listedUnit?.rollup).toBeNull();
+  });
+});
+
 describe('property.search', () => {
   let db: Db;
 

@@ -158,6 +158,7 @@ export const propertyList = {
   output: z.object({
     items: z.array(PropertyFields.extend({
       sources: z.array(PropertySource),
+      rollup: Rollup.nullable(),
     })),
     next_cursor: z.string().nullable(),
   }),

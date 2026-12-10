@@ -212,14 +212,15 @@ export type LocationPrecision = z.infer<typeof LocationPrecision>;
  * Coordinates are the canonical location: place names (country, state, municipality,
  * neighborhood, postal code) derive from them through the places database at read.
  * Addresses are free text the user seeds; the agent shares `address_private` only
- * when `reveal_private_address` is set.
+ * when `reveal_private_address` is set. A null address clears the stored one;
+ * an omitted key keeps it.
  */
 export const PropertyLocation = z.object({
   latitude: z.number().min(-90).max(90).nullable().optional(),
   longitude: z.number().min(-180).max(180).nullable().optional(),
   precision: z.enum(LOCATION_PRECISIONS).optional(),
-  address_public: z.string().trim().min(1).max(500).optional(),
-  address_private: z.string().trim().min(1).max(500).optional(),
+  address_public: z.string().trim().min(1).max(500).nullable().optional(),
+  address_private: z.string().trim().min(1).max(500).nullable().optional(),
   reveal_private_address: z.boolean().optional(),
 }).superRefine((location, ctx) => {
   if ((location.latitude == null) !== (location.longitude == null)) {
@@ -235,8 +236,9 @@ export type PropertyLocation = z.infer<typeof PropertyLocation>;
 
 // interior_number lives in `address_private`; placement keeps only floor and tower.
 export const PropertyPlacement = z.object({
-  floor: z.number().int().min(-10).max(300).optional(),
-  tower: z.string().trim().max(60).optional(),
+  // null clears the stored value; omitted keeps it
+  floor: z.number().int().min(-10).max(300).nullable().optional(),
+  tower: z.string().trim().max(60).nullable().optional(),
 });
 export type PropertyPlacement = z.infer<typeof PropertyPlacement>;
 

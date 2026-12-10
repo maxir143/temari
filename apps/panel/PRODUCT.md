@@ -29,7 +29,7 @@ The assistant does the first contact. The panel is the control room over it, not
 
 Spanish UI (`lang="es"`), session-cookie login with emailed OTP. Desktop only; phone layouts are out of scope for now.
 
-Routes: `/login`; `/conversaciones` inbox with lead list, filters and new-lead dialog; `/conversaciones/:leadId` lead detail (old `/leads/:leadId` links redirect here) with header, timeline, message bubbles, composer, assistant controls (pause/resume/takeover) and opt-out actions; `/ajustes` with tabs `fuentes`, `claves`, `disponibilidad`, `webhooks`.
+Routes: `/login`; `/conversaciones` inbox with lead list, filters and new-lead dialog; `/conversaciones/:leadId` lead detail (old `/leads/:leadId` links redirect here) with header, timeline, message bubbles, composer, assistant controls (pause/resume/takeover) and opt-out actions; `/inventario` property tree (project → root → units, with rollups), `/inventario/nueva` and `/inventario/:propertyId` property form, `/inventario/proyectos` and `/inventario/proyectos/:projectId`; `/ajustes` with tabs `claves`, `agente`, `disponibilidad`, `webhooks`, `cuenta`, `vocabulario`.
 
 Terms come from `docs/glossary.md`. Lead stage and assistant state are separate fields (D4) and must stay visibly separate. Calls, appointments and notifications are **activities**, not events.
 
