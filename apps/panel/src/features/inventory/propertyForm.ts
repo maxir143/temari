@@ -19,6 +19,8 @@ export type OperationForm = {
   rental_period: string;
   includes: (typeof RENTAL_INCLUDES)[number][];
   financing: (typeof SALE_FINANCING)[number][];
+  /** Sin editor en el panel: se conserva para no borrarlo al reenviar la sección completa. */
+  terms: string;
 };
 
 export type PropertyFormValues = {
@@ -46,6 +48,8 @@ export type PropertyFormValues = {
   financials: OperationForm[];
   specs: Record<string, string>;
   specPeriods: Record<string, string>;
+  /** Moneda propia de cada característica de dinero; `specCurrency` es solo el valor por defecto. */
+  specCurrencies: Record<string, string>;
   specCurrency: string;
 };
 
@@ -128,6 +132,7 @@ export function emptyFormState(): PropertyFormValues {
     financials: [],
     specs: {},
     specPeriods: {},
+    specCurrencies: {},
     specCurrency: '',
   };
 }
@@ -169,9 +174,11 @@ export function stateFromProperty(property: PropertyGet, fallbackCurrency: strin
       rental_period: operation.rental_period ?? 'month',
       includes: operation.includes as OperationForm['includes'],
       financing: operation.financing as OperationForm['financing'],
+      terms: operation.terms ?? '',
     })),
     specs: {},
     specPeriods: {},
+    specCurrencies: {},
     specCurrency: '',
   };
   let specCurrency = fallbackCurrency;
@@ -185,6 +192,7 @@ export function stateFromProperty(property: PropertyGet, fallbackCurrency: strin
       values.specs[spec.key] = String(spec.value);
       if (entry.type === 'money' && spec.unit && /^[A-Za-z]{3}\//.test(spec.unit)) {
         specCurrency = spec.unit.slice(0, 3).toUpperCase();
+        values.specCurrencies[spec.key] = specCurrency;
         values.specPeriods[spec.key] = spec.unit.endsWith('/year') ? 'year' : 'month';
       }
     }
@@ -303,6 +311,7 @@ function buildOperations(operations: OperationForm[]): FinancialsSection['operat
       : {}),
     ...(operation.type === 'rental' && operation.includes.length > 0 ? { includes: operation.includes } : {}),
     ...(operation.type === 'sale' && operation.financing.length > 0 ? { financing: operation.financing } : {}),
+    ...(operation.terms.trim() ? { terms: operation.terms.trim() } : {}),
   }));
 }
 
@@ -323,7 +332,8 @@ function buildSpecs(values: PropertyFormValues): SpecInput[] {
     else if (entry.type === 'enum') out.push({ ...base, value: raw });
     else if (entry.type === 'money') {
       const period = values.specPeriods[key] === 'year' ? 'year' : 'month';
-      out.push({ ...base, value: Number(raw), unit: `${values.specCurrency}/${period}` });
+      const currency = values.specCurrencies[key] || values.specCurrency;
+      out.push({ ...base, value: Number(raw), unit: `${currency}/${period}` });
     } else out.push({ ...base, value: Number(raw) });
   }
   return out;

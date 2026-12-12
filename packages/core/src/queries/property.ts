@@ -32,6 +32,7 @@ export async function rollupFor(
     rentalPeriod: propertyOperations.rentalPeriod,
     price: propertyOperations.price,
     currency: propertyOperations.currency,
+    priceBasis: propertyOperations.priceBasis,
   }).from(properties).leftJoin(propertyOperations,
     eq(propertyOperations.propertyId, properties.id),
   ).where(and(
@@ -55,7 +56,7 @@ export async function rollupFor(
     acc.ids.add(row.childId);
     if (row.status === 'available') acc.availableIds.add(row.childId);
     if (row.status !== 'available' || row.type === null || row.currency === null) continue;
-    const key = `${row.type}|${row.rentalPeriod}|${row.currency}`;
+    const key = `${row.type}|${row.rentalPeriod}|${row.currency}|${row.priceBasis}`;
     const price = Number(row.price);
     const current = acc.prices.get(key);
     if (current) {
@@ -66,6 +67,7 @@ export async function rollupFor(
         rental_period: row.rentalPeriod as 'month' | 'week' | 'night' | null,
         price,
         currency: row.currency,
+        price_basis: row.priceBasis as 'total' | 'per_m2',
       });
     }
   }
@@ -245,8 +247,8 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
       where root.id = ${properties.parentId} and root.account_id = ${accountId}
         and root.project_id = ${parsed.project_id}))`);
   }
-  if (parsed.operation || parsed.price_min !== undefined || parsed.price_max !== undefined
-    || parsed.currency) {
+  if (parsed.operation || parsed.rental_period !== undefined || parsed.price_min !== undefined
+    || parsed.price_max !== undefined || parsed.currency) {
     // a container matches offer filters through its available children as well as its own operations
     where.push(sql`(${operationMatch(properties.id, parsed)} or (
       ${properties.kind} in ('building', 'development') and exists (
@@ -284,10 +286,15 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
       )) : [],
     rollupFor(tx, accountId, containerIds),
   ]);
-  const opsById = new Map<string, Array<{ type: string; price: number; currency: string; rental_period: string | null }>>();
+  const opsById = new Map<string, Array<{
+    type: string; price: number; currency: string; price_basis: string; rental_period: string | null;
+  }>>();
   for (const op of ops) {
     const list = opsById.get(op.propertyId) ?? [];
-    list.push({ type: op.type, price: Number(op.price), currency: op.currency, rental_period: op.rentalPeriod });
+    list.push({
+      type: op.type, price: Number(op.price), currency: op.currency,
+      price_basis: op.priceBasis, rental_period: op.rentalPeriod,
+    });
     opsById.set(op.propertyId, list);
   }
   const specsById = new Map<string, Record<(typeof CARD_SPEC_KEYS)[number], number | null>>();

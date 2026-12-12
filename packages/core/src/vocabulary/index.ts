@@ -1,12 +1,18 @@
 import {
-  vocabularyEntry, vocabularyKeys,
+  normalizeVocabularyText, vocabularyEntry, vocabularyKeys,
   type VocabularyLocale,
 } from '@temari/contracts';
 import { and, eq } from 'drizzle-orm';
 import { accountVocabulary } from '../db/schema.ts';
+import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
 import { canonicalHash } from '../serialization.ts';
 import type { Tx } from '../pipeline.ts';
+
+/** Keys group by the part before the last dot: `kind.house` lives in domain `kind`. */
+function keyDomain(key: string): string {
+  return key.split('.').slice(0, -1).join('.');
+}
 
 type SetInput = {
   locale: VocabularyLocale;
@@ -20,11 +26,11 @@ type SetInput = {
 export async function setVocabularyOverride(
   tx: Tx, accountId: string, input: SetInput,
 ): Promise<{ key: string; locale: VocabularyLocale; updated: boolean }> {
-  const [existing] = await tx.select().from(accountVocabulary).where(and(
+  const overrides = await tx.select().from(accountVocabulary).where(and(
     eq(accountVocabulary.accountId, accountId),
     eq(accountVocabulary.locale, input.locale),
-    eq(accountVocabulary.key, input.key),
-  )).limit(1);
+  ));
+  const existing = overrides.find((row) => row.key === input.key);
 
   const next = {
     label: input.label,
@@ -37,6 +43,17 @@ export async function setVocabularyOverride(
   if (identical) {
     return { key: input.key, locale: input.locale, updated: false };
   }
+
+  // A label must map back to one key within its domain and locale (docs/domains/vocabulary.md),
+  // so the effective dictionary may hold this word on the current key only.
+  // shortcut: check-then-write, two concurrent sets can both pass; add a normalized-label
+  // unique index when overrides start arriving concurrently.
+  const word = normalizeVocabularyText(next.label);
+  const byKey = new Map(overrides.map((row) => [row.key, row.label]));
+  const clash = vocabularyKeys().find((key) => key !== input.key
+    && keyDomain(key) === keyDomain(input.key)
+    && normalizeVocabularyText(byKey.get(key) ?? vocabularyEntry(input.locale, key).label) === word);
+  if (clash) throw new CommandError('invalid_input', 'label_conflict');
 
   if (existing) {
     await tx.update(accountVocabulary).set({ ...next, updatedAt: new Date() })

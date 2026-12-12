@@ -104,7 +104,12 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     };
   }
 
-  await validateParentAndProject(tx, accountId, input);
+  // Validate the parent that will persist: an update never rewrites parent_id, so a
+  // stored parent still constrains the project membership being assigned.
+  await validateParentAndProject(tx, accountId, {
+    ...input,
+    parent_id: existing.parentId ?? input.parent_id,
+  });
 
   const fields: string[] = [];
   const patch: Partial<typeof properties.$inferInsert> = {};

@@ -189,6 +189,7 @@ export function FinancialsEditor({ operations, currency, label, errors, error, o
             rental_period: 'month',
             includes: [],
             financing: [],
+            terms: '',
           }])}
         >
           Agregar operación

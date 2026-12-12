@@ -27,6 +27,7 @@ export const Rollup = z.object({
     rental_period: z.enum(RENTAL_PERIODS).nullable(),
     price: z.number(),
     currency: z.string(),
+    price_basis: z.enum(PRICE_BASES),
   })),
 });
 
@@ -43,6 +44,7 @@ export const PropertyCard = z.object({
     type: OperationType,
     price: z.number(),
     currency: z.string(),
+    price_basis: z.enum(PRICE_BASES),
     rental_period: z.enum(RENTAL_PERIODS).nullable(),
   })),
   specs: z.object({

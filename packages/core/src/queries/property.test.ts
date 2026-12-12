@@ -70,7 +70,7 @@ describe('property.get rollup', () => {
     expect(result.rollup).toEqual({
       units_total: 3,
       units_available: 2,
-      from_prices: [{ type: 'sale', rental_period: null, price: 2_000_000, currency: 'MXN' }],
+      from_prices: [{ type: 'sale', rental_period: null, price: 2_000_000, currency: 'MXN', price_basis: 'total' }],
     });
   });
 
@@ -109,8 +109,8 @@ describe('property.get rollup', () => {
     expect(result.rollup?.units_total).toBe(2);
     expect(result.rollup?.units_available).toBe(2);
     expect(result.rollup?.from_prices).toEqual(expect.arrayContaining([
-      { type: 'sale', rental_period: null, price: 2_000_000, currency: 'MXN' },
-      { type: 'rental', rental_period: 'month', price: 15_000, currency: 'MXN' },
+      { type: 'sale', rental_period: null, price: 2_000_000, currency: 'MXN', price_basis: 'total' },
+      { type: 'rental', rental_period: 'month', price: 15_000, currency: 'MXN', price_basis: 'total' },
     ]));
   });
 
@@ -163,7 +163,7 @@ describe('property.list rollup', () => {
     expect(development?.rollup).toEqual({
       units_total: 3,
       units_available: 2,
-      from_prices: [{ type: 'sale', rental_period: null, price: 2_000_000, currency: 'MXN' }],
+      from_prices: [{ type: 'sale', rental_period: null, price: 2_000_000, currency: 'MXN', price_basis: 'total' }],
     });
     const listedUnit = result.items.find((item) => item.name === 'unit-a');
     expect(listedUnit?.rollup).toBeNull();
@@ -232,7 +232,7 @@ describe('property.search', () => {
     expect(dev?.rollup).toEqual({
       units_total: 3,
       units_available: 2,
-      from_prices: [{ type: 'sale', rental_period: null, price: 2_000_000, currency: 'MXN' }],
+      from_prices: [{ type: 'sale', rental_period: null, price: 2_000_000, currency: 'MXN', price_basis: 'total' }],
     });
   });
 

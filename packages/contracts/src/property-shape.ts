@@ -122,6 +122,8 @@ export type SpecKey = keyof typeof SPEC_CATALOG;
 export const SpecKey = z.enum(Object.keys(SPEC_CATALOG) as unknown as [SpecKey, ...SpecKey[]]);
 
 const MONEY_UNIT = /^[A-Z]{3}\/(month|year)$/;
+/** Largest value `property_specs.value_number` numeric(14,4) holds; a bigger insert fails with a 500. */
+const MEASURE_MAX = 9_999_999_999.9999;
 
 function moneyUnitNormalized(unit: string): string {
   return unit.slice(0, 3).toUpperCase() + unit.slice(3);
@@ -173,8 +175,8 @@ export const CanonicalSpecInput = z.object({
       }
       break;
     case 'measure':
-      if (typeof value !== 'number' || value < 0) {
-        ctx.addIssue({ code: 'custom', message: 'measure expects a number >= 0', path: ['value'] });
+      if (typeof value !== 'number' || value < 0 || value > MEASURE_MAX) {
+        ctx.addIssue({ code: 'custom', message: 'measure expects a number >= 0 and <= 9999999999.9999', path: ['value'] });
       }
       break;
     case 'money':

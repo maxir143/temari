@@ -116,20 +116,20 @@ describe('csvSourceMapper', () => {
         use: 'Residencial',
         description: 'Luminoso',
         status: 'disponible',
-        'location.latitude': 19.42,
-        'location.longitude': -99.16,
-        'location.address_public': 'Av. Reforma 120',
-        'financials.sale.price': 8950000,
-        'financials.sale.currency': 'MXN',
-        'financials.rental.price': 32000,
-        'financials.rental.currency': 'MXN',
-        'specs.bedrooms': 3,
-        'specs.bathrooms': 2,
-        'specs.half_bathrooms': 1,
-        'specs.parking_spaces': 2,
-        'specs.built_area': 120,
-        'specs.lot_area': 200,
-        'specs.year_built': 2015,
+        location: { latitude: 19.42, longitude: -99.16, address_public: 'Av. Reforma 120' },
+        financials: {
+          sale: { price: 8950000, currency: 'MXN' },
+          rental: { price: 32000, currency: 'MXN' },
+        },
+        specs: {
+          bedrooms: 3,
+          bathrooms: 2,
+          half_bathrooms: 1,
+          parking_spaces: 2,
+          built_area: 120,
+          lot_area: 200,
+          year_built: 2015,
+        },
       },
     }) as { property: Record<string, unknown> };
 
@@ -175,6 +175,7 @@ describe('csvSourceMapper', () => {
     expect(kindOf('edificio')).toBe('building');
     expect(kindOf('desarrollo')).toBe('development');
     expect(kindOf('Departamento')).toBe('unit');
+    expect(() => kindOf('residencial')).toThrow('ambiguous property kind');
     expect(() => csvSourceMapper({ row_index: 1, target: 'property', values: { name: 'X', kind: 'zeppelin' } }))
       .toThrow('unknown property kind');
   });
@@ -195,7 +196,7 @@ describe('csvSourceMapper', () => {
     const mapped = csvSourceMapper({
       row_index: 2,
       target: 'property',
-      values: { name: 'Casa Sur', kind: 'house', 'location.latitude': 19.4, 'location.address_public': 'Sur 10' },
+      values: { name: 'Casa Sur', kind: 'house', location: { latitude: 19.4, address_public: 'Sur 10' } },
     }) as { property: { location: Record<string, unknown> } };
 
     expect(mapped.property.location).toEqual({ address_public: 'Sur 10', reveal_private_address: false });

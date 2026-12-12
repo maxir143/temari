@@ -61,5 +61,19 @@ ALTER TABLE "properties" ADD CONSTRAINT "properties_project_member_check" CHECK 
 ALTER TABLE "properties" ADD CONSTRAINT "properties_kind_check" CHECK ("properties"."kind" in ('terrain', 'house', 'building', 'unit', 'development'));--> statement-breakpoint
 ALTER TABLE "property_operations" ADD CONSTRAINT "property_operations_price_basis_check" CHECK ("property_operations"."price_basis" in ('total', 'per_m2'));--> statement-breakpoint
 ALTER TABLE "property_operations" ADD CONSTRAINT "property_operations_rental_period_check" CHECK ("property_operations"."rental_period" is null or "property_operations"."rental_period" in ('month', 'week', 'night'));--> statement-breakpoint
+-- hand-written backfill (drizzle never emits data fixes): rentals created before
+-- rental_period existed get the same default property.upsert writes, so the check below holds.
+UPDATE "property_operations" SET "rental_period" = 'month' WHERE "type" = 'rental' AND "rental_period" IS NULL;--> statement-breakpoint
 ALTER TABLE "property_operations" ADD CONSTRAINT "property_operations_rental_period_type_check" CHECK (("property_operations"."type" = 'rental') = ("property_operations"."rental_period" is not null));--> statement-breakpoint
-ALTER TABLE "property_specs" ADD CONSTRAINT "property_specs_value_check" CHECK (("property_specs"."value_text" is not null)::int + ("property_specs"."value_number" is not null)::int + ("property_specs"."value_boolean" is not null)::int = 1);
+ALTER TABLE "property_specs" ADD CONSTRAINT "property_specs_value_check" CHECK (("property_specs"."value_text" is not null)::int + ("property_specs"."value_number" is not null)::int + ("property_specs"."value_boolean" is not null)::int = 1);--> statement-breakpoint
+-- hand-written tail (drizzle never emits RLS): account-scoped like every tenant table.
+ALTER TABLE "account_vocabulary" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "account_vocabulary" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "account_vocabulary" FOR ALL TO "temari_app"
+  USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)
+  WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+ALTER TABLE "projects" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+ALTER TABLE "projects" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "projects" FOR ALL TO "temari_app"
+  USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)
+  WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);

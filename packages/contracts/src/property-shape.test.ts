@@ -102,6 +102,11 @@ describe('property shape', () => {
     expect(CanonicalSpecInput.safeParse({ key: 'usage_weeks_per_year', scope: 'unit', value: 53 }).success).toBe(false);
   });
 
+  it('refuses a measure past the numeric(14,4) storage bound', () => {
+    expect(CanonicalSpecInput.safeParse({ key: 'energy_consumption', scope: 'unit', value: 10_000_000_000 }).success).toBe(false);
+    expect(CanonicalSpecInput.safeParse({ key: 'energy_consumption', scope: 'unit', value: 9_999_999_999.9999 }).success).toBe(true);
+  });
+
   it('refuses latitude without longitude and accepts both', () => {
     expect(PropertyLocation.safeParse({ latitude: 19.4 }).success).toBe(false);
     expect(PropertyLocation.safeParse({ latitude: 19.4, longitude: -99.1 }).success).toBe(true);

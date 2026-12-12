@@ -453,6 +453,26 @@ describe('inventory deep module', () => {
     }, context(accountA))).rejects.toMatchObject({ message: 'project_not_found' });
   });
 
+  it('refuses a project for a building that keeps its stored parent', async () => {
+    const project = await executeCommand(db, 'project.upsert', {
+      name: 'Torres del Sol',
+    }, context(accountA)) as { project_id: string };
+    const development = await executeCommand(db, 'property.upsert', {
+      external: { source: 'api', external_id: 'proj-parent-dev' },
+      kind: 'development', name: 'Fracc', status: 'available',
+    }, context(accountA)) as { property_id: string };
+    const building = await executeCommand(db, 'property.upsert', {
+      external: { source: 'api', external_id: 'proj-parent-bld' },
+      parent_id: development.property_id, kind: 'building', name: 'Torre', status: 'available',
+    }, context(accountA)) as { property_id: string };
+
+    // parent_id stays stored on update, so the project assignment has a parent to refuse.
+    await expect(executeCommand(db, 'property.upsert', {
+      property_id: building.property_id, kind: 'building', name: 'Torre',
+      status: 'available', project_id: project.project_id,
+    }, context(accountA))).rejects.toMatchObject({ message: 'invalid_project_member' });
+  });
+
   it('stores monthly and nightly rentals for one property without churn', async () => {
     const financials = { operations: [
       { type: 'rental' as const, price: 12000, currency: 'mxn' },

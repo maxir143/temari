@@ -26,12 +26,19 @@ const statusLabels: Record<PropertyStatus, string> = {
 
 const statuses = Object.keys(statusLabels) as PropertyStatus[];
 
+function formatRollupPrice(price: { price: number; currency: string }, locale: string): string {
+  try {
+    return new Intl.NumberFormat(locale, { style: 'currency', currency: price.currency }).format(price.price);
+  } catch {
+    // El contrato solo exige 3 caracteres: una moneda no ISO no debe romper el árbol.
+    return new Intl.NumberFormat(locale, { maximumFractionDigits: 2 }).format(price.price);
+  }
+}
+
 function rollupLine(node: InventoryNode, locale: string): string | null {
   const rollup = node.rollup;
   if (!rollup) return null;
-  const prices = rollup.from_prices.map((price) =>
-    `desde ${new Intl.NumberFormat(locale, { style: 'currency', currency: price.currency }).format(price.price)}`,
-  );
+  const prices = rollup.from_prices.map((price) => `desde ${formatRollupPrice(price, locale)}`);
   return `${rollup.units_available} de ${rollup.units_total} disponibles${prices.length ? ` · ${prices.join(' · ')}` : ''}`;
 }
 

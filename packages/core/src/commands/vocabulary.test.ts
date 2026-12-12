@@ -61,6 +61,12 @@ describe('vocabulary overrides', () => {
     expect(rows[0]).toMatchObject({ label: 'Recámaras propias' });
   });
 
+  it('rejects a label another key in the same domain and locale already holds', async () => {
+    await expect(executeCommand(db, 'vocabulary.set', {
+      locale: 'es-MX', key: 'kind.terrain', label: 'Casa',
+    }, context(accountA))).rejects.toMatchObject({ message: 'label_conflict' });
+  });
+
   it('reset deletes the override and reports nothing to remove', async () => {
     await executeCommand(db, 'vocabulary.set', {
       locale: 'es-MX', key: 'spec.bedrooms', label: 'Cuartos',

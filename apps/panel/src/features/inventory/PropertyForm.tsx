@@ -152,16 +152,19 @@ export function PropertyForm({ mode, propertyId, prefill }: {
   }, [loading, mode, propertyQuery.data, catalogById, prefill?.parent_id, prefill?.project_id]);
 
   const mutation = useMutation({
-    mutationFn: (input: PropertyUpsertInput) => command('property.upsert', input),
-    onSuccess: async (result) => {
+    mutationFn: (vars: { input: PropertyUpsertInput; snapshot: PropertyFormValues }) =>
+      command('property.upsert', vars.input),
+    onSuccess: async (result, vars) => {
       await queryClient.invalidateQueries({ queryKey: inventoryKeys.list });
       if (mode === 'create') {
         navigate(`/inventario/${result.property_id}`, { replace: true });
         return;
       }
       await queryClient.invalidateQueries({ queryKey: ['property.get', propertyId] });
-      setInitial(valuesRef.current);
-      setSaved(true);
+      // Línea base = lo enviado: las ediciones hechas mientras guardaba siguen sucias.
+      setInitial(vars.snapshot);
+      // Solo si nada cambió durante el guardado: si no, el formulario sigue sucio.
+      setSaved(valuesRef.current === vars.snapshot);
     },
   });
 
@@ -220,7 +223,7 @@ export function PropertyForm({ mode, propertyId, prefill }: {
       return;
     }
     setFieldErrors({});
-    mutation.mutate(parsed.data as PropertyUpsertInput);
+    mutation.mutate({ input: parsed.data as PropertyUpsertInput, snapshot: values });
   }
 
   if (loadError) {

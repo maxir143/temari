@@ -5,7 +5,8 @@ export function PropertyPage() {
   const { propertyId } = useParams();
   const [params] = useSearchParams();
   if (propertyId) {
-    return <PropertyForm mode="edit" propertyId={propertyId} />;
+    // key: al pasar de crear a editar, el formulario se reinicia con la propiedad guardada.
+    return <PropertyForm key={propertyId} mode="edit" propertyId={propertyId} />;
   }
   return (
     <PropertyForm

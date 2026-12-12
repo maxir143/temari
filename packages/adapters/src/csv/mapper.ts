@@ -130,13 +130,20 @@ const SPEC_PATHS = [
   'built_area', 'lot_area', 'year_built',
 ] as const;
 
-/** `terreno`/`casa` resolve as kind labels; `departamento` only as a unit subtype → unit. */
+/**
+ * `terreno`/`casa` resolve as kind labels; `departamento` only as a unit subtype → unit.
+ * A subtype word shared by two kinds (`residencial`) infers nothing and is refused.
+ */
 function propertyKind(value: string | undefined): PropertyInput['kind'] {
   const text = value ?? '';
-  const key = vocabularyLookup(text, { domain: 'kind' })[0]
-    ?? vocabularyLookup(text).find((key) => key.startsWith('subtype.'));
-  if (key === undefined) throw new Error(`unknown property kind: ${text}`);
-  return key.split('.')[1] as PropertyInput['kind'];
+  const exact = vocabularyLookup(text, { domain: 'kind' });
+  const keys = exact.length > 0
+    ? exact
+    : vocabularyLookup(text).filter((key) => key.startsWith('subtype.'));
+  const kinds = [...new Set(keys.map((key) => key.split('.')[1]))];
+  if (kinds.length === 0) throw new Error(`unknown property kind: ${text}`);
+  if (kinds.length > 1) throw new Error(`ambiguous property kind: ${text}`);
+  return kinds[0] as PropertyInput['kind'];
 }
 
 function vocabularyDomainValue(key: VocabularyKey | undefined): string | undefined {
@@ -176,24 +183,29 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
     ? [description, extras.join('; ')].filter(Boolean).join(' — ')
     : description;
 
+  // `applyMapping` builds nested objects for dotted targets, not literal dotted keys.
+  const financials = record(values.financials);
   const operations: NonNullable<PropertyInput['financials']>['operations'] = [];
   for (const type of ['sale', 'rental'] as const) {
-    const price = numberValue(values[`financials.${type}.price`]);
+    const operation = record(financials?.[type]);
+    const price = numberValue(operation?.price);
     if (price === undefined) continue;
-    const currency = textValue(values[`financials.${type}.currency`])?.toUpperCase();
+    const currency = textValue(operation?.currency)?.toUpperCase();
     if (!currency || currency.length !== 3) throw new Error(`${type} needs a 3-letter currency`);
     operations.push({ type, price, currency, price_basis: 'total' });
   }
 
+  const specValues = record(values.specs);
   const specs: NonNullable<PropertyInput['specs']> = [];
   for (const key of SPEC_PATHS) {
-    const value = numberValue(values[`specs.${key}`]);
+    const value = numberValue(specValues?.[key]);
     if (value !== undefined) specs.push({ key, scope: 'unit', value, unit: undefined });
   }
 
-  const latitude = numberValue(values['location.latitude']);
-  const longitude = numberValue(values['location.longitude']);
-  const addressPublic = textValue(values['location.address_public']);
+  const locationValues = record(values.location);
+  const latitude = numberValue(locationValues?.latitude);
+  const longitude = numberValue(locationValues?.longitude);
+  const addressPublic = textValue(locationValues?.address_public);
   // shortcut: a lone coordinate is dropped instead of stored; upgrade when a source pairs coords loosely
   const location: PropertyInput['location'] = {
     ...(latitude !== undefined && longitude !== undefined
