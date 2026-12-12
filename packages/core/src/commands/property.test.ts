@@ -527,6 +527,56 @@ describe('inventory deep module', () => {
     expect(row.delivery).toMatchObject({ stage: 'presale', inherited: true });
   });
 
+  it('reports location_inherited false when the parent has no location', async () => {
+    const development = await executeCommand(db, 'property.upsert', {
+      external: { source: 'api', external_id: 'dev-noloc' },
+      kind: 'development',
+      name: 'Fracc sin ubicación',
+      status: 'available',
+    }, context(accountA)) as { property_id: string };
+    const unit = await executeCommand(db, 'property.upsert', {
+      external: { source: 'api', external_id: 'dev-unit-noloc' },
+      parent_id: development.property_id,
+      kind: 'unit',
+      name: 'Depto 3',
+      status: 'available',
+    }, context(accountA)) as { property_id: string };
+
+    const row = await executeQuery(db, 'property.get',
+      { property_id: unit.property_id }, context(accountA)) as {
+      location: { latitude: number | null; address_public: string | null };
+      location_inherited: boolean;
+    };
+    expect(row.location).toMatchObject({ latitude: null, address_public: null });
+    expect(row.location_inherited).toBe(false);
+  });
+
+  it('uses its own address and reports location_inherited false', async () => {
+    const development = await executeCommand(db, 'property.upsert', {
+      external: { source: 'api', external_id: 'dev-ownloc' },
+      kind: 'development',
+      name: 'Fracc con ubicación',
+      status: 'available',
+      location: { latitude: 20.5, longitude: -103.3, precision: 'neighborhood' as const },
+    }, context(accountA)) as { property_id: string };
+    const unit = await executeCommand(db, 'property.upsert', {
+      external: { source: 'api', external_id: 'dev-unit-ownloc' },
+      parent_id: development.property_id,
+      kind: 'unit',
+      name: 'Depto 4',
+      status: 'available',
+      location: { address_public: 'Av. Vallarta 1234, Zapopan' },
+    }, context(accountA)) as { property_id: string };
+
+    const row = await executeQuery(db, 'property.get',
+      { property_id: unit.property_id }, context(accountA)) as {
+      location: { latitude: number | null; address_public: string | null };
+      location_inherited: boolean;
+    };
+    expect(row.location).toMatchObject({ latitude: null, address_public: 'Av. Vallarta 1234, Zapopan' });
+    expect(row.location_inherited).toBe(false);
+  });
+
   it('clears delivery when the group is null', async () => {
     const created = await executeCommand(db, 'property.upsert', {
       external: { source: 'api', external_id: 'del-1' },

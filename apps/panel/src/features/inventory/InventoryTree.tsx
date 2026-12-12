@@ -57,9 +57,13 @@ function InventoryRow({ node, depth, locale, label }: {
         <span className="text-xs text-muted-foreground">{statusLabels[node.status]}</span>
         {rollup && <span className="text-xs text-muted-foreground">{rollup}</span>}
       </Link>
-      {node.children.map((child) => (
-        <InventoryRow key={child.id} node={child} depth={depth + 1} locale={locale} label={label} />
-      ))}
+      {node.children.length > 0 && (
+        <ul className="list-none">
+          {node.children.map((child) => (
+            <InventoryRow key={child.id} node={child} depth={depth + 1} locale={locale} label={label} />
+          ))}
+        </ul>
+      )}
     </li>
   );
 }

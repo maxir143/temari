@@ -400,7 +400,11 @@ export function PropertyForm({ mode, propertyId, prefill }: {
         </Section>
 
         <Section title="Ubicación">
-          {locationInherited && <p className="text-xs text-muted-foreground">{inheritedNote('ubicación')}</p>}
+          {locationInherited && (
+            <p className="text-xs text-muted-foreground">
+              Ubicación heredada de la propiedad padre: {meta.inheritedLocationText}
+            </p>
+          )}
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Latitud" htmlFor="pf-latitude" error={fieldErrors.latitude}>
               <Input
@@ -410,7 +414,6 @@ export function PropertyForm({ mode, propertyId, prefill }: {
                 min={-90}
                 max={90}
                 value={values.latitude}
-                disabled={locationInherited}
                 onChange={(event) => onCoordChange('latitude', event.target.value)}
                 aria-invalid={Boolean(fieldErrors.latitude)}
                 aria-describedby={fieldErrors.latitude ? 'pf-latitude-error' : undefined}
@@ -424,7 +427,6 @@ export function PropertyForm({ mode, propertyId, prefill }: {
                 min={-180}
                 max={180}
                 value={values.longitude}
-                disabled={locationInherited}
                 onChange={(event) => onCoordChange('longitude', event.target.value)}
                 aria-invalid={Boolean(fieldErrors.longitude)}
                 aria-describedby={fieldErrors.longitude ? 'pf-longitude-error' : undefined}
@@ -434,7 +436,7 @@ export function PropertyForm({ mode, propertyId, prefill }: {
           <Field label="Precisión" htmlFor="pf-precision" error={fieldErrors.precision}>
             <Select
               value={values.precision || NONE}
-              disabled={locationInherited || !coords}
+              disabled={!coords}
               onValueChange={(value) => update({ precision: value === NONE ? '' : value })}
             >
               <SelectTrigger id="pf-precision"><SelectValue /></SelectTrigger>
@@ -451,7 +453,6 @@ export function PropertyForm({ mode, propertyId, prefill }: {
               id="pf-address-public"
               value={values.address_public}
               maxLength={500}
-              disabled={locationInherited}
               onChange={(event) => update({ address_public: event.target.value })}
               aria-invalid={Boolean(fieldErrors.address_public)}
               aria-describedby={fieldErrors.address_public ? 'pf-address-public-error' : undefined}
@@ -467,7 +468,6 @@ export function PropertyForm({ mode, propertyId, prefill }: {
               id="pf-address-private"
               value={values.address_private}
               maxLength={500}
-              disabled={locationInherited}
               onChange={(event) => update({
                 address_private: event.target.value,
                 // Vaciarla revoca el permiso: se desmarca y va en el mismo parche.
@@ -483,7 +483,7 @@ export function PropertyForm({ mode, propertyId, prefill }: {
             <Switch
               id="pf-reveal"
               checked={values.reveal_private_address}
-              disabled={locationInherited || values.address_private.trim() === ''}
+              disabled={values.address_private.trim() === ''}
               onCheckedChange={(checked) => update({ reveal_private_address: checked })}
             />
             <Label htmlFor="pf-reveal">Compartir la dirección privada con el asistente</Label>

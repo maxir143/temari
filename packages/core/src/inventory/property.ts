@@ -563,6 +563,7 @@ export async function loadProperty(tx: Tx, accountId: string, propertyId: string
     locationPrecision: properties.locationPrecision,
     addressPublic: properties.addressPublic, addressPrivate: properties.addressPrivate,
     revealPrivateAddress: properties.revealPrivateAddress,
+    parentId: properties.parentId,
     deliveryStage: properties.deliveryStage, deliveryDate: properties.deliveryDate,
     deliveryDatePrecision: properties.deliveryDatePrecision,
     deliveryFinish: properties.deliveryFinish,
@@ -593,9 +594,24 @@ export async function loadProperty(tx: Tx, accountId: string, propertyId: string
   ]);
   const parent = parentRows[0];
 
-  // a unit with neither coordinates nor an address reads the parent's location
+  // a property with no coordinates and no address reads the nearest ancestor that has a public location
   const hasOwnLocation = row.latitude !== null || row.addressPublic !== null || row.addressPrivate !== null;
-  const locationSource = hasOwnLocation || !parent ? row : parent;
+  let locationSource = hasOwnLocation || !parent ? row : parent;
+  if (!hasOwnLocation && parent && parent.latitude === null && parent.addressPublic === null) {
+    locationSource = row;
+    let ancestorId: string | null = parent.parentId ?? null;
+    while (ancestorId) {
+      const [ancestor] = await tx.select(parentColumns).from(properties).where(and(
+        eq(properties.id, ancestorId), eq(properties.accountId, accountId),
+      )).limit(1);
+      if (!ancestor) break;
+      if (ancestor.latitude !== null || ancestor.addressPublic !== null) {
+        locationSource = ancestor;
+        break;
+      }
+      ancestorId = ancestor.parentId ?? null;
+    }
+  }
 
   return {
     row,

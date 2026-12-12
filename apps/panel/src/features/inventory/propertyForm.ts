@@ -54,6 +54,7 @@ type InheritedSpec = PropertyGet['specs'][number];
 /** Qué secciones del guardado son propias y cuáles se muestran heredadas (solo lectura). */
 export type PropertyFormMeta = {
   locationInherited: boolean;
+  inheritedLocationText: string | null;
   deliveryInherited: boolean;
   hadOwnDelivery: boolean;
   inheritedSpecs: InheritedSpec[];
@@ -61,6 +62,7 @@ export type PropertyFormMeta = {
 
 export const CREATE_META: PropertyFormMeta = {
   locationInherited: false,
+  inheritedLocationText: null,
   deliveryInherited: false,
   hadOwnDelivery: false,
   inheritedSpecs: [],
@@ -143,12 +145,15 @@ export function stateFromProperty(property: PropertyGet, fallbackCurrency: strin
     name: property.name,
     description: property.description ?? '',
     status: property.status,
-    latitude: property.location.latitude === null ? '' : String(property.location.latitude),
-    longitude: property.location.longitude === null ? '' : String(property.location.longitude),
-    precision: property.location.precision ?? '',
-    address_public: property.location.address_public ?? '',
-    address_private: property.location.address_private ?? '',
-    reveal_private_address: property.location.reveal_private_address,
+    // location heredada: los campos propios quedan vacíos para capturar los suyos.
+    latitude: !property.location_inherited && property.location.latitude !== null
+      ? String(property.location.latitude) : '',
+    longitude: !property.location_inherited && property.location.longitude !== null
+      ? String(property.location.longitude) : '',
+    precision: property.location_inherited ? '' : property.location.precision ?? '',
+    address_public: property.location_inherited ? '' : property.location.address_public ?? '',
+    address_private: property.location_inherited ? '' : property.location.address_private ?? '',
+    reveal_private_address: property.location_inherited ? false : property.location.reveal_private_address,
     floor: property.placement.floor === null ? '' : String(property.placement.floor),
     tower: property.placement.tower ?? '',
     no_delivery: !ownDelivery,
@@ -185,10 +190,18 @@ export function stateFromProperty(property: PropertyGet, fallbackCurrency: strin
     }
   }
   values.specCurrency = specCurrency;
+  const inheritedLocationText = property.location_inherited
+    ? [
+      property.location.latitude !== null && property.location.longitude !== null
+        ? `${property.location.latitude}, ${property.location.longitude}` : null,
+      property.location.address_public,
+    ].filter(Boolean).join(' · ') || null
+    : null;
   return {
     values,
     meta: {
       locationInherited: property.location_inherited,
+      inheritedLocationText,
       deliveryInherited: property.delivery !== null && property.delivery.inherited,
       hadOwnDelivery: ownDelivery,
       inheritedSpecs: property.specs.filter((spec) => spec.inherited),
@@ -228,7 +241,6 @@ function createLocation(values: PropertyFormValues): LocationPatch | undefined {
 
 /** Parche de ubicación: solo las llaves que cambiaron (semántica de parche del comando). */
 function locationPatch(values: PropertyFormValues, initial: PropertyFormValues, meta: PropertyFormMeta): LocationPatch | undefined {
-  if (meta.locationInherited) return undefined;
   const patch: Record<string, unknown> = {};
   const latitude = coordNumber(values.latitude);
   const longitude = coordNumber(values.longitude);
