@@ -67,6 +67,20 @@ describe('vocabulary overrides', () => {
     }, context(accountA))).rejects.toMatchObject({ message: 'label_conflict' });
   });
 
+  it('rejects a reset whose restored base label another key has taken', async () => {
+    await executeCommand(db, 'vocabulary.set', {
+      locale: 'es-MX', key: 'kind.house', label: 'Hogar',
+    }, context(accountA));
+    await executeCommand(db, 'vocabulary.set', {
+      locale: 'es-MX', key: 'kind.terrain', label: 'Casa',
+    }, context(accountA));
+
+    await expect(executeCommand(db, 'vocabulary.reset', {
+      locale: 'es-MX', key: 'kind.house',
+    }, context(accountA))).rejects.toMatchObject({ message: 'label_conflict' });
+    expect(await db.select().from(accountVocabulary)).toHaveLength(2);
+  });
+
   it('reset deletes the override and reports nothing to remove', async () => {
     await executeCommand(db, 'vocabulary.set', {
       locale: 'es-MX', key: 'spec.bedrooms', label: 'Cuartos',

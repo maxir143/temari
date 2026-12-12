@@ -56,10 +56,12 @@ function InheritedRow({ spec, label }: { spec: InheritedSpec; label: (key: strin
   );
 }
 
-export function SpecsEditor({ kind, specs, specPeriods, inherited, currency, label, error, onSpecChange, onPeriodChange }: {
+export function SpecsEditor({ kind, specs, specPeriods, specCurrencies, inherited, currency, label, error, onSpecChange, onPeriodChange }: {
   kind: 'terrain' | 'house' | 'building' | 'unit' | 'development';
   specs: Record<string, string>;
   specPeriods: Record<string, string>;
+  /** Moneda propia de cada característica; `currency` es solo el valor por defecto. */
+  specCurrencies: Record<string, string>;
   inherited: InheritedSpec[];
   currency: string;
   label: (key: string) => string;
@@ -108,6 +110,8 @@ export function SpecsEditor({ kind, specs, specPeriods, inherited, currency, lab
     }
     if (entry.type === 'money') {
       const period = specPeriods[key] === 'year' ? 'year' : 'month';
+      // Misma moneda que se guarda en buildSpecs: la propia o la compartida.
+      const money = specCurrencies[key] || currency;
       return (
         <div key={key} className="space-y-1">
           <Label htmlFor={`pf-spec-${key}`}>{fieldLabel}</Label>
@@ -133,7 +137,7 @@ export function SpecsEditor({ kind, specs, specPeriods, inherited, currency, lab
               </Select>
             )}
           </div>
-          <p className="text-xs text-muted-foreground">Unidad: {currency}/month o {currency}/year</p>
+          <p className="text-xs text-muted-foreground">Unidad: {money}/month o {money}/year</p>
         </div>
       );
     }

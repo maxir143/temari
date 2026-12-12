@@ -298,9 +298,17 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     throw new CommandError('invalid_input', 'reveal_requires_private_address');
   }
   if (Object.keys(patch).length > 0) {
-    await tx.update(properties).set(patch).where(and(
-      eq(properties.id, propertyId), eq(properties.accountId, accountId),
-    ));
+    // A reveal that leans on the stored address is bound to it: a concurrent replacement
+    // rejects this write instead of revealing a different address (docs/domains/properties.md).
+    const revealBound = patch.revealPrivateAddress === true
+      && addressPrivateNext !== null
+      && !(locationInput && Object.hasOwn(locationInput, 'address_private'))
+      ? eq(properties.addressPrivate, addressPrivateNext)
+      : undefined;
+    const written = await tx.update(properties).set(patch).where(and(
+      eq(properties.id, propertyId), eq(properties.accountId, accountId), revealBound,
+    )).returning({ id: properties.id });
+    if (written.length === 0) throw new CommandError('invalid_input', 'reveal_address_changed');
   }
 
   if (input.external) {

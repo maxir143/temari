@@ -346,12 +346,15 @@ export async function runAssistant(
       }),
       property_get: tool({
         description:
-          'Devuelve el detalle de un inmueble por id, con etiquetas del vocabulario del corredor.',
+          'Devuelve el detalle de un inmueble disponible por id, con etiquetas del vocabulario del corredor.',
         inputSchema: propertyGet.input,
         execute: guarded(async ({ property_id }) => {
           const result = await runQuery('property.get', { property_id });
           if (!result.ok) return result;
-          return { ok: true, property: propertyForModel(result.output as PropertyGetOutput) };
+          const found = result.output as PropertyGetOutput;
+          // The lead-facing assistant reads available inventory only, like property.search.
+          if (found.status !== 'available') return { ok: false, error: 'not_found' };
+          return { ok: true, property: propertyForModel(found) };
         }),
       }),
       vocabulary_search: tool({

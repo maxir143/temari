@@ -120,6 +120,19 @@ describe('CSV file load through the worker', () => {
     });
   });
 
+  it('loads the mapping the file was started with, not the template edited later', async () => {
+    const fileId = await uploadedFileId(db);
+    await startFile(db, fileId);
+    // The template is saved again after approval: the running file keeps the revision it tested.
+    await db.update(schema.csvMappings).set({
+      mapping: { fields: [{ target: 'name', columns: ['Correo'], mode: 'single' }] },
+    });
+    await drain(db);
+
+    const leads = await db.select().from(schema.leads);
+    expect(leads.map((lead) => lead.name).sort()).toEqual(['Casa Roma', 'Marta Escobar']);
+  });
+
   it('retries the failed rows without touching the loaded ones', async () => {
     const fileId = await uploadedFileId(db);
     await startFile(db, fileId);

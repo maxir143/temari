@@ -801,6 +801,16 @@ describe('runAssistant', () => {
     expect(property.location.address_private).toBe('Av. Polanco 123, depto 4');
   });
 
+  it('property_get reads available listings only', async () => {
+    const closedId = await seedProperty(seedData, { status: 'closed' });
+    const output = await toolOutput(seedData, {
+      name: 'property_get', input: { property_id: closedId },
+    });
+
+    expect(output).toMatchObject({ ok: false, error: 'not_found' });
+    expect(JSON.stringify(output)).not.toContain('Depto Polanco');
+  });
+
   it('labels property_search results with the account override', async () => {
     await seedProperty(seedData);
     await seedData.db.insert(schema.accountVocabulary).values({
@@ -856,11 +866,11 @@ function toolResultFromPrompt(prompt: unknown, toolName: string): Record<string,
   return undefined;
 }
 
-async function seedProperty(seedData: Seed, options: { reveal?: boolean } = {}) {
+async function seedProperty(seedData: Seed, options: { reveal?: boolean; status?: 'available' | 'closed' } = {}) {
   const propertyId = newId();
   await seedData.db.insert(schema.properties).values({
     id: propertyId, accountId: ACCOUNT, kind: 'unit', use: 'residential', subtype: 'apartment',
-    name: 'Depto Polanco', status: 'available',
+    name: 'Depto Polanco', status: options.status ?? 'available',
     latitude: 19.43, longitude: -99.19, locationPrecision: 'exact',
     addressPublic: 'Polanco, Ciudad de México',
     addressPrivate: 'Av. Polanco 123, depto 4',

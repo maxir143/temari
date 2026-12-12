@@ -26,6 +26,8 @@ Give every other module one narrow way to store and find inventory. Domain rules
 - **A property stores no place names; country, state, municipality, neighborhood and postal code derive from its coordinates through the places database** — one source of geography, no stale labels.
 - **An address is free text the user seeds: a public address anyone may read and a private address (street, number, interior) shared only when the user opts in to reveal it** — Temari hosts no structured private address data.
 - **Revealing the private address requires one** — an opt-in with nothing behind it is a broken promise to the lead.
+- **A reveal opt-in is written only against the private address it was checked with** — a concurrent replacement rejects the update instead of revealing a different address than the one approved.
+- **A CSV import never writes the reveal opt-in: it is not a CSV target** — an unrelated import must not revoke a panel-managed privacy choice; a property created by import keeps the false default.
 - **Precision (exact, street level, neighborhood level, approximate) is stated only with coordinates** — it qualifies the point, nothing else.
 - **A unit owns its placement: floor and tower** — they locate the unit, not the building, so they never inherit. Coordinates and addresses come from the parent when the unit has none.
 - **Delivery (ready, under construction, presale; date; finish) belongs to the unit and falls back to the parent when absent** — a presale unit can still be offered for sale or rent.

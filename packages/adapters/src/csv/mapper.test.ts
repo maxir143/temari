@@ -141,10 +141,8 @@ describe('csvSourceMapper', () => {
       name: 'Depa Roma',
       description: 'Luminoso',
       status: 'available',
-      location: {
-        latitude: 19.42, longitude: -99.16, address_public: 'Av. Reforma 120',
-        reveal_private_address: false,
-      },
+      // The reveal opt-in is panel-managed: a CSV row never patches it.
+      location: { latitude: 19.42, longitude: -99.16, address_public: 'Av. Reforma 120' },
       financials: {
         operations: [
           { type: 'sale', price: 8950000, currency: 'MXN', price_basis: 'total' },
@@ -199,7 +197,8 @@ describe('csvSourceMapper', () => {
       values: { name: 'Casa Sur', kind: 'house', location: { latitude: 19.4, address_public: 'Sur 10' } },
     }) as { property: { location: Record<string, unknown> } };
 
-    expect(mapped.property.location).toEqual({ address_public: 'Sur 10', reveal_private_address: false });
+    expect(mapped.property.location).toEqual({ address_public: 'Sur 10' });
+    expect(mapped.property.location).not.toHaveProperty('reveal_private_address');
   });
 
   it('keeps the legacy row and mapping payload working', () => {

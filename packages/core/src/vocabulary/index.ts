@@ -1,6 +1,6 @@
 import {
   normalizeVocabularyText, vocabularyEntry, vocabularyKeys,
-  type VocabularyLocale,
+  type VocabularyKey, type VocabularyLocale,
 } from '@temari/contracts';
 import { and, eq } from 'drizzle-orm';
 import { accountVocabulary } from '../db/schema.ts';
@@ -70,6 +70,22 @@ export async function setVocabularyOverride(
 export async function resetVocabularyOverride(
   tx: Tx, accountId: string, input: { locale: VocabularyLocale; key: string },
 ): Promise<{ key: string; locale: VocabularyLocale; removed: boolean }> {
+  const overrides = await tx.select().from(accountVocabulary).where(and(
+    eq(accountVocabulary.accountId, accountId),
+    eq(accountVocabulary.locale, input.locale),
+  ));
+  const existing = overrides.find((row) => row.key === input.key);
+  if (existing) {
+    // Reset restores the base label, which another key may have claimed since (docs/domains/vocabulary.md).
+    // the command contract's refine guarantees key is a catalog key
+    const word = normalizeVocabularyText(vocabularyEntry(input.locale, input.key as VocabularyKey).label);
+    const byKey = new Map(overrides.map((row) => [row.key, row.label]));
+    const clash = vocabularyKeys().find((key) => key !== input.key
+      && keyDomain(key) === keyDomain(input.key)
+      && normalizeVocabularyText(byKey.get(key) ?? vocabularyEntry(input.locale, key).label) === word);
+    if (clash) throw new CommandError('invalid_input', 'label_conflict');
+  }
+
   const removed = await tx.delete(accountVocabulary).where(and(
     eq(accountVocabulary.accountId, accountId),
     eq(accountVocabulary.locale, input.locale),

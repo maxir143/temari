@@ -1,10 +1,9 @@
 import { and, asc, eq } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
-import { csvFiles, csvMappings, inboundRecords } from '../db/schema.ts';
+import { csvFiles, inboundRecords } from '../db/schema.ts';
 import { withAccount } from '../db/scope.ts';
 
 export type CsvFileRow = typeof csvFiles.$inferSelect;
-export type CsvTemplateRow = typeof csvMappings.$inferSelect;
 export type CsvRowRecord = typeof inboundRecords.$inferSelect;
 
 /** Rows per worker pass: a big file drains over several runs instead of one long one. */
@@ -12,13 +11,13 @@ export const CSV_LOAD_BATCH = 500;
 
 export type CsvFileWork = {
   file: CsvFileRow;
-  template: CsvTemplateRow | null;
   rows: CsvRowRecord[];
 };
 
 /**
- * One worker pass over a file: the file, the template bound to its column hash and
- * a bounded batch of its pending rows, read under the tenant scope.
+ * One worker pass over a file: the file and a bounded batch of its pending rows,
+ * read under the tenant scope. The load runs on `file.mapping`, the revision the
+ * file was tested with; the account's current template never reaches a load.
  */
 export async function loadCsvFileWork(
   db: Db,
@@ -34,16 +33,6 @@ export async function loadCsvFileWork(
       .limit(1);
     if (!file) return null;
 
-    const [template] = await tx
-      .select()
-      .from(csvMappings)
-      .where(and(
-        eq(csvMappings.accountId, accountId),
-        eq(csvMappings.target, file.category),
-        eq(csvMappings.columnsHash, file.columnsHash),
-      ))
-      .limit(1);
-
     const rows = await tx
       .select()
       .from(inboundRecords)
@@ -55,7 +44,7 @@ export async function loadCsvFileWork(
       .orderBy(asc(inboundRecords.id))
       .limit(limit);
 
-    return { file, template: template ?? null, rows };
+    return { file, rows };
   });
 }
 

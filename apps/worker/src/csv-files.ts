@@ -44,10 +44,12 @@ export async function loadCsvFileBatch(
 ): Promise<void> {
   const work = await loadCsvFileWork(db, accountId, fileId);
   if (!work || work.file.status !== 'loading') return;
-  if (!work.template) return;
+  // The mapping the file was tested and started with, never the account's current template:
+  // a template edited after approval must not reach a load that was proven for another revision.
+  const mapping = work.file.mapping;
+  if (!mapping) return;
 
   const ctx = workerContext(accountId, envelope);
-  const mapping = work.template.mapping;
   const category = work.file.category as CsvTarget;
   const strategy = work.file.duplicateStrategy as CsvDuplicateStrategy;
 

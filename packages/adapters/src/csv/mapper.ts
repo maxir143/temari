@@ -207,12 +207,13 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
   const longitude = numberValue(locationValues?.longitude);
   const addressPublic = textValue(locationValues?.address_public);
   // shortcut: a lone coordinate is dropped instead of stored; upgrade when a source pairs coords loosely
+  // No reveal target exists in the CSV field list: the flag stays absent so an import never
+  // revokes the panel-managed opt-in; creation falls back to false in core.
   const location: PropertyInput['location'] = {
     ...(latitude !== undefined && longitude !== undefined
       ? { latitude, longitude }
       : {}),
     ...(addressPublic ? { address_public: addressPublic } : {}),
-    reveal_private_address: false,
   };
 
   const externalValues = record(values.external);

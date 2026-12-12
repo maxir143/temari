@@ -72,6 +72,19 @@ async function findTemplate(
   return template ?? null;
 }
 
+/**
+ * A legacy template may still name targets this build dropped (`operations.sale.price`);
+ * it goes back to mapping review instead of auto-loading and silently dropping columns.
+ */
+function templateTargetsKnown(mapping: CsvMapping, category: CsvTarget): boolean {
+  try {
+    checkMapping(mapping, category);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function loadFile(tx: Tx, accountId: string, fileId: string): Promise<CsvFileRow> {
   const [file] = await tx
     .select()
@@ -334,7 +347,7 @@ export const csvFileUploadHandler: Handler = async (tx, input, ctx) => {
   const fileId = newId();
   const rows = csv.rows.map((row, index) => ({ row, row_index: index + 1 }));
   // Auto-load is earned: the proven template must map the first 100 rows cleanly too.
-  const autoTest = template?.proven
+  const autoTest = template?.proven && templateTargetsKnown(template.mapping, parsed.category)
     ? await testRows(tx, ctx.accountId, rows, template.mapping, parsed.category, 0)
     : null;
   const autoLoad = autoTest !== null && testPassed(autoTest);
@@ -439,7 +452,7 @@ export const csvFileRetagHandler: Handler = async (tx, input, ctx) => {
 
   const template = await findTemplate(tx, ctx.accountId, parsed.category, file.columnsHash);
   // A proven template may re-load the file, but only through the same test gate.
-  const autoTest = template?.proven
+  const autoTest = template?.proven && templateTargetsKnown(template.mapping, parsed.category)
     ? await testRows(tx, ctx.accountId, await storedRows(tx, file.id), template.mapping, parsed.category, 0)
     : null;
   const autoLoad = autoTest !== null && testPassed(autoTest);
@@ -538,8 +551,8 @@ export const csvFileRetryHandler: Handler = async (tx, input, ctx) => {
 
   const file = await loadFile(tx, ctx.accountId, parsed.file_id);
   requireProperty(ctx, file.category as CsvTarget);
-  const template = await findTemplate(tx, ctx.accountId, file.category as CsvTarget, file.columnsHash);
-  if (!template) throw new CommandError('invalid_input', 'file has no mapping template');
+  // Retry replays the mapping the file was approved with, never the account's current template.
+  if (!file.mapping) throw new CommandError('invalid_input', 'file has no approved mapping');
 
   const reset = parsed.scope === 'failed'
     ? inArray(inboundRecords.loadState, ['failed'])

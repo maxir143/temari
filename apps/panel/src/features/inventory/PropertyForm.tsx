@@ -163,6 +163,11 @@ export function PropertyForm({ mode, propertyId, prefill }: {
       await queryClient.invalidateQueries({ queryKey: ['property.get', propertyId] });
       // Línea base = lo enviado: las ediciones hechas mientras guardaba siguen sucias.
       setInitial(vars.snapshot);
+      // La entrega ya guardada es propia: el siguiente guardado puede limpiarla.
+      setMeta((current) => ({
+        ...current,
+        hadOwnDelivery: !current.deliveryInherited && !vars.snapshot.no_delivery,
+      }));
       // Solo si nada cambió durante el guardado: si no, el formulario sigue sucio.
       setSaved(valuesRef.current === vars.snapshot);
     },
@@ -620,6 +625,7 @@ export function PropertyForm({ mode, propertyId, prefill }: {
           kind={values.kind}
           specs={values.specs}
           specPeriods={values.specPeriods}
+          specCurrencies={values.specCurrencies}
           inherited={meta.inheritedSpecs}
           currency={values.specCurrency}
           label={label}

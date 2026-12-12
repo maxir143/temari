@@ -28,6 +28,7 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **Handoff stops the assistant; only a human command resumes it** — a lead who gets a wrong answer is worse than one who waits for a person.
 - **The assistant states only property facts a read tool returned in this run; a missing fact gets "an agent will confirm"** — inventory is the source of truth, and an invented price or feature breaks trust and may break consumer law.
 - **Code guard: tool results never carry the private address unless the property reveals it** — privacy cannot depend on a prompt.
+- **`property_get` reads available listings only, like `property_search`** — the lead-facing assistant never speaks about a listing it could not show, even by a known id.
 - **Tool results carry stable keys with the account's labels** — the model reasons on keys and speaks the account's words.
 - **Prompt instruction, not a code guard: `opt_out` runs only on a clear confirmation** — the code limits tools when an intent is open but cannot judge clarity; an ambiguous `BAJA` must hand off.
 - **No prompt, conversation history or reply text goes to logs or `model_calls`** — leads' words and model output are private; the log keeps the model, tokens, latency, prompt version and status only.
