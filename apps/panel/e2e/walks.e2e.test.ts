@@ -7,7 +7,7 @@
  * (`check`), así que un walk siempre termina: hay que leer los PASS/FAIL del log.
  *
  * Determinismo: `pnpm e2e` levanta su propio compose con Postgres limpio en cada
- * corrida (`down -v`), así que las cuentas fijas `e2e-walk1..6@ejemplo.test`
+ * corrida (`down -v`), así que las cuentas fijas `e2e-walk1..7@ejemplo.test`
  * estables bastan. Contra un stack dev de vida larga las filas y las plantillas
  * colisionan: `E2E_WALK_TAG` sufija las cuentas y ahí el OTP se lee del log del
  * worker (`E2E_WORKER_LOG`); sin esa variable se lee del log del worker del
@@ -19,13 +19,16 @@ import {
   BASE,
   byRole,
   click,
+  currentUrl,
   dbScalar,
+  expectAccessible,
   fill,
   openView,
   otpCode,
   saveScreenshot,
   statusTexts,
   step,
+  waitForRoleCount,
 } from './lib';
 
 /** Solo en modo stack dev: el worker corre fuera de docker y su log es un archivo. */
@@ -97,7 +100,8 @@ async function waitForText(view: Bun.WebView, text: string, timeoutMs = 20_000):
   let body = '';
   while (Date.now() < deadline) {
     body = await bodyText(view);
-    if (body.includes(text)) return body;
+    // innerText refleja el CSS uppercase de varios rótulos: comparar sin mayúsculas.
+    if (body.toLowerCase().includes(text.toLowerCase())) return body;
     await Bun.sleep(200);
   }
   throw new Error(`No apareció "${text}" en ${timeoutMs}ms.\n--- body ---\n${body}`);
@@ -947,5 +951,392 @@ test('walk 6: estrategia de duplicados, requeridos y columnas sin mapear plegada
   } finally {
     view.close();
     console.log(`\n[walk6] ${notes.lines.filter((l) => l.startsWith('PASS')).length} pass · ${notes.failed} fail`);
+  }
+}, WALK_TIMEOUT);
+
+/**
+ * Los `<input type=number>` salen como `spinbutton` en el árbol AX de Chrome;
+ * si algún día cambian a `textbox`, se respalda el otro rol.
+ */
+async function fillNumber(view: Bun.WebView, name: string, text: string): Promise<void> {
+  const selector = await byRole(view, 'spinbutton', name, {}, 4_000)
+    .catch(() => byRole(view, 'textbox', name, {}, 4_000));
+  // El formulario es largo: un control fuera del viewport nunca es accionable.
+  await view.evaluate(
+    `document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: 'center' })`,
+  );
+  await Bun.sleep(80);
+  await view.click(selector);
+  await view.type(text);
+}
+
+/** El router cambia el historial sin recargar: hay que sondear `location.href`. */
+async function waitForUrlMatch(view: Bun.WebView, pattern: RegExp, timeoutMs = 20_000): Promise<string> {
+  const deadline = Date.now() + timeoutMs;
+  let url = '';
+  while (Date.now() < deadline) {
+    url = (await view.evaluate('location.href')) as string;
+    if (pattern.test(url)) return url;
+    await Bun.sleep(200);
+  }
+  throw new Error(`URL nunca coincidió con ${pattern}; última: ${url}`);
+}
+
+/** El formulario es largo: se centra el control antes de pulsarlo. */
+async function scrollTo(view: Bun.WebView, selector: string): Promise<void> {
+  await view.evaluate(
+    `document.querySelector(${JSON.stringify(selector)})?.scrollIntoView({ block: 'center' })`,
+  );
+  await Bun.sleep(80);
+}
+
+async function inputValue(view: Bun.WebView, selector: string): Promise<string> {
+  return (await view.evaluate(
+    `document.querySelector(${JSON.stringify(selector)})?.value ?? ''`,
+  )) as string;
+}
+
+/** El Switch de Radix es un botón con `aria-checked` y `disabled`. */
+async function switchState(view: Bun.WebView, selector: string): Promise<{ disabled: boolean; checked: boolean }> {
+  return (await view.evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)});
+    return { disabled: Boolean(el?.disabled), checked: el?.getAttribute('aria-checked') === 'true' }; })()`)) as {
+    disabled: boolean;
+    checked: boolean;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Walk 7 — inventario (slice 4, plan/PLAN.md «Prove (slice 4)»): árbol,
+// desarrollo, unidad con operaciones, dirección privada, proyectos y
+// vocabulario. Cuenta nueva del país MX (es-MX, moneda MXN).
+// ---------------------------------------------------------------------------
+test('walk 7: árbol de inventario, unidad con operaciones, dirección privada, proyectos y vocabulario', async () => {
+  const notes: Notes = { walk: 'walk7', lines: [], failed: 0 };
+  const view = openView();
+  let unidadUrl = '';
+  /** Cada estado distinto pasa por axe; un FAIL es hallazgo y el walk sigue. */
+  const a11y = async (label: string): Promise<void> => {
+    try {
+      await expectAccessible(view, `walk7 ${label}`);
+      check(notes, `axe clean · ${label}`, true);
+    } catch (error) {
+      check(notes, `axe clean · ${label}`, false, (error as Error).message.split('\n').slice(0, 6).join(' | '));
+    }
+  };
+  try {
+    await loginView(view, CLEAN_EMAIL('7'));
+    await trapErrors(view);
+
+    // W7a — árbol vacío
+    await step(view, 'walk7-arbol-vacio', async () => {
+      await view.navigate(`${BASE}/inventario`);
+      await trapErrors(view);
+      await byRole(view, 'heading', 'Propiedades', {}, 15_000);
+      const body = await waitForText(view, 'Sin propiedades con estos filtros', 15_000);
+      check(notes, 'empty-state text visible', body.includes('Sin propiedades con estos filtros'), '');
+      await byRole(view, 'link', 'Nueva propiedad');
+      check(notes, '"Nueva propiedad" present', true);
+      await a11y('arbol vacio');
+    });
+
+    // W7b — desarrollo
+    await step(view, 'walk7-desarrollo', async () => {
+      await clickEnabled(view, 'link', 'Nueva propiedad');
+      await byRole(view, 'heading', 'Nueva propiedad', {}, 10_000);
+      await a11y('formulario nueva propiedad');
+      await clickEnabled(view, 'combobox', 'Tipo');
+      await clickEnabled(view, 'option', 'desarrollo');
+      await fill(view, 'Nombre', 'Torre Norte');
+      await clickEnabled(view, 'combobox', 'Estado');
+      await clickEnabled(view, 'option', 'Disponible');
+      await clickEnabled(view, 'button', 'Crear propiedad');
+      const url = await waitForUrlMatch(view, /\/inventario\/[0-9a-f-]{36}$/);
+      check(notes, 'create lands on /inventario/<uuid>', true, url);
+      await byRole(view, 'heading', 'Editar propiedad', {}, 10_000);
+      await a11y('detalle desarrollo');
+      await saveScreenshot(view, 'walk7-desarrollo');
+    });
+
+    // W7c — validación: sin nombre y sin padre, error en español sin navegar
+    await step(view, 'walk7-validacion', async () => {
+      await view.navigate(`${BASE}/inventario/nueva`);
+      await trapErrors(view);
+      await byRole(view, 'heading', 'Nueva propiedad', {}, 10_000);
+      await clickEnabled(view, 'button', 'Crear propiedad');
+      const body = await waitForText(view, 'Escribe un nombre.', 10_000);
+      check(notes, 'spanish field error shown', body.includes('Escribe un nombre.'), '');
+      const url = (await currentUrl(view)) as string;
+      check(notes, 'no navigation on invalid submit', url.endsWith('/inventario/nueva'), url);
+      await saveScreenshot(view, 'walk7-validacion');
+    });
+
+    // W7d — unidad bajo Torre Norte con venta y recámaras
+    await step(view, 'walk7-unidad', async () => {
+      await clickEnabled(view, 'combobox', 'Parte de');
+      await clickEnabled(view, 'option', 'Torre Norte · desarrollo');
+      await clickEnabled(view, 'combobox', 'Subtipo');
+      await clickEnabled(view, 'option', 'departamento');
+      await fill(view, 'Nombre', 'Depto 101');
+      await clickEnabled(view, 'combobox', 'Estado');
+      await clickEnabled(view, 'option', 'Disponible');
+      await clickEnabled(view, 'button', 'Agregar operación');
+      await fillNumber(view, 'Precio', '3500000');
+      const moneda = await inputValue(view, await byRole(view, 'textbox', 'Moneda'));
+      check(notes, 'moneda por defecto MXN', moneda === 'MXN', moneda);
+      await fillNumber(view, 'recámaras', '2');
+      await saveScreenshot(view, 'walk7-unidad-form');
+      await clickEnabled(view, 'button', 'Crear propiedad');
+      unidadUrl = await waitForUrlMatch(view, /\/inventario\/[0-9a-f-]{36}$/);
+      check(notes, 'unit created on /inventario/<uuid>', true, unidadUrl);
+    });
+
+    await step(view, 'walk7-arbol-rollup', async () => {
+      await clickEnabled(view, 'link', 'Volver a Inventario');
+      await byRole(view, 'heading', 'Propiedades', {}, 10_000);
+      await waitForText(view, '1 de 1 disponibles', 20_000);
+      const rowSel = await byRole(view, 'link', 'Torre Norte', { exact: false });
+      const row = (await view.evaluate(
+        `document.querySelector(${JSON.stringify(rowSel)})?.textContent ?? ''`,
+      )) as string;
+      check(notes, 'tree shows Torre Norte rollup "1 de 1 disponibles"', /1 de 1 disponibles/.test(row), row.trim().slice(0, 200));
+      check(notes, 'from-price contains 3,500,000', row.includes('3,500,000'), row.trim().slice(0, 200));
+      await a11y('arbol con datos');
+      await saveScreenshot(view, 'walk7-arbol');
+    });
+
+    await step(view, 'walk7-db-unidad', async () => {
+      const row = await dbScalar(
+        `select kind || '|' || coalesce(subtype, '') || '|' || status from properties where name = 'Depto 101'`,
+      );
+      check(notes, 'db: unit/apartment/available', row === 'unit|apartment|available', row);
+      const parent = await dbScalar(
+        `select count(*) from properties child join properties parent on child.parent_id = parent.id
+         where child.name = 'Depto 101' and parent.name = 'Torre Norte'`,
+      );
+      check(notes, 'db: Depto 101 child of Torre Norte', parent === '1', parent);
+      const price = await dbScalar(
+        `select op.price::text || '|' || op.currency from property_operations op
+         join properties p on p.id = op.property_id where p.name = 'Depto 101'`,
+      );
+      check(notes, 'db: sale 3500000.00 MXN', price === '3500000.00|MXN', price);
+      const beds = await dbScalar(
+        `select count(*) from property_specs s join properties p on p.id = s.property_id
+         where p.name = 'Depto 101' and s.scope = 'unit' and s.key = 'bedrooms' and value_number = 2`,
+      );
+      check(notes, 'db: 2 recámaras', beds === '1', beds);
+    });
+
+    // W7e — dirección privada y permiso de compartirla
+    const REVEAL = 'Compartir la dirección privada con el asistente';
+    await step(view, 'walk7-direccion-privada', async () => {
+      // El nombre accesible del renglón es el texto completo del enlace.
+      await clickEnabled(view, 'link', 'Depto 101', { exact: false });
+      await byRole(view, 'heading', 'Editar propiedad', {}, 10_000);
+      await a11y('formulario editar unidad');
+      const revealSel = await byRole(view, 'switch', REVEAL);
+      const state = await switchState(view, revealSel);
+      check(notes, 'reveal disabled while private address empty', state.disabled && !state.checked, JSON.stringify(state));
+      const addrSel = await byRole(view, 'textbox', 'Dirección privada');
+      await scrollTo(view, addrSel);
+      await fill(view, 'Dirección privada', 'Av. Reforma 123, Int. 401');
+      const deadline = Date.now() + 10_000;
+      let now = state;
+      while (now.disabled && Date.now() < deadline) {
+        await Bun.sleep(200);
+        now = await switchState(view, revealSel);
+      }
+      check(notes, 'reveal enabled after typing the private address', !now.disabled, JSON.stringify(now));
+      await view.evaluate(
+        `document.querySelector(${JSON.stringify(revealSel)})?.scrollIntoView({ block: 'center' })`,
+      );
+      await view.click(revealSel);
+      now = await switchState(view, revealSel);
+      check(notes, 'reveal checks on', now.checked, JSON.stringify(now));
+      await clickEnabled(view, 'button', 'Guardar cambios');
+      const saved = await waitForText(view, 'Cambios guardados.', 10_000);
+      check(notes, 'first save succeeds', saved.includes('Cambios guardados.'));
+      // Vaciar la dirección revoca el permiso en el mismo parche.
+      await scrollTo(view, await byRole(view, 'textbox', 'Dirección privada'));
+      await fill(view, 'Dirección privada', '');
+      now = await switchState(view, revealSel);
+      check(notes, 'emptying the address unchecks and disables reveal', !now.checked && now.disabled, JSON.stringify(now));
+      await clickEnabled(view, 'button', 'Guardar cambios');
+      const savedAgain = await waitForText(view, 'Cambios guardados.', 10_000);
+      check(notes, 'second save succeeds', savedAgain.includes('Cambios guardados.'));
+      await saveScreenshot(view, 'walk7-direccion');
+    });
+
+    await step(view, 'walk7-direccion-reload', async () => {
+      await view.navigate(unidadUrl);
+      await trapErrors(view);
+      await byRole(view, 'heading', 'Editar propiedad', {}, 15_000);
+      const addr = await inputValue(view, await byRole(view, 'textbox', 'Dirección privada'));
+      check(notes, 'reload: private address empty', addr === '', addr);
+      const state = await switchState(view, await byRole(view, 'switch', REVEAL));
+      check(notes, 'reload: reveal unchecked', !state.checked, JSON.stringify(state));
+      await saveScreenshot(view, 'walk7-direccion-reload');
+    });
+
+    await step(view, 'walk7-db-direccion', async () => {
+      const row = await dbScalar(
+        `select coalesce(address_private, 'null') || '|' || reveal_private_address::text from properties where name = 'Depto 101'`,
+      );
+      check(notes, 'db: address_private null and reveal false', row === 'null|false', row);
+    });
+
+    // W7f — proyectos
+    await step(view, 'walk7-proyectos', async () => {
+      await view.navigate(`${BASE}/inventario/proyectos`);
+      await trapErrors(view);
+      await byRole(view, 'heading', 'Proyectos', {}, 15_000);
+      const body = await waitForText(view, 'Aún no tienes proyectos', 15_000);
+      check(notes, 'projects empty state visible', body.includes('Aún no tienes proyectos'), '');
+      await a11y('proyectos vacio');
+      await clickEnabled(view, 'button', 'Nuevo proyecto');
+      await byRole(view, 'heading', 'Nuevo proyecto', {}, 10_000);
+      await fill(view, 'Nombre', 'Proyecto Norte');
+      await clickEnabled(view, 'button', 'Crear proyecto');
+      await byRole(view, 'heading', 'Proyecto Norte', {}, 15_000);
+      const url = (await currentUrl(view)) as string;
+      check(notes, 'project detail at /inventario/proyectos/<uuid>', /\/inventario\/proyectos\/[0-9a-f-]{36}$/.test(url), url);
+      await a11y('detalle proyecto');
+      await saveScreenshot(view, 'walk7-proyecto');
+    });
+
+    await step(view, 'walk7-proyecto-lote', async () => {
+      await clickEnabled(view, 'link', 'Añadir propiedad');
+      await byRole(view, 'heading', 'Nueva propiedad', {}, 10_000);
+      await clickEnabled(view, 'combobox', 'Tipo');
+      await clickEnabled(view, 'option', 'terreno');
+      await fill(view, 'Nombre', 'Lote 7');
+      await clickEnabled(view, 'combobox', 'Estado');
+      await clickEnabled(view, 'option', 'Disponible');
+      const projSel = await byRole(view, 'combobox', 'Proyecto');
+      const projText = (await view.evaluate(
+        `document.querySelector(${JSON.stringify(projSel)})?.textContent ?? ''`,
+      )) as string;
+      check(notes, 'project preselected from the query', projText.includes('Proyecto Norte'), projText.trim());
+      await clickEnabled(view, 'button', 'Crear propiedad');
+      await waitForUrlMatch(view, /\/inventario\/[0-9a-f-]{36}$/);
+      await clickEnabled(view, 'link', 'Volver a Inventario');
+      // El h2 del grupo va en CSS uppercase: el nombre accesible llega en mayúsculas.
+      await byRole(view, 'heading', 'Proyecto Norte', { ignoreCase: true }, 10_000);
+      const loteSel = await byRole(view, 'link', 'Lote 7', { exact: false });
+      const group = (await view.evaluate(
+        `document.querySelector(${JSON.stringify(loteSel)})?.closest('section')?.querySelector('h2')?.textContent ?? ''`,
+      )) as string;
+      check(notes, 'Lote 7 appears under the project group', group === 'Proyecto Norte', `group="${group}"`);
+      check(notes, 'tree lists Lote 7', (await bodyText(view)).includes('Lote 7'), '');
+      await a11y('arbol con proyecto');
+      await saveScreenshot(view, 'walk7-arbol-proyecto');
+    });
+
+    // W7g — vocabulario: sobreescribir y restablecer
+    await step(view, 'walk7-vocabulario-editar', async () => {
+      await view.navigate(`${BASE}/ajustes/vocabulario`);
+      await trapErrors(view);
+      await byRole(view, 'heading', 'Ajustes', {}, 15_000);
+      await fill(view, 'Buscar', 'departamento');
+      await waitForRoleCount(view, 'button', 'Editar', 1, {}, 10_000);
+      check(notes, 'search "departamento" leaves exactly one editable entry', true);
+      await clickEnabled(view, 'button', 'Editar');
+      await fill(view, 'Etiqueta', '');
+      await fill(view, 'Etiqueta', 'Depa');
+      await clickEnabled(view, 'button', 'Guardar');
+      // La etiqueta ya no es "departamento": rebuscar con "depa" para verla.
+      await fill(view, 'Buscar', '');
+      await fill(view, 'Buscar', 'depa');
+      await waitForText(view, 'Personalizado', 10_000);
+      const body = await bodyText(view);
+      check(notes, 'entry shows "Depa" with Personalizado badge', /\bdepa\b/i.test(body) && /\bpersonalizado\b/i.test(body), '');
+      await saveScreenshot(view, 'walk7-vocabulario');
+    });
+
+    await step(view, 'walk7-vocabulario-arbol', async () => {
+      await view.navigate(`${BASE}/inventario`);
+      await trapErrors(view);
+      await byRole(view, 'heading', 'Propiedades', {}, 15_000);
+      const rowSel = await byRole(view, 'link', 'Depto 101', { exact: false }, 20_000);
+      const deadline = Date.now() + 15_000;
+      let row = '';
+      while (Date.now() < deadline) {
+        row = (await view.evaluate(
+          `document.querySelector(${JSON.stringify(rowSel)})?.textContent ?? ''`,
+        )) as string;
+        if (/· Depa(?![a-z])/.test(row)) break;
+        await Bun.sleep(250);
+      }
+      check(notes, 'tree shows "Depa" on Depto 101', /· Depa(?![a-z])/.test(row), row.trim().slice(0, 200));
+      await saveScreenshot(view, 'walk7-arbol-depa');
+    });
+
+    await step(view, 'walk7-vocabulario-reset', async () => {
+      await view.navigate(`${BASE}/ajustes/vocabulario`);
+      await trapErrors(view);
+      await byRole(view, 'heading', 'Ajustes', {}, 15_000);
+      // La etiqueta ya no es "departamento": "depa" sigue encontrando la llave.
+      await fill(view, 'Buscar', 'depa');
+      await waitForRoleCount(view, 'button', 'Editar', 1, {}, 10_000);
+      await clickEnabled(view, 'button', 'Restablecer');
+      await byRole(view, 'heading', 'Restablecer palabras', {}, 10_000);
+      await a11y('dialogo restablecer');
+      // El fondo queda aria-hidden dentro del modal: solo hay un "Restablecer".
+      await clickEnabled(view, 'button', 'Restablecer');
+      const deadline = Date.now() + 15_000;
+      let body = '';
+      while (Date.now() < deadline) {
+        body = await bodyText(view);
+        if (!/\bpersonalizado\b/i.test(body) && /\bdepartamento\b/i.test(body)) break;
+        await Bun.sleep(250);
+      }
+      check(notes, 'reset restores base wording', !/\bpersonalizado\b/i.test(body) && /\bdepartamento\b/i.test(body), body.slice(0, 200));
+      await saveScreenshot(view, 'walk7-vocabulario-reset');
+    });
+
+    await step(view, 'walk7-vocabulario-restaurado', async () => {
+      await view.navigate(`${BASE}/inventario`);
+      await trapErrors(view);
+      await byRole(view, 'heading', 'Propiedades', {}, 15_000);
+      const rowSel = await byRole(view, 'link', 'Depto 101', { exact: false }, 20_000);
+      const deadline = Date.now() + 15_000;
+      let row = '';
+      while (Date.now() < deadline) {
+        row = (await view.evaluate(
+          `document.querySelector(${JSON.stringify(rowSel)})?.textContent ?? ''`,
+        )) as string;
+        if (/· departamento(?![a-z])/.test(row)) break;
+        await Bun.sleep(250);
+      }
+      check(notes, 'tree shows "departamento" again', /· departamento(?![a-z])/.test(row), row.trim().slice(0, 200));
+      await saveScreenshot(view, 'walk7-arbol-restaurado');
+    });
+
+    // W7h — 900 px en el formulario de la unidad
+    await step(view, 'walk7-narrow-900', async () => {
+      await view.cdp('Emulation.setDeviceMetricsOverride', {
+        width: 900,
+        height: 900,
+        deviceScaleFactor: 1,
+        mobile: false,
+      });
+      await view.navigate(unidadUrl);
+      await trapErrors(view);
+      await byRole(view, 'heading', 'Editar propiedad', {}, 15_000);
+      await byRole(view, 'textbox', 'Nombre', {}, 10_000);
+      await byRole(view, 'button', 'Guardar cambios', {}, 10_000);
+      check(notes, 'form usable at 900px (name field and save button reachable)', true);
+      const probe = (await view.evaluate(
+        '({ sw: document.documentElement.scrollWidth, iw: window.innerWidth })',
+      )) as { sw: number; iw: number };
+      check(notes, 'no horizontal page scroll at 900px', probe.sw <= probe.iw, `scrollWidth=${probe.sw} innerWidth=${probe.iw}`);
+      await saveScreenshot(view, 'walk7-narrow-900');
+      await view.cdp('Emulation.clearDeviceMetricsOverride', {});
+    });
+
+    const errors = await readErrors(view);
+    check(notes, 'no uncaught runtime errors', errors.length === 0, errors.join(' | '));
+  } finally {
+    view.close();
+    console.log(`\n[walk7] ${notes.lines.filter((l) => l.startsWith('PASS')).length} pass · ${notes.failed} fail`);
   }
 }, WALK_TIMEOUT);

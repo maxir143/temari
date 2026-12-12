@@ -24,7 +24,7 @@ exit code of `bun test`.
 ## Walks
 
 A walk is a real-browser user path — login, history, wizard, load — committed as
-`walks.e2e.test.ts` (six CSV-import walks today). `pnpm e2e` runs them with the rest of
+`walks.e2e.test.ts` (six CSV-import walks plus the inventory walk 7 today). `pnpm e2e` runs them with the rest of
 the suite; there is no separate command and no flag.
 
 They are deterministic because the stack is fresh: `pnpm e2e` boots its own compose

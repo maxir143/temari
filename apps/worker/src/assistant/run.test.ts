@@ -203,7 +203,7 @@ describe('runAssistant', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
       leadId: seedData.leadId, purpose: 'reply', model: MODEL_ID,
-      promptVersion: 'reply.v3', inputTokens: 12, outputTokens: 5, outcome: 'ok', error: null,
+      promptVersion: 'reply.v4', inputTokens: 12, outputTokens: 5, outcome: 'ok', error: null,
     });
     expect(calls[0]!.latencyMs).toBeGreaterThanOrEqual(0);
     await assertLeaseReleased(seedData);
@@ -779,7 +779,129 @@ describe('runAssistant', () => {
     const earliest = Date.now() + 2 * 3600_000;
     expect(offered.every((slot) => Date.parse(slot.starts_at) >= earliest - 1000)).toBe(true);
   });
+
+  it('property_get hides the private address unless the property reveals it', async () => {
+    // One seed per case: a handoff stops the assistant, so the two reads cannot share a lead.
+    const hiddenSeed = await seed();
+    const hiddenId = await seedProperty(hiddenSeed, { reveal: false });
+    const hidden = await toolOutput(hiddenSeed, {
+      name: 'property_get', input: { property_id: hiddenId },
+    });
+    expect(hidden?.property).toMatchObject({ name: 'Depto Polanco' });
+    expect(JSON.stringify(hidden)).not.toContain('Av. Polanco 123');
+
+    const revealedSeed = await seed();
+    const revealedId = await seedProperty(revealedSeed, { reveal: true });
+    const revealed = await toolOutput(revealedSeed, {
+      name: 'property_get', input: { property_id: revealedId },
+    });
+    const property = revealed?.property as {
+      location: { address_private?: string };
+    };
+    expect(property.location.address_private).toBe('Av. Polanco 123, depto 4');
+  });
+
+  it('property_get reads available listings only', async () => {
+    const closedId = await seedProperty(seedData, { status: 'closed' });
+    const output = await toolOutput(seedData, {
+      name: 'property_get', input: { property_id: closedId },
+    });
+
+    expect(output).toMatchObject({ ok: false, error: 'not_found' });
+    expect(JSON.stringify(output)).not.toContain('Depto Polanco');
+  });
+
+  it('labels property_search results with the account override', async () => {
+    await seedProperty(seedData);
+    await seedData.db.insert(schema.accountVocabulary).values({
+      id: newId(), accountId: ACCOUNT, locale: 'es-MX',
+      key: 'subtype.unit.apartment', label: 'Depto',
+    });
+
+    const output = await toolOutput(seedData, { name: 'property_search', input: {} });
+    const [item] = (output?.items ?? []) as Array<{
+      name: string;
+      kind_label?: string;
+      subtype_label?: string;
+      use_label?: string;
+      operations?: Array<{ type_label?: string; rental_period_label?: string }>;
+    }>;
+    expect(item).toMatchObject({
+      name: 'Depto Polanco',
+      kind_label: 'unidad',
+      subtype_label: 'Depto',
+      use_label: 'residencial',
+    });
+    expect(item?.operations?.[0]).toMatchObject({
+      type_label: 'renta',
+      rental_period_label: 'mensual',
+    });
+  });
+
+  it('qualify accepts a subtype key and stores it', async () => {
+    const model = modelWith(
+      toolStep([toolCall('qualify', { kind: 'unit', subtype: 'apartment' })]),
+      toolStep([toolCall('handoff', { reason: 'listo' })]),
+    );
+
+    expect(await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData)))
+      .toEqual({ status: 'handed_off' });
+    expect((await leadState(seedData)).attributes).toMatchObject({
+      qualification: { kind: 'unit', subtype: 'apartment' },
+    });
+  });
 });
+
+function toolResultFromPrompt(prompt: unknown, toolName: string): Record<string, unknown> | undefined {
+  if (!Array.isArray(prompt)) return undefined;
+  for (const message of prompt) {
+    const content = (message as { content?: unknown }).content;
+    if (!Array.isArray(content)) continue;
+    for (const part of content) {
+      if ((part as { type?: string }).type !== 'tool-result') continue;
+      if ((part as { toolName?: string }).toolName !== toolName) continue;
+      return (part as { output?: { value?: Record<string, unknown> } }).output?.value;
+    }
+  }
+  return undefined;
+}
+
+async function seedProperty(seedData: Seed, options: { reveal?: boolean; status?: 'available' | 'closed' } = {}) {
+  const propertyId = newId();
+  await seedData.db.insert(schema.properties).values({
+    id: propertyId, accountId: ACCOUNT, kind: 'unit', use: 'residential', subtype: 'apartment',
+    name: 'Depto Polanco', status: options.status ?? 'available',
+    latitude: 19.43, longitude: -99.19, locationPrecision: 'exact',
+    addressPublic: 'Polanco, Ciudad de México',
+    addressPrivate: 'Av. Polanco 123, depto 4',
+    revealPrivateAddress: options.reveal ?? false,
+    deliveryStage: 'ready',
+  });
+  await seedData.db.insert(schema.propertyOperations).values({
+    id: newId(), accountId: ACCOUNT, propertyId, type: 'rental', price: '25000', currency: 'MXN',
+    rentalPeriod: 'month', includes: ['water'],
+  });
+  await seedData.db.insert(schema.propertySpecs).values({
+    id: newId(), accountId: ACCOUNT, propertyId, scope: 'unit', key: 'bedrooms', valueNumber: '2',
+  });
+  return propertyId;
+}
+
+/** Runs the assistant with a model that calls one tool, then handoff; returns that tool's output. */
+async function toolOutput(seedData: Seed, call: { name: string; input: object }) {
+  let output: Record<string, unknown> | undefined;
+  const model = new MockLanguageModelV4({
+    modelId: MODEL_ID,
+    doGenerate: async ({ prompt }) => {
+      const seen = toolResultFromPrompt(prompt, call.name);
+      if (!seen) return toolStep([toolCall(call.name, call.input)]);
+      output = seen;
+      return toolStep([toolCall('handoff', { reason: 'listo' })]);
+    },
+  });
+  await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData));
+  return output;
+}
 
 function slotsFromPrompt(prompt: unknown): Array<{ user_id: string; starts_at: string }> {
   if (!Array.isArray(prompt)) return [];

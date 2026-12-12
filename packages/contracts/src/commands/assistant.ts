@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { ModelSlot, SecretProvider } from '../common.ts';
+import { ModelSlot, OperationType, SecretProvider } from '../common.ts';
+import { PropertyKind, PropertyUse, subtypeAllowed, PROPERTY_SUBTYPES } from '../property-shape.ts';
 
 export const QualificationFields = [
   'budget_min',
@@ -8,6 +9,12 @@ export const QualificationFields = [
   'zone',
   'timing',
   'property_type',
+  'operation',
+  'kind',
+  'subtype',
+  'use',
+  'bedrooms_min',
+  'bathrooms_min',
 ] as const;
 export const QualificationField = z.enum(QualificationFields);
 
@@ -18,11 +25,27 @@ export const qualificationFields = z.object({
   zone: z.string().trim().max(200).optional(),
   timing: z.string().trim().max(200).optional(),
   property_type: z.string().trim().max(100).optional(),
+  operation: OperationType.optional(),
+  kind: PropertyKind.optional(),
+  subtype: z.string().trim().min(1).max(60).refine(
+    (subtype) => Object.values(PROPERTY_SUBTYPES).some((list) => (list as readonly string[]).includes(subtype)),
+    { message: 'unknown subtype' },
+  ).optional(),
+  use: PropertyUse.optional(),
+  bedrooms_min: z.int().min(0).max(20).optional(),
+  bathrooms_min: z.int().min(0).max(20).optional(),
 });
+
+/** If both kind and subtype are set, the subtype must belong to that kind's list. */
+const kindSubtypeRefine = (value: { kind?: PropertyKind; subtype?: string }, ctx: z.RefinementCtx) => {
+  if (value.kind !== undefined && value.subtype !== undefined && !subtypeAllowed(value.kind, value.subtype)) {
+    ctx.addIssue({ code: 'custom', message: `subtype ${value.subtype} is not allowed for kind ${value.kind}`, path: ['subtype'] });
+  }
+};
 
 export const leadQualify = {
   name: 'lead.qualify',
-  input: qualificationFields.extend({ lead_id: z.uuid() }).refine(
+  input: qualificationFields.extend({ lead_id: z.uuid() }).superRefine(kindSubtypeRefine).refine(
     (value) => QualificationFields.some((field) => value[field] !== undefined),
     { message: 'at least one qualification field is required' },
   ),

@@ -1,6 +1,8 @@
 import { appointmentBook, appointmentCancel, availabilitySet } from './commands/activity.ts';
 import { modelSlotClear, modelSlotSet } from './commands/model-slot.ts';
 import { propertyMerge, propertyUpsert } from './commands/property.ts';
+import { projectUpsert } from './commands/project.ts';
+import { vocabularyReset, vocabularySet } from './commands/vocabulary.ts';
 import { csvMappingDelete, csvMappingSave } from './commands/csv.ts';
 import {
   csvFileRetag, csvFileRetry, csvFileSettle, csvFileSetStrategy, csvFileStart, csvFileTest,
@@ -31,7 +33,9 @@ import { setupStatus } from './queries/setup.ts';
 import { apikeyList } from './queries/apikey-list.ts';
 import { setupStart } from './commands/setup.ts';
 import { modelSlotList } from './queries/model-slot.ts';
-import { propertyGet, propertyList } from './queries/property.ts';
+import { propertyGet, propertyList, propertySearch } from './queries/property.ts';
+import { projectGet, projectList } from './queries/project.ts';
+import { vocabularyGet, vocabularySearch } from './queries/vocabulary.ts';
 import { csvMappingList } from './queries/csv-mapping.ts';
 import { csvFileGet, csvFileList } from './queries/csv-file.ts';
 import { secretGet, secretList } from './queries/secret.ts';
@@ -64,6 +68,7 @@ import {
 import {
   propertyIngestedV1, propertyMergedV1, propertyUpdatedV1,
 } from './events/property.ts';
+import { projectCreatedV1, projectUpdatedV1 } from './events/project.ts';
 import { webhookDeliveryRequestedV1 } from './events/webhook.ts';
 import { messageReceivedV1 } from './events/message.ts';
 
@@ -75,6 +80,9 @@ export const commands = {
   [modelSlotClear.name]: modelSlotClear,
   [propertyUpsert.name]: propertyUpsert,
   [propertyMerge.name]: propertyMerge,
+  [projectUpsert.name]: projectUpsert,
+  [vocabularySet.name]: vocabularySet,
+  [vocabularyReset.name]: vocabularyReset,
   [availabilitySet.name]: availabilitySet,
   [appointmentBook.name]: appointmentBook,
   [appointmentCancel.name]: appointmentCancel,
@@ -132,6 +140,11 @@ export const queries = {
   [modelSlotList.name]: modelSlotList,
   [propertyGet.name]: propertyGet,
   [propertyList.name]: propertyList,
+  [propertySearch.name]: propertySearch,
+  [projectGet.name]: projectGet,
+  [projectList.name]: projectList,
+  [vocabularyGet.name]: vocabularyGet,
+  [vocabularySearch.name]: vocabularySearch,
   [availabilityList.name]: availabilityList,
   [connectionList.name]: connectionList,
   [eventList.name]: eventList,
@@ -168,6 +181,8 @@ export const events = {
   [propertyIngestedV1.type]: propertyIngestedV1,
   [propertyUpdatedV1.type]: propertyUpdatedV1,
   [propertyMergedV1.type]: propertyMergedV1,
+  [projectCreatedV1.type]: projectCreatedV1,
+  [projectUpdatedV1.type]: projectUpdatedV1,
   [webhookDeliveryRequestedV1.type]: webhookDeliveryRequestedV1,
   [laneOpenedV1.type]: laneOpenedV1,
   [laneClosedV1.type]: laneClosedV1,

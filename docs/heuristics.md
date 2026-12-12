@@ -11,6 +11,8 @@ These rules are for problems that kept recurring in nolab-marketplace, nolab-lam
 - **Phone numbers are stored in E.164, normalized once at ingestion, MX `+521` legacy included** — dedup and WhatsApp delivery both depend on it.
 - **One currency per account; convert at read** — marketplace paid for `*_mxn` plus display-currency pairs on every money column.
 - **Don't add schema for a feature that does not exist yet** — axia dropped tables 18 days after creating them. Its 408 migrations came from speculative schema.
+- **Until launch, stored data is disposable: a schema change may drop non-canonical data or need a database reset, and no compatibility or data-migration code is written** — no customer data exists yet, and compatibility code outlives its reason.
+- **Until launch, public commands and queries change in place and every in-repo caller moves in the same change** — there are no external integrators to protect; versioning now would carry dead shapes.
 
 ## Async and integrations
 

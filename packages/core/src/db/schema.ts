@@ -1,12 +1,13 @@
 import type {
   Actor, ConversationMeta, CsvFileTestSummary, CsvMapping, EventEnvelope, MessageMeta,
-  PropertyLabels, PropertyMetadata, SecretMetadata,
+  PropertyMetadata, SecretMetadata,
 } from '@temari/contracts';
 import { sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import {
   boolean,
   check,
+  date,
   doublePrecision,
   index,
   integer,
@@ -30,6 +31,38 @@ export const accounts = pgTable('accounts', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check('accounts_country_check', sql`${t.country} in ('MX', 'ES')`),
+]);
+
+/** A commercial umbrella grouping root properties; it carries no property fields. */
+export const projects = pgTable('projects', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id').notNull().references(() => accounts.id),
+  name: text('name').notNull(),
+  description: text('description'),
+  developerName: text('developer_name'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index('projects_account_id_idx').on(t.accountId),
+]);
+
+/** Per-account label overrides for vocabulary keys in one locale. */
+export const accountVocabulary = pgTable('account_vocabulary', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id').notNull().references(() => accounts.id),
+  locale: text('locale').notNull(),
+  key: text('key').notNull(),
+  label: text('label').notNull(),
+  plural: text('plural'),
+  aliases: text('aliases').array().notNull().default([]),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check(
+    'account_vocabulary_locale_check',
+    sql`${t.locale} in ('en', 'en-GB', 'es-MX', 'es-ES')`,
+  ),
+  unique('account_vocabulary_account_locale_key_key').on(t.accountId, t.locale, t.key),
 ]);
 
 export const users = pgTable('users', {
@@ -535,27 +568,79 @@ export const properties = pgTable(
     id: uuid('id').primaryKey(),
     accountId: uuid('account_id').notNull().references(() => accounts.id),
     parentId: uuid('parent_id').references((): AnyPgColumn => properties.id),
+    projectId: uuid('project_id').references(() => projects.id),
     kind: text('kind').notNull(),
+    use: text('use'),
     subtype: text('subtype'),
     name: text('name').notNull(),
+    description: text('description'),
     status: text('status').notNull().default('draft'),
     latitude: doublePrecision('latitude'),
     longitude: doublePrecision('longitude'),
-    locationLabels: jsonb('location_labels').$type<PropertyLabels>().notNull().default({}),
+    locationPrecision: text('location_precision'),
+    addressPublic: text('address_public'),
+    addressPrivate: text('address_private'),
+    revealPrivateAddress: boolean('reveal_private_address').notNull().default(false),
+    floor: integer('floor'),
+    tower: text('tower'),
+    deliveryStage: text('delivery_stage'),
+    deliveryDate: date('delivery_date'),
+    deliveryDatePrecision: text('delivery_date_precision'),
+    deliveryFinish: text('delivery_finish'),
     metadata: jsonb('metadata').$type<PropertyMetadata>().notNull().default({}),
     lastSourceUpdateAt: timestamp('last_source_update_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    check('properties_kind_check', sql`${t.kind} in ('terrain', 'house', 'building', 'unit')`),
+    check(
+      'properties_kind_check',
+      sql`${t.kind} in ('terrain', 'house', 'building', 'unit', 'development')`,
+    ),
     check('properties_status_check', sql`${t.status} in ('draft', 'available', 'reserved', 'closed')`),
+    check(
+      'properties_use_check',
+      sql`${t.use} is null or ${t.use} in ('residential', 'commercial', 'industrial', 'mixed', 'agricultural', 'tourist')`,
+    ),
     check(
       'properties_coordinates_check',
       sql`(${t.latitude} is null) = (${t.longitude} is null)`,
     ),
+    check(
+      'properties_location_precision_check',
+      sql`${t.locationPrecision} is null or ${t.locationPrecision} in ('exact', 'street', 'neighborhood', 'approximate')`,
+    ),
+    check(
+      'properties_location_precision_needs_coords_check',
+      sql`${t.locationPrecision} is null or ${t.latitude} is not null`,
+    ),
+    check(
+      'properties_reveal_address_check',
+      sql`not ${t.revealPrivateAddress} or ${t.addressPrivate} is not null`,
+    ),
+    check(
+      'properties_delivery_stage_check',
+      sql`${t.deliveryStage} is null or ${t.deliveryStage} in ('ready', 'under_construction', 'presale')`,
+    ),
+    check(
+      'properties_delivery_date_precision_check',
+      sql`${t.deliveryDatePrecision} is null or ${t.deliveryDatePrecision} in ('day', 'quarter')`,
+    ),
+    check(
+      'properties_delivery_finish_check',
+      sql`${t.deliveryFinish} is null or ${t.deliveryFinish} in ('shell', 'grey_shell', 'white_shell', 'finished')`,
+    ),
+    check(
+      'properties_delivery_group_check',
+      sql`${t.deliveryStage} is not null or (${t.deliveryDate} is null and ${t.deliveryDatePrecision} is null and ${t.deliveryFinish} is null)`,
+    ),
+    check(
+      'properties_project_member_check',
+      sql`${t.projectId} is null or (${t.parentId} is null and ${t.kind} <> 'unit')`,
+    ),
     index('properties_account_status_idx').on(t.accountId, t.status),
     index('properties_parent_id_idx').on(t.parentId),
+    index('properties_project_id_idx').on(t.projectId),
   ],
 );
 
@@ -568,6 +653,10 @@ export const propertyOperations = pgTable(
     type: text('type').notNull(),
     price: numeric('price', { precision: 14, scale: 2 }).notNull(),
     currency: text('currency').notNull(),
+    priceBasis: text('price_basis').notNull().default('total'),
+    rentalPeriod: text('rental_period'),
+    includes: text('includes').array().notNull().default([]),
+    financing: text('financing').array().notNull().default([]),
     terms: text('terms'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -576,7 +665,21 @@ export const propertyOperations = pgTable(
     check('property_operations_type_check', sql`${t.type} in ('sale', 'rental')`),
     check('property_operations_price_check', sql`${t.price} >= 0`),
     check('property_operations_currency_check', sql`length(${t.currency}) = 3`),
-    unique('property_operations_property_type_key').on(t.propertyId, t.type),
+    check(
+      'property_operations_price_basis_check',
+      sql`${t.priceBasis} in ('total', 'per_m2')`,
+    ),
+    check(
+      'property_operations_rental_period_check',
+      sql`${t.rentalPeriod} is null or ${t.rentalPeriod} in ('month', 'week', 'night')`,
+    ),
+    check(
+      'property_operations_rental_period_type_check',
+      sql`(${t.type} = 'rental') = (${t.rentalPeriod} is not null)`,
+    ),
+    unique('property_operations_property_type_period_key')
+      .on(t.propertyId, t.type, t.rentalPeriod)
+      .nullsNotDistinct(),
   ],
 );
 
@@ -590,6 +693,7 @@ export const propertySpecs = pgTable(
     key: text('key').notNull(),
     valueText: text('value_text'),
     valueNumber: numeric('value_number', { precision: 14, scale: 4 }),
+    valueBoolean: boolean('value_boolean'),
     unit: text('unit'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -598,7 +702,7 @@ export const propertySpecs = pgTable(
     check('property_specs_scope_check', sql`${t.scope} in ('unit', 'group')`),
     check(
       'property_specs_value_check',
-      sql`(${t.valueText} is not null)::int + (${t.valueNumber} is not null)::int = 1`,
+      sql`(${t.valueText} is not null)::int + (${t.valueNumber} is not null)::int + (${t.valueBoolean} is not null)::int = 1`,
     ),
     unique('property_specs_property_scope_key_key').on(t.propertyId, t.scope, t.key),
   ],

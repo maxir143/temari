@@ -18,7 +18,7 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **`find_slots` starts two hours out** — a visit booked minutes away cannot be honored.
 - **`find_slots` returns at most 10 slots but the prompt offers at most 3** — why: TODO(owner).
 - **An assistant lease lasts 180 seconds** — an expired lease is available again, so a stuck run does not block the lead forever.
-- **Tools map to commands except `find_slots`, which only reads availability** — the model cannot write state outside the command path, while a read needs no command.
+- **Tools are the four command tools (`qualify`, `book_appointment`, `handoff`, `opt_out`) and the reads `find_slots`, `property_search`, `property_get`, `vocabulary_search`** — the model cannot write state outside the command path, while a read needs no command.
 - **Stop tools are `handoff` and `opt_out`; a run takes at most six steps** — the run ends on a terminal decision instead of drifting into more tool calls.
 - **A run replies with its own text through `message.reply`** — the owned conversation stores the reply as sent; the model never writes a delivery state itself.
 - **A run with no reply text hands the lead off** — a lead that got no answer needs a human.
@@ -26,7 +26,10 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **`temari.message.received.v1` is the only inbound trigger** — the assistant is reachable at runtime again; there is no proactive first contact before the lead writes.
 - **When an opt-out intent is open, only `opt_out` and `handoff` are available** — a pending baja must not get a sales reply while it is unresolved.
 - **Handoff stops the assistant; only a human command resumes it** — a lead who gets a wrong answer is worse than one who waits for a person.
-- **Prompt instruction, not a code guard: property facts are never stated; a property question gets "an agent will confirm"** — the prompt is the only check that the model does not price or describe inventory.
+- **The assistant states only property facts a read tool returned in this run; a missing fact gets "an agent will confirm"** — inventory is the source of truth, and an invented price or feature breaks trust and may break consumer law.
+- **Code guard: tool results never carry the private address unless the property reveals it** — privacy cannot depend on a prompt.
+- **`property_get` reads available listings only, like `property_search`** — the lead-facing assistant never speaks about a listing it could not show, even by a known id.
+- **Tool results carry stable keys with the account's labels** — the model reasons on keys and speaks the account's words.
 - **Prompt instruction, not a code guard: `opt_out` runs only on a clear confirmation** — the code limits tools when an intent is open but cannot judge clarity; an ambiguous `BAJA` must hand off.
 - **No prompt, conversation history or reply text goes to logs or `model_calls`** — leads' words and model output are private; the log keeps the model, tokens, latency, prompt version and status only.
 - **The model id belongs to a [model slot](../glossary.md), never to code or env** — providers and models can be swapped per purpose without a release.
@@ -45,10 +48,10 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **Choice:** claim `leads.assistant_run_id` with a TTL, fence every release by the run id, and let a failed claim throw so the outbox retries later.
 - **Keep aligned:** [claim contract](../../packages/contracts/src/commands/assistant.ts), [claim handler](../../packages/core/src/commands/lead-assistant-claim.ts), [release handler](../../packages/core/src/commands/lead-assistant-release.ts), [run](../../apps/worker/src/assistant/run.ts), [conversations](conversations.md).
 
-### Tools map to commands, with one read
+### Tools map to commands, with reads
 
 - **Problem:** a model that writes state directly bypasses authorization and leaves no audit trail.
-- **Choice:** back four tools with one command each (`qualify`, `book_appointment`, `handoff`, `opt_out`); `find_slots` calls the `findOpenSlots` read. Stop on `handoff` or `opt_out` and cap steps at six.
+- **Choice:** back four tools with one command each (`qualify`, `book_appointment`, `handoff`, `opt_out`); the reads `find_slots`, `property_search`, `property_get` and `vocabulary_search` call read helpers, and `property_get` returns the container rollup. Stop on `handoff` or `opt_out` and cap steps at six.
 - **Keep aligned:** [tool wiring](../../apps/worker/src/assistant/run.ts), [command contracts](../../packages/contracts/src/commands/assistant.ts), [command pipeline](../architecture.md).
 
 ### The owned conversation is the only channel

@@ -24,11 +24,24 @@ Structure (relations, state machines) lives in model.md.
 - **Availability** — an agent's weekly open slots (weekday, local start/end, IANA timezone) that appointments must fit inside.
 - **Availability slot** — one weekly open window in an agent's availability; appointments must fit inside it.
 - **Owner** — the person or company that owns a property (propietario). An owner is not a user. (planned, phase 1)
-- **Property** — one inventory row with kind `terrain | house | building | unit`, a nullable parent (a unit under a building; a standalone unit has none) and status `draft | available | reserved | closed`.
-- **Property operation** — one `sale` (ownership transfer) or `rental` (use allowance) row on a property. One property can hold both.
-- **Property spec** — a typed characteristic (`unit` scope) or communal amenity (`group` scope, inherited from the parent building).
+- **Property** — one inventory row with kind `terrain | house | building | unit | development`, a nullable parent (see [domains/properties.md](domains/properties.md) for the parent rules) and status `draft | available | reserved | closed`.
+- **Development** — a container for a horizontal or mixed project; parent of houses, terrains, units or buildings; never has a parent; may belong to a [project](#project).
+- **Project** — the top grouping above developments: a named commercial umbrella with a description and developer name over root properties (developments, buildings, houses, terrains). Never holds units directly.
+- **Use** — the closed use of a property: `residential | commercial | industrial | mixed | agricultural | tourist`.
+- **Subtype** — a closed list per kind; `fraction` is a unit subtype.
+- **Spec** — a characteristic of the property itself (unit scope).
+- **Amenity** — a characteristic shared through the parent (group scope).
+- **Spec catalog** — the closed list of spec keys with type and canonical unit.
+- **Placement** — floor and tower of a unit.
+- **Delivery** — stage (`ready | under_construction | presale`), date and finish of a unit.
+- **Financials** — the operations a property is offered under.
+- **Property operation** — one `sale` (ownership transfer) or `rental` (use allowance) row under a property's financials; a rental carries a rental period and rental includes, a sale carries sale financing. One property can hold both.
+- **Fraction** — a unit of subtype fraction: one sellable share of usage in a development.
+- **Rollup** — the read-time summary of a container's units: totals, availability and from-price.
+- **Property card** — the compact property summary the assistant reads.
 - **External ref** — the external-source identity of a property, unique per account and source. Several refs can point to one property after a user merge.
-- **Location** — coordinates on a property. Hierarchical place names are optional labels, not a canonical tree until map search needs one.
+- **Location** — a property's coordinates (canonical, public) with a precision, plus free-text public and private addresses; place names derive from the coordinates.
+- **Place** — a named area or point in the places database (country, state, municipality, neighborhood, point of interest) with a boundary when it has one; shared by all accounts.
 
 ## Messaging
 
@@ -73,6 +86,12 @@ Structure (relations, state machines) lives in model.md.
 - **Model call** — one logged LLM request with model, slot, tokens, latency and outcome; no prompt or reply text is stored.
 - **Idempotency key** — a retry key scoped to an account and command; webhook fan-out uses `webhook.fanout:<event id>`.
 - **Adapter** — vendor-specific code at the edge (channel provider, source, portal). Deleting an adapter must not need a data migration.
+
+## Vocabulary
+
+- **Vocabulary** — the per-locale labels and aliases of catalog keys; see [domains/vocabulary.md](domains/vocabulary.md).
+- **Vocabulary locale** — `en | en-GB | es-MX | es-ES`.
+- **Vocabulary override** — an account's own label, plural and aliases for one key in one locale.
 
 ## Market words (UI copy, never identifiers)
 

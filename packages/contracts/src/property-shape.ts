@@ -1,0 +1,312 @@
+import { z } from 'zod';
+import { OperationType, SpecScope } from './common.ts';
+
+export const CANONICAL_PROPERTY_KINDS = ['terrain', 'house', 'building', 'unit', 'development'] as const;
+export const PropertyKind = z.enum(CANONICAL_PROPERTY_KINDS);
+export type PropertyKind = z.infer<typeof PropertyKind>;
+
+/** Kinds a project may hold as members. `unit` is never a member. */
+export const PROJECT_MEMBER_KINDS = ['development', 'building', 'house', 'terrain'] as const;
+
+export function projectMemberAllowed(kind: PropertyKind, hasParent: boolean): boolean {
+  return (PROJECT_MEMBER_KINDS as readonly PropertyKind[]).includes(kind) && !hasParent;
+}
+
+/** Child kind → kinds allowed as its parent. `development` is always a root. */
+export const PROPERTY_PARENT_KINDS = {
+  unit: ['building', 'development'],
+  house: ['development'],
+  terrain: ['development'],
+  building: ['development'],
+  development: [],
+} as const;
+
+export function parentKindAllowed(child: PropertyKind, parent: PropertyKind): boolean {
+  return (PROPERTY_PARENT_KINDS[child] as readonly PropertyKind[]).includes(parent);
+}
+
+export const PROPERTY_USES = ['residential', 'commercial', 'industrial', 'mixed', 'agricultural', 'tourist'] as const;
+export const PropertyUse = z.enum(PROPERTY_USES);
+export type PropertyUse = z.infer<typeof PropertyUse>;
+
+export const PROPERTY_SUBTYPES = {
+  terrain: ['urban_lot', 'rustic', 'agricultural'],
+  house: ['detached', 'semi_detached', 'townhouse', 'villa', 'bungalow'],
+  building: ['residential', 'office', 'mixed', 'hotel', 'warehouse'],
+  unit: ['apartment', 'penthouse', 'studio', 'loft', 'duplex', 'ground_floor', 'office', 'retail', 'fraction'],
+  development: ['residential', 'commercial', 'mixed', 'tourist'],
+} as const;
+
+export function subtypeAllowed(kind: PropertyKind, subtype: string): boolean {
+  return (PROPERTY_SUBTYPES[kind] as readonly string[]).includes(subtype);
+}
+
+/**
+ * Closed spec catalog. Unknown keys are refused; free wording goes to description.
+ * `scopes` are the SpecScopes a key accepts; `unit` is the canonical unit when one exists.
+ */
+export const SPEC_CATALOG = {
+  bedrooms: { type: 'count', scopes: ['unit'] },
+  bathrooms: { type: 'count', scopes: ['unit'] },
+  half_bathrooms: { type: 'count', scopes: ['unit'] },
+  parking_spaces: { type: 'count', scopes: ['unit'] },
+  levels: { type: 'count', scopes: ['unit'] },
+  service_rooms: { type: 'count', scopes: ['unit'] },
+  dwellings_allowed: { type: 'count', scopes: ['unit'] },
+
+  built_area: { type: 'area', scopes: ['unit'], unit: 'm2' },
+  usable_area: { type: 'area', scopes: ['unit'], unit: 'm2' },
+  lot_area: { type: 'area', scopes: ['unit'], unit: 'm2' },
+  terrace_area: { type: 'area', scopes: ['unit'], unit: 'm2' },
+  balcony_area: { type: 'area', scopes: ['unit'], unit: 'm2' },
+  garden_area: { type: 'area', scopes: ['unit'], unit: 'm2' },
+  rooftop_area: { type: 'area', scopes: ['unit'], unit: 'm2' },
+  storage_area: { type: 'area', scopes: ['unit'], unit: 'm2' },
+  buildable_area: { type: 'area', scopes: ['unit'], unit: 'm2' },
+
+  year_built: { type: 'year', scopes: ['unit'] },
+
+  condition: { type: 'enum', scopes: ['unit'], values: ['new', 'used', 'renovated', 'needs_renovation'] },
+  furnishing: { type: 'enum', scopes: ['unit'], values: ['furnished', 'semi_furnished', 'unfurnished'] },
+  orientation: { type: 'enum', scopes: ['unit'], values: ['exterior', 'interior'] },
+  energy_rating: {
+    type: 'enum', scopes: ['unit'],
+    values: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'in_process', 'exempt'],
+  },
+  emissions_rating: {
+    type: 'enum', scopes: ['unit'],
+    values: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'in_process', 'exempt'],
+  },
+  land_tenure: { type: 'enum', scopes: ['unit'], values: ['private', 'ejido', 'communal'] },
+  usage_schedule: { type: 'enum', scopes: ['unit'], values: ['fixed', 'rotating', 'floating'] },
+
+  energy_consumption: { type: 'measure', scopes: ['unit'], unit: 'kWh/m2/year' },
+  emissions: { type: 'measure', scopes: ['unit'], unit: 'kgCO2/m2/year' },
+
+  maintenance_fee: { type: 'money', scopes: ['unit'] },
+  property_tax: { type: 'money', scopes: ['unit'] },
+
+  usage_weeks_per_year: { type: 'weeks', scopes: ['unit'], unit: 'weeks' },
+
+  terrace: { type: 'bool', scopes: ['unit'] },
+  balcony: { type: 'bool', scopes: ['unit'] },
+  ac: { type: 'bool', scopes: ['unit'] },
+  heating: { type: 'bool', scopes: ['unit'] },
+  fireplace: { type: 'bool', scopes: ['unit'] },
+  walk_in_closet: { type: 'bool', scopes: ['unit'] },
+  appliances: { type: 'bool', scopes: ['unit'] },
+  service_room: { type: 'bool', scopes: ['unit'] },
+  pet_friendly: { type: 'bool', scopes: ['unit'] },
+  storage_room: { type: 'bool', scopes: ['unit'] },
+
+  pool: { type: 'bool', scopes: ['unit', 'group'] },
+  gym: { type: 'bool', scopes: ['unit', 'group'] },
+  elevator: { type: 'bool', scopes: ['unit', 'group'] },
+  security: { type: 'bool', scopes: ['unit', 'group'] },
+  access_control: { type: 'bool', scopes: ['unit', 'group'] },
+  concierge: { type: 'bool', scopes: ['unit', 'group'] },
+  garden: { type: 'bool', scopes: ['unit', 'group'] },
+  rooftop: { type: 'bool', scopes: ['unit', 'group'] },
+  playground: { type: 'bool', scopes: ['unit', 'group'] },
+  party_room: { type: 'bool', scopes: ['unit', 'group'] },
+  bbq_area: { type: 'bool', scopes: ['unit', 'group'] },
+  coworking: { type: 'bool', scopes: ['unit', 'group'] },
+  ev_charging: { type: 'bool', scopes: ['unit', 'group'] },
+  visitor_parking: { type: 'bool', scopes: ['unit', 'group'] },
+  spa: { type: 'bool', scopes: ['unit', 'group'] },
+  padel_court: { type: 'bool', scopes: ['unit', 'group'] },
+  tennis_court: { type: 'bool', scopes: ['unit', 'group'] },
+} as const;
+
+export type SpecKey = keyof typeof SPEC_CATALOG;
+export const SpecKey = z.enum(Object.keys(SPEC_CATALOG) as unknown as [SpecKey, ...SpecKey[]]);
+
+const MONEY_UNIT = /^[A-Z]{3}\/(month|year)$/;
+/** Largest value `property_specs.value_number` numeric(14,4) holds; a bigger insert fails with a 500. */
+const MEASURE_MAX = 9_999_999_999.9999;
+
+function moneyUnitNormalized(unit: string): string {
+  return unit.slice(0, 3).toUpperCase() + unit.slice(3);
+}
+
+/** The unit a parsed spec carries: fixed unit for area/measure/weeks, normalized for money. */
+function canonicalSpecUnit(key: SpecKey, unit: string | undefined): string | undefined {
+  const entry = SPEC_CATALOG[key];
+  if (entry.type === 'money') return unit === undefined ? undefined : moneyUnitNormalized(unit);
+  if (entry.type === 'area' || entry.type === 'measure' || entry.type === 'weeks') return entry.unit;
+  return undefined;
+}
+
+export const CanonicalSpecInput = z.object({
+  key: SpecKey,
+  scope: SpecScope,
+  value: z.union([z.number(), z.string(), z.boolean()]),
+  unit: z.string().max(20).optional(),
+}).superRefine((input, ctx) => {
+  const entry = SPEC_CATALOG[input.key];
+  const { value } = input;
+  if (!(entry.scopes as readonly string[]).includes(input.scope)) {
+    ctx.addIssue({ code: 'custom', message: `key ${input.key} does not allow scope ${input.scope}`, path: ['scope'] });
+  }
+  switch (entry.type) {
+    case 'count':
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 999) {
+        ctx.addIssue({ code: 'custom', message: 'count expects an integer 0..999', path: ['value'] });
+      }
+      break;
+    case 'area':
+      if (typeof value !== 'number' || value <= 0 || value > 10_000_000) {
+        ctx.addIssue({ code: 'custom', message: 'area expects a number > 0 and <= 10000000', path: ['value'] });
+      }
+      break;
+    case 'year':
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 1800 || value > 2100) {
+        ctx.addIssue({ code: 'custom', message: 'year expects an integer 1800..2100', path: ['value'] });
+      }
+      break;
+    case 'enum':
+      if (typeof value !== 'string' || !(entry.values as readonly string[]).includes(value)) {
+        ctx.addIssue({ code: 'custom', message: `value must be one of ${entry.values.join(', ')}`, path: ['value'] });
+      }
+      break;
+    case 'bool':
+      if (typeof value !== 'boolean') {
+        ctx.addIssue({ code: 'custom', message: 'bool expects true or false', path: ['value'] });
+      }
+      break;
+    case 'measure':
+      if (typeof value !== 'number' || value < 0 || value > MEASURE_MAX) {
+        ctx.addIssue({ code: 'custom', message: 'measure expects a number >= 0 and <= 9999999999.9999', path: ['value'] });
+      }
+      break;
+    case 'money':
+      if (typeof value !== 'number' || value < 0 || value > 1_000_000_000) {
+        ctx.addIssue({ code: 'custom', message: 'money expects a number >= 0 and <= 1000000000', path: ['value'] });
+      }
+      break;
+    case 'weeks':
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 52) {
+        ctx.addIssue({ code: 'custom', message: 'weeks expects an integer 1..52', path: ['value'] });
+      }
+      break;
+  }
+  if (entry.type === 'area' || entry.type === 'measure' || entry.type === 'weeks') {
+    if (input.unit !== undefined && input.unit !== entry.unit) {
+      ctx.addIssue({ code: 'custom', message: `unit must be ${entry.unit}`, path: ['unit'] });
+    }
+  } else if (entry.type === 'money') {
+    if (input.unit === undefined) {
+      ctx.addIssue({ code: 'custom', message: 'money requires a unit like MXN/month', path: ['unit'] });
+    } else if (!MONEY_UNIT.test(moneyUnitNormalized(input.unit))) {
+      ctx.addIssue({ code: 'custom', message: 'unit must match <ISO4217>/(month|year)', path: ['unit'] });
+    }
+  } else if (input.unit !== undefined) {
+    ctx.addIssue({ code: 'custom', message: `key ${input.key} takes no unit`, path: ['unit'] });
+  }
+}).transform((input) => ({ ...input, unit: canonicalSpecUnit(input.key, input.unit) }));
+export type CanonicalSpecInput = z.output<typeof CanonicalSpecInput>;
+
+export const LOCATION_PRECISIONS = ['exact', 'street', 'neighborhood', 'approximate'] as const;
+export const LocationPrecision = z.enum(LOCATION_PRECISIONS);
+export type LocationPrecision = z.infer<typeof LocationPrecision>;
+
+/**
+ * Coordinates are the canonical location: place names (country, state, municipality,
+ * neighborhood, postal code) derive from them through the places database at read.
+ * Addresses are free text the user seeds; the agent shares `address_private` only
+ * when `reveal_private_address` is set. A null address clears the stored one;
+ * an omitted key keeps it.
+ */
+export const PropertyLocation = z.object({
+  latitude: z.number().min(-90).max(90).nullable().optional(),
+  longitude: z.number().min(-180).max(180).nullable().optional(),
+  precision: z.enum(LOCATION_PRECISIONS).optional(),
+  address_public: z.string().trim().min(1).max(500).nullable().optional(),
+  address_private: z.string().trim().min(1).max(500).nullable().optional(),
+  reveal_private_address: z.boolean().optional(),
+}).superRefine((location, ctx) => {
+  if ((location.latitude == null) !== (location.longitude == null)) {
+    ctx.addIssue({ code: 'custom', message: 'latitude and longitude must both be present or both absent', path: ['latitude'] });
+  }
+  if (location.precision !== undefined && location.latitude == null) {
+    ctx.addIssue({ code: 'custom', message: 'precision requires coordinates', path: ['precision'] });
+  }
+  // reveal_private_address requires a stored address_private; the core command handler
+  // enforces that against stored values so a patch can opt in without re-sending it.
+});
+export type PropertyLocation = z.infer<typeof PropertyLocation>;
+
+// interior_number lives in `address_private`; placement keeps only floor and tower.
+export const PropertyPlacement = z.object({
+  // null clears the stored value; omitted keeps it
+  floor: z.number().int().min(-10).max(300).nullable().optional(),
+  tower: z.string().trim().max(60).nullable().optional(),
+});
+export type PropertyPlacement = z.infer<typeof PropertyPlacement>;
+
+export const DELIVERY_STAGES = ['ready', 'under_construction', 'presale'] as const;
+export const DELIVERY_DATE_PRECISIONS = ['day', 'quarter'] as const;
+export const DELIVERY_FINISHES = ['shell', 'grey_shell', 'white_shell', 'finished'] as const;
+
+export const PropertyDelivery = z.object({
+  stage: z.enum(DELIVERY_STAGES),
+  date: z.iso.date().optional(),
+  date_precision: z.enum(DELIVERY_DATE_PRECISIONS).optional(),
+  finish: z.enum(DELIVERY_FINISHES).optional(),
+}).refine(
+  (delivery) => delivery.date_precision === undefined || delivery.date !== undefined,
+  { message: 'date_precision requires a date', path: ['date_precision'] },
+);
+export type PropertyDelivery = z.infer<typeof PropertyDelivery>;
+
+export const PropertyDescription = z.string().trim().max(10_000);
+
+/** A project groups root properties; it carries no location, specs, amenities, operations or delivery. */
+export const ProjectFields = z.object({
+  name: z.string().trim().min(1).max(200),
+  description: PropertyDescription.optional(),
+  developer_name: z.string().trim().max(200).optional(),
+});
+export type ProjectFields = z.infer<typeof ProjectFields>;
+
+export const PRICE_BASES = ['total', 'per_m2'] as const;
+export const RENTAL_PERIODS = ['month', 'week', 'night'] as const;
+export const RENTAL_INCLUDES = ['water', 'electricity', 'gas', 'internet', 'maintenance'] as const;
+export const SALE_FINANCING = ['cash', 'bank_loan', 'infonavit', 'fovissste', 'developer'] as const;
+
+export const CanonicalOperation = z.object({
+  type: OperationType,
+  price: z.number().min(0).max(1_000_000_000),
+  currency: z.string().trim().length(3).toUpperCase(),
+  price_basis: z.enum(PRICE_BASES).default('total'),
+  rental_period: z.enum(RENTAL_PERIODS).optional(),
+  includes: z.array(z.enum(RENTAL_INCLUDES)).max(RENTAL_INCLUDES.length).optional(),
+  financing: z.array(z.enum(SALE_FINANCING)).max(SALE_FINANCING.length).optional(),
+  terms: z.string().trim().max(200).optional(),
+}).refine(
+  (operation) => operation.type === 'rental' || operation.rental_period === undefined,
+  { message: 'rental_period is only allowed on a rental', path: ['rental_period'] },
+).refine(
+  (operation) => operation.type === 'rental' || operation.includes === undefined,
+  { message: 'includes is only allowed on a rental', path: ['includes'] },
+).refine(
+  (operation) => operation.type === 'sale' || operation.financing === undefined,
+  { message: 'financing is only allowed on a sale', path: ['financing'] },
+).refine(
+  (operation) => operation.includes === undefined || new Set(operation.includes).size === operation.includes.length,
+  { message: 'includes must not repeat items', path: ['includes'] },
+).refine(
+  (operation) => operation.financing === undefined || new Set(operation.financing).size === operation.financing.length,
+  { message: 'financing must not repeat items', path: ['financing'] },
+);
+export type CanonicalOperation = z.infer<typeof CanonicalOperation>;
+
+export const PropertyFinancials = z.object({
+  operations: z.array(CanonicalOperation).max(4),
+}).refine(
+  (financials) => new Set(financials.operations.map(
+    (operation) => operation.type === 'rental' ? `rental/${operation.rental_period ?? 'month'}` : operation.type,
+  )).size === financials.operations.length,
+  { message: 'operations must be unique by type and rental period', path: ['operations'] },
+);
+export type PropertyFinancials = z.infer<typeof PropertyFinancials>;

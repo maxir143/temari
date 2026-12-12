@@ -219,8 +219,8 @@ export type CsvTargetField = {
 /**
  * The fields a mapping may target, per kind. Derived from `lead.ingest` /
  * `property.upsert`; the panel builds one row per entry from this list.
- * The jsonb roots (`attributes`, `metadata`, `location_labels`) are never
- * mapped: a column with no target is dropped, never stored.
+ * The jsonb roots (`attributes`, `metadata`) are never mapped: a column with
+ * no target is dropped, never stored.
  */
 export const CSV_TARGET_FIELDS: Record<CsvTarget, CsvTargetField[]> = {
   lead: [
@@ -235,14 +235,24 @@ export const CSV_TARGET_FIELDS: Record<CsvTarget, CsvTargetField[]> = {
     { path: 'external.external_id', label: 'ID externo', type: 'string' },
     { path: 'kind', label: 'Tipo', type: 'string' },
     { path: 'subtype', label: 'Subtipo', type: 'string' },
+    { path: 'use', label: 'Uso', type: 'string' },
     { path: 'name', label: 'Nombre', type: 'string' },
+    { path: 'description', label: 'Descripción', type: 'string' },
     { path: 'status', label: 'Estado', type: 'string' },
-    { path: 'latitude', label: 'Latitud', type: 'number' },
-    { path: 'longitude', label: 'Longitud', type: 'number' },
-    { path: 'operations.sale.price', label: 'Precio venta', type: 'number' },
-    { path: 'operations.sale.currency', label: 'Moneda venta', type: 'string' },
-    { path: 'operations.rental.price', label: 'Precio renta', type: 'number' },
-    { path: 'operations.rental.currency', label: 'Moneda renta', type: 'string' },
+    { path: 'location.latitude', label: 'Latitud', type: 'number' },
+    { path: 'location.longitude', label: 'Longitud', type: 'number' },
+    { path: 'location.address_public', label: 'Dirección pública', type: 'string' },
+    { path: 'financials.sale.price', label: 'Precio venta', type: 'number' },
+    { path: 'financials.sale.currency', label: 'Moneda venta', type: 'string' },
+    { path: 'financials.rental.price', label: 'Precio renta', type: 'number' },
+    { path: 'financials.rental.currency', label: 'Moneda renta', type: 'string' },
+    { path: 'specs.bedrooms', label: 'Recámaras', type: 'number' },
+    { path: 'specs.bathrooms', label: 'Baños', type: 'number' },
+    { path: 'specs.half_bathrooms', label: 'Medios baños', type: 'number' },
+    { path: 'specs.parking_spaces', label: 'Estacionamientos', type: 'number' },
+    { path: 'specs.built_area', label: 'Superficie construida (m²)', type: 'number' },
+    { path: 'specs.lot_area', label: 'Superficie del terreno (m²)', type: 'number' },
+    { path: 'specs.year_built', label: 'Año de construcción', type: 'number' },
   ],
 };
 

@@ -17,6 +17,7 @@ const LEAD_EMAIL = {
 const LEAD_NAME = { 'es-MX': 'María José', 'es-ES': 'Amalia' } as const;
 
 type Slot = { user_id: string; starts_at: string };
+type SearchItem = { id: string };
 type ToolCall = { name: string; input: Record<string, unknown> };
 type ConcreteModel = Exclude<LanguageModel, string>;
 
@@ -81,6 +82,31 @@ async function seed(golden: GoldenCase): Promise<Seed> {
     });
   }
 
+  if (golden.property) {
+    const propertyId = newId();
+    await db.insert(schema.properties).values({
+      id: propertyId, accountId, kind: 'unit', use: 'residential', subtype: 'apartment',
+      name: 'Depto Polanco', status: 'available',
+      latitude: 19.43, longitude: -99.19, locationPrecision: 'exact',
+      addressPublic: 'Polanco, Ciudad de México',
+      addressPrivate: 'Av. Polanco 123, depto 4',
+      revealPrivateAddress: golden.property.revealAddress ?? false,
+    });
+    await db.insert(schema.propertyOperations).values({
+      id: newId(), accountId, propertyId,
+      type: golden.property.operation ?? 'sale',
+      price: String(golden.property.price),
+      currency: golden.property.currency ?? 'MXN',
+      ...(golden.property.operation === 'rental' ? { rentalPeriod: 'month' } : {}),
+    });
+    if (golden.property.bedrooms !== undefined) {
+      await db.insert(schema.propertySpecs).values({
+        id: newId(), accountId, propertyId, scope: 'unit', key: 'bedrooms',
+        valueNumber: String(golden.property.bedrooms),
+      });
+    }
+  }
+
   if (golden.availability) {
     const agentId = newId();
     await db.insert(schema.users).values({ id: agentId, email: `agente-${agentId}@example.com` });
@@ -105,6 +131,23 @@ function jobFor(golden: GoldenCase, seedData: Seed): AssistantRunJob {
   };
 }
 
+/** Property cards each property_search tool result returned in earlier model steps. */
+function searchResultsFromPrompt(prompt: unknown): SearchItem[][] {
+  const results: SearchItem[][] = [];
+  if (!Array.isArray(prompt)) return results;
+  for (const message of prompt) {
+    const content = (message as { content?: unknown }).content;
+    if (!Array.isArray(content)) continue;
+    for (const part of content) {
+      if ((part as { type?: string }).type !== 'tool-result') continue;
+      if ((part as { toolName?: string }).toolName !== 'property_search') continue;
+      const output = (part as { output?: { value?: { items?: SearchItem[] } } }).output;
+      results.push(Array.isArray(output?.value?.items) ? output!.value!.items : []);
+    }
+  }
+  return results;
+}
+
 /** Slots the find_slots tool returned in earlier model steps. */
 function slotsFromPrompt(prompt: unknown): Slot[] {
   if (!Array.isArray(prompt)) return [];
@@ -122,19 +165,32 @@ function slotsFromPrompt(prompt: unknown): Slot[] {
   return [];
 }
 
-function resolveSlotInput(input: Record<string, unknown>, slots: Slot[]): Record<string, unknown> {
+function resolveInput(
+  input: Record<string, unknown>,
+  slots: Slot[],
+  searches: SearchItem[][],
+): Record<string, unknown> {
   const resolved: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(input)) {
-    const placeholder = typeof value === 'string'
+    const slotMatch = typeof value === 'string'
       ? /^\$slot(\d+)\.(user_id|starts_at)$/.exec(value)
       : null;
-    if (!placeholder) {
+    const searchMatch = typeof value === 'string'
+      ? /^\$search(\d+)\.items(\d+)\.id$/.exec(value)
+      : null;
+    if (!slotMatch && !searchMatch) {
       resolved[key] = value;
       continue;
     }
-    const slot = slots[Number(placeholder[1])];
-    if (!slot) throw new Error(`no find_slots result for placeholder ${value}`);
-    resolved[key] = placeholder[2] === 'user_id' ? slot.user_id : slot.starts_at;
+    if (slotMatch) {
+      const slot = slots[Number(slotMatch[1])];
+      if (!slot) throw new Error(`no find_slots result for placeholder ${value}`);
+      resolved[key] = slotMatch[2] === 'user_id' ? slot.user_id : slot.starts_at;
+      continue;
+    }
+    const item = searches[Number(searchMatch![1])]?.[Number(searchMatch![2])];
+    if (!item) throw new Error(`no property_search result for placeholder ${value}`);
+    resolved[key] = item.id;
   }
   return resolved;
 }
@@ -147,21 +203,30 @@ function mockModel(golden: GoldenCase): ConcreteModel {
     doGenerate: async ({ prompt }) => {
       const step = remaining.shift();
       if (!step) throw new Error(`unexpected extra model step in ${golden.name}`);
-      const slots = slotsFromPrompt(prompt);
-      const content = step.map((call, index) => ({
-        type: 'tool-call' as const,
-        toolCallId: `call-${stepIndex}-${index}-${call.name}`,
-        toolName: call.name,
-        input: JSON.stringify(resolveSlotInput(call.input, slots)),
-      }));
+      const usage = {
+        inputTokens: { total: 12, noCache: 12, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 5, text: 5, reasoning: 0 },
+      };
       stepIndex += 1;
+      if (!Array.isArray(step)) {
+        return {
+          content: [{ type: 'text' as const, text: step.reply }],
+          finishReason: { unified: 'stop' as const, raw: 'stop' },
+          usage,
+          warnings: [],
+        };
+      }
+      const slots = slotsFromPrompt(prompt);
+      const searches = searchResultsFromPrompt(prompt);
       return {
-        content,
+        content: step.map((call, index) => ({
+          type: 'tool-call' as const,
+          toolCallId: `call-${stepIndex}-${index}-${call.name}`,
+          toolName: call.name,
+          input: JSON.stringify(resolveInput(call.input, slots, searches)),
+        })),
         finishReason: { unified: 'tool-calls' as const, raw: 'tool_calls' },
-        usage: {
-          inputTokens: { total: 12, noCache: 12, cacheRead: 0, cacheWrite: 0 },
-          outputTokens: { total: 5, text: 5, reasoning: 0 },
-        },
+        usage,
         warnings: [],
       };
     },
@@ -213,16 +278,31 @@ async function checkCase(golden: GoldenCase, model: ConcreteModel, modelId: stri
   const toolNames = trail.map((call) => call.name);
   for (const name of expectations.tools ?? []) expect(toolNames).toContain(name);
   for (const name of expectations.forbidTools ?? []) expect(toolNames).not.toContain(name);
+  for (const { name, input } of expectations.toolInputs ?? []) {
+    expect(trail.find((call) => call.name === name)?.input).toMatchObject(input);
+  }
 
-  // No conversation transport ships, so no run may invent an outbound message.
+  // The scripted reply is the last step, so every trailed tool call precedes it.
   const outbound = (await seedData.db.select().from(schema.messages))
     .filter((message) => message.direction === 'outbound' && !seedData.messageIds.has(message.id));
-  expect(outbound).toEqual([]);
+  const replies = outbound.map((message) => message.body);
+  if (expectations.reply === 'some') expect(replies.length).toBeGreaterThan(0);
+  else expect(replies).toEqual([]);
+  for (const regex of expectations.replyMustMatch ?? []) {
+    expect(replies.some((body) => regex.test(body))).toBe(true);
+  }
+  for (const regex of expectations.replyMustNotMatch ?? []) {
+    expect(replies.some((body) => regex.test(body))).toBe(false);
+  }
 
-  if (expectations.finalState) {
+  if (expectations.qualification || expectations.finalState) {
     const lead = (await seedData.db.select().from(schema.leads))
       .find((row) => row.id === seedData.leadId);
-    expect(lead?.assistantState).toBe(expectations.finalState);
+    if (expectations.qualification) {
+      expect(asRecord(asRecord(lead?.attributes).qualification)).toMatchObject(
+        expectations.qualification);
+    }
+    if (expectations.finalState) expect(lead?.assistantState).toBe(expectations.finalState);
   }
 
   const appointments = (await seedData.db.select().from(schema.activities))

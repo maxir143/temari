@@ -1,11 +1,86 @@
-import { propertyGet, propertyList } from '@temari/contracts';
-import { and, desc, sql } from 'drizzle-orm';
+import {
+  propertyGet, propertyList, propertySearch,
+  Rollup,
+} from '@temari/contracts';
+import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
-import { properties } from '../db/schema.ts';
+import { properties, propertyOperations, propertySpecs } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { loadProperty, propertyFilters } from '../inventory/property.ts';
+import type { Tx } from '../pipeline.ts';
 import { encodeCursor, requireCursor } from './cursor.ts';
 import type { QueryHandler } from './pipeline.ts';
+
+const CONTAINER_KINDS = ['building', 'development'] as const;
+type Rollup = z.infer<typeof Rollup>;
+const CARD_SPEC_KEYS = ['bedrooms', 'bathrooms', 'built_area', 'lot_area'] as const;
+
+/**
+ * Read-time rollup over the direct children of buildings/developments, one query for all ids.
+ * A child only offers when its status is available; prices are the minimum per offer.
+ */
+export async function rollupFor(
+  tx: Tx, accountId: string, ids: readonly string[],
+): Promise<Map<string, Rollup>> {
+  const rollups = new Map<string, Rollup>();
+  if (ids.length === 0) return rollups;
+  const rows = await tx.select({
+    childId: properties.id,
+    parentId: properties.parentId,
+    status: properties.status,
+    type: propertyOperations.type,
+    rentalPeriod: propertyOperations.rentalPeriod,
+    price: propertyOperations.price,
+    currency: propertyOperations.currency,
+    priceBasis: propertyOperations.priceBasis,
+  }).from(properties).leftJoin(propertyOperations,
+    eq(propertyOperations.propertyId, properties.id),
+  ).where(and(
+    eq(properties.accountId, accountId),
+    inArray(properties.parentId, [...ids]),
+  ));
+
+  type Acc = {
+    ids: Set<string>;
+    availableIds: Set<string>;
+    prices: Map<string, Rollup['from_prices'][number]>;
+  };
+  const accs = new Map<string, Acc>();
+
+  for (const row of rows) {
+    const parent = row.parentId!;
+    const acc = accs.get(parent) ?? {
+      ids: new Set<string>(), availableIds: new Set<string>(), prices: new Map(),
+    };
+    accs.set(parent, acc);
+    acc.ids.add(row.childId);
+    if (row.status === 'available') acc.availableIds.add(row.childId);
+    if (row.status !== 'available' || row.type === null || row.currency === null) continue;
+    const key = `${row.type}|${row.rentalPeriod}|${row.currency}|${row.priceBasis}`;
+    const price = Number(row.price);
+    const current = acc.prices.get(key);
+    if (current) {
+      current.price = Math.min(current.price, price);
+    } else {
+      acc.prices.set(key, {
+        type: row.type as 'sale' | 'rental',
+        rental_period: row.rentalPeriod as 'month' | 'week' | 'night' | null,
+        price,
+        currency: row.currency,
+        price_basis: row.priceBasis as 'total' | 'per_m2',
+      });
+    }
+  }
+
+  for (const [parent, acc] of accs) {
+    rollups.set(parent, {
+      units_total: acc.ids.size,
+      units_available: acc.availableIds.size,
+      from_prices: [...acc.prices.values()],
+    });
+  }
+  return rollups;
+}
 
 const Cursor = z.object({ updated_at: z.iso.datetime(), id: z.uuid() });
 
@@ -14,19 +89,43 @@ export const propertyGetHandler: QueryHandler = async (tx, input, ctx) => {
   const found = await loadProperty(tx, ctx.accountId!, parsed.property_id);
   if (!found) throw new CommandError('not_found', 'property_not_found');
   const { row } = found;
+  const rollup = (CONTAINER_KINDS as readonly string[]).includes(row.kind)
+    ? (await rollupFor(tx, ctx.accountId, [row.id])).get(row.id) ?? { units_total: 0, units_available: 0, from_prices: [] }
+    : null;
   return {
+    rollup,
     id: row.id,
     parent_id: row.parentId,
+    project_id: row.projectId,
     kind: row.kind,
+    use: row.use,
     subtype: row.subtype,
     name: row.name,
+    description: row.description,
     status: row.status,
-    latitude: row.latitude,
-    longitude: row.longitude,
-    location_labels: row.locationLabels,
+    location: {
+      latitude: found.location.latitude,
+      longitude: found.location.longitude,
+      precision: found.location.precision,
+      address_public: found.location.address_public,
+      address_private: found.location.address_private,
+      reveal_private_address: found.location.reveal_private_address,
+    },
+    location_inherited: found.location.inherited,
+    placement: {
+      floor: row.floor,
+      tower: row.tower,
+    },
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
-    operations: found.operations,
+    delivery: found.delivery.stage === null ? null : {
+      stage: found.delivery.stage,
+      date: found.delivery.date,
+      date_precision: found.delivery.date_precision,
+      finish: found.delivery.finish,
+      inherited: found.delivery.inherited,
+    },
+    financials: { operations: found.operations },
     specs: found.specs,
     external_refs: found.external_refs,
   };
@@ -45,13 +144,21 @@ export const propertyListHandler: QueryHandler = async (tx, input, ctx) => {
   const rows = await tx.select({
     id: properties.id,
     parentId: properties.parentId,
+    projectId: properties.projectId,
     kind: properties.kind,
+    use: properties.use,
     subtype: properties.subtype,
     name: properties.name,
+    description: properties.description,
     status: properties.status,
     latitude: properties.latitude,
     longitude: properties.longitude,
-    locationLabels: properties.locationLabels,
+    locationPrecision: properties.locationPrecision,
+    addressPublic: properties.addressPublic,
+    addressPrivate: properties.addressPrivate,
+    revealPrivateAddress: properties.revealPrivateAddress,
+    floor: properties.floor,
+    tower: properties.tower,
     createdAt: properties.createdAt,
     updatedAt: properties.updatedAt,
     cursorUpdatedAt: sql<string>`to_char(${properties.updatedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
@@ -65,17 +172,36 @@ export const propertyListHandler: QueryHandler = async (tx, input, ctx) => {
 
   const page = rows.slice(0, parsed.limit);
   const last = page.at(-1);
+  const containerIds = page
+    .filter((row) => (CONTAINER_KINDS as readonly string[]).includes(row.kind))
+    .map((row) => row.id);
+  const rollups = await rollupFor(tx, ctx.accountId, containerIds);
   return {
     items: page.map((row) => ({
+      rollup: (CONTAINER_KINDS as readonly string[]).includes(row.kind)
+        ? rollups.get(row.id) ?? EMPTY_ROLLUP
+        : null,
       id: row.id,
       parent_id: row.parentId,
+      project_id: row.projectId,
       kind: row.kind,
+      use: row.use,
       subtype: row.subtype,
       name: row.name,
+      description: row.description,
       status: row.status,
-      latitude: row.latitude,
-      longitude: row.longitude,
-      location_labels: row.locationLabels,
+      location: {
+        latitude: row.latitude,
+        longitude: row.longitude,
+        precision: row.locationPrecision,
+        address_public: row.addressPublic,
+        address_private: row.addressPrivate,
+        reveal_private_address: row.revealPrivateAddress,
+      },
+      placement: {
+        floor: row.floor,
+        tower: row.tower,
+      },
       created_at: row.createdAt.toISOString(),
       updated_at: row.updatedAt.toISOString(),
       sources: row.sources,
@@ -83,5 +209,119 @@ export const propertyListHandler: QueryHandler = async (tx, input, ctx) => {
     next_cursor: rows.length > parsed.limit && last
       ? encodeCursor({ updated_at: last.cursorUpdatedAt, id: last.id })
       : null,
+  };
+};
+
+/** Operations on `prop` (a properties id reference) that answer the caller's offer filters. */
+function operationMatch(
+  propRef: SQL | typeof properties.id, parsed: z.infer<typeof propertySearch.input>,
+): SQL {
+  const conds: SQL[] = [sql`o.property_id = ${propRef}`];
+  if (parsed.operation) conds.push(sql`o.type = ${parsed.operation}`);
+  if (parsed.rental_period) conds.push(sql`o.rental_period = ${parsed.rental_period}`);
+  if (parsed.price_min !== undefined) conds.push(sql`o.price >= ${parsed.price_min}`);
+  if (parsed.price_max !== undefined) conds.push(sql`o.price <= ${parsed.price_max}`);
+  if (parsed.currency) conds.push(sql`o.currency = ${parsed.currency}`);
+  return sql`exists (select 1 from property_operations o where ${and(...conds)})`;
+}
+
+const EMPTY_ROLLUP: Rollup = { units_total: 0, units_available: 0, from_prices: [] };
+
+export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
+  const parsed = propertySearch.input.parse(input);
+  const accountId = ctx.accountId;
+  const where: SQL[] = [
+    eq(properties.accountId, accountId),
+    eq(properties.status, 'available'),
+  ];
+  if (parsed.kind) where.push(eq(properties.kind, parsed.kind));
+  if (parsed.subtype) where.push(eq(properties.subtype, parsed.subtype));
+  if (parsed.use) where.push(eq(properties.use, parsed.use));
+  if (parsed.bedrooms_min !== undefined) {
+    where.push(sql`exists (select 1 from property_specs s where s.property_id = ${properties.id}
+      and s.scope = 'unit' and s.key = 'bedrooms' and s.value_number >= ${parsed.bedrooms_min})`);
+  }
+  if (parsed.project_id) {
+    where.push(sql`(${properties.projectId} = ${parsed.project_id} or exists (
+      select 1 from properties root
+      where root.id = ${properties.parentId} and root.account_id = ${accountId}
+        and root.project_id = ${parsed.project_id}))`);
+  }
+  if (parsed.operation || parsed.rental_period !== undefined || parsed.price_min !== undefined
+    || parsed.price_max !== undefined || parsed.currency) {
+    // a container matches offer filters through its available children as well as its own operations
+    where.push(sql`(${operationMatch(properties.id, parsed)} or (
+      ${properties.kind} in ('building', 'development') and exists (
+        select 1 from properties child
+        where child.parent_id = ${properties.id} and child.account_id = ${accountId}
+          and child.status = 'available'
+          and ${operationMatch(sql`child.id`, parsed)})))`);
+  }
+
+  const rows = await tx.select({
+    id: properties.id,
+    name: properties.name,
+    kind: properties.kind,
+    subtype: properties.subtype,
+    use: properties.use,
+    addressPublic: properties.addressPublic,
+    deliveryStage: properties.deliveryStage,
+  }).from(properties).where(and(...where))
+    .orderBy(desc(properties.updatedAt), desc(properties.id))
+    .limit(parsed.limit);
+  const ids = rows.map((row) => row.id);
+  const containerIds = rows
+    .filter((row) => (CONTAINER_KINDS as readonly string[]).includes(row.kind))
+    .map((row) => row.id);
+
+  const [ops, specs, rollups] = await Promise.all([
+    ids.length ? tx.select().from(propertyOperations)
+      .where(and(eq(propertyOperations.accountId, accountId), inArray(propertyOperations.propertyId, ids))) : [],
+    ids.length ? tx.select().from(propertySpecs)
+      .where(and(
+        eq(propertySpecs.accountId, accountId),
+        inArray(propertySpecs.propertyId, ids),
+        eq(propertySpecs.scope, 'unit'),
+        inArray(propertySpecs.key, [...CARD_SPEC_KEYS]),
+      )) : [],
+    rollupFor(tx, accountId, containerIds),
+  ]);
+  const opsById = new Map<string, Array<{
+    type: string; price: number; currency: string; price_basis: string; rental_period: string | null;
+  }>>();
+  for (const op of ops) {
+    const list = opsById.get(op.propertyId) ?? [];
+    list.push({
+      type: op.type, price: Number(op.price), currency: op.currency,
+      price_basis: op.priceBasis, rental_period: op.rentalPeriod,
+    });
+    opsById.set(op.propertyId, list);
+  }
+  const specsById = new Map<string, Record<(typeof CARD_SPEC_KEYS)[number], number | null>>();
+  for (const spec of specs) {
+    const card = specsById.get(spec.propertyId) ?? {
+      bedrooms: null, bathrooms: null, built_area: null, lot_area: null,
+    };
+    if ((CARD_SPEC_KEYS as readonly string[]).includes(spec.key) && spec.valueNumber !== null) {
+      card[spec.key as (typeof CARD_SPEC_KEYS)[number]] = Number(spec.valueNumber);
+    }
+    specsById.set(spec.propertyId, card);
+  }
+
+  return {
+    items: rows.map((row) => ({
+      id: row.id,
+      name: row.name,
+      kind: row.kind,
+      subtype: row.subtype,
+      use: row.use,
+      address_public: row.addressPublic,
+      delivery_stage: row.deliveryStage,
+      operations: opsById.get(row.id) ?? [],
+      specs: specsById.get(row.id) ?? { bedrooms: null, bathrooms: null, built_area: null, lot_area: null },
+      rollup: (CONTAINER_KINDS as readonly string[]).includes(row.kind)
+        ? rollups.get(row.id) ?? EMPTY_ROLLUP
+        : null,
+    })),
   };
 };

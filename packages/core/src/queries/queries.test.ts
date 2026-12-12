@@ -315,7 +315,8 @@ describe('query pipeline and lead queries', () => {
       attributes: { property_ref: 'prop-42' },
       createdAt: new Date('2026-12-03T12:00:00.000Z'),
     });
-    const future = new Date('2026-12-10T12:00:00.000Z');
+    const past = new Date(Date.now() - 5 * 86_400_000);
+    const future = new Date(Date.now() + 2 * 86_400_000);
     await db.insert(activities).values([
       {
         id: newId(),
@@ -332,7 +333,7 @@ describe('query pipeline and lead queries', () => {
         leadId,
         kind: 'appointment',
         status: 'scheduled',
-        startsAt: new Date('2026-12-01T12:00:00.000Z'),
+        startsAt: past,
         createdBy: apiKeyActor,
       },
       {

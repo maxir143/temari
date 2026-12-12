@@ -43,8 +43,11 @@ import { messageReplyHandler } from './message-reply.ts';
 import { modelCallRecordHandler } from './model-call-record.ts';
 import { modelSlotClearHandler } from './model-slot-clear.ts';
 import { modelSlotSetHandler } from './model-slot-set.ts';
+import { projectUpsertHandler } from './project-upsert.ts';
 import { propertyMergeHandler } from './property-merge.ts';
 import { propertyUpsertHandler } from './property-upsert.ts';
+import { vocabularyResetHandler } from './vocabulary-reset.ts';
+import { vocabularySetHandler } from './vocabulary-set.ts';
 import { availabilitySetHandler } from './availability-set.ts';
 import { apikeyRevokeHandler } from './apikey-revoke.ts';
 import { setupStartHandler } from './setup-start.ts';
@@ -74,6 +77,9 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'model_slot.clear': modelSlotClearHandler,
     'property.upsert': propertyUpsertHandler,
     'property.merge': propertyMergeHandler,
+    'project.upsert': projectUpsertHandler,
+    'vocabulary.set': vocabularySetHandler,
+    'vocabulary.reset': vocabularyResetHandler,
     'auth.otp_request': createAuthOtpRequestHandler({ ...config, otpHash }),
     'auth.otp_verify': createAuthOtpVerifyHandler({ ...config, otpHash }),
     'auth.logout': authLogoutHandler,

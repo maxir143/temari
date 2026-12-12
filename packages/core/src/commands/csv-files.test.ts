@@ -287,6 +287,27 @@ describe('csv_file.upload', () => {
     expect(await db.select().from(outbox)).toEqual([]);
   });
 
+  it('keeps a proven template with legacy targets from auto-loading', async () => {
+    // Proven before the canonical shape: the target no longer exists in this build.
+    await db.insert(csvMappings).values({
+      id: '018f0000-0000-7000-8000-0000000000b1',
+      accountId,
+      target: 'property',
+      name: 'vieja',
+      mapping: { fields: [{ target: 'operations.sale.price', columns: ['Nombre'], mode: 'single' }] },
+      columnsHash: columnsHash(headers),
+      proven: true,
+    });
+
+    const result = await upload(db, 'property');
+
+    const [file] = await db.select().from(csvFiles);
+    expect(file).toMatchObject({ status: 'pending_mapping', testState: 'untested', mapping: null });
+    // Editable: the panel hides mapping adjustment behind `proven`, and the targets need fixing.
+    expect(result.suggested_template).toMatchObject({ proven: false });
+    expect(await db.select().from(outbox)).toEqual([]);
+  });
+
   it('refuses a property upload without the inventory right', async () => {
     await expect(executeCommand(db, 'csv_file.upload', {
       name: 'inmuebles.csv', category: 'property', csv,
@@ -686,7 +707,7 @@ describe('csv_file start, retag and retry', () => {
     expect(file).toMatchObject({ testState: 'passed', mapping: propertyMapping });
   });
 
-  it('retry without a template is refused, with one it queues the file again', async () => {
+  it('retry without an approved mapping is refused, with one it queues the file again', async () => {
     const { file_id } = await upload(db);
     await expect(executeCommand(db, 'csv_file.retry', { file_id }, writeCtx))
       .rejects.toMatchObject({ code: 'invalid_input' });
@@ -698,5 +719,34 @@ describe('csv_file start, retag and retry', () => {
       file_id, scope: 'all',
     }, writeCtx) as { status: string };
     expect(retried.status).toBe('loading');
+  });
+
+  it('retry refuses a file whose test failed even though a mapping is stored', async () => {
+    const { file_id } = await upload(db);
+    await runTest(db, file_id, {
+      fields: [{
+        target: 'source_ref',
+        columns: ['Nombre'],
+        mode: 'single',
+        transforms: [{ op: 'parse_number' }],
+      }],
+    });
+
+    await expect(executeCommand(db, 'csv_file.retry', { file_id, scope: 'all' }, writeCtx))
+      .rejects.toMatchObject({ code: 'invalid_input' });
+    const [file] = await db.select().from(csvFiles);
+    expect(file).toMatchObject({ status: 'pending_mapping', testState: 'failed' });
+    expect(await db.select().from(outbox)).toEqual([]);
+  });
+
+  it('refuses a new mapping test while the file is loading', async () => {
+    const { file_id } = await upload(db);
+    await passTestAndStart(db, file_id, mapping);
+
+    await expect(runTest(db, file_id, {
+      fields: [{ target: 'contacts.email', columns: ['Correo'], mode: 'single' }],
+    })).rejects.toMatchObject({ code: 'invalid_input' });
+    const [file] = await db.select().from(csvFiles);
+    expect(file).toMatchObject({ status: 'loading', mapping });
   });
 });

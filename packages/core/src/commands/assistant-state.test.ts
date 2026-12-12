@@ -81,6 +81,35 @@ describe('assistant state commands', () => {
     });
   });
 
+  it('stores the catalog-keyed qualification fields next to the raw words', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+
+    const result = await run<{ lead_id: string }>(
+      db, accountA, leadQualifyHandler,
+      {
+        lead_id: leadId,
+        operation: 'sale',
+        kind: 'unit',
+        subtype: 'apartment',
+        use: 'residential',
+        bedrooms_min: 2,
+        bathrooms_min: 1,
+      },
+    );
+
+    expect(result.output).toEqual({ lead_id: leadId });
+    const [lead] = await db.select().from(leads);
+    expect((lead?.attributes as { qualification: Record<string, unknown> }).qualification).toEqual({
+      operation: 'sale',
+      kind: 'unit',
+      subtype: 'apartment',
+      use: 'residential',
+      bedrooms_min: 2,
+      bathrooms_min: 1,
+    });
+  });
+
   it('refuses budget_min above the merged budget_max', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);

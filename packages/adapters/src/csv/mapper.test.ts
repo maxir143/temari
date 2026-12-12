@@ -105,6 +105,102 @@ describe('csvSourceMapper', () => {
     expect(mapped.property).not.toHaveProperty('metadata');
   });
 
+  it('maps the new property targets into location, financials and specs', () => {
+    const mapped = csvSourceMapper({
+      row_index: 3,
+      target: 'property',
+      values: {
+        name: 'Depa Roma',
+        kind: 'unit',
+        subtype: 'Departamento',
+        use: 'Residencial',
+        description: 'Luminoso',
+        status: 'disponible',
+        location: { latitude: 19.42, longitude: -99.16, address_public: 'Av. Reforma 120' },
+        financials: {
+          sale: { price: 8950000, currency: 'MXN' },
+          rental: { price: 32000, currency: 'MXN' },
+        },
+        specs: {
+          bedrooms: 3,
+          bathrooms: 2,
+          half_bathrooms: 1,
+          parking_spaces: 2,
+          built_area: 120,
+          lot_area: 200,
+          year_built: 2015,
+        },
+      },
+    }) as { property: Record<string, unknown> };
+
+    expect(mapped.property).toEqual({
+      external: { source: 'csv', external_id: 'csv:3', observed_at: expect.any(String) },
+      kind: 'unit',
+      subtype: 'apartment',
+      use: 'residential',
+      name: 'Depa Roma',
+      description: 'Luminoso',
+      status: 'available',
+      // The reveal opt-in is panel-managed: a CSV row never patches it.
+      location: { latitude: 19.42, longitude: -99.16, address_public: 'Av. Reforma 120' },
+      financials: {
+        operations: [
+          { type: 'sale', price: 8950000, currency: 'MXN', price_basis: 'total' },
+          { type: 'rental', price: 32000, currency: 'MXN', price_basis: 'total' },
+        ],
+      },
+      specs: [
+        { key: 'bedrooms', scope: 'unit', value: 3, unit: undefined },
+        { key: 'bathrooms', scope: 'unit', value: 2, unit: undefined },
+        { key: 'half_bathrooms', scope: 'unit', value: 1, unit: undefined },
+        { key: 'parking_spaces', scope: 'unit', value: 2, unit: undefined },
+        { key: 'built_area', scope: 'unit', value: 120, unit: undefined },
+        { key: 'lot_area', scope: 'unit', value: 200, unit: undefined },
+        { key: 'year_built', scope: 'unit', value: 2015, unit: undefined },
+      ],
+    });
+  });
+
+  it('resolves kind words the vocabulary knows, including departamento → unit', () => {
+    const kindOf = (kind: string) => (csvSourceMapper({
+      row_index: 1,
+      target: 'property',
+      values: { name: 'X', kind },
+    }) as { property: { kind: string } }).property.kind;
+
+    expect(kindOf('Terreno')).toBe('terrain');
+    expect(kindOf('casa')).toBe('house');
+    expect(kindOf('edificio')).toBe('building');
+    expect(kindOf('desarrollo')).toBe('development');
+    expect(kindOf('Departamento')).toBe('unit');
+    expect(() => kindOf('residencial')).toThrow('ambiguous property kind');
+    expect(() => csvSourceMapper({ row_index: 1, target: 'property', values: { name: 'X', kind: 'zeppelin' } }))
+      .toThrow('unknown property kind');
+  });
+
+  it('sends unknown subtype and use wording to the description instead of refusing the row', () => {
+    const mapped = csvSourceMapper({
+      row_index: 5,
+      target: 'property',
+      values: { name: 'Loft Centro', kind: 'unit', subtype: 'Dúplex aéreo', use: 'Cultural' },
+    }) as { property: { subtype?: string; use?: string; description: string } };
+
+    expect(mapped.property.subtype).toBeUndefined();
+    expect(mapped.property.use).toBeUndefined();
+    expect(mapped.property.description).toBe('Dúplex aéreo; Cultural');
+  });
+
+  it('drops a lone coordinate and keeps the address', () => {
+    const mapped = csvSourceMapper({
+      row_index: 2,
+      target: 'property',
+      values: { name: 'Casa Sur', kind: 'house', location: { latitude: 19.4, address_public: 'Sur 10' } },
+    }) as { property: { location: Record<string, unknown> } };
+
+    expect(mapped.property.location).toEqual({ address_public: 'Sur 10' });
+    expect(mapped.property.location).not.toHaveProperty('reveal_private_address');
+  });
+
   it('keeps the legacy row and mapping payload working', () => {
     expect(csvSourceMapper({
       row: { Email: 'marta@example.test' },

@@ -27,6 +27,21 @@ const AccountTab = lazy(() =>
 const AgentTab = lazy(() =>
   import('./features/settings/AgentTab').then((m) => ({ default: m.AgentTab })),
 );
+const InventoryPage = lazy(() =>
+  import('./pages/InventoryPage').then((m) => ({ default: m.InventoryPage })),
+);
+const PropertyPage = lazy(() =>
+  import('./pages/PropertyPage').then((m) => ({ default: m.PropertyPage })),
+);
+const ProjectsPage = lazy(() =>
+  import('./pages/ProjectsPage').then((m) => ({ default: m.ProjectsPage })),
+);
+const ProjectPage = lazy(() =>
+  import('./pages/ProjectPage').then((m) => ({ default: m.ProjectPage })),
+);
+const VocabularyPage = lazy(() =>
+  import('./pages/VocabularyPage').then((m) => ({ default: m.VocabularyPage })),
+);
 
 // Redirección para marcadores antiguos de /leads/:leadId (apps/panel/PRODUCT.md).
 function LeadRedirect() {
@@ -54,6 +69,11 @@ export function App() {
         <Route path="/leads/:leadId" element={<LeadRedirect />} />
         <Route path="/chat" element={withLoading(<ChatPage />)} />
         <Route path="/importaciones" element={withLoading(<ImportPage />)} />
+        <Route path="/inventario" element={withLoading(<InventoryPage />)} />
+        <Route path="/inventario/nueva" element={withLoading(<PropertyPage />)} />
+        <Route path="/inventario/:propertyId" element={withLoading(<PropertyPage />)} />
+        <Route path="/inventario/proyectos" element={withLoading(<ProjectsPage />)} />
+        <Route path="/inventario/proyectos/:projectId" element={withLoading(<ProjectPage />)} />
         <Route path="/ajustes" element={withLoading(<SettingsPage />)}>
           <Route index element={<Navigate to="/ajustes/claves" replace />} />
           <Route path="claves" element={withLoading(<SecretsTab />)} />
@@ -61,6 +81,7 @@ export function App() {
           <Route path="disponibilidad" element={withLoading(<AvailabilityTab />)} />
           <Route path="webhooks" element={withLoading(<WebhooksTab />)} />
           <Route path="cuenta" element={withLoading(<AccountTab />)} />
+          <Route path="vocabulario" element={withLoading(<VocabularyPage />)} />
           <Route path="*" element={<Navigate to="/ajustes/claves" replace />} />
         </Route>
       </Route>
