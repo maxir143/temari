@@ -46,6 +46,8 @@ export async function loadCsvFileBatch(
   if (!work || work.file.status !== 'loading') return;
   // The mapping the file was tested and started with, never the account's current template:
   // a template edited after approval must not reach a load that was proven for another revision.
+  // Frozen for the whole load: `csv_file.test` refuses a file in `loading` status, so every
+  // batch of a multi-run load reads the same revision.
   const mapping = work.file.mapping;
   if (!mapping) return;
 

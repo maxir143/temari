@@ -302,7 +302,7 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     // rejects this write instead of revealing a different address (docs/domains/properties.md).
     const revealBound = patch.revealPrivateAddress === true
       && addressPrivateNext !== null
-      && !(locationInput && Object.hasOwn(locationInput, 'address_private'))
+      && patch.addressPrivate === undefined
       ? eq(properties.addressPrivate, addressPrivateNext)
       : undefined;
     const written = await tx.update(properties).set(patch).where(and(

@@ -299,10 +299,12 @@ describe('csv_file.upload', () => {
       proven: true,
     });
 
-    await upload(db, 'property');
+    const result = await upload(db, 'property');
 
     const [file] = await db.select().from(csvFiles);
     expect(file).toMatchObject({ status: 'pending_mapping', testState: 'untested', mapping: null });
+    // Editable: the panel hides mapping adjustment behind `proven`, and the targets need fixing.
+    expect(result.suggested_template).toMatchObject({ proven: false });
     expect(await db.select().from(outbox)).toEqual([]);
   });
 
@@ -717,5 +719,34 @@ describe('csv_file start, retag and retry', () => {
       file_id, scope: 'all',
     }, writeCtx) as { status: string };
     expect(retried.status).toBe('loading');
+  });
+
+  it('retry refuses a file whose test failed even though a mapping is stored', async () => {
+    const { file_id } = await upload(db);
+    await runTest(db, file_id, {
+      fields: [{
+        target: 'source_ref',
+        columns: ['Nombre'],
+        mode: 'single',
+        transforms: [{ op: 'parse_number' }],
+      }],
+    });
+
+    await expect(executeCommand(db, 'csv_file.retry', { file_id, scope: 'all' }, writeCtx))
+      .rejects.toMatchObject({ code: 'invalid_input' });
+    const [file] = await db.select().from(csvFiles);
+    expect(file).toMatchObject({ status: 'pending_mapping', testState: 'failed' });
+    expect(await db.select().from(outbox)).toEqual([]);
+  });
+
+  it('refuses a new mapping test while the file is loading', async () => {
+    const { file_id } = await upload(db);
+    await passTestAndStart(db, file_id, mapping);
+
+    await expect(runTest(db, file_id, {
+      fields: [{ target: 'contacts.email', columns: ['Correo'], mode: 'single' }],
+    })).rejects.toMatchObject({ code: 'invalid_input' });
+    const [file] = await db.select().from(csvFiles);
+    expect(file).toMatchObject({ status: 'loading', mapping });
   });
 });
