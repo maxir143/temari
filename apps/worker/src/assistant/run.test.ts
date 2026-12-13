@@ -1,4 +1,4 @@
-import { newId, type Db } from '@temari/core';
+import { createDefaultHandlers, newId, type Db, type Handler } from '@temari/core';
 import { schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { APICallError } from 'ai';
@@ -329,6 +329,94 @@ describe('runAssistant', () => {
       kind: 'appointment', status: 'scheduled', leadId: booked.leadId, userId: booked.agentId,
     });
     await assertLeaseReleased(booked);
+  });
+
+  it('hands off a booked visit even when the memory write throws', async () => {
+    const booking = await seed({ agent: true });
+    const model = modelWith(
+      toolStep([toolCall('book_appointment', { user_id: booking.agentId, starts_at: '2030-01-07T10:00:00Z' })]),
+      textStep('Listo, te espero el lunes.'),
+    );
+    const remember: Handler = async () => {
+      throw new Error('memory down');
+    };
+
+    // A partial handler map replaces the registry, so start from the real one.
+    const handlers = {
+      ...createDefaultHandlers({ secretsKey: process.env.SECRETS_KEY ?? '' }),
+      'conversation.remember': remember,
+    };
+
+    await expect(runAssistant({
+      db: booking.db, model, modelId: MODEL_ID, handlers,
+    }, jobFor(booking))).rejects.toThrow('memory down');
+
+    // A booked visit ends automated handling: the handoff must not wait on compaction.
+    expect((await leadState(booking)).assistantState).toBe('handoff');
+    const outbound = () => booking.db.select().from(schema.messages)
+      .then((rows) => rows.filter((message) => message.direction === 'outbound'));
+    expect(await outbound()).toHaveLength(1);
+
+    // The retry finds a lead that is no longer active and never answers twice.
+    expect(await runAssistant({
+      db: booking.db, model: modelWith(), modelId: MODEL_ID,
+    }, jobFor(booking))).toEqual({ status: 'skipped', reason: 'lead not active' });
+    expect(await outbound()).toHaveLength(1);
+  });
+
+  it('hands off an empty reply even when the memory write throws', async () => {
+    const empty = await seed();
+    await addHistory(empty, [{
+      direction: 'inbound',
+      body: 'Hola, ¿sigue disponible?',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    // A durable fact makes the compaction step call `conversation.remember`, which throws below.
+    await empty.db.update(schema.leads).set({
+      attributes: { qualification: { budget_max: 2000000, currency: 'MXN' } },
+    });
+    const remember: Handler = async () => {
+      throw new Error('memory down');
+    };
+    const handlers = {
+      ...createDefaultHandlers({ secretsKey: process.env.SECRETS_KEY ?? '' }),
+      'conversation.remember': remember,
+    };
+
+    // The handoff runs before compaction, so the throw cannot skip it.
+    expect(await runAssistant({
+      db: empty.db, model: modelWith(textStep('')), modelId: MODEL_ID, handlers,
+    }, jobFor(empty))).toEqual({ status: 'handed_off' });
+
+    expect((await leadState(empty)).assistantState).toBe('handoff');
+    const outbound = () => empty.db.select().from(schema.messages)
+      .then((rows) => rows.filter((message) => message.direction === 'outbound'));
+    expect(await outbound()).toHaveLength(0);
+  });
+
+  it('compacts the turn that opted the lead out', async () => {
+    const opted = await seed();
+    await addHistory(opted, [{
+      direction: 'inbound',
+      body: 'Baja, no me escriban más',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    await opted.db.update(schema.leads).set({
+      attributes: { qualification: { budget_max: 2000000, currency: 'MXN' } },
+    });
+    const model = modelWith(toolStep([toolCall('opt_out', {})]));
+
+    const result = await runAssistant({ db: opted.db, model, modelId: MODEL_ID }, jobFor(opted));
+
+    expect(result).toEqual({ status: 'opted_out' });
+    expect((await leadState(opted)).assistantState).toBe('opted_out');
+    const fragments = (await opted.db.select().from(schema.conversationMemories))
+      .map((row) => row.text);
+    expect(fragments).toContain('presupuesto máximo: 2,000,000 MXN');
   });
 
   it('keeps system prompt, history and reply text out of logs and model_calls', async () => {

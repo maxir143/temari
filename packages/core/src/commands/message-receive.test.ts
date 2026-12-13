@@ -51,8 +51,14 @@ describe('message.receive channel', () => {
       db, 'message.receive', { lead_id: leadId, body: 'Hola', channel: 'internal' },
       context(accountA, userActor),
     ) as { conversation_id: string };
+    const whatsappConnection = await addConnection(db, accountA, 'whatsapp');
     const second = await executeCommand(
-      db, 'message.receive', { lead_id: leadId, body: 'Hola por WhatsApp', channel: 'whatsapp' },
+      db, 'message.receive', {
+        lead_id: leadId,
+        body: 'Hola por WhatsApp',
+        channel: 'whatsapp',
+        connection_id: whatsappConnection,
+      },
       context(accountA, userActor),
     ) as { conversation_id: string };
 
@@ -195,5 +201,84 @@ describe('message.receive transport_ref guard', () => {
       { lead_id: leadId, body: 'hola', transport_ref: 'wa_thread_1' },
       context(accountA, systemActor),
     )).rejects.toMatchObject({ code: 'invalid_input' });
+  });
+});
+
+describe('message.receive external route guard', () => {
+  // Regression: an external inbound with neither field made a later reply fall back to
+  // the session's whatsapp connection and phone number for an email.
+  it('rejects an external inbound whose channel has no route yet', async () => {
+    const db = await freshDb();
+    const { leadId, connectionId } = await seedLead(db, { connectionSource: 'whatsapp' });
+    await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', channel: 'whatsapp', connection_id: connectionId },
+      context(accountA, userActor),
+    );
+
+    await expect(executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Correo sin remitente', channel: 'email' },
+      context(accountA, userActor),
+    )).rejects.toMatchObject({
+      code: 'invalid_input',
+      message: 'external inbound needs a connection or an address',
+    });
+    expect(await db.select().from(messages)).toHaveLength(1);
+  });
+
+  it('accepts an email inbound carrying only an address and stores a null connection', async () => {
+    const db = await freshDb();
+    const { leadId, connectionId } = await seedLead(db, { connectionSource: 'whatsapp' });
+    await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', channel: 'whatsapp', connection_id: connectionId },
+      context(accountA, userActor),
+    );
+
+    const received = await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Te escribo por correo', channel: 'email', lead_address: 'Ana@Example.com' },
+      context(accountA, userActor),
+    ) as { conversation_id: string };
+
+    const [session] = await db
+      .select()
+      .from(conversations)
+      .where(eq(conversations.id, received.conversation_id));
+    expect(session?.meta.transport).toEqual({
+      whatsapp: { connection_id: connectionId, address: null, transport_ref: null },
+      email: { connection_id: null, address: 'ana@example.com', transport_ref: null },
+    });
+  });
+
+  it('reuses the channel route when a later inbound carries neither field', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db, { connectionSource: 'whatsapp' });
+
+    const first = await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Primer correo', channel: 'email', lead_address: 'ana@example.com' },
+      context(accountA, userActor),
+    ) as { conversation_id: string };
+    const second = await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Segundo correo', channel: 'email' },
+      context(accountA, userActor),
+    ) as { conversation_id: string };
+
+    expect(second.conversation_id).toBe(first.conversation_id);
+    const [session] = await db
+      .select()
+      .from(conversations)
+      .where(eq(conversations.id, first.conversation_id));
+    expect(session?.meta.transport?.email)
+      .toEqual({ connection_id: null, address: 'ana@example.com', transport_ref: null });
   });
 });

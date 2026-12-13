@@ -161,7 +161,22 @@ export function createSubscribers({
         }
         if (claim !== 'claimed') return;
 
-        const delivery = await loadOutboundDelivery(db, accountId, message_id);
+        // Only the pre-send load releases the claim: nothing has reached the provider yet.
+        // A sender failure below stays unreleased on purpose: the provider may have accepted it.
+        let delivery: Awaited<ReturnType<typeof loadOutboundDelivery>>;
+        try {
+          delivery = await loadOutboundDelivery(db, accountId, message_id);
+        } catch (error) {
+          // A release failure must not mask the load error the outbox retries on.
+          try {
+            await releaseOutboundClaim(db, accountId, message_id);
+          } catch (releaseError) {
+            console.error(
+              JSON.stringify({ event: 'outbound.release_failed', message_id, error: String(releaseError) }),
+            );
+          }
+          throw error;
+        }
         if (!delivery) {
           // Hand the claim back and let the outbox retry: returning done would scrub
           // the event and strand the message in `queued` with nothing left to dispatch it.

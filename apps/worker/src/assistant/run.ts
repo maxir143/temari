@@ -536,7 +536,12 @@ export async function runAssistant(
     }
     await recordOk(completion.totalUsage);
 
-    if (optedOut) return { status: 'opted_out' };
+    // A successful opt-out ends the turn, but the turn's facts still compact: a later
+    // inbound to an opted-out lead must not lose what this run learned.
+    if (optedOut) {
+      await compact();
+      return { status: 'opted_out' };
+    }
 
     // The reply lands through message.reply: internal stores sent, a channel transport queues.
     const reply = completion.text.trim();
@@ -549,10 +554,30 @@ export async function runAssistant(
       }, assistantCtx, deps.handlers);
     }
 
-    // Every turn compacts, from the state the turn left behind.
-    await compact();
-
+    // A handoff the model already executed needs no compaction.
     if (handedOff) return { status: 'handed_off' };
+
+    // A booked visit ends the automated funnel: a human confirms the details. The handoff
+    // runs before compaction so a compaction throw cannot skip it. Accepted limitation: the
+    // memory write is best-effort, so a throw loses this turn's fragments. That is fine
+    // because the lead left the assistant loop; revival or re-ingestion re-seeds the facts.
+    if (booked) {
+      await executeCommand(deps.db, 'lead.handoff', {
+        lead_id: job.leadId,
+        reason: 'appointment booked',
+      }, assistantCtx, deps.handlers);
+      // Only a reply stores the session this fragment lands in.
+      if (replied) {
+        await executeCommand(deps.db, 'conversation.remember', {
+          lead_id: job.leadId,
+          fragments: ['visita agendada'],
+        }, assistantCtx, deps.handlers);
+      }
+      return { status: 'handed_off' };
+    }
+
+    // An empty reply also ends automated handling: the handoff runs before compaction so
+    // a compaction throw cannot skip it.
     if (reply === '') {
       await executeCommand(deps.db, 'lead.handoff', {
         lead_id: job.leadId,
@@ -560,18 +585,9 @@ export async function runAssistant(
       }, assistantCtx, deps.handlers);
       return { status: 'handed_off' };
     }
-    // A booked visit ends the automated funnel: a human confirms the details.
-    if (booked) {
-      await executeCommand(deps.db, 'conversation.remember', {
-        lead_id: job.leadId,
-        fragments: ['visita agendada'],
-      }, assistantCtx, deps.handlers);
-      await executeCommand(deps.db, 'lead.handoff', {
-        lead_id: job.leadId,
-        reason: 'appointment booked',
-      }, assistantCtx, deps.handlers);
-      return { status: 'handed_off' };
-    }
+
+    // Every replied turn compacts, from the state the turn left behind.
+    await compact();
 
     return { status: 'replied' };
   } finally {

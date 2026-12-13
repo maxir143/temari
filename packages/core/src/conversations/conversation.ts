@@ -42,7 +42,9 @@ export async function loadOrCreateSession(
     .returning();
   if (inserted) return inserted;
 
-  const [raced] = await tx.select().from(conversations).where(where).limit(1);
+  // Locked like the first read: without it two overlapping receives could both read
+  // `meta` here and the later write would drop the other channel's route.
+  const [raced] = await tx.select().from(conversations).where(where).limit(1).for('update');
   if (!raced) throw new Error('session not found after insert');
   return raced;
 }

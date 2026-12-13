@@ -72,6 +72,7 @@ export async function claimOutboundDelivery(
     const [row] = await tx
       .select({
         status: messages.status,
+        sentBy: messages.sentBy,
         assistantState: leads.assistantState,
         optOutRequestedAt: conversations.optOutRequestedAt,
       })
@@ -86,12 +87,15 @@ export async function claimOutboundDelivery(
       ))
       .where(and(eq(messages.id, messageId), eq(messages.accountId, accountId)))
       .limit(1)
-      // Lock order: the message row only. `message.reply` takes the lead first and
-      // `lead.opt_out` writes queued messages, so this row is the one that serializes.
+      // Lock order: the message row only, never the lead or the conversation. This claim
+      // takes no other row, so it cannot form a cycle with `message.reply` or
+      // `lead.opt_out`, which hold the lead first; the queued message is what serializes.
       .for('update', { of: [messages] });
     if (!row || row.status !== 'queued') return 'denied';
-    // The same gate `message.reply` applies, re-checked inside the claim.
-    if (row.assistantState === 'opted_out' || row.optOutRequestedAt) return 'opted_out';
+    // The same gate `message.reply` applies, re-checked inside the claim: a final opt-out
+    // blocks every sender, an open intent only the assistant (a human may still answer).
+    if (row.assistantState === 'opted_out') return 'opted_out';
+    if (row.optOutRequestedAt && row.sentBy.type === 'assistant') return 'opted_out';
 
     await tx.update(messages)
       .set({ status: 'sending', updatedAt: new Date() })

@@ -13,7 +13,8 @@ import {
 import type { Db } from '../db/client.ts';
 import { connections, conversations, leads, messages, outbox } from '../db/schema.ts';
 import { newId } from '../ids.ts';
-import { executeCommand } from '../pipeline.ts';
+import { executeCommand, type Tx } from '../pipeline.ts';
+import { messageDeliveryHandler } from './message-delivery.ts';
 
 async function stored(db: Db, messageId: string) {
   const [row] = await db.select().from(messages).where(eq(messages.id, messageId));
@@ -45,6 +46,49 @@ const delivery = (db: Db, input: {
   transport_message_id?: string;
   error?: string;
 }) => executeCommand(db, 'message.delivery', input, context(accountA, systemActor));
+
+/**
+ * Records the table and lock strength of every locked select, so the lead-first order can
+ * be checked without a real race. The handler issues three selects: the join, the lead, the message.
+ */
+function stubLockTx() {
+  const messageId = '018f0000-0000-7000-8000-0000000000c8';  const locks: Array<{ table: unknown; strength: unknown }> = [];
+  const resultRows = [
+    [{ leadId: messageId }],
+    // Already contacted, so the receipt moves no stage and no extra query runs.
+    [{ stage: 'contacted' }],
+    [{
+      id: messageId,
+      status: 'queued',
+      channel: 'internal',
+      direction: 'outbound',
+      conversationId: '018f0000-0000-7000-8000-0000000000c9',
+    }],
+  ];
+  let selects = 0;
+  const select = () => {
+    const index = selects++;
+    let table: unknown;
+    const query = {
+      from: (source: unknown) => {
+        table = source;
+        return query;
+      },
+      innerJoin: () => query,
+      where: () => query,
+      limit: () => query,
+      for: (strength: unknown) => {
+        locks.push({ table, strength });
+        return query;
+      },
+      then: (resolve: (value: unknown) => unknown) =>
+        Promise.resolve(resultRows[index]).then(resolve),
+    };
+    return query;
+  };
+  const update = { set: () => update, where: () => Promise.resolve() };
+  return { tx: { select, update: () => update } as unknown as Tx, locks, messageId };
+}
 
 describe('message.reply on a channel session', () => {
   it('queues an external reply on the session channel instead of writing it as sent', async () => {
@@ -336,5 +380,52 @@ describe('message.delivery', () => {
     await delivery(db, { message_id: reply.message_id, status: 'sent' });
 
     expect(await stored(db, reply.message_id)).toMatchObject({ status: 'sent', error: null });
+  });
+});
+
+describe('message.delivery after an opt-out committed', () => {
+  // Regression: this handler locked the message before the lead, the reverse of
+  // `lead.opt_out`, so a lead with a queued outbound could deadlock the two (40P01).
+  it('refuses a late receipt for a message the opt-out already failed', async () => {
+    const db = await freshDb();
+    const { leadId, connectionId } = await seedLead(db, { connectionSource: 'whatsapp' });
+    await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', channel: 'whatsapp', connection_id: connectionId },
+      context(accountA, userActor),
+    );
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Te llamo en un momento' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+    expect((await stored(db, reply.message_id))?.status).toBe('queued');
+
+    await executeCommand(db, 'lead.opt_out', { lead_id: leadId }, context(accountA, userActor));
+    expect(await stored(db, reply.message_id)).toMatchObject({
+      status: 'failed',
+      error: 'lead opted out',
+    });
+
+    await expect(delivery(db, { message_id: reply.message_id, status: 'sent' }))
+      .rejects.toMatchObject({ code: 'invalid_input', message: 'cannot move failed to sent' });
+    expect((await stored(db, reply.message_id))?.status).toBe('failed');
+  });
+
+  // Regression: pinning the order, not just the refusal. Reverting to a message-first lock
+  // would still pass the receipt test above, yet deadlock against `lead.opt_out` (40P01).
+  it('locks the lead before the message', async () => {
+    const { tx, locks, messageId } = stubLockTx();
+
+    await messageDeliveryHandler(
+      tx,
+      { message_id: messageId, status: 'sent' },
+      context(accountA, systemActor),
+    );
+
+    expect(locks.map((lock) => lock.table)).toEqual([leads, messages]);
+    expect(locks.map((lock) => lock.strength)).toEqual(['update', 'update']);
   });
 });

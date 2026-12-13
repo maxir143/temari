@@ -24,6 +24,29 @@ export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
   if (!ctx.accountId) throw new CommandError('forbidden');
   const accountId = ctx.accountId;
 
+  // Lock order: the lead first, then the message, like `message.reply` and `lead.opt_out`
+  // (leads -> conversations -> messages). Taking the message first would deadlock against
+  // an opt-out that already holds the lead row and is failing the queued message.
+  const [located] = await tx
+    .select({ leadId: conversations.leadId })
+    .from(messages)
+    .innerJoin(conversations, and(
+      eq(conversations.id, messages.conversationId),
+      eq(conversations.accountId, messages.accountId),
+    ))
+    .where(and(eq(messages.id, parsed.message_id), eq(messages.accountId, accountId)))
+    .limit(1);
+  if (!located) throw new CommandError('invalid_input', 'message not found');
+
+  const [lead] = await tx
+    .select({ stage: leads.stage })
+    .from(leads)
+    .where(and(eq(leads.id, located.leadId), eq(leads.accountId, accountId)))
+    .limit(1)
+    .for('update');
+  if (!lead) throw new CommandError('invalid_input', 'message not found');
+
+  // Fresh read under the locks: an opt-out may have failed the message before we got here.
   const [stored] = await tx
     .select({
       id: messages.id,
@@ -31,23 +54,11 @@ export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
       channel: messages.channel,
       direction: messages.direction,
       conversationId: messages.conversationId,
-      leadId: conversations.leadId,
-      stage: leads.stage,
     })
     .from(messages)
-    .innerJoin(conversations, and(
-      eq(conversations.id, messages.conversationId),
-      eq(conversations.accountId, messages.accountId),
-    ))
-    .innerJoin(leads, and(
-      eq(leads.id, conversations.leadId),
-      eq(leads.accountId, messages.accountId),
-    ))
     .where(and(eq(messages.id, parsed.message_id), eq(messages.accountId, accountId)))
     .limit(1)
-    // Lock order: messages then leads, never the conversation. `message.reply` takes the
-    // lead first and locks no existing message, so the two orders cannot form a cycle.
-    .for('update', { of: [messages, leads] });
+    .for('update');
   if (!stored) throw new CommandError('invalid_input', 'message not found');
   if (stored.direction !== 'outbound') throw new CommandError('invalid_input', 'message is inbound');
   if (stored.status === parsed.status) {
@@ -77,9 +88,9 @@ export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
 
   const base = {
     accountId,
-    subject: `lead/${stored.leadId}`,
+    subject: `lead/${located.leadId}`,
     data: {
-      lead_id: stored.leadId,
+      lead_id: located.leadId,
       conversation_id: stored.conversationId,
       message_id: stored.id,
       channel: stored.channel,
@@ -90,11 +101,11 @@ export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
     // First successful delivery is what moves the funnel for an external channel:
     // a queued or failed reply proves nothing reached the lead. An internal message
     // was never carried by a transport, so a receipt for it must not move the funnel.
-    if (stored.stage === 'new' && stored.channel !== 'internal') {
+    if (lead.stage === 'new' && stored.channel !== 'internal') {
       events.push(...await moveLeadStage(tx, {
         accountId,
-        leadId: stored.leadId,
-        from: stored.stage as Stage,
+        leadId: located.leadId,
+        from: lead.stage as Stage,
         to: 'contacted',
         now,
       }));

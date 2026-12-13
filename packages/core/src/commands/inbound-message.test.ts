@@ -115,11 +115,12 @@ describe('inbound conversation message', () => {
 
   it('stores a retried transport delivery once', async () => {
     const db = await freshDb();
-    const { leadId } = await seedLead(db);
+    const { leadId, connectionId } = await seedLead(db, { connectionSource: 'whatsapp' });
     const input = {
       lead_id: leadId,
       body: 'Hola',
       channel: 'whatsapp' as const,
+      connection_id: connectionId,
       transport_message_id: 'wamid_retry',
     };
 

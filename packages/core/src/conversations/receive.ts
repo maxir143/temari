@@ -87,6 +87,14 @@ export async function receiveMessage(
     leadId: lead.id,
     channel: parsed.channel,
   });
+  // A reply falls back to the session's connection and address, which may belong to a
+  // different channel: an external inbound with no route of its own would make it borrow one.
+  if (parsed.channel !== 'internal' && !parsed.connection_id && !parsed.lead_address) {
+    const current = readChannelRoute(session.meta, parsed.channel);
+    if (!current?.connection_id && !current?.address) {
+      throw new CommandError('invalid_input', 'external inbound needs a connection or an address');
+    }
+  }
   const cap = session.meta.max_body_chars;
   if (cap !== undefined && parsed.body.length > cap) {
     throw new CommandError('invalid_input', 'body exceeds the channel limit');
