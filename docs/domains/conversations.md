@@ -7,6 +7,7 @@ transport; whatsapp, sms and email adapt over it with a sender and stamp each me
 ## Rules that hold
 
 - **One session per lead** — `conversations` is unique on `(account_id, lead_id)`. The transport, not the session, decides where a message goes next.
+- **The session carries the pin and the cutover mark** — `assistant_config_id` is the pinned version set once at creation (round-robin, see [assistant](assistant.md)) and `context_from` is written only by a repin or an overwrite; neither moves on its own.
 - **The message carries the channel** — `messages.channel` is authoritative per message; `conversations.channel` is the session's first-seen channel, never rewritten — one session per lead means a second channel must not split the history.
 - **Transport differences live in the entity** — `meta` (`max_body_chars`, `async_delivery`, `transport_ref`, and a route per channel) carries length, latency and provider thread. The agent reads messages, never channels.
 - **A route is per channel and captured when the inbound arrives** — `meta.transport[channel] = { connection_id, address, transport_ref }` holds the connection, normalized address and provider thread that channel reached the lead on, so a mixed-channel lead answers each channel on its own connection and address instead of borrowing the session's first one. A message with no connection is unlaned: it is delivered with `connection_id: null`, so no lane gates it and there is no per-connection ordering guarantee.

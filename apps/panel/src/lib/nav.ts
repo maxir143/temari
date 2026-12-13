@@ -33,6 +33,7 @@ export const navDomains: NavDomain[] = [
     children: [
       { to: '/ajustes/claves', label: 'Claves y modelos' },
       { to: '/ajustes/agente', label: 'Agente' },
+      { to: '/ajustes/asistente', label: 'Asistente' },
       { to: '/ajustes/disponibilidad', label: 'Disponibilidad' },
       { to: '/ajustes/webhooks', label: 'Webhooks' },
       { to: '/ajustes/bloqueados', label: 'Registros bloqueados' },

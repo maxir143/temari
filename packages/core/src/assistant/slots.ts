@@ -104,6 +104,7 @@ const slotSearch = z.object({
   from: z.date(),
   days: z.number().int().min(1).max(14).default(7),
   durationMinutes: z.number().int().min(15).max(240).default(60),
+  limit: z.number().int().min(1).max(500).default(10),
 });
 
 export type OpenSlot = { userId: string; startsAt: Date; endsAt: Date };
@@ -181,6 +182,6 @@ export async function findOpenSlots(
 
     return open
       .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime() || a.userId.localeCompare(b.userId))
-      .slice(0, 10);
+      .slice(0, parsed.limit);
   });
 }

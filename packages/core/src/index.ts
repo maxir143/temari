@@ -50,9 +50,12 @@ export { applyMapping } from './ingestion/transforms.ts';
 export {
   loadModelSlot,
   countRecentAssistantReplies,
+  countScheduledVisitsByUser,
   loadAssistantContext,
   findOpenSlots,
+  loadConversationConfig,
   type AssistantContext,
+  type ConversationConfig,
 } from './assistant/index.ts';
 
 export {

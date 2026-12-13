@@ -13,14 +13,19 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **Lead facts travel in a `<lead_data>` user message, never in the system prompt** — lead text stays data the model can inspect but cannot use to rewrite its rules.
 - **First WhatsApp contact uses the `welcome` template with no model call** — outside the 24h window a free-form reply is not deliverable, so the template is the only first message.
 - **A reply run skips when the newest inbound already has an outgoing reply by `reply_to_message_id`, or a human replied later** — dedupe lives under the lease, so one inbound cannot produce two answers.
-- **At most eight assistant replies per lead in 24 hours; the next run hands off** — a runaway loop stops without waiting for a human to notice.
-- **Assistant context carries the last 20 messages, each capped at 2000 characters** — why: TODO(owner).
-- **`find_slots` starts two hours out** — a visit booked minutes away cannot be honored.
-- **`find_slots` returns at most 10 slots but the prompt offers at most 3** — why: TODO(owner).
+- **The pace preset sets the reply budget per 24 hours (standard: 8); the next run hands off** — a runaway loop stops without waiting for a human to notice, and the preset owns the number so panel and worker cannot drift.
+- **The pace preset sets how many messages the assistant context carries (standard: 20), each capped at 2000 characters** — the cap keeps one long message from eating the context; the preset owns the count.
+- **Reply dedupe and the 24-hour budget count the full stored thread, never the cutover** — the cutover is a view for the model, not a rewrite of what happened; a shrunk view must not cause a second reply or a missing budget check.
+- **`find_slots` searches from now + the scheduling preset's notice (same_day 2h, next_day 24h, planned 72h), in the account's local time** — a visit booked minutes away cannot be honored, and the preset owns the number so panel and worker cannot drift.
+- **The offers mode shapes what the model sees: `one`/`three` return that many discrete 1h slots, `five` up to 5 merged ranges across days, `full_day` every range of one day** — the model offers exactly what the tool returned instead of re-shaping times, and a merged range ("de 11 a 14 h") reads like a broker's words, not a calendar grid.
+- **The slot search caps per offers mode: the default `limit` is 10 slots, and the range modes (`five`/`full_day`), the booking snap and the `not_available` options lookup raise it to 500** — merged ranges and snapping must see the whole availability window, or with several agents a later requested time disappears behind the earliest 10 slots and reads as `not_available`.
+- **Tool times carry the account's locale and timezone, and never a `user_id`** — the lead reads times in local terms, and the model picks times, not agents.
+- **Booking resolves time in code, not in the model** — `book_appointment` takes the lead's `requested_at` (account-local `YYYY-MM-DDTHH:mm`) and probes 0, +15, −15, +30, +45, +60 min in that order (tie goes later: a lead can be late, rarely early); it books the first 1h window that is free, inside availability and past the notice, for the free agent with the fewest visits that day (tie: smallest user id). The core `appointment.book` still receives an exact `starts_at`, so snapping lives in the worker tool layer and panel bookings never snap.
+- **No free window in the snap → `not_available` with the day's (or next day's) offers, and the model asks again** — the lead gets real alternatives instead of a dead end, and a time the availability cannot hold is never invented.
 - **An assistant lease lasts 180 seconds** — an expired lease is available again, so a stuck run does not block the lead forever.
 - **Tools are the four command tools (`qualify`, `book_appointment`, `handoff`, `opt_out`) and the reads `find_slots`, `property_search`, `property_get`, `vocabulary_search`, `list_messages`, `search_messages`** — the model cannot write state outside the command path, while a read needs no command.
 - **The message tools read the lead's own session through `lead.messages`, capped at 50 listed and 20 searched, body sliced at 500 characters** — the assistant is an actor with narrower schemas, never a private read of another lead's thread.
-- **Stop tools are `handoff` and `opt_out`; a run takes at most six steps** — the run ends on a terminal decision instead of drifting into more tool calls.
+- **Stop tools are `handoff` and `opt_out`; a run takes at most the pace preset's steps (standard: 6)** — the run ends on a terminal decision instead of drifting into more tool calls.
 - **A run replies with its own text through `message.reply`** — `internal` replies store as `sent`, external-channel replies as `queued` for the worker's lane; the model never writes a delivery state itself.
 - **A run with no reply text hands the lead off** — a lead that got no answer needs a human.
 - **A run that books a visit hands the lead off** — the appointment is the funnel's goal, and a human confirms the details from there.
@@ -40,6 +45,26 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **Rotation replaces one ciphertext with a fresh IV and takes effect on the next run** — the worker resolves the slot per run, so no restart is needed; a run already in flight keeps the key it started with.
 - **Removing a secret still bound to a slot is refused** — an explicit rebind is better than silently stopping an assistant.
 - **CI evals use a mock model; a live run needs `EVAL_LIVE=1`** — prompt or model changes must be reproducible in CI and never spend money or call a vendor by accident.
+
+## Assistant config
+
+### Pinning and cutover
+
+- **A new conversation pins the next active version by strict round-robin: the pin is picked in the session-creating transaction, the account's cursor advances once (`UPDATE accounts … RETURNING`) and the pick is `active[(cursor − 1) % n]` over the active set ordered by version** — every active version must get an even share of new leads, and only a transaction can keep two concurrent receives from taking the same slot.
+- **An account with no active version pins null, and a null pin runs the built-in defaults until a manual repin** — a pin never moves on its own, so `set_active`, deactivation and new saves never rewrite an existing conversation's behavior.
+- **`conversation.assistant_repin { conversation_id, config_id }` accepts any version of the account, active or not, and cuts over: it sets the pin and `context_from = now()` in one transaction** — a manual repin is the account owner's decision, and continuing with the new settings without a cutover would let the old history steer the new behavior by example.
+- **`assistant_config.overwrite` cuts over every conversation of the account pinned to that version (`context_from = now()` in the command's transaction)** — the version's knobs changed in place, so each pinned conversation restarts from its saved facts. Conversations with a null pin belong to no version and keep their history.
+- **The cutover keeps the stored history but the model reads only messages after `context_from`, plus the `memoria` fragments; the message tools (`list_messages`, `search_messages`) read from the same mark** — the session's facts (budget, zone, timing, type, stage, visit) survive, and compaction already runs every turn, so `memoria` is current at cutover. What is lost: anything said only in the chat, such as a property the lead liked — this is why overwrite is discouraged and its confirm dialog says so.
+- **The prompt composes one fragment per knob: `goal` picks the funnel end, `tone` the register, `required_fields` the qualification gate, `handoff_on` extra handoff triggers; the defaults reproduce reply.v4's exact sentences outside the scheduling fragment (notice, offers mode, requested_at booking)** — knobs are a choice among fragments we wrote and versioned, never free text, and a conversation without a pin must behave exactly like the version before this feature.
+- **`goal: qualify_only` and `qualify_then_handoff` remove `find_slots` and `book_appointment` from the tool set in code, not only in the prompt** — a prompt rule the model can ignore is not a limit; the funnel's end state has to be a guard.
+
+- **Assistant config has only closed knobs; the preset values and their ceilings live in the contracts** — free-text settings turn the assistant into a prompt the user must debug, and presets bound cost, pace and booking style.
+- **Every save is a new version, incremented per account (max + 1, serialized per account)** — versions are the account's immutable history; a rollback and an A/B test need stable, comparable versions.
+- **`assistant_config.create` defaults to `replace`: the new version becomes the only active one; `add` keeps the current active versions and joins the new one** — replace is the safe default (the account sells with its newest config), and add-to-test must be an explicit opt-in.
+- **The active set holds one or more versions; `assistant_config.set_active` sets exactly that set and never moves pins** — an account must always have a live behavior, and activating or deactivating a version must not rewrite history for conversations already pinned.
+- **`assistant_config.overwrite` changes the knobs in place and keeps the version; the cutover writes `conversations.context_from = now()` so pinned conversations restart from their saved facts** — overwrite mutates a version conversations are pinned to, so it is discouraged and must be explicit; a version change without a cutover would steer new runs with an old example history.
+- **`pace`, `scheduling` and `offers` are named presets defined as constants in the contracts** — the panel and MCP show one choice, not several numbers that can drift from what the worker reads.
+- **Only owner/admin change assistant config (same gate as model slots)** — the assistant's behavior is a commercial setting of the account, not a lead-level action.
 
 ## Decisions
 
@@ -85,5 +110,5 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 ### Known limit: auto-reply mail
 
 - **Problem:** the `Auto-Submitted` header is not detected, so an auto-reply can trigger another assistant turn.
-- **Choice:** rely on the eight-replies-per-24-hour budget to bound the loop; detect auto-replies when a pilot shows the problem.
+- **Choice:** rely on the pace preset's replies-per-24-hour budget to bound the loop; detect auto-replies when a pilot shows the problem.
 - **Keep aligned:** [run](../../apps/worker/src/assistant/run.ts), [reply trigger](../../apps/worker/src/assistant/triggers.ts).

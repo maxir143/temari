@@ -1,0 +1,40 @@
+import type { AssistantKnobs } from '@temari/contracts';
+
+/**
+ * The knob ↔ `assistant_configs` column mapping, the single place it exists.
+ * Used by create (insert), overwrite (update), list and the conversation read.
+ */
+export type KnobColumns = {
+  goal: string;
+  tone: string | null;
+  requiredFields: string[];
+  handoffOn: string[];
+  pace: string;
+  scheduling: string;
+  offers: string;
+};
+
+export function knobsToColumns(knobs: AssistantKnobs): KnobColumns {
+  return {
+    goal: knobs.goal,
+    tone: knobs.tone,
+    requiredFields: knobs.required_fields,
+    handoffOn: knobs.handoff_on,
+    pace: knobs.pace,
+    scheduling: knobs.scheduling,
+    offers: knobs.offers,
+  };
+}
+
+/** Casts are safe: DB check constraints enforce the enums. */
+export function columnsToKnobs(row: KnobColumns): AssistantKnobs {
+  return {
+    goal: row.goal as AssistantKnobs['goal'],
+    tone: row.tone as AssistantKnobs['tone'],
+    required_fields: row.requiredFields as AssistantKnobs['required_fields'],
+    handoff_on: row.handoffOn as AssistantKnobs['handoff_on'],
+    pace: row.pace as AssistantKnobs['pace'],
+    scheduling: row.scheduling as AssistantKnobs['scheduling'],
+    offers: row.offers as AssistantKnobs['offers'],
+  };
+}

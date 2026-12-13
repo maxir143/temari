@@ -1,0 +1,491 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { assistantConfigList } from '@temari/contracts';
+import { DEFAULT_ASSISTANT_KNOBS, type AssistantKnobs as Knobs } from '@temari/contracts';
+import { useRef, useState } from 'react';
+import type { z } from 'zod';
+import { ConfirmDialog } from '../../components/confirm-dialog';
+import { Badge } from '../../components/ui/badge';
+import { Button } from '../../components/ui/button';
+import { Label } from '../../components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../components/ui/select';
+import { Switch } from '../../components/ui/switch';
+import { ApiError, command, query } from '../../lib/api';
+import { cn } from '../../lib/utils';
+import { friendlyError, isForbidden, settingsKeys } from './keys';
+import {
+  goalLabels,
+  handoffLabels,
+  handoffTriggers,
+  offersLabels,
+  pacePresetLabels,
+  requiredFieldLabels,
+  requiredFields,
+  schedulingPresetLabels,
+  toneLabels,
+} from './labels';
+
+type VersionItem = z.output<typeof assistantConfigList.output>['items'][number];
+
+const goalOptions = Object.keys(goalLabels) as (keyof typeof goalLabels)[];
+const toneOptions = Object.keys(toneLabels) as (keyof typeof toneLabels)[];
+const paceOptions = Object.keys(pacePresetLabels) as (keyof typeof pacePresetLabels)[];
+const schedulingOptions = Object.keys(schedulingPresetLabels) as (keyof typeof schedulingPresetLabels)[];
+const offersOptions = Object.keys(offersLabels) as (keyof typeof offersLabels)[];
+
+function formatDate(value: string): string {
+  return new Date(value).toLocaleDateString('es');
+}
+
+/** One active version is live; several active ones are a test split. */
+function activeBadge(item: VersionItem, activeCount: number) {
+  if (!item.is_active) return null;
+  return activeCount > 1
+    ? { label: 'En prueba', variant: 'secondary' as const }
+    : { label: 'Activa', variant: 'default' as const };
+}
+
+/** Radiogroup of preset cards: roving tabindex + arrow keys, name/detail split at " — ". */
+function PresetRadioGroup({
+  label,
+  options,
+  value,
+  onChange,
+  labels,
+}: {
+  label: string;
+  options: readonly string[];
+  value: string;
+  onChange: (value: string) => void;
+  labels: Record<string, string>;
+}) {
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+  const move = (index: number, delta: number) => {
+    const next = (index + delta + options.length) % options.length;
+    onChange(options[next]!);
+    refs.current[next]?.focus();
+  };
+  return (
+    <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-2">
+      {options.map((option, index) => {
+        const [name, detail] = labels[option]!.split(' — ');
+        const selected = value === option;
+        return (
+          <button
+            key={option}
+            type="button"
+            role="radio"
+            aria-checked={selected}
+            tabIndex={selected ? 0 : -1}
+            ref={(el) => { refs.current[index] = el; }}
+            onClick={() => onChange(option)}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); move(index, -1); }
+              if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); move(index, 1); }
+            }}
+            className={cn(
+              'border px-3 py-2 text-left text-sm transition-colors',
+              selected ? 'border-brass' : 'border-border hover:border-muted-foreground',
+            )}
+          >
+            <span className="block font-medium">{name}</span>
+            {detail && <span className="block text-xs text-muted-foreground">{detail}</span>}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export function AssistantTab() {
+  const queryClient = useQueryClient();
+  const versions = useQuery({
+    queryKey: settingsKeys.assistantConfigs,
+    queryFn: () => query('assistant_config.list', {}),
+  });
+
+  const [knobs, setKnobs] = useState<Knobs>(DEFAULT_ASSISTANT_KNOBS);
+  const [activation, setActivation] = useState<'replace' | 'add'>('replace');
+  const [overwrite, setOverwrite] = useState<{ config_id: string; version: number } | null>(null);
+  const [copiedFrom, setCopiedFrom] = useState<number | null>(null);
+  const [saved, setSaved] = useState<{ kind: 'created' | 'overwritten'; version: number } | null>(null);
+  const [confirmOpen, setConfirmOpen] = useState(false);
+
+  const refresh = () => queryClient.invalidateQueries({ queryKey: settingsKeys.assistantConfigs });
+
+  const create = useMutation({
+    mutationFn: () => command('assistant_config.create', { knobs, activation }),
+    onSuccess: (out) => {
+      setSaved({ kind: 'created', version: out.version });
+      setCopiedFrom(null);
+      return refresh();
+    },
+  });
+  const overwriteConfig = useMutation({
+    mutationFn: () => {
+      if (!overwrite) throw new Error('no overwrite target');
+      return command('assistant_config.overwrite', { config_id: overwrite.config_id, knobs });
+    },
+    onSuccess: (out) => {
+      setSaved({ kind: 'overwritten', version: out.version });
+      setOverwrite(null);
+      setKnobs(DEFAULT_ASSISTANT_KNOBS);
+      setCopiedFrom(null);
+      return refresh();
+    },
+  });
+  const setActive = useMutation({
+    mutationFn: (config_ids: string[]) => command('assistant_config.set_active', { config_ids }),
+    onSuccess: refresh,
+  });
+
+  if (versions.isPending) {
+    return <div aria-busy="true" className="h-48 animate-pulse bg-muted" />;
+  }
+  if (versions.error instanceof ApiError && versions.error.code === 'forbidden') {
+    return (
+      <p role="alert" className="border border-border p-6 text-sm text-muted-foreground">
+        Solo el dueño o un admin puede configurar el asistente.
+      </p>
+    );
+  }
+  if (versions.isError) {
+    return (
+      <div role="alert" className="space-y-3 border border-border p-6 text-sm">
+        <p>{friendlyError(versions.error, 'No pudimos cargar las versiones del asistente.')}</p>
+        <Button variant="outline" size="sm" onClick={() => void versions.refetch()}>Reintentar</Button>
+      </div>
+    );
+  }
+
+  const items = versions.data?.items ?? [];
+  const activeIds = items.filter((item) => item.is_active).map((item) => item.config_id);
+  const activeCount = activeIds.length;
+  const saveError = create.error ?? overwriteConfig.error;
+  const canSave = knobs.required_fields.length > 0 && !create.isPending && !overwriteConfig.isPending;
+
+  const editCopy = (item: VersionItem) => {
+    setKnobs(item.knobs);
+    setOverwrite(null);
+    setCopiedFrom(item.version);
+    setActivation('replace');
+  };
+  const startOverwrite = (item: VersionItem) => {
+    setKnobs(item.knobs);
+    setOverwrite({ config_id: item.config_id, version: item.version });
+    setCopiedFrom(null);
+    setActivation('replace');
+  };
+  const toggleField = (field: (typeof requiredFields)[number], checked: boolean) => {
+    setKnobs((prev) => ({
+      ...prev,
+      required_fields: checked
+        ? [...prev.required_fields, field]
+        : prev.required_fields.filter((f) => f !== field),
+    }));
+  };
+  const toggleHandoff = (trigger: (typeof handoffTriggers)[number], checked: boolean) => {
+    setKnobs((prev) => ({
+      ...prev,
+      handoff_on: checked
+        ? [...prev.handoff_on, trigger]
+        : prev.handoff_on.filter((t) => t !== trigger),
+    }));
+  };
+
+  return (
+    <div className="space-y-10">
+      {setActive.error && (
+        <p role="alert" className="text-sm text-destructive">
+          {friendlyError(setActive.error, 'No pudimos cambiar las versiones activas. Inténtalo de nuevo.')}
+        </p>
+      )}
+
+      <section aria-labelledby="asistente-versiones-title" className="border-t border-foreground pt-4 space-y-4">
+        <div>
+          <h2 id="asistente-versiones-title" className="text-base font-semibold">Versiones</h2>
+          <p className="text-sm text-muted-foreground">
+            Cada guardado crea una versión. Las conversaciones nuevas se reparten entre las versiones
+            en prueba; las existentes no cambian solas.
+          </p>
+        </div>
+        {items.length === 0 && (
+          <p className="text-sm text-muted-foreground">
+            Todavía no hay versiones: el asistente usa su configuración base.
+          </p>
+        )}
+        <ul className="divide-y divide-border">
+          {items.map((item) => {
+            const badge = activeBadge(item, activeCount);
+            return (
+              <li key={item.config_id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-semibold">
+                    Versión {item.version}
+                    {badge && <Badge variant={badge.variant} className="ml-2">{badge.label}</Badge>}
+                  </p>
+                  <p className="text-xs text-muted-foreground">Creada el {formatDate(item.created_at)}</p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="outline" size="sm" onClick={() => editCopy(item)}>
+                    Editar copia
+                  </Button>
+                  {!item.is_active && (
+                    <>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={setActive.isPending}
+                        onClick={() => setActive.mutate([...activeIds.filter((id) => id !== item.config_id), item.config_id])}
+                      >
+                        Activar sola
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={setActive.isPending}
+                        onClick={() => setActive.mutate([...activeIds, item.config_id])}
+                      >
+                        Añadir a prueba
+                      </Button>
+                    </>
+                  )}
+                  {item.is_active && activeCount > 1 && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={setActive.isPending}
+                      onClick={() => setActive.mutate(activeIds.filter((id) => id !== item.config_id))}
+                    >
+                      Quitar de prueba
+                    </Button>
+                  )}
+                  <Button variant="ghost" size="sm" onClick={() => startOverwrite(item)}>
+                    Sobrescribir
+                  </Button>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+
+      <section aria-labelledby="asistente-form-title" className="border-t border-foreground pt-4 space-y-6">
+        <div>
+          <h2 id="asistente-form-title" className="text-base font-semibold">
+            {overwrite
+              ? `Sobrescribir versión ${overwrite.version}`
+              : copiedFrom
+                ? `Nueva versión (copia de la versión ${copiedFrom})`
+                : 'Nueva versión'}
+          </h2>
+          {overwrite && (
+            <p className="text-sm text-muted-foreground">
+              Estás editando la versión {overwrite.version}.{' '}
+              <Button variant="link" className="h-auto p-0 text-sm" onClick={() => {
+                setOverwrite(null);
+                setKnobs(DEFAULT_ASSISTANT_KNOBS);
+                setCopiedFrom(null);
+              }}>
+                Cancelar y empezar una copia nueva
+              </Button>
+            </p>
+          )}
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-1.5">
+            <Label htmlFor="asistente-objetivo">Objetivo</Label>
+            <Select
+              value={knobs.goal}
+              onValueChange={(value) => setKnobs((prev) => ({ ...prev, goal: value as Knobs['goal'] }))}
+            >
+              <SelectTrigger id="asistente-objetivo" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {goalOptions.map((goal) => (
+                  <SelectItem key={goal} value={goal}>{goalLabels[goal]}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="space-y-1.5">
+            <Label htmlFor="asistente-tono">Tono</Label>
+            <Select
+              value={knobs.tone ?? 'country'}
+              onValueChange={(value) => setKnobs((prev) => ({ ...prev, tone: value === 'country' ? null : value as Knobs['tone'] }))}
+            >
+              <SelectTrigger id="asistente-tono" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="country">Según país</SelectItem>
+                {toneOptions.map((tone) => (
+                  <SelectItem key={tone} value={tone}>{toneLabels[tone]}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
+        <fieldset className="space-y-3">
+          <legend className="text-sm font-semibold">Datos a calificar</legend>
+          <p className="text-sm text-muted-foreground">
+            El asistente pide estos datos antes de ofrecer horarios o pasar a un agente. Necesita al menos uno.
+          </p>
+          <div className="space-y-2">
+            {requiredFields.map((field) => (
+              <div key={field} className="flex items-center gap-2">
+                <Switch
+                  id={`asistente-campo-${field}`}
+                  checked={knobs.required_fields.includes(field)}
+                  onCheckedChange={(checked) => toggleField(field, checked)}
+                />
+                <Label htmlFor={`asistente-campo-${field}`}>{requiredFieldLabels[field]}</Label>
+              </div>
+            ))}
+          </div>
+        </fieldset>
+
+        <fieldset className="space-y-3">
+          <legend className="text-sm font-semibold">Pasar a un agente también si</legend>
+          <div className="space-y-2">
+            {handoffTriggers.map((trigger) => (
+              <div key={trigger} className="flex items-center gap-2">
+                <Switch
+                  id={`asistente-handoff-${trigger}`}
+                  checked={knobs.handoff_on.includes(trigger)}
+                  onCheckedChange={(checked) => toggleHandoff(trigger, checked)}
+                />
+                <Label htmlFor={`asistente-handoff-${trigger}`}>{handoffLabels[trigger]}</Label>
+              </div>
+            ))}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Siempre pasa a un agente ante temas legales o quejas.
+          </p>
+        </fieldset>
+
+        <fieldset className="space-y-3">
+          <legend className="text-sm font-semibold">Ritmo</legend>
+          <PresetRadioGroup
+            label="Ritmo"
+            options={paceOptions}
+            value={knobs.pace}
+            onChange={(pace) => setKnobs((prev) => ({ ...prev, pace: pace as Knobs['pace'] }))}
+            labels={pacePresetLabels}
+          />
+          <p className="text-xs text-muted-foreground">
+            Límite de respuestas del asistente por lead cada 24 h. Más respuestas, más tokens.
+          </p>
+        </fieldset>
+
+        <fieldset className="space-y-3">
+          <legend className="text-sm font-semibold">Agenda</legend>
+          <PresetRadioGroup
+            label="Agenda"
+            options={schedulingOptions}
+            value={knobs.scheduling}
+            onChange={(scheduling) => setKnobs((prev) => ({ ...prev, scheduling: scheduling as Knobs['scheduling'] }))}
+            labels={schedulingPresetLabels}
+          />
+          <p className="text-xs text-muted-foreground">
+            Lo más pronto que el asistente ofrece una visita.
+          </p>
+          {knobs.goal !== 'book_visit' && (
+            <p className="text-xs text-muted-foreground">No aplica: este objetivo no agenda visitas.</p>
+          )}
+        </fieldset>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="asistente-ofertas">Horarios ofrecidos</Label>
+          <Select
+            value={knobs.offers}
+            onValueChange={(value) => setKnobs((prev) => ({ ...prev, offers: value as Knobs['offers'] }))}
+          >
+            <SelectTrigger id="asistente-ofertas" className="w-full max-w-sm">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {offersOptions.map((offers) => (
+                <SelectItem key={offers} value={offers}>{offersLabels[offers]}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {knobs.goal !== 'book_visit' && (
+            <p className="text-xs text-muted-foreground">No aplica: este objetivo no agenda visitas.</p>
+          )}
+        </div>
+
+        <div className="space-y-3">
+          {!overwrite && items.length > 0 && (
+            <fieldset className="space-y-1">
+              <legend className="text-sm font-semibold">Al guardar</legend>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="asistente-activation"
+                  checked={activation === 'replace'}
+                  onChange={() => setActivation('replace')}
+                  className="accent-foreground"
+                />
+                Reemplazar la activa
+              </label>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="asistente-activation"
+                  checked={activation === 'add'}
+                  onChange={() => setActivation('add')}
+                  className="accent-foreground"
+                />
+                Añadir a la prueba actual
+              </label>
+            </fieldset>
+          )}
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            {overwrite ? (
+              <Button
+                variant="destructive"
+                disabled={!canSave}
+                onClick={() => setConfirmOpen(true)}
+              >
+                {overwriteConfig.isPending ? 'Sobrescribiendo…' : `Sobrescribir versión ${overwrite.version}`}
+              </Button>
+            ) : (
+              <Button disabled={!canSave} onClick={() => create.mutate()}>
+                {create.isPending ? 'Guardando…' : 'Guardar como nueva versión'}
+              </Button>
+            )}
+            {saveError && (
+              <p role="alert" className="text-sm text-destructive">
+                {friendlyError(saveError, 'No pudimos guardar la configuración. Inténtalo de nuevo.')}
+              </p>
+            )}
+            {saved && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {saved.kind === 'created' ? `Versión ${saved.version} guardada.` : `Versión ${saved.version} sobrescrita.`}
+              </p>
+            )}
+          </div>
+        </div>
+      </section>
+
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title={`Sobrescribir versión ${overwrite?.version ?? ''}`}
+        description="Cada conversación fijada a esta versión continúa desde ahora con la nueva configuración. El asistente conserva los datos guardados (presupuesto, zona, momento, tipo, etapa y visita), pero ya no ve lo que solo se dijo en el chat, como un inmueble que le gustó al lead. Si además hay una prueba en curso, sus resultados mezclarán dos comportamientos. Lo recomendado es crear una nueva versión."
+        confirmLabel="Sobrescribir"
+        destructive
+        onConfirm={() => overwriteConfig.mutate()}
+      />
+    </div>
+  );
+}

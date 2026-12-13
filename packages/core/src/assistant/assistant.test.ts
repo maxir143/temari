@@ -25,7 +25,11 @@ import {
 } from '../db/schema.ts';
 import { newId } from '../ids.ts';
 import { executeCommand } from '../pipeline.ts';
-import { countRecentAssistantReplies, loadAssistantContext } from './context.ts';
+import {
+  countRecentAssistantReplies,
+  countScheduledVisitsByUser,
+  loadAssistantContext,
+} from './context.ts';
 import { findOpenSlots } from './slots.ts';
 
 const mxAgent = '018f0000-0000-7000-8000-0000000000c1';
@@ -350,6 +354,27 @@ describe('findOpenSlots', () => {
       .toEqual(slots.map((slot) => slot.startsAt.getTime()).sort((a, b) => a - b));
   });
 
+  it('honors the requested limit above the default ten', async () => {
+    await setAvailability(db, mxAgent, 'UTC', [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({
+      weekday,
+      start_minute: 0,
+      end_minute: 1440,
+    })));
+    const from = new Date('2030-01-01T00:00:00.000Z');
+
+    const slots = await findOpenSlots(db, accountA, {
+      from,
+      days: 14,
+      durationMinutes: 15,
+      limit: 25,
+    });
+
+    expect(slots).toHaveLength(25);
+    expect(slots[0]!.startsAt).toEqual(from);
+    expect(slots.map((slot) => slot.startsAt.getTime()))
+      .toEqual(slots.map((slot) => slot.startsAt.getTime()).sort((a, b) => a - b));
+  });
+
   it('does not read another account availability or appointment', async () => {
     const weekly = [{ weekday: 2, start_minute: 600, end_minute: 720 }];
     await setAvailability(db, mxAgent, 'UTC', weekly);
@@ -477,5 +502,41 @@ describe('findOpenSlots', () => {
     ]);
     await expect(executeCommand(db, 'appointment.book', input, context(accountA, userActor)))
       .resolves.toMatchObject({ activity_id: expect.any(String) });
+  });
+});
+
+describe('countScheduledVisitsByUser', () => {
+  it('counts scheduled appointments per user, scoped to account and window', async () => {
+    const db = await freshDb();
+    const { leadId, connectionId } = await seedLead(db);
+    await db.insert(users).values([
+      { id: mxAgent, email: 'mx@example.com' },
+      { id: madridAgent, email: 'madrid@example.com' },
+    ]);
+    await db.insert(memberships).values([
+      { accountId: accountA, userId: mxAgent, role: 'agent' },
+      { accountId: accountB, userId: madridAgent, role: 'agent' },
+    ]);
+    const otherLead = (await seedLead(db, { accountId: accountB })).leadId;
+    const day = new Date('2030-01-07T18:00:00.000Z');
+    const dayEnd = new Date('2030-01-08T18:00:00.000Z');
+    await db.insert(activities).values([
+      { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'appointment', status: 'scheduled', startsAt: day, createdBy: systemActor },
+      { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'appointment', status: 'scheduled', startsAt: new Date('2030-01-07T23:00:00.000Z'), createdBy: systemActor },
+      { id: newId(), accountId: accountA, leadId, userId: madridAgent, kind: 'appointment', status: 'scheduled', startsAt: new Date('2030-01-07T20:00:00.000Z'), createdBy: systemActor },
+      // Ignored: cancelled, other kind, other status, outside window, no user.
+      { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'appointment', status: 'cancelled', startsAt: day, createdBy: systemActor },
+      { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'call', status: 'scheduled', startsAt: day, createdBy: systemActor },
+      { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'appointment', status: 'done', startsAt: day, createdBy: systemActor },
+      { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'appointment', status: 'scheduled', startsAt: new Date('2030-01-08T18:00:00.000Z'), createdBy: systemActor },
+      { id: newId(), accountId: accountA, leadId, userId: null, kind: 'appointment', status: 'scheduled', startsAt: day, createdBy: systemActor },
+      // Ignored: other account.
+      { id: newId(), accountId: accountB, leadId: otherLead, userId: madridAgent, kind: 'appointment', status: 'scheduled', startsAt: day, createdBy: systemActor },
+    ]);
+
+    expect(await countScheduledVisitsByUser(db, accountA, day, dayEnd)).toEqual({
+      [mxAgent]: 2,
+      [madridAgent]: 1,
+    });
   });
 });

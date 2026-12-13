@@ -1,0 +1,30 @@
+import { assistantConfigSetActive } from '@temari/contracts';
+import { and, eq, inArray } from 'drizzle-orm';
+import { assistantConfigs } from '../db/schema.ts';
+import { CommandError } from '../errors.ts';
+import type { Handler } from '../pipeline.ts';
+
+/** Sets the active set to exactly the given ids; pins never move. */
+export const assistantConfigSetActiveHandler: Handler = async (tx, input, ctx) => {
+  const parsed = assistantConfigSetActive.input.parse(input);
+  if (!ctx.accountId) throw new CommandError('forbidden');
+
+  const owned = await tx.select({ id: assistantConfigs.id })
+    .from(assistantConfigs)
+    .where(and(
+      eq(assistantConfigs.accountId, ctx.accountId),
+      inArray(assistantConfigs.id, parsed.config_ids),
+    ));
+  if (new Set(owned.map((row) => row.id)).size !== new Set(parsed.config_ids).size) {
+    throw new CommandError('invalid_input', 'every config_id must belong to the account');
+  }
+
+  await tx.update(assistantConfigs)
+    .set({ isActive: false })
+    .where(eq(assistantConfigs.accountId, ctx.accountId));
+  await tx.update(assistantConfigs)
+    .set({ isActive: true })
+    .where(inArray(assistantConfigs.id, owned.map((row) => row.id)));
+
+  return { output: { config_ids: parsed.config_ids }, events: [] };
+};

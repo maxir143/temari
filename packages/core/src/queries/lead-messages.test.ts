@@ -128,6 +128,19 @@ describe('lead.messages', () => {
     expect(second.next_cursor).toBeNull();
   });
 
+  it('returns only messages created at or after since', async () => {
+    const seeded = await seed();
+    await addMessage(seeded, { channel: 'internal', body: 'viejo', createdAt: new Date('2026-01-01T10:00:00Z') });
+    await addMessage(seeded, { channel: 'internal', body: 'nuevo', createdAt: new Date('2026-01-01T11:00:00Z') });
+
+    const output = await executeQuery(seeded.db, 'lead.messages', {
+      lead_id: seeded.leadId,
+      since: '2026-01-01T10:30:00.000Z',
+    }, ctx());
+
+    expect(bodies(output)).toEqual(['nuevo']);
+  });
+
   it('reads nothing from another account\'s lead', async () => {
     const seeded = await seed();
     await addMessage(seeded, { channel: 'email', body: 'hola', createdAt: new Date('2026-01-01T10:00:00Z') });

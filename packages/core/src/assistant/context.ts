@@ -1,8 +1,8 @@
 import type { Actor, MessageMeta } from '@temari/contracts';
-import { and, asc, desc, eq, gte, inArray, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, isNotNull, lt, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import {
-  conversationMemories, conversations, leadContacts, leads, messages,
+  activities, conversationMemories, conversations, leadContacts, leads, messages,
 } from '../db/schema.ts';
 import { withAccount } from '../db/scope.ts';
 
@@ -64,6 +64,30 @@ export async function countRecentAssistantReplies(
   });
 }
 
+/** Scheduled appointments per agent in [from, to), for load-spreading picks. */
+export async function countScheduledVisitsByUser(
+  db: Db,
+  accountId: string,
+  from: Date,
+  to: Date,
+): Promise<Record<string, number>> {
+  return withAccount(db, accountId, async (tx) => {
+    const rows = await tx
+      .select({ userId: activities.userId, visits: sql<number>`count(*)::int` })
+      .from(activities)
+      .where(and(
+        eq(activities.accountId, accountId),
+        eq(activities.kind, 'appointment'),
+        eq(activities.status, 'scheduled'),
+        gte(activities.startsAt, from),
+        lt(activities.startsAt, to),
+        isNotNull(activities.userId),
+      ))
+      .groupBy(activities.userId);
+    return Object.fromEntries(rows.map((row) => [row.userId, row.visits]));
+  });
+}
+
 function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
@@ -75,6 +99,7 @@ export async function loadAssistantContext(
   db: Db,
   accountId: string,
   leadId: string,
+  options: { messageLimit?: number } = {},
 ): Promise<AssistantContext | null> {
   return withAccount(db, accountId, async (tx) => {
     const [lead] = await tx
@@ -135,7 +160,7 @@ export async function loadAssistantContext(
           inArray(messages.conversationId, conversationIds),
         ))
         .orderBy(desc(messages.createdAt), desc(messages.id))
-        .limit(20);
+        .limit(options.messageLimit ?? 20);
       messagesForLead = recent.reverse();
 
       const fragments = await tx

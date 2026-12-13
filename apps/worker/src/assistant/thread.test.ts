@@ -78,6 +78,16 @@ describe('assistant message tools', () => {
       .toEqual(['Polanco otra vez']);
   });
 
+  it('cannot read past the cutover mark', async () => {
+    const seeded = await seed();
+    await addMessage(seeded, { channel: 'internal', body: 'viejo Polanco', createdAt: new Date('2026-01-01T10:00:00Z') });
+    await addMessage(seeded, { channel: 'internal', body: 'nuevo Polanco', createdAt: new Date('2026-01-01T11:00:00Z') });
+    const cut = { ...actor(seeded), since: '2026-01-01T10:30:00Z' };
+
+    expect(bodies(await listMessages(cut, {}))).toEqual(['nuevo Polanco']);
+    expect(bodies(await searchMessages(cut, { term: 'polanco' }))).toEqual(['nuevo Polanco']);
+  });
+
   it('fails closed for another account', async () => {
     const seeded = await seed();
     await addMessage(seeded, { channel: 'whatsapp', body: 'secreto', createdAt: new Date('2026-01-01T10:00:00Z') });

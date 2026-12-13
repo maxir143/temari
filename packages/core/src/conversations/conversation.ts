@@ -1,8 +1,29 @@
 import type { ConversationMeta, MessageChannel } from '@temari/contracts';
-import { and, eq, max } from 'drizzle-orm';
-import { conversations } from '../db/schema.ts';
+import { and, asc, eq, max, sql } from 'drizzle-orm';
+import { accounts, assistantConfigs, conversations } from '../db/schema.ts';
 import { newId } from '../ids.ts';
 import type { Tx } from '../pipeline.ts';
+
+/**
+ * Round-robin over the active versions ordered by version: the per-account cursor
+ * advances once per real insert, so every active version gets an even share of new
+ * leads. No active version → null pin (built-in defaults). Never moves an existing pin.
+ */
+async function pickPin(tx: Tx, accountId: string): Promise<string | null> {
+  const active = await tx.select({ id: assistantConfigs.id })
+    .from(assistantConfigs)
+    .where(and(
+      eq(assistantConfigs.accountId, accountId),
+      eq(assistantConfigs.isActive, true),
+    ))
+    .orderBy(asc(assistantConfigs.version));
+  if (active.length === 0) return null;
+  const [row] = await tx.update(accounts)
+    .set({ assistantRrCursor: sql`${accounts.assistantRrCursor} + 1` })
+    .where(eq(accounts.id, accountId))
+    .returning({ cursor: accounts.assistantRrCursor });
+  return active![((row?.cursor ?? 1) - 1) % active!.length]!.id;
+}
 
 export type Conversation = typeof conversations.$inferSelect;
 
@@ -40,7 +61,18 @@ export async function loadOrCreateSession(
     })
     .onConflictDoNothing({ target: [conversations.accountId, conversations.leadId] })
     .returning();
-  if (inserted) return inserted;
+  if (inserted) {
+    // The pin is picked only after the insert wins, so a lost race never advances the cursor.
+    const assistantConfigId = await pickPin(tx, input.accountId);
+    if (assistantConfigId) {
+      const [pinned] = await tx.update(conversations)
+        .set({ assistantConfigId })
+        .where(eq(conversations.id, inserted.id))
+        .returning();
+      return pinned!;
+    }
+    return inserted;
+  }
 
   // Locked like the first read: without it two overlapping receives could both read
   // `meta` here and the later write would drop the other channel's route.

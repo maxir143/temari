@@ -56,6 +56,11 @@ Structure (relations, state machines) lives in model.md.
 - **Session memory** — short text fragments of durable facts (budget, zone, timing, stage moves) appended to a conversation after a turn by [compaction](domains/memory.md) and fed back to the assistant.
 - **Compaction** — turning finished turns into session memory fragments, so the next run reads facts instead of re-deriving them.
 - **Assistant state** — orthogonal to lead stage: `active | paused | handoff | opted_out`. Never merge it into the funnel stage; `opted_out` ends only by a human `lead.opt_in`.
+- **Assistant config** — a versioned set of closed knobs (goal, tone, required fields, handoff triggers, pace, scheduling and offers presets) that one assistant run reads. Each save is a new version; overwrite is the discouraged exception. Panel words: "Configuración del asistente", "Versión", "Activa", "En prueba".
+- **Active set** — the assistant config versions currently serving new conversations: one or more, split evenly by round-robin. Only `assistant_config.set_active` changes it.
+- **Pin** — the assistant config version a conversation was created with. A pin never moves on its own; only a manual repin or an overwrite moves it.
+- **Cutover** — the moment a conversation starts running on a different assistant config version; `conversations.context_from` marks it, and the model reads only messages after it plus session memory.
+- **Preset** — a named bundle of values for one assistant knob (`pace`, `scheduling`, `offers`), defined as constants in the contracts.
 - **Assistant run** — one fenced execution of the assistant for a lead, from an event trigger to lease release.
 - **Assistant lease** — a fenced per-lead claim held for one run, expiring by TTL; release is checked against the run id.
 - **Handoff** — the assistant stops and a human owns the conversation. Only a human command resumes the assistant.

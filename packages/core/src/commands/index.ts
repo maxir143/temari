@@ -6,6 +6,9 @@ import { apikeyIssueHandler } from './apikey-issue.ts';
 import { apikeyExchangeHandler, apikeySetupIssueHandler } from './apikey-setup.ts';
 import { appointmentBookHandler } from './appointment-book.ts';
 import { appointmentCancelHandler } from './appointment-cancel.ts';
+import { assistantConfigCreateHandler } from './assistant-config-create.ts';
+import { assistantConfigOverwriteHandler } from './assistant-config-overwrite.ts';
+import { assistantConfigSetActiveHandler } from './assistant-config-set-active.ts';
 import { createAuthOtpRequestHandler } from './auth-otp-request.ts';
 import { createAuthOtpVerifyHandler } from './auth-otp-verify.ts';
 import { connectionCreateHandler } from './connection-create.ts';
@@ -37,6 +40,7 @@ import { leadAssistantReleaseHandler } from './lead-assistant-release.ts';
 import { leadAssistantResumeHandler } from './lead-assistant-resume.ts';
 import { leadHandoffHandler } from './lead-handoff.ts';
 import { leadQualifyHandler } from './lead-qualify.ts';
+import { conversationAssistantRepinHandler } from './conversation-assistant-repin.ts';
 import { conversationRememberHandler } from './conversation-remember.ts';
 import { messageDeliveryHandler } from './message-delivery.ts';
 import { messageReceiveHandler } from './message-receive.ts';
@@ -132,6 +136,10 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'webhook.delete': webhookDeleteHandler,
     'webhook.fanout': webhookFanoutHandler,
     'lane.resume': laneResumeHandler,
+    'assistant_config.create': assistantConfigCreateHandler,
+    'assistant_config.overwrite': assistantConfigOverwriteHandler,
+    'assistant_config.set_active': assistantConfigSetActiveHandler,
+    'conversation.assistant_repin': conversationAssistantRepinHandler,
   } satisfies Record<CommandName, Handler>;
 }
 

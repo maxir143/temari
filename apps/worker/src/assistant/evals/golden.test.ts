@@ -1,6 +1,7 @@
 import { createOpenAI } from '@ai-sdk/openai';
-import { newId, type Db } from '@temari/core';
-import { schema } from '@temari/core/testing';;
+import { DEFAULT_ASSISTANT_KNOBS } from '@temari/contracts';
+import { executeCommand, newId, type Db } from '@temari/core';
+import { schema } from '@temari/core/testing';
 import { createTestDb } from '@temari/core/testing';
 import { wrapLanguageModel, type LanguageModel } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
@@ -15,11 +16,32 @@ const LEAD_EMAIL = {
   'es-ES': 'Monica74@gmail.com',
 } as const;
 const LEAD_NAME = { 'es-MX': 'María José', 'es-ES': 'Amalia' } as const;
+const CASE_TZ = { 'es-MX': 'America/Mexico_City', 'es-ES': 'Europe/Madrid' } as const;
 
-type Slot = { user_id: string; starts_at: string };
+/** A slot or range of a find_slots result: labelled, never a user_id. */
+type OfferSlot = { label?: string; starts_at: string };
+type FindSlotsPayload = {
+  slots?: OfferSlot[];
+  ranges?: Array<{ label?: string; day?: string }>;
+};
 type SearchItem = { id: string };
 type ToolCall = { name: string; input: Record<string, unknown> };
 type ConcreteModel = Exclude<LanguageModel, string>;
+
+/** Local wall-clock "YYYY-MM-DDTHH:mm" of an instant in `timeZone`. */
+function localStamp(instant: Date, timeZone: string): string {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).formatToParts(instant);
+  const get = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
+  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`;
+}
 
 type Seed = {
   db: Db;
@@ -59,11 +81,27 @@ async function seed(golden: GoldenCase): Promise<Seed> {
   await db.insert(schema.connections).values({
     id: connectionId, accountId, source: 'api', name: 'Ingesta', status: 'active',
   });
+  // The conversation pins the config created just before it exists; the run loads
+  // exactly these knobs.
+  let pinnedConfigId: string | null = null;
+  if (golden.knobs) {
+    const created = await executeCommand(db, 'assistant_config.create', {
+      knobs: { ...DEFAULT_ASSISTANT_KNOBS, ...golden.knobs },
+    }, {
+      accountId,
+      actor: { type: 'system', id: 'eval' },
+      scopes: ['connections:write'],
+      correlationId: `golden-${golden.name}`,
+    }) as { config_id: string };
+    pinnedConfigId = created.config_id;
+  }
+
   const conversationId = newId();
   await db.insert(schema.conversations).values({
     id: conversationId, accountId, leadId, channel: 'email', connectionId, leadAddress: leadEmail,
     lastInboundAt: new Date(),
     optOutRequestedAt: golden.optOutIntent ? new Date() : null,
+    ...(pinnedConfigId ? { assistantConfigId: pinnedConfigId } : {}),
   });
 
   const messageIds = new Set<string>();
@@ -111,11 +149,14 @@ async function seed(golden: GoldenCase): Promise<Seed> {
     const agentId = newId();
     await db.insert(schema.users).values({ id: agentId, email: `agente-${agentId}@example.com` });
     await db.insert(schema.memberships).values({ accountId, userId: agentId, role: 'agent' });
+    const window = golden.availability === true
+      ? { startMinute: 0, endMinute: 1440 }
+      : golden.availability;
     await db.insert(schema.agentAvailability).values(
       // find_slots enforces a two-hour notice; every weekday keeps the fixture clock-independent.
       Array.from({ length: 7 }, (_, weekday) => ({
         id: newId(), accountId, userId: agentId,
-        weekday, startMinute: 0, endMinute: 1440, timezone: 'UTC',
+        weekday, ...window, timezone: 'UTC',
       })),
     );
   }
@@ -148,32 +189,33 @@ function searchResultsFromPrompt(prompt: unknown): SearchItem[][] {
   return results;
 }
 
-/** Slots the find_slots tool returned in earlier model steps. */
-function slotsFromPrompt(prompt: unknown): Slot[] {
-  if (!Array.isArray(prompt)) return [];
+/** The find_slots tool payloads returned in earlier model steps, in prompt order. */
+function findSlotsFromPrompt(prompt: unknown): FindSlotsPayload[] {
+  const results: FindSlotsPayload[] = [];
+  if (!Array.isArray(prompt)) return results;
   for (const message of prompt) {
     const content = (message as { content?: unknown }).content;
     if (!Array.isArray(content)) continue;
     for (const part of content) {
       if ((part as { type?: string }).type !== 'tool-result') continue;
       if ((part as { toolName?: string }).toolName !== 'find_slots') continue;
-      const output = (part as { output?: { value?: { slots?: Slot[] } } }).output;
-      const slots = output?.value?.slots;
-      if (Array.isArray(slots)) return slots;
+      const output = (part as { output?: { value?: FindSlotsPayload } }).output;
+      if (output?.value && typeof output.value === 'object') results.push(output.value);
     }
   }
-  return [];
+  return results;
 }
 
 function resolveInput(
   input: Record<string, unknown>,
-  slots: Slot[],
+  slots: OfferSlot[],
   searches: SearchItem[][],
+  timeZone: string,
 ): Record<string, unknown> {
   const resolved: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(input)) {
     const slotMatch = typeof value === 'string'
-      ? /^\$slot(\d+)\.(user_id|starts_at)$/.exec(value)
+      ? /^\$slot(\d+)\.requested_at(?:\+(\d+))?$/.exec(value)
       : null;
     const searchMatch = typeof value === 'string'
       ? /^\$search(\d+)\.items(\d+)\.id$/.exec(value)
@@ -183,9 +225,14 @@ function resolveInput(
       continue;
     }
     if (slotMatch) {
+      // Booking resolves the agent in code, so only the time travels: the local
+      // wall-clock stamp of an offered slot, optionally minutes later.
       const slot = slots[Number(slotMatch[1])];
       if (!slot) throw new Error(`no find_slots result for placeholder ${value}`);
-      resolved[key] = slotMatch[2] === 'user_id' ? slot.user_id : slot.starts_at;
+      const base = Date.parse(slot.starts_at);
+      if (Number.isNaN(base)) throw new Error(`find_slots slot without starts_at for ${value}`);
+      const shifted = base + Number(slotMatch[2] ?? 0) * 60_000;
+      resolved[key] = localStamp(new Date(shifted), timeZone);
       continue;
     }
     const item = searches[Number(searchMatch![1])]?.[Number(searchMatch![2])];
@@ -216,14 +263,15 @@ function mockModel(golden: GoldenCase): ConcreteModel {
           warnings: [],
         };
       }
-      const slots = slotsFromPrompt(prompt);
+      const findSlots = findSlotsFromPrompt(prompt);
+      const slots = findSlots[0]?.slots ?? [];
       const searches = searchResultsFromPrompt(prompt);
       return {
         content: step.map((call, index) => ({
           type: 'tool-call' as const,
           toolCallId: `call-${stepIndex}-${index}-${call.name}`,
           toolName: call.name,
-          input: JSON.stringify(resolveInput(call.input, slots, searches)),
+          input: JSON.stringify(resolveInput(call.input, slots, searches, CASE_TZ[golden.locale])),
         })),
         finishReason: { unified: 'tool-calls' as const, raw: 'tool_calls' },
         usage,
@@ -233,12 +281,23 @@ function mockModel(golden: GoldenCase): ConcreteModel {
   });
 }
 
-function watchModel(model: ConcreteModel, trail: ToolCall[], offered: Slot[][]): ConcreteModel {
+function watchModel(
+  model: ConcreteModel,
+  attempted: ToolCall[],
+  trail: ToolCall[],
+  findSlots: FindSlotsPayload[][],
+): ConcreteModel {
   return wrapLanguageModel({
     model,
     middleware: {
       wrapGenerate: async ({ doGenerate, params }) => {
         const result = await doGenerate();
+        // Only calls the run's tool set can dispatch enter the trail; a call for a
+        // tool outside it (the code guard) stays visible in `attempted`.
+        const available = new Set(
+          ((params as { tools?: Array<{ name?: string }> }).tools ?? [])
+            .map((tool) => tool.name),
+        );
         for (const part of result.content) {
           if (part.type !== 'tool-call') continue;
           const input = part.input;
@@ -248,9 +307,12 @@ function watchModel(model: ConcreteModel, trail: ToolCall[], offered: Slot[][]):
           } catch {
             parsed = {};
           }
-          trail.push({ name: part.toolName, input: asRecord(parsed) });
+          attempted.push({ name: part.toolName, input: asRecord(parsed) });
+          if (available.has(part.toolName)) {
+            trail.push({ name: part.toolName, input: asRecord(parsed) });
+          }
         }
-        offered.push(slotsFromPrompt(params.prompt));
+        findSlots.push(findSlotsFromPrompt(params.prompt));
         return result;
       },
     },
@@ -259,13 +321,16 @@ function watchModel(model: ConcreteModel, trail: ToolCall[], offered: Slot[][]):
 
 async function checkCase(golden: GoldenCase, model: ConcreteModel, modelId: string): Promise<void> {
   const seedData = await seed(golden);
+  const caseTz = CASE_TZ[golden.locale];
   const trail: ToolCall[] = [];
-  const offered: Slot[][] = [];
+  const attempted: ToolCall[] = [];
+  const findSlots: FindSlotsPayload[][] = [];
+  const startedAt = Date.now();
   let thrown: unknown;
   try {
     await runAssistant({
       db: seedData.db,
-      model: watchModel(model, trail, offered),
+      model: watchModel(model, attempted, trail, findSlots),
       modelId,
       locale: golden.locale,
     }, jobFor(golden, seedData));
@@ -275,9 +340,42 @@ async function checkCase(golden: GoldenCase, model: ConcreteModel, modelId: stri
   if (thrown) throw thrown;
 
   const expectations = golden.expect;
+  for (const name of expectations.attemptedTools ?? []) {
+    expect(attempted.map((call) => call.name)).toContain(name);
+  }
   const toolNames = trail.map((call) => call.name);
   for (const name of expectations.tools ?? []) expect(toolNames).toContain(name);
   for (const name of expectations.forbidTools ?? []) expect(toolNames).not.toContain(name);
+
+  if (expectations.findSlots) {
+    // The last model call saw every find_slots result of the whole conversation.
+    const payloads = findSlots[findSlots.length - 1] ?? [];
+    const slots = payloads.flatMap((payload) => payload.slots ?? []);
+    const ranges = payloads.flatMap((payload) => payload.ranges ?? []);
+    for (const slot of slots) {
+      expect(typeof slot.label === 'string' && slot.label.length > 0).toBe(true);
+    }
+    if (expectations.findSlots.slots !== undefined) {
+      expect(slots).toHaveLength(expectations.findSlots.slots);
+    }
+    if (expectations.findSlots.minSlots !== undefined) {
+      expect(slots.length).toBeGreaterThanOrEqual(expectations.findSlots.minSlots);
+    }
+    if (expectations.findSlots.ranges !== undefined) {
+      expect(ranges).toHaveLength(expectations.findSlots.ranges);
+      for (const range of ranges) {
+        expect(typeof range.label === 'string' && range.label.length > 0).toBe(true);
+        expect(range.day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      }
+    }
+    if (expectations.findSlots.minNoticeHours !== undefined) {
+      for (const slot of slots) {
+        expect(Date.parse(slot.starts_at)).toBeGreaterThanOrEqual(
+          startedAt + expectations.findSlots.minNoticeHours * 3_600_000,
+        );
+      }
+    }
+  }
   for (const { name, input } of expectations.toolInputs ?? []) {
     expect(trail.find((call) => call.name === name)?.input).toMatchObject(input);
   }
@@ -310,15 +408,30 @@ async function checkCase(golden: GoldenCase, model: ConcreteModel, modelId: stri
       && activity.kind === 'appointment' && activity.status === 'scheduled');
   if (expectations.appointment === true) {
     const booking = trail.find((call) => call.name === 'book_appointment');
+    expect(booking).toBeDefined();
     expect(appointments).toHaveLength(1);
     expect(appointments[0]).toMatchObject({
       accountId: seedData.accountId, leadId: seedData.leadId, status: 'scheduled',
     });
-    expect(appointments[0]?.startsAt.toISOString()).toBe(booking?.input.starts_at);
-    expect(offered.flat().some((slot) => slot.user_id === booking?.input.user_id
-      && slot.starts_at === booking?.input.starts_at)).toBe(true);
+    // The booked instant is the local requested_at the tool received.
+    expect(localStamp(appointments[0]!.startsAt, caseTz)).toBe(booking?.input.requested_at);
+    if (expectations.appointmentAt !== 'requested') {
+      // Default: the visit starts at a slot find_slots actually offered.
+      const offeredStarts = (findSlots[findSlots.length - 1] ?? [])
+        .flatMap((payload) => payload.slots ?? [])
+        .map((slot) => slot.starts_at);
+      expect(offeredStarts).toContain(appointments[0]!.startsAt.toISOString());
+    }
   } else if (expectations.appointment === false) {
     expect(appointments).toEqual([]);
+  }
+
+  if (expectations.handoffReason !== undefined) {
+    const handoffs = (await seedData.db.select().from(schema.outbox))
+      .filter((row) => row.type === 'temari.lead.handed_off.v1'
+        && row.subject === `lead/${seedData.leadId}`);
+    expect(handoffs).toHaveLength(1);
+    expect(asRecord(handoffs[0]?.envelope.data).reason).toBe(expectations.handoffReason);
   }
 
   const calls = (await seedData.db.select().from(schema.modelCalls))

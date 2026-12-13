@@ -1,0 +1,236 @@
+import { DEFAULT_ASSISTANT_KNOBS } from '@temari/contracts';
+import { and, eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
+import {
+  accountA, accountB, apiKeyActor, context, freshDb, seedLead,
+} from '../conversations/test-support.ts';
+
+import { assistantConfigs, conversations } from '../db/schema.ts';
+import { executeCommand } from '../index.ts';
+import type { CommandContext } from '../pipeline.ts';
+import { executeQuery } from '../queries/pipeline.ts';
+
+function settingsCtx(accountId: string, scopes: CommandContext['scopes'] = ['connections:write']): CommandContext {
+  return {
+    accountId,
+    actor: apiKeyActor,
+    correlationId: 'assistant_config_test',
+    scopes,
+  };
+}
+
+async function activeVersions(db: Awaited<ReturnType<typeof freshDb>>, accountId: string): Promise<number[]> {
+  const rows = await db.select({ version: assistantConfigs.version })
+    .from(assistantConfigs)
+    .where(and(
+      eq(assistantConfigs.accountId, accountId),
+      eq(assistantConfigs.isActive, true),
+    ));
+  return rows.map((row) => row.version).sort((a, b) => a - b);
+}
+
+describe('assistant_config', () => {
+  it('creates versions 1, 2, 3 with replace and leaves exactly one active', async () => {
+    const db = await freshDb();
+    const v1 = await executeCommand(db, 'assistant_config.create', {
+      knobs: DEFAULT_ASSISTANT_KNOBS,
+    }, settingsCtx(accountA)) as { config_id: string; version: number };
+    expect(v1.version).toBe(1);
+
+    const v2 = await executeCommand(db, 'assistant_config.create', {
+      knobs: { ...DEFAULT_ASSISTANT_KNOBS, goal: 'qualify_only' },
+    }, settingsCtx(accountA)) as { config_id: string; version: number };
+    expect(v2.version).toBe(2);
+
+    const v3 = await executeCommand(db, 'assistant_config.create', {
+      activation: 'replace',
+    }, settingsCtx(accountA)) as { config_id: string; version: number };
+    expect(v3.version).toBe(3);
+
+    const list = await executeQuery(db, 'assistant_config.list', {}, settingsCtx(accountA)) as {
+      items: Array<{ version: number; is_active: boolean; knobs: { goal: string } }>;
+    };
+    expect(list.items.map((item) => item.version)).toEqual([3, 2, 1]);
+    expect(list.items.filter((item) => item.is_active).map((item) => item.version)).toEqual([3]);
+    expect(list.items[0]!.knobs.goal).toBe('book_visit');
+    expect(list.items[1]!.knobs.goal).toBe('qualify_only');
+  });
+
+  it('add keeps the current active versions and joins the new one; replace leaves one active', async () => {
+    const db = await freshDb();
+    await executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountA));
+    await executeCommand(db, 'assistant_config.create', {
+      activation: 'add',
+    }, settingsCtx(accountA));
+    expect(await activeVersions(db, accountA)).toEqual([1, 2]);
+
+    // Ending the test with replace leaves exactly one active.
+    await executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountA));
+    expect(await activeVersions(db, accountA)).toEqual([3]);
+  });
+
+  it('set_active sets exactly that set, rejects empty and foreign ids', async () => {
+    const db = await freshDb();
+    const v1 = await executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountA)) as { config_id: string };
+    const v2 = await executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountA)) as { config_id: string };
+
+    const result = await executeCommand(db, 'assistant_config.set_active', {
+      config_ids: [v2.config_id],
+    }, settingsCtx(accountA)) as { config_ids: string[] };
+    expect(result.config_ids).toEqual([v2.config_id]);
+    expect(await activeVersions(db, accountA)).toEqual([2]);
+
+    await expect(executeCommand(db, 'assistant_config.set_active', { config_ids: [] }, settingsCtx(accountA)))
+      .rejects.toMatchObject({ code: 'invalid_input' });
+
+    // A config id from another account must be refused.
+    await executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountB));
+    const [foreign] = await db.select({ id: assistantConfigs.id })
+      .from(assistantConfigs)
+      .where(eq(assistantConfigs.accountId, accountB));
+    await expect(executeCommand(db, 'assistant_config.set_active', {
+      config_ids: [v1.config_id, foreign!.id],
+    }, settingsCtx(accountA))).rejects.toMatchObject({ code: 'invalid_input' });
+    expect(await activeVersions(db, accountA)).toEqual([2]);
+  });
+
+  it('overwrite changes knobs in place, keeps the version and refuses a foreign config', async () => {
+    const db = await freshDb();
+    const created = await executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountA)) as {
+      config_id: string;
+      version: number;
+    };
+
+    const result = await executeCommand(db, 'assistant_config.overwrite', {
+      config_id: created.config_id,
+      knobs: { ...DEFAULT_ASSISTANT_KNOBS, tone: 'formal', offers: 'five' },
+    }, settingsCtx(accountA)) as { version: number };
+    expect(result.version).toBe(created.version);
+
+    const list = await executeQuery(db, 'assistant_config.list', {}, settingsCtx(accountA)) as {
+      items: Array<{ knobs: { tone: string | null; offers: string }; version: number }>;
+    };
+    expect(list.items[0]!.knobs.tone).toBe('formal');
+    expect(list.items[0]!.knobs.offers).toBe('five');
+    expect(list.items[0]!.version).toBe(created.version);
+
+    await expect(executeCommand(db, 'assistant_config.overwrite', {
+      config_id: '018f0000-0000-7000-8000-00000000ffff',
+      knobs: DEFAULT_ASSISTANT_KNOBS,
+    }, settingsCtx(accountA))).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('forbids a caller without the settings scope (agent role)', async () => {
+    const db = await freshDb();
+    await expect(executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountA, ['leads:write', 'leads:read'])))
+      .rejects.toMatchObject({ code: 'forbidden' });
+    await expect(executeQuery(db, 'assistant_config.list', {}, settingsCtx(accountA, ['leads:read'])))
+      .rejects.toMatchObject({ code: 'forbidden' });
+  });
+
+  it('repin sets the pin and context_from; foreign ids are rejected', async () => {
+    const db = await freshDb();
+    const v1 = await executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountA)) as {
+      config_id: string;
+    };
+    const v2 = await executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountA)) as {
+      config_id: string;
+    };
+    await executeCommand(db, 'assistant_config.set_active', { config_ids: [v1.config_id] }, settingsCtx(accountA));
+
+    const { leadId } = await seedLead(db, { leadPhone: '+5255711110000', leadEmail: 'repin0@example.com' });
+    await executeCommand(db, 'message.receive', { lead_id: leadId, body: 'hola' }, context(accountA));
+    const [session] = await db.select().from(conversations).where(eq(conversations.leadId, leadId));
+    expect(session!.assistantConfigId).toBe(v1.config_id);
+    expect(session!.contextFrom).toBeNull();
+
+    // Any version (active or not) is allowed; the cutover writes context_from.
+    const result = await executeCommand(db, 'conversation.assistant_repin', {
+      conversation_id: session!.id,
+      config_id: v2.config_id,
+    }, settingsCtx(accountA)) as { conversation_id: string; config_id: string };
+    expect(result).toEqual({ conversation_id: session!.id, config_id: v2.config_id });
+    const [repinned] = await db.select().from(conversations).where(eq(conversations.leadId, leadId));
+    expect(repinned!.assistantConfigId).toBe(v2.config_id);
+    expect(repinned!.contextFrom).not.toBeNull();
+
+    // A config id from another account must be refused.
+    await executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountB));
+    const [foreign] = await db.select({ id: assistantConfigs.id })
+      .from(assistantConfigs)
+      .where(eq(assistantConfigs.accountId, accountB));
+    await expect(executeCommand(db, 'conversation.assistant_repin', {
+      conversation_id: session!.id,
+      config_id: foreign!.id,
+    }, settingsCtx(accountA))).rejects.toMatchObject({ code: 'invalid_input' });
+    // A conversation of another account must be refused.
+    await expect(executeCommand(db, 'conversation.assistant_repin', {
+      conversation_id: '018f0000-0000-7000-8000-00000000ffff',
+      config_id: v1.config_id,
+    }, settingsCtx(accountA))).rejects.toMatchObject({ code: 'not_found' });
+    const [unchanged] = await db.select().from(conversations).where(eq(conversations.leadId, leadId));
+    expect(unchanged!.assistantConfigId).toBe(v2.config_id);
+  });
+
+  it('overwrite cuts over every conversation pinned to the version, not others', async () => {
+    const db = await freshDb();
+
+    // One conversation with a null pin, created before the account had any config.
+    const unpinned = await seedLead(db, { leadPhone: '+525572221003', leadEmail: 'ow3@example.com' });
+    await executeCommand(db, 'message.receive', { lead_id: unpinned.leadId, body: 'hola' }, context(accountA));
+
+    const created = await executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountA)) as {
+      config_id: string;
+    };
+
+    // One conversation pinned at creation, one repinned to the same version (existing
+    // cutover, overwritten to a later mark).
+    const pinned = await seedLead(db, { leadPhone: '+525572221001', leadEmail: 'ow1@example.com' });
+    await executeCommand(db, 'message.receive', { lead_id: pinned.leadId, body: 'hola' }, context(accountA));
+    const repinned = await seedLead(db, { leadPhone: '+525572221002', leadEmail: 'ow2@example.com' });
+    await executeCommand(db, 'message.receive', { lead_id: repinned.leadId, body: 'hola' }, context(accountA));
+    const [repinnedSession] = await db.select()
+      .from(conversations).where(eq(conversations.leadId, repinned.leadId));
+    await executeCommand(db, 'conversation.assistant_repin', {
+      conversation_id: repinnedSession!.id,
+      config_id: created.config_id,
+    }, settingsCtx(accountA));
+    const [afterRepin] = await db.select()
+      .from(conversations).where(eq(conversations.leadId, repinned.leadId));
+    const earlier = afterRepin!.contextFrom!;
+
+    await executeCommand(db, 'assistant_config.overwrite', {
+      config_id: created.config_id,
+      knobs: { ...DEFAULT_ASSISTANT_KNOBS, goal: 'qualify_only' },
+    }, settingsCtx(accountA));
+
+    const [afterPinned] = await db.select()
+      .from(conversations).where(eq(conversations.leadId, pinned.leadId));
+    expect(afterPinned!.contextFrom).not.toBeNull();
+    const [afterRepinned] = await db.select()
+      .from(conversations).where(eq(conversations.leadId, repinned.leadId));
+    expect(afterRepinned!.contextFrom!.getTime()).toBeGreaterThan(earlier.getTime());
+    const [afterUnpinned] = await db.select()
+      .from(conversations).where(eq(conversations.leadId, unpinned.leadId));
+    expect(afterUnpinned!.contextFrom).toBeNull();
+    expect(afterUnpinned!.assistantConfigId).toBeNull();
+  });
+
+  it('keeps accounts isolated: another account sees nothing and cannot touch rows', async () => {
+    const db = await freshDb();
+    const created = await executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountA)) as { config_id: string };
+
+    const listB = await executeQuery(db, 'assistant_config.list', {}, settingsCtx(accountB)) as {
+      items: unknown[];
+    };
+    expect(listB.items).toEqual([]);
+
+    await expect(executeCommand(db, 'assistant_config.overwrite', {
+      config_id: created.config_id,
+      knobs: DEFAULT_ASSISTANT_KNOBS,
+    }, settingsCtx(accountB))).rejects.toMatchObject({ code: 'not_found' });
+    await expect(executeCommand(db, 'assistant_config.set_active', {
+      config_ids: [created.config_id],
+    }, settingsCtx(accountB))).rejects.toMatchObject({ code: 'invalid_input' });
+  });
+});
