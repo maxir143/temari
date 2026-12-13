@@ -19,6 +19,11 @@ export const messageReceive = {
     lead_address: z.string().trim().min(1).max(320).optional(),
     /** Provider thread id, stored per channel on the session. */
     transport_ref: z.string().trim().min(1).max(300).optional(),
+  }).superRefine((input, ctx) => {
+    // The owned channel has no transport: a thread ref only fits an external channel.
+    if (input.channel === 'internal' && input.transport_ref !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['transport_ref'], message: 'the owned channel carries no transport_ref' });
+    }
   }),
   output: z.object({ message_id: z.uuid(), conversation_id: z.uuid() }),
 } as const;
@@ -30,7 +35,7 @@ export const messageReply = {
     lead_id: z.uuid(),
     body,
     reply_to_message_id: z.uuid().optional(),
-    /** Defaults to the session's first-seen channel. */
+    /** Defaults to the lead's last inbound message channel. */
     channel: MessageChannel.optional(),
   }),
   output: z.object({ message_id: z.uuid(), conversation_id: z.uuid() }),

@@ -6,6 +6,7 @@ import {
   context,
   freshDb,
   seedLead,
+  systemActor,
   userActor,
 } from '../conversations/test-support.ts';
 import type { Db } from '../db/client.ts';
@@ -181,5 +182,18 @@ describe('message.receive transport dedup', () => {
       .from(outbox)
       .where(eq(outbox.type, 'temari.message.received.v1'));
     expect(received).toHaveLength(2);
+  });
+});
+
+describe('message.receive transport_ref guard', () => {
+  it('rejects a thread ref on the owned channel before persistence', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await expect(executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'hola', transport_ref: 'wa_thread_1' },
+      context(accountA, systemActor),
+    )).rejects.toMatchObject({ code: 'invalid_input' });
   });
 });

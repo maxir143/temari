@@ -73,3 +73,6 @@ export type PropertyLabels = z.infer<typeof PropertyLabels>;
 
 export const ConnectionSource = z.enum(['csv', 'api']);
 export type ConnectionSource = z.infer<typeof ConnectionSource>;
+/** Read-side sources: creates stay api|csv, but vendors can ingest on every channel. */
+export const ConnectionSourceRead = z.enum(['csv', 'api', 'whatsapp', 'sms', 'email']);
+export type ConnectionSourceRead = z.infer<typeof ConnectionSourceRead>;
