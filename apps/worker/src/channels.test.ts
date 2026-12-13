@@ -6,16 +6,19 @@ import { drainOnce } from './drain.ts';
 import { createMappers } from './mappers.ts';
 import { createSubscribers } from './subscribers.ts';
 
-// The claim->load window cannot be produced from the outside: break the load on demand.
-const loadOverride = vi.hoisted(() => ({ fail: false, throwError: false }));
+// The claim now carries the load, so a load failure is a throw from the claim: break it
+// on demand to prove the message stays claimable for the outbox retry.
+const claimOverride = vi.hoisted(() => ({ throwError: false }));
 
 vi.mock('@temari/core', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@temari/core')>();
   return {
     ...actual,
-    loadOutboundDelivery: async (...args: Parameters<typeof actual.loadOutboundDelivery>) => {
-      if (loadOverride.throwError) throw new Error('load failed');
-      return loadOverride.fail ? null : actual.loadOutboundDelivery(...args);
+    claimOutboundDelivery: async (
+      ...args: Parameters<typeof actual.claimOutboundDelivery>
+    ) => {
+      if (claimOverride.throwError) throw new Error('load failed');
+      return actual.claimOutboundDelivery(...args);
     },
   };
 });
@@ -96,8 +99,7 @@ describe('outbound channel delivery', () => {
   let db: Db;
 
   beforeEach(async () => {
-    loadOverride.fail = false;
-    loadOverride.throwError = false;
+    claimOverride.throwError = false;
     db = await createTestDb();
   });
 
@@ -253,9 +255,9 @@ describe('outbound channel delivery', () => {
     expect((await outboxRows(db)).map((row) => row.type)).toContain('temari.message.failed.v1');
   });
 
-  it('hands the claim back when the message cannot be loaded', async () => {
+  it('keeps the message queued and retries the event when the claim throws', async () => {
     const { messageId } = await seedQueuedWhatsappReply(db);
-    loadOverride.fail = true;
+    claimOverride.throwError = true;
     const subscribers = createSubscribers({
       db,
       mailer: { send: vi.fn() },
@@ -265,27 +267,8 @@ describe('outbound channel delivery', () => {
 
     await drainOnce(db, subscribers);
 
-    // The retry finds the message claimable again instead of stuck in `sending`.
-    expect(await messageRow(db, messageId)).toMatchObject({ status: 'queued' });
-    expect(await outboundRequestedRow(db)).toMatchObject({
-      status: 'queued',
-      lastError: 'outbound message not found',
-    });
-  });
-
-  it('hands the claim back when the pre-send load throws', async () => {
-    const { messageId } = await seedQueuedWhatsappReply(db);
-    loadOverride.throwError = true;
-    const subscribers = createSubscribers({
-      db,
-      mailer: { send: vi.fn() },
-      mappers: createMappers(),
-      senders: createFakeSenders(),
-    });
-
-    await drainOnce(db, subscribers);
-
-    // The throw happens before the provider is called, so the claim must not stay taken.
+    // The claim transaction rolled back, so the retry finds the message claimable again
+    // instead of stuck in `sending` with the event already done.
     expect(await messageRow(db, messageId)).toMatchObject({ status: 'queued' });
     expect(await outboundRequestedRow(db)).toMatchObject({
       status: 'queued',

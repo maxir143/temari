@@ -17,7 +17,6 @@ import {
   CommandError,
   executeCommand,
   loadInboundRecord,
-  loadOutboundDelivery,
   releaseOutboundClaim,
   type CommandContext,
   type Db,
@@ -142,7 +141,9 @@ export function createSubscribers({
         if (!accountId) throw new Error('outbound event has no account');
 
         // The claim is the only gate: an opt-out committed after the reply queued
-        // cancels the send here instead of losing a race with the provider call.
+        // cancels the send here instead of losing a race with the provider call. It also
+        // reads what the sender needs, in the same transaction, so a load failure rolls
+        // the claim back and the outbox retries.
         const claim = await claimOutboundDelivery(db, accountId, message_id);
         const ctx: CommandContext = {
           accountId,
@@ -151,7 +152,7 @@ export function createSubscribers({
         };
         // A pending opt-out has not failed the message yet: record it, or the row
         // would sit queued until the lead resolves a request nobody can see.
-        if (claim === 'opted_out') {
+        if (claim.result === 'opted_out') {
           await executeCommand(db, 'message.delivery', {
             message_id,
             status: 'failed',
@@ -159,30 +160,11 @@ export function createSubscribers({
           }, ctx, handlers);
           return;
         }
-        if (claim !== 'claimed') return;
+        if (claim.result !== 'claimed') return;
+        const { delivery } = claim;
 
-        // Only the pre-send load releases the claim: nothing has reached the provider yet.
-        // A sender failure below stays unreleased on purpose: the provider may have accepted it.
-        let delivery: Awaited<ReturnType<typeof loadOutboundDelivery>>;
-        try {
-          delivery = await loadOutboundDelivery(db, accountId, message_id);
-        } catch (error) {
-          // A release failure must not mask the load error the outbox retries on.
-          try {
-            await releaseOutboundClaim(db, accountId, message_id);
-          } catch (releaseError) {
-            console.error(
-              JSON.stringify({ event: 'outbound.release_failed', message_id, error: String(releaseError) }),
-            );
-          }
-          throw error;
-        }
-        if (!delivery) {
-          // Hand the claim back and let the outbox retry: returning done would scrub
-          // the event and strand the message in `queued` with nothing left to dispatch it.
-          await releaseOutboundClaim(db, accountId, message_id);
-          throw new Error('outbound message not found');
-        }
+        // Only a retryable sender failure hands the claim back: it proved the provider
+        // refused. Any other failure fails the message itself.
         // The route was captured when the reply queued: a later inbound on another
         // channel must not move this send onto that channel's connection or address.
         const conversation = {

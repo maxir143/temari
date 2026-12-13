@@ -54,14 +54,19 @@ async function loadWithinTenant(
 }
 
 /**
- * Why a claim answered what it did. `opted_out` is distinct because the caller must
- * still record the failure: a silent skip would leave the message queued forever.
+ * What the claim answered. `opted_out` is distinct because the caller must still record
+ * the failure: a silent skip would leave the message queued forever.
  */
-export type OutboundClaim = 'claimed' | 'denied' | 'opted_out';
+export type OutboundClaim =
+  | { result: 'claimed'; delivery: OutboundDelivery }
+  | { result: 'denied' }
+  | { result: 'opted_out' };
 
 /**
- * The dispatch claim: one transaction decides who may call the sender. A cancelled
- * (failed, opted-out) message loses here, so a send the lead cancelled never happens.
+ * The dispatch claim: one transaction decides who may call the sender and reads what the
+ * sender needs. A cancelled (failed, opted-out) message loses here, so a send the lead
+ * cancelled never happens; a throw anywhere here rolls the claim back, so the message stays
+ * `queued` and the outbox retries instead of stranding it in `sending`.
  */
 export async function claimOutboundDelivery(
   db: Db,
@@ -73,6 +78,10 @@ export async function claimOutboundDelivery(
       .select({
         status: messages.status,
         sentBy: messages.sentBy,
+        body: messages.body,
+        channel: messages.channel,
+        conversationId: conversations.id,
+        conversationChannel: conversations.channel,
         assistantState: leads.assistantState,
         optOutRequestedAt: conversations.optOutRequestedAt,
       })
@@ -91,16 +100,30 @@ export async function claimOutboundDelivery(
       // takes no other row, so it cannot form a cycle with `message.reply` or
       // `lead.opt_out`, which hold the lead first; the queued message is what serializes.
       .for('update', { of: [messages] });
-    if (!row || row.status !== 'queued') return 'denied';
+    if (!row || row.status !== 'queued') return { result: 'denied' };
     // The same gate `message.reply` applies, re-checked inside the claim: a final opt-out
     // blocks every sender, an open intent only the assistant (a human may still answer).
-    if (row.assistantState === 'opted_out') return 'opted_out';
-    if (row.optOutRequestedAt && row.sentBy.type === 'assistant') return 'opted_out';
+    if (row.assistantState === 'opted_out') return { result: 'opted_out' };
+    if (row.optOutRequestedAt && row.sentBy.type === 'assistant') return { result: 'opted_out' };
 
     await tx.update(messages)
       .set({ status: 'sending', updatedAt: new Date() })
       .where(and(eq(messages.id, messageId), eq(messages.accountId, accountId)));
-    return 'claimed';
+
+    // Read inside the same transaction as the status change: a load failure must not
+    // leave a claimed message nobody dispatches.
+    return {
+      result: 'claimed',
+      delivery: {
+        message: {
+          id: messageId,
+          channel: row.channel,
+          body: row.body,
+          status: row.status,
+        },
+        conversation: { id: row.conversationId, channel: row.conversationChannel },
+      },
+    };
   });
 }
 

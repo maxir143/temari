@@ -144,6 +144,11 @@ async function assertLeaseReleased(seedData: Seed) {
   });
 }
 
+/** The durable facts this lead carries, as stored by `conversation.remember`. */
+async function memoryFragments(seedData: Seed): Promise<string[]> {
+  return (await seedData.db.select().from(schema.conversationMemories)).map((row) => row.text);
+}
+
 type HistoryRow = {
   direction: 'inbound' | 'outbound';
   body: string;
@@ -210,6 +215,16 @@ describe('runAssistant', () => {
   });
 
   it('hands off when the model calls handoff', async () => {
+    await addHistory(seedData, [{
+      direction: 'inbound',
+      body: 'Hola, ¿tienen algo en Polanco?',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    await seedData.db.update(schema.leads).set({
+      attributes: { qualification: { budget_max: 2000000, currency: 'MXN' } },
+    });
     const result = await runAssistant({
       db: seedData.db,
       model: modelWith(toolStep([toolCall('handoff', { reason: 'pide una persona' })])),
@@ -218,6 +233,8 @@ describe('runAssistant', () => {
 
     expect(result).toEqual({ status: 'handed_off' });
     expect((await leadState(seedData)).assistantState).toBe('handoff');
+    // A handed-off lead gets no more turns, so this turn's facts must land now.
+    expect(await memoryFragments(seedData)).toContain('presupuesto máximo: 2,000,000 MXN');
     await assertLeaseReleased(seedData);
   });
 
@@ -331,6 +348,32 @@ describe('runAssistant', () => {
     await assertLeaseReleased(booked);
   });
 
+  it('compacts the turn that booked a visit', async () => {
+    const booking = await seed({ agent: true });
+    await addHistory(booking, [{
+      direction: 'inbound',
+      body: '¿Puedo ver el lunes?',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    await booking.db.update(schema.leads).set({
+      attributes: { qualification: { budget_max: 2000000, currency: 'MXN' } },
+    });
+    const model = modelWith(
+      toolStep([toolCall('book_appointment', {
+        user_id: booking.agentId, starts_at: '2030-01-07T10:00:00Z',
+      })]),
+      textStep('Listo, te espero el lunes.'),
+    );
+
+    const result = await runAssistant({ db: booking.db, model, modelId: MODEL_ID }, jobFor(booking));
+
+    expect(result).toEqual({ status: 'handed_off' });
+    // A booked visit leaves the assistant loop, so its facts must land now.
+    expect(await memoryFragments(booking)).toContain('presupuesto máximo: 2,000,000 MXN');
+  });
+
   it('hands off a booked visit even when the memory write throws', async () => {
     const booking = await seed({ agent: true });
     const model = modelWith(
@@ -364,6 +407,28 @@ describe('runAssistant', () => {
     expect(await outbound()).toHaveLength(1);
   });
 
+  it('compacts an empty reply before handing off', async () => {
+    const empty = await seed();
+    await addHistory(empty, [{
+      direction: 'inbound',
+      body: 'Hola, ¿sigue disponible?',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    await empty.db.update(schema.leads).set({
+      attributes: { qualification: { budget_max: 2000000, currency: 'MXN' } },
+    });
+
+    expect(await runAssistant({
+      db: empty.db, model: modelWith(textStep('')), modelId: MODEL_ID,
+    }, jobFor(empty))).toEqual({ status: 'handed_off' });
+
+    // An empty reply leaves the assistant loop, so its facts must land now.
+    expect((await leadState(empty)).assistantState).toBe('handoff');
+    expect(await memoryFragments(empty)).toContain('presupuesto máximo: 2,000,000 MXN');
+  });
+
   it('hands off an empty reply even when the memory write throws', async () => {
     const empty = await seed();
     await addHistory(empty, [{
@@ -385,10 +450,10 @@ describe('runAssistant', () => {
       'conversation.remember': remember,
     };
 
-    // The handoff runs before compaction, so the throw cannot skip it.
-    expect(await runAssistant({
+    // The handoff runs first, so the throw cannot skip it: the loss is the fragments only.
+    await expect(runAssistant({
       db: empty.db, model: modelWith(textStep('')), modelId: MODEL_ID, handlers,
-    }, jobFor(empty))).toEqual({ status: 'handed_off' });
+    }, jobFor(empty))).rejects.toThrow('memory down');
 
     expect((await leadState(empty)).assistantState).toBe('handoff');
     const outbound = () => empty.db.select().from(schema.messages)

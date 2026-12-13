@@ -554,8 +554,12 @@ export async function runAssistant(
       }, assistantCtx, deps.handlers);
     }
 
-    // A handoff the model already executed needs no compaction.
-    if (handedOff) return { status: 'handed_off' };
+    // A handoff the model already executed still compacts: a later inbound must not lose
+    // this turn's facts. The handoff came first, so a compaction throw cannot skip it.
+    if (handedOff) {
+      await compact();
+      return { status: 'handed_off' };
+    }
 
     // A booked visit ends the automated funnel: a human confirms the details. The handoff
     // runs before compaction so a compaction throw cannot skip it. Accepted limitation: the
@@ -573,6 +577,7 @@ export async function runAssistant(
           fragments: ['visita agendada'],
         }, assistantCtx, deps.handlers);
       }
+      await compact();
       return { status: 'handed_off' };
     }
 
@@ -583,6 +588,7 @@ export async function runAssistant(
         lead_id: job.leadId,
         reason: 'assistant produced no text',
       }, assistantCtx, deps.handlers);
+      await compact();
       return { status: 'handed_off' };
     }
 
