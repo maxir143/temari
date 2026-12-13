@@ -98,7 +98,7 @@ function toolStep(calls: ReturnType<typeof toolCall>[]) {
   };
 }
 
-function modelWith(...steps: ReturnType<typeof toolStep>[]) {
+function modelWith(...steps: Array<ReturnType<typeof toolStep> | ReturnType<typeof textStep>>) {
   const remaining = [...steps];
   return new MockLanguageModelV4({
     modelId: MODEL_ID,
@@ -849,6 +849,40 @@ describe('runAssistant', () => {
     expect((await leadState(seedData)).attributes).toMatchObject({
       qualification: { kind: 'unit', subtype: 'apartment' },
     });
+  });
+
+  it('compacts durable facts after every turn without duplicating them', async () => {
+    await seedData.db.update(schema.leads).set({
+      attributes: { qualification: { budget_max: 5000000, currency: 'MXN' } },
+    });
+    const turn = () => runAssistant({
+      db: seedData.db,
+      model: modelWith(textStep('¿En qué zona buscas?')),
+      modelId: MODEL_ID,
+    }, jobFor(seedData));
+
+    expect(await turn()).toEqual({ status: 'replied' });
+    const first = await seedData.db.select().from(schema.conversationMemories);
+    expect(first.map((row) => row.text)).toContain('presupuesto máximo: 5,000,000 MXN');
+
+    // Same facts on the next turn: the fragment is already stored, so nothing repeats.
+    expect(await turn()).toEqual({ status: 'replied' });
+    const second = await seedData.db.select().from(schema.conversationMemories);
+    const texts = second.map((row) => row.text);
+    expect(texts.filter((text) => text === 'presupuesto máximo: 5,000,000 MXN')).toHaveLength(1);
+    expect(new Set(texts).size).toBe(texts.length);
+  });
+
+  it('lists the lead thread through the list_messages tool, capped by limit', async () => {
+    await addHistory(seedData, [
+      { direction: 'inbound', body: 'mensaje viejo', status: 'received', sentBy: { type: 'system', id: 'test' }, createdAt: new Date('2026-01-01T10:00:00Z') },
+      { direction: 'inbound', body: 'mensaje nuevo', status: 'received', sentBy: { type: 'system', id: 'test' }, createdAt: new Date('2026-01-01T11:00:00Z') },
+    ]);
+
+    const output = await toolOutput(seedData, { name: 'list_messages', input: { limit: 1 } });
+    expect(output).toMatchObject({ ok: true });
+    expect((output?.messages as Array<{ body: string }>).map((message) => message.body))
+      .toEqual(['mensaje nuevo']);
   });
 });
 

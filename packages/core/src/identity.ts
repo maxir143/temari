@@ -62,6 +62,8 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'lead.qualify': 'leads:write',
   'message.receive': 'leads:write',
   'message.reply': 'leads:write',
+  // Only the worker and a transport receipt write a delivery state.
+  'message.delivery': 'system',
   'conversation.remember': 'leads:write',
   'lead.assistant_claim': 'internal',
   'lead.assistant_release': 'internal',

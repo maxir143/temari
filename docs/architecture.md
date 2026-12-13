@@ -5,7 +5,7 @@ Terms are defined in `docs/glossary.md`. This doc sets out the system shape and 
 ## Shape
 
 ```
-   sources (CSV import, public API)                      channels: none today
+   sources (CSV import, public API)              channels: whatsapp, sms, email
         │ ingest                                                  ▲
         ▼                                                        │
   [ingestion] raw inbound record → mapping ──┐                   │
@@ -16,7 +16,9 @@ Terms are defined in `docs/glossary.md`. This doc sets out the system shape and 
 assistant ┘  (the assistant is just another actor)
 ```
 
-Temari ships no vendor connectors. The conversation is Temari's own entity, one session per lead on the `internal` channel, and the assistant answers there; a transport (email, SMS, WhatsApp, phone) adapts over it later and adds no agent logic. Lead and property intake is the CSV import and the public API commands, and OTP mail prints to the worker log. Outbound webhooks are Temari's own HMAC delivery, not a vendor channel.
+Temari ships no vendor connectors: the whatsapp, sms and email transports are mappers and senders with a fake implementation, no credentials and no vendor HTTP. The conversation is Temari's own entity, one session per lead, and the assistant answers on it; a transport adapts over it and adds no agent logic. Lead and property intake is the CSV import and the public API commands, and OTP mail prints to the worker log. Outbound webhooks are Temari's own HMAC delivery, not a vendor channel.
+
+Inbound a transport payload resolves the lead from the address and calls `message.receive`; outbound an external-channel reply is stored `queued`, delivered by a worker subscriber on the `send:<connection_id>` lane through that channel's sender, and its receipt is written by `message.delivery`. The `internal` channel still delivers on write.
 
 - **Apps:** `api` (HTTP and webhook receivers; MCP planned), `worker` (outbox drainer and schedules), `panel` (SPA), `landing` (static site).
 - **Packages:** `core` (domain modules and commands), `contracts` (zod schemas for commands, queries and events; the only code panel and backend share), `adapters/*`.
@@ -33,7 +35,7 @@ Temari ships no vendor connectors. The conversation is Temari's own entity, one 
 | activities | `appointment.book`, `appointment.cancel`, `availability.set`; `activity.schedule`, `activity.log`, `activity.complete` (planned) | reminders, calendar sync, notifications |
 | inventory | `property.upsert`, `property.merge`, `property.get`, `property.list`, `project.upsert`, `project.get`, `project.list` | external-ref dedupe, parent and project rules, financials, catalog-checked specs, inheritance, media/document/party side effects |
 | vocabulary | `vocabulary.set`, `vocabulary.reset`, `vocabulary.get` | base dictionaries, account overrides, lookup |
-| conversations | `message.receive`, `message.reply`, `conversation.remember` | one session per lead, opt-out gate, session memory; a transport adds a sender |
+| conversations | `message.receive`, `message.reply`, `message.delivery`, `conversation.remember` | one session per lead, channel per message, opt-out gate, delivery state machine, session memory; a transport adds a sender |
 | assistant | `assistant.run(lead)`, `assistant.ask(prompt, scope)` (planned) | prompts, model routing, tools, guardrails, evals |
 | ingestion | `source.connect`, `inbound.accept(raw)` | raw storage, hash dedup, mapping, replay |
 | delivery | (no commands; consumes the outbox) | retries, backoff, lane breaker, webhook HMAC signing |
@@ -112,7 +114,7 @@ Each decision states the problem, the choice and what must stay aligned.
   - Problem: brokers and cron-to-HTTP added failure modes. axia needed zombie, orphan and rescue jobs.
   - Choice: a transactional outbox drained with `SKIP LOCKED`. This is proven in nolab-marketplace.
   - Keep aligned: a side effect is never run inside a request.
-- **D3. Neutral core, vendor adapters.** No vendor code ships today; the rule holds for the next one: `adapters/` holds it, `core` sees neutral shapes only.
+- **D3. Neutral core, vendor adapters.** Only fake channel transports ship today; the rule holds for the next one: `adapters/` holds it, `core` sees neutral shapes only.
   - Problem: Zoho, EasyBroker and Meta vocabulary leaked into the core in both nolab repos.
   - Choice: adapters translate at the edge.
   - Keep aligned: deleting an adapter directory compiles and needs no migration.

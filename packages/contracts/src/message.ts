@@ -33,5 +33,27 @@ export const ConversationMeta = z.strictObject({
   /** True when a reply is not a round trip (mail, SMS): a turn must not wait on it. */
   async_delivery: z.boolean().optional(),
   transport_ref: z.string().max(300).optional(),
+  /**
+   * Provider thread per channel, so one session can carry several transports.
+   * shortcut: transport[channel] only holds the provider thread ref, upgrade when a channel needs more.
+   */
+  transport: z.strictObject({
+    whatsapp: z.string().max(300).optional(),
+    sms: z.string().max(300).optional(),
+    email: z.string().max(300).optional(),
+  }).optional(),
 });
 export type ConversationMeta = z.infer<typeof ConversationMeta>;
+
+/**
+ * One inbound message after the transport translated it: the neutral shape
+ * `message.receive` needs, plus the address the transport knows instead of a lead id.
+ */
+export const InboundMessage = z.strictObject({
+  channel: MessageChannel,
+  from_address: z.string().trim().min(1).max(320),
+  body: z.string().trim().min(1).max(4000),
+  transport_message_id: z.string().trim().min(1).max(300).optional(),
+  transport_ref: z.string().trim().min(1).max(300).optional(),
+});
+export type InboundMessage = z.infer<typeof InboundMessage>;

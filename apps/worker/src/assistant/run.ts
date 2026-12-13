@@ -34,6 +34,7 @@ import {
 import { z } from 'zod';
 import { durableFacts } from './memory.ts';
 import { REPLY_PROMPT } from './prompts.ts';
+import { listMessages, listMessagesInput, searchMessages, searchMessagesInput } from './thread.ts';
 
 type PropertyCard = z.infer<typeof propertySearch.output>['items'][number];
 type PropertyGetOutput = z.infer<typeof propertyGet.output>;
@@ -167,15 +168,9 @@ export async function runAssistant(
     const labels = new Map(vocabulary.entries.map((entry) => [entry.key, entry.label]));
     const label = (key: string): string | undefined => labels.get(key);
 
-    // Compaction: durable facts of the turns so far, so the next turn reads a summary
-    // instead of re-deriving them from the history.
+    // Compaction runs after every turn, not before it: the session keeps the record and
+    // the fragments are appended once the turn's facts are known. Repeats store nothing.
     const facts = durableFacts(context, vocabulary.entries);
-    if (facts.length > 0 && context.conversations.length > 0) {
-      await executeCommand(deps.db, 'conversation.remember', {
-        lead_id: job.leadId,
-        fragments: facts,
-      }, assistantCtx, deps.handlers);
-    }
 
     let handedOff = false;
     let optedOut = false;
@@ -399,6 +394,20 @@ export async function runAssistant(
           return result;
         }),
       }),
+      list_messages: tool({
+        description:
+          'Lista los mensajes más recientes de esta conversación, del más nuevo al más viejo.',
+        inputSchema: listMessagesInput,
+        execute: guarded(async (input) =>
+          listMessages({ db: deps.db, ctx: readCtx, leadId: job.leadId }, input)),
+      }),
+      search_messages: tool({
+        description:
+          'Busca un término en el texto de los mensajes de esta conversación.',
+        inputSchema: searchMessagesInput,
+        execute: guarded(async (input) =>
+          searchMessages({ db: deps.db, ctx: readCtx, leadId: job.leadId }, input)),
+      }),
     };
     const tools = optOutPending
       ? { opt_out: allTools.opt_out, handoff: allTools.handoff }
@@ -511,13 +520,23 @@ export async function runAssistant(
 
     if (optedOut) return { status: 'opted_out' };
 
-    // The reply is the delivered message on the owned conversation: there is no queue.
+    // The reply lands through message.reply: internal stores sent, a channel transport queues.
     const reply = completion.text.trim();
-    if (reply !== '' && !optOutPending) {
+    const replied = reply !== '' && !optOutPending;
+    if (replied) {
       await executeCommand(deps.db, 'message.reply', {
         lead_id: job.leadId,
         body: reply,
         ...(newestInbound ? { reply_to_message_id: newestInbound.id } : {}),
+      }, assistantCtx, deps.handlers);
+    }
+
+    // Every turn compacts. The reply above is what creates a session on first contact,
+    // so a lead with no session yet has nothing to append to.
+    if (facts.length > 0 && (replied || context.conversations.length > 0)) {
+      await executeCommand(deps.db, 'conversation.remember', {
+        lead_id: job.leadId,
+        fragments: facts,
       }, assistantCtx, deps.handlers);
     }
 

@@ -25,7 +25,7 @@ export function ChatPage() {
     refetchInterval: 10_000,
   });
   const selected = leadId ?? leads.data?.items[0]?.id ?? null;
-  const messages = useLeadMessages(selected ?? '', selected !== null);
+  const messages = useLeadMessages(selected ?? '', {}, selected !== null);
 
   const send = useMutation({
     mutationFn: (input: { lead_id: string; text: string }) =>

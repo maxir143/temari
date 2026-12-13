@@ -7,7 +7,7 @@ must not be implemented without a milestone of its own.
 ## In-session memory (built)
 
 - **The session, not a summary, is the record** — one conversation per lead holds every turn; the large-context model is the primary reason history is not truncated.
-- **Compaction runs after a turn, not inside the model call** — `durableFacts` reads the lead's qualification, stage and assistant state and returns short text fragments; `conversation.remember` appends them. A turn stays one model request.
+- **Compaction runs after every turn, not inside the model call** — `durableFacts` reads the lead's qualification, stage and assistant state and returns short text fragments; `conversation.remember` appends them after each turn, so a fact stored early never waits for a threshold. A turn stays one model request.
 - **Fragments are durable facts only** — budget, currency, zone, timing, property type, stage, a booked visit. Never chat text, never a model paraphrase.
 - **Repeats are ignored** — `conversation.remember` skips a fragment already stored, so re-stating a fact every run is safe and idempotent.
 - **The context builder reads the newest 50 fragments** — appended into the `<lead_data>` block as `memoria`, never into the system prompt, so a fragment stays data.

@@ -1,4 +1,4 @@
-import { RetryableError } from '@temari/adapters';
+import { RetryableError, type ChannelSenders, type MessageChannel } from '@temari/adapters';
 import {
   accountFromSource,
   authOtpRequestedV1,
@@ -6,6 +6,7 @@ import {
   inboundReceivedV1,
   inboundTransformedV1,
   isInternalEvent,
+  messageOutboundRequestedV1,
   webhookDeliveryRequestedV1,
   type CommandName,
   type EventEnvelope,
@@ -15,6 +16,7 @@ import {
   CommandError,
   executeCommand,
   loadInboundRecord,
+  loadOutboundDelivery,
   type CommandContext,
   type Db,
   type Handler,
@@ -47,6 +49,7 @@ export function createSubscribers({
   mailer,
   db,
   mappers,
+  senders,
   secretsKey,
   assistant,
   webhook,
@@ -55,6 +58,7 @@ export function createSubscribers({
   mailer: Mailer;
   db: Db;
   mappers: Mappers;
+  senders?: ChannelSenders;
   secretsKey?: SecretKey;
   assistant?: Omit<AssistantSubscriberDeps, 'db'>;
   webhook?: WebhookSubscriberConfig;
@@ -114,7 +118,7 @@ export function createSubscribers({
           await transform({ error: reason.slice(0, 500) });
           return;
         }
-        const variant = 'lead' in neutral || 'property' in neutral
+        const variant = 'lead' in neutral || 'property' in neutral || 'message' in neutral
           ? neutral
           : { lead: neutral };
         try {
@@ -126,6 +130,55 @@ export function createSubscribers({
           }
           throw error;
         }
+      },
+    ],
+    'temari.message.outbound_requested.v1': [
+      async (envelope) => {
+        const { message_id } = messageOutboundRequestedV1.data.parse(envelope.data);
+        const accountId = accountFromSource(envelope.source);
+        if (!accountId) throw new Error('outbound event has no account');
+
+        const delivery = await loadOutboundDelivery(db, accountId, message_id);
+        if (!delivery) throw new Error('outbound message not found');
+        // Already dispatched, failed or delivered: an outbox retry must not send twice.
+        if (delivery.message.status !== 'queued') return;
+
+        const ctx: CommandContext = {
+          accountId,
+          actor: { type: 'system', id: 'worker' },
+          correlationId: envelope.id,
+        };
+        const sender = senders?.[delivery.message.channel as MessageChannel];
+        if (!sender) {
+          await executeCommand(db, 'message.delivery', {
+            message_id,
+            status: 'failed',
+            error: `no sender for ${delivery.message.channel}`,
+          }, ctx, handlers);
+          return;
+        }
+
+        let transportMessageId: string;
+        try {
+          ({ transportMessageId } = await sender.send(delivery.conversation, delivery.message));
+        } catch (error) {
+          // A transient provider failure retries the lane; anything else fails the message now.
+          if (error instanceof RetryableError) throw error;
+          const reason = error instanceof Error ? error.message : String(error);
+          await executeCommand(db, 'message.delivery', {
+            message_id,
+            status: 'failed',
+            error: reason.slice(0, 500),
+          }, ctx, handlers);
+          return;
+        }
+
+        // shortcut: the message stays queued while the sender runs (no sending write), add it with a real provider timeout.
+        await executeCommand(db, 'message.delivery', {
+          message_id,
+          status: 'sent',
+          transport_message_id: transportMessageId,
+        }, ctx, handlers);
       },
     ],
     'temari.inbound.transformed.v1': [

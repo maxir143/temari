@@ -40,9 +40,11 @@ source ./.env
 # stay allowed; e2e-allowed is the allowlisted control in the waitlist walk.
 # The six walk accounts are fixed: the stack boots on an empty volume each run,
 # so `walks.e2e.test.ts` needs no run-stamped address in this mode.
-export SIGNUP_ALLOWLIST=e2e-login@ejemplo.test,e2e-inbox@ejemplo.test,e2e-inbox-channel@ejemplo.test,e2e-settings@ejemplo.test,e2e-allowed@ejemplo.test,e2e-simulator@ejemplo.test,e2e-walk1@ejemplo.test,e2e-walk2@ejemplo.test,e2e-walk3@ejemplo.test,e2e-walk4@ejemplo.test,e2e-walk5@ejemplo.test,e2e-walk6@ejemplo.test,e2e-walk7@ejemplo.test
+export SIGNUP_ALLOWLIST=e2e-login@ejemplo.test,e2e-inbox@ejemplo.test,e2e-inbox-channel@ejemplo.test,e2e-settings@ejemplo.test,e2e-allowed@ejemplo.test,e2e-simulator@ejemplo.test,e2e-walk1@ejemplo.test,e2e-walk2@ejemplo.test,e2e-walk3@ejemplo.test,e2e-walk4@ejemplo.test,e2e-walk5@ejemplo.test,e2e-walk6@ejemplo.test,e2e-walk7@ejemplo.test,e2e-walk8@ejemplo.test
 # The dev-only private-URL permission must not leak in from a local .env.
 export WEBHOOK_ALLOW_PRIVATE=
+# The e2e stack has no vendor clients: the fake senders are the transport under test.
+export MESSAGE_SENDERS_FAKE=1
 # Dev mail is printed by the worker; tests read the code from its log.
 # The API origin used by the tests; callers with a tunnel or shifted ports can override.
 export E2E_API_URL="${E2E_API_URL:-http://localhost:3100}"

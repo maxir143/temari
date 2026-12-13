@@ -111,7 +111,7 @@ stateDiagram-v2
 `paused`: no command sets it yet; it is a legal CHECK value only. The opt-out intent on a [Conversation](glossary.md) is orthogonal to this field: `lead.opt_out · user|api_key|assistant · clears intent, fails queued sends` and `lead.opt_out_resolve · user|api_key · clears intent` set and clear it ([lead-opt-out.ts:24](../packages/core/src/commands/lead-opt-out.ts#L24), [lead-opt-out-resolve.ts:20](../packages/core/src/commands/lead-opt-out-resolve.ts#L20)). A pending intent and a trashed lead blocked assistant sends when sends existed; the column keeps the record either way.
 
 ### 3.3 Message status — [conversations](domains/conversations.md)
-The owned channel writes two states only: `received` for an inbound (`message.receive`) and `sent` for a reply (`message.reply`), because it delivers on write. The CHECK still accepts `queued | sending | delivered | read | failed`, the shape the first transport adds. The rule to restore with it: `failed` is reachable from every status, any other backward step is refused, and `sending` is never resent automatically because the provider may have accepted the message.
+The owned channel writes two states only: `received` for an inbound (`message.receive`) and `sent` for a reply (`message.reply`), because it delivers on write. An external channel's reply is written `queued` and then moved by `message.delivery`: `queued → sent → delivered → read`, `failed` reachable from every status, any other backward step refused, and `sending` never resent automatically because the provider may have accepted the message.
 
 ### 3.4 Outbox event — [architecture](architecture.md)
 ```mermaid

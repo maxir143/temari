@@ -1,5 +1,5 @@
-import { messageReply } from '@temari/contracts';
-import { and, eq } from 'drizzle-orm';
+import { messageReply, type MessageChannel } from '@temari/contracts';
+import { and, desc, eq } from 'drizzle-orm';
 import { latestOptOutRequestedAt, loadOrCreateSession } from '../conversations/conversation.ts';
 import { leads, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
@@ -33,8 +33,25 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
   const session = await loadOrCreateSession(tx, {
     accountId,
     leadId: lead.id,
-    channel: 'internal',
+    channel: parsed.channel ?? 'internal',
   });
+  // The reply leaves on the channel the lead last wrote on: one session per lead.
+  const [lastInbound] = await tx
+    .select({ channel: messages.channel })
+    .from(messages)
+    .where(and(
+      eq(messages.accountId, accountId),
+      eq(messages.conversationId, session.id),
+      eq(messages.direction, 'inbound'),
+    ))
+    .orderBy(desc(messages.createdAt), desc(messages.id))
+    .limit(1);
+  const channel = parsed.channel
+    ?? (lastInbound?.channel as MessageChannel | undefined)
+    ?? (session.channel as MessageChannel);
+  if (parsed.channel && lastInbound && parsed.channel !== lastInbound.channel) {
+    throw new CommandError('invalid_input', 'channel does not match the lead channel');
+  }
   const cap = session.meta.max_body_chars;
   if (cap !== undefined && parsed.body.length > cap) {
     throw new CommandError('invalid_input', 'body exceeds the channel limit');
@@ -42,15 +59,16 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
 
   const now = new Date();
   const messageId = newId();
-  // The owned channel delivers on write; a transport queues here instead.
-  // shortcut: no queued/sending states are written, restore them with the first transport.
+  // The owned channel delivers on write; a transport queues and the worker delivers.
+  const status = channel === 'internal' ? 'sent' : 'queued';
   await tx.insert(messages).values({
     id: messageId,
     accountId,
     conversationId: session.id,
     direction: 'outbound',
+    channel,
     body: parsed.body,
-    status: 'sent',
+    status,
     meta: parsed.reply_to_message_id
       ? { reply_to_message_id: parsed.reply_to_message_id }
       : {},
@@ -69,6 +87,22 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
       now,
     })
     : [];
+
+  if (channel !== 'internal') {
+    events.push({
+      type: 'temari.message.outbound_requested.v1',
+      accountId,
+      subject: `message/${messageId}`,
+      lane: session.connectionId ? `send:${session.connectionId}` : undefined,
+      data: {
+        lead_id: lead.id,
+        conversation_id: session.id,
+        message_id: messageId,
+        channel,
+        connection_id: session.connectionId,
+      },
+    });
+  }
 
   return { output: { message_id: messageId, conversation_id: session.id }, events };
 };

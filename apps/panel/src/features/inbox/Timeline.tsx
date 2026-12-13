@@ -1,12 +1,35 @@
 import { useLayoutEffect, useRef } from 'react';
+import type { MessageChannel } from '@temari/contracts';
 import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../components/ui/select';
 import { MessageBubble } from './MessageBubble';
+import { channelLabel } from './labels';
 import type { useLeadMessages } from './useLeadMessages';
 
-export function Timeline({ result }: { result: ReturnType<typeof useLeadMessages> }) {
+const channels: MessageChannel[] = ['whatsapp', 'sms', 'email', 'internal'];
+
+export function Timeline({
+  result,
+  channel,
+  search,
+  onChannelChange,
+  onSearchChange,
+}: {
+  result: ReturnType<typeof useLeadMessages>;
+  channel: MessageChannel | undefined;
+  search: string;
+  onChannelChange: (channel: MessageChannel | undefined) => void;
+  onSearchChange: (search: string) => void;
+}) {
   const {
     messages,
-    conversations,
     isPending,
     isError,
     hasNextPage,
@@ -14,11 +37,11 @@ export function Timeline({ result }: { result: ReturnType<typeof useLeadMessages
     fetchNextPage,
     refetch,
   } = result;
+  const filtered = channel !== undefined || search.trim() !== '';
 
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const previous = useRef<{ first?: string; last?: string; height: number }>({ height: 0 });
-  const channelById = new Map(conversations.map((conversation) => [conversation.id, conversation.channel]));
 
   useLayoutEffect(() => {
     const element = scroller.current;
@@ -42,18 +65,43 @@ export function Timeline({ result }: { result: ReturnType<typeof useLeadMessages
 
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label="Conversación">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-1 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-1 py-2">
         <h3 className="text-sm font-medium">Conversación</h3>
-        {hasNextPage && (
-          <Button
-            variant="ghost"
-            size="sm"
-            disabled={isFetchingNextPage}
-            onClick={() => void fetchNextPage()}
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            type="search"
+            className="w-56"
+            aria-label="Buscar en la conversación"
+            placeholder="Buscar en la conversación"
+            value={search}
+            onChange={(event) => onSearchChange(event.target.value)}
+          />
+          <Select
+            value={channel ?? 'all'}
+            onValueChange={(value) =>
+              onChannelChange(value === 'all' ? undefined : value as MessageChannel)}
           >
-            {isFetchingNextPage ? 'Cargando…' : 'Cargar anteriores'}
-          </Button>
-        )}
+            <SelectTrigger aria-label="Canal" className="w-44">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">Todos</SelectItem>
+              {channels.map((item) => (
+                <SelectItem key={item} value={item}>{channelLabel(item)}</SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {hasNextPage && (
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={isFetchingNextPage}
+              onClick={() => void fetchNextPage()}
+            >
+              {isFetchingNextPage ? 'Cargando…' : 'Cargar anteriores'}
+            </Button>
+          )}
+        </div>
       </div>
 
       <div
@@ -72,14 +120,16 @@ export function Timeline({ result }: { result: ReturnType<typeof useLeadMessages
           </div>
         )}
         {!isPending && !isError && messages.length === 0 && (
-          <p className="p-4 text-center font-display text-lg italic text-muted-foreground">Aún no hay mensajes.</p>
+          <p className="p-4 text-center font-display text-lg italic text-muted-foreground">
+            {filtered ? 'Sin mensajes que coincidan.' : 'Aún no hay mensajes.'}
+          </p>
         )}
         <div role="list" className="space-y-3">
           {messages.map((message) => (
             <div role="listitem" key={message.id}>
               <MessageBubble
                 message={message}
-                channel={channelById.get(message.conversation_id) ?? ''}
+                channel={message.channel}
               />
             </div>
           ))}

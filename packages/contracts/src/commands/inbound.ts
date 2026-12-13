@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { CsvDuplicateStrategy } from './csv-file.ts';
 import { leadIngest } from './lead.ts';
 import { propertyUpsert } from './property.ts';
+import { InboundMessage } from '../message.ts';
 
 export const inboundAccept = {
   name: 'inbound.accept',
@@ -19,13 +20,16 @@ export const inboundTransform = {
     inbound_record_id: z.uuid(),
     lead: leadIngest.input.optional(),
     property: propertyUpsert.input.optional(),
+    /** An inbound conversation message: the load phase resolves the lead from the address. */
+    message: InboundMessage.optional(),
     error: z.string().max(500).optional(),
   }).refine((value) => (
     Number(value.lead !== undefined)
       + Number(value.property !== undefined)
+      + Number(value.message !== undefined)
       + Number(value.error !== undefined)
   ) === 1, {
-    message: 'exactly one of lead, property or error is required',
+    message: 'exactly one of lead, property, message or error is required',
   }),
   output: z.object({ status: z.enum(['transformed', 'blocked']) }),
 } as const;
