@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '../../components/ui/button';
 import { Card, CardDescription } from '../../components/ui/card';
 import { fetchBlockedRecords, friendlyError, settingsKeys } from './keys';
@@ -16,11 +16,25 @@ function formatDateTime(value: string): string {
 }
 
 export function BlockedRecordsTab() {
-  const { data, isPending, error, refetch } = useQuery({
-    queryKey: settingsKeys.blockedRecords,
-    queryFn: fetchBlockedRecords,
-    refetchInterval: 30_000,
-  });
+  const queryClient = useQueryClient();
+  const { data, isPending, error, refetch, hasNextPage, isFetchingNextPage, fetchNextPage } =
+    useInfiniteQuery({
+      queryKey: settingsKeys.blockedRecords,
+      queryFn: ({ pageParam }) => fetchBlockedRecords(pageParam),
+      initialPageParam: undefined as { updated_at: string; id: string } | undefined,
+      getNextPageParam: (lastPage) => {
+        const last = lastPage.items.at(-1);
+        return last ? { updated_at: last.updated_at, id: last.id } : undefined;
+      },
+      refetchInterval: 30_000,
+    });
+
+  const items = data?.pages.flatMap((page) => page.items) ?? [];
+
+  // Refetching a merged list returns only the newest page; reset instead of keeping a stale tail.
+  if (!hasNextPage && data && data.pages.length > 1 && data.pages[0]?.items.length === 0) {
+    void queryClient.resetQueries({ queryKey: settingsKeys.blockedRecords });
+  }
 
   if (isPending) return <div aria-busy="true" className="h-48 animate-pulse bg-muted" />;
 
@@ -41,13 +55,13 @@ export function BlockedRecordsTab() {
           <Button variant="outline" size="sm" onClick={() => void refetch()}>Reintentar</Button>
         </div>
       )}
-      {data && data.items.length === 0 && !loadError && (
+      {data && items.length === 0 && !loadError && (
         <Card className="gap-2 py-10 text-center">
           <CardDescription>No hay registros bloqueados.</CardDescription>
         </Card>
       )}
 
-      {data && data.items.length > 0 && (
+      {items.length > 0 && (
         <div className="overflow-x-auto border border-border" tabIndex={0}>
           <table className="w-full text-left text-xs" aria-label="Registros bloqueados">
             <caption className="sr-only">Registros de entrada bloqueados</caption>
@@ -59,7 +73,7 @@ export function BlockedRecordsTab() {
               </tr>
             </thead>
             <tbody>
-              {data.items.map((item) => (
+              {items.map((item) => (
                 <tr key={item.id} className="border-b border-border last:border-b-0 align-top">
                   <td className="px-2 py-1">{item.source}</td>
                   <td className="px-2 py-1 font-mono">{item.dedup_key}</td>
@@ -74,6 +88,11 @@ export function BlockedRecordsTab() {
             </tbody>
           </table>
         </div>
+      )}
+      {hasNextPage && (
+        <Button variant="outline" size="sm" disabled={isFetchingNextPage} onClick={() => void fetchNextPage()}>
+          {isFetchingNextPage ? 'Cargando…' : 'Cargar más'}
+        </Button>
       )}
     </div>
   );

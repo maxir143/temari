@@ -1,5 +1,5 @@
 import { importRecords } from '@temari/contracts';
-import { and, desc, eq, type SQL } from 'drizzle-orm';
+import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
 import { inboundRecords } from '../db/schema.ts';
 import type { QueryHandler } from './pipeline.ts';
 
@@ -9,6 +9,10 @@ export const importRecordsHandler: QueryHandler = async (tx, input, ctx) => {
   const filters: SQL[] = [eq(inboundRecords.accountId, ctx.accountId)];
   if (parsed.connection_id) filters.push(eq(inboundRecords.connectionId, parsed.connection_id));
   if (parsed.status) filters.push(eq(inboundRecords.status, parsed.status));
+  // Keyset pagination matches the (updatedAt desc, id desc) ordering.
+  if (parsed.before_updated_at && parsed.before_id) {
+    filters.push(sql`(${inboundRecords.updatedAt}, ${inboundRecords.id}) < (${parsed.before_updated_at}::timestamptz, ${parsed.before_id}::uuid)`);
+  }
 
   const rows = await tx.select({
     id: inboundRecords.id,

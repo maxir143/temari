@@ -16,7 +16,13 @@ export const settingsKeys = {
 export const fetchConnections = () => query('connection.list', {});
 export const fetchWebhooks = () => query('webhook.list', {});
 export const fetchEventTypes = () => query('event.list', {});
-export const fetchBlockedRecords = () => query('import.records', { status: 'blocked' });
+export const fetchBlockedRecords = (cursor?: { updated_at: string; id: string }) =>
+  query('import.records', {
+    status: 'blocked',
+    ...(cursor
+      ? { before_updated_at: cursor.updated_at, before_id: cursor.id }
+      : {}),
+  });
 
 export function isForbidden(error: unknown): boolean {
   return error instanceof ApiError && error.code === 'forbidden';

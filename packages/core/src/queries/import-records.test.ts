@@ -132,4 +132,35 @@ describe('import.records', () => {
 
     expect(result.items.map((item) => item.id)).toEqual([newest, middle]);
   });
+
+  it('continues past the cursor to reach older rows', async () => {
+    const db = await freshDb();
+    const old = await seedRecord(db, { updatedAt: new Date('2026-01-01T00:00:00Z') });
+    const newest = await seedRecord(db, { updatedAt: new Date('2026-01-03T00:00:00Z') });
+    const middle = await seedRecord(db, { updatedAt: new Date('2026-01-02T00:00:00Z') });
+
+    const first = await executeQuery(
+      db, 'import.records', { limit: 2 }, {
+        accountId: accountA,
+        actor: { type: 'api_key', id: 'test_key' },
+        correlationId: 'test_import_records',
+        scopes: ['leads:read'],
+      },
+    ) as ImportRecords;
+    const last = first.items.at(-1);
+    if (!last) throw new Error('first page empty');
+
+    const second = await executeQuery(
+      db, 'import.records',
+      { limit: 2, before_updated_at: last.updated_at, before_id: last.id },
+      {
+        accountId: accountA,
+        actor: { type: 'api_key', id: 'test_key' },
+        correlationId: 'test_import_records',
+        scopes: ['leads:read'],
+      },
+    ) as ImportRecords;
+
+    expect(second.items.map((item) => item.id)).toEqual([old]);
+  });
 });
