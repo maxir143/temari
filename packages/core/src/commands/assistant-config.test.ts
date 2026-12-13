@@ -83,6 +83,13 @@ describe('assistant_config', () => {
     await expect(executeCommand(db, 'assistant_config.set_active', { config_ids: [] }, settingsCtx(accountA)))
       .rejects.toMatchObject({ code: 'invalid_input' });
 
+    // UUID hex is case-insensitive: the same id in uppercase is one config, not a stranger.
+    await executeCommand(db, 'assistant_config.set_active', {
+      config_ids: [v1.config_id.toUpperCase()],
+    }, settingsCtx(accountA));
+    expect(await activeVersions(db, accountA)).toEqual([1]);
+    await executeCommand(db, 'assistant_config.set_active', { config_ids: [v2.config_id] }, settingsCtx(accountA));
+
     // A config id from another account must be refused.
     await executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountB));
     const [foreign] = await db.select({ id: assistantConfigs.id })
@@ -128,6 +135,23 @@ describe('assistant_config', () => {
       config_id: '018f0000-0000-7000-8000-00000000ffff',
       knobs: DEFAULT_ASSISTANT_KNOBS,
     }, settingsCtx(accountA))).rejects.toMatchObject({ code: 'not_found' });
+
+    // An empty patch changes nothing, so it must not be accepted: it would still
+    // cut every pinned conversation over to now().
+    await expect(executeCommand(db, 'assistant_config.overwrite', {
+      config_id: created.config_id,
+      knobs: {},
+    }, settingsCtx(accountA))).rejects.toMatchObject({ code: 'invalid_input' });
+
+    // Explicit clears are changes, not empty patches.
+    await executeCommand(db, 'assistant_config.overwrite', {
+      config_id: created.config_id,
+      knobs: { tone: null, handoff_on: [] },
+    }, settingsCtx(accountA));
+    const cleared = await executeQuery(db, 'assistant_config.list', {}, settingsCtx(accountA)) as {
+      items: Array<{ knobs: { goal: string; tone: string | null; handoff_on: string[] } }>;
+    };
+    expect(cleared.items[0]!.knobs).toMatchObject({ goal: 'qualify_only', tone: null, handoff_on: [] });
   });
 
   it('forbids a caller without the settings scope (agent role)', async () => {

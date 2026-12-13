@@ -52,10 +52,11 @@ export {
   countRecentAssistantReplies,
   countScheduledVisitsByUser,
   loadAssistantContext,
-  loadReplyDedupe,
+  loadAssistantTurn,
   findOpenSlots,
   loadConversationConfig,
   type AssistantContext,
+  type AssistantTurn,
   type ConversationConfig,
 } from './assistant/index.ts';
 

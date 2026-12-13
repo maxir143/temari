@@ -47,7 +47,11 @@ export const AssistantKnobs = z.object({
 export type AssistantKnobs = z.infer<typeof AssistantKnobs>;
 
 /** Every field optional, no defaults: an omitted field means "keep the stored value". */
-export const AssistantKnobsPatch = z.object(knobFields).partial();
+export const AssistantKnobsPatch = z.object(knobFields).partial().refine(
+  // An empty patch still cuts conversations over to now(), silently dropping context.
+  (patch) => Object.values(patch).some((value) => value !== undefined),
+  { message: 'knobs must define at least one field' },
+);
 export type AssistantKnobsPatch = z.infer<typeof AssistantKnobsPatch>;
 
 export const DEFAULT_ASSISTANT_KNOBS: AssistantKnobs = AssistantKnobs.parse({});

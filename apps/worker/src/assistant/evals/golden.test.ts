@@ -5,7 +5,7 @@ import { schema } from '@temari/core/testing';
 import { createTestDb } from '@temari/core/testing';
 import { wrapLanguageModel, type LanguageModel } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { runAssistant, type AssistantRunJob } from '../run.ts';
 import { GOLDEN_CASES, type GoldenCase } from './cases.ts';
 
@@ -450,6 +450,11 @@ async function checkCase(
 }
 
 describe('golden conversations (mock)', () => {
+  // Fixed run clock: the notice boundary decides how many slots stay after it, so
+  // a real clock makes the booking snap's outcome depend on the execution hour.
+  const MOCK_NOW = new Date('2026-12-15T17:00:00Z');
+  beforeEach(() => vi.setSystemTime(MOCK_NOW));
+  afterEach(() => vi.useRealTimers());
   for (const golden of GOLDEN_CASES) {
     it(golden.name, async () => {
       await checkCase(golden, mockModel(golden), MODEL_ID, true);

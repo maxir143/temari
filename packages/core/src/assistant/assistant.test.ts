@@ -29,6 +29,7 @@ import {
   countRecentAssistantReplies,
   countScheduledVisitsByUser,
   loadAssistantContext,
+  loadAssistantTurn,
 } from './context.ts';
 import { findOpenSlots } from './slots.ts';
 
@@ -105,6 +106,41 @@ describe('assistant lease', () => {
 });
 
 describe('loadAssistantContext', () => {
+  it('reads the reply dedupe beyond the trimmed message window', async () => {
+    const db = await freshDb();
+    const { leadId, connectionId } = await seedLead(db);
+    const base = Date.UTC(2030, 0, 1, 12);
+    const session = newId();
+    await db.insert(conversations).values({
+      id: session, accountId: accountA, leadId, channel: 'email', connectionId, leadAddress: email,
+    });
+    const inboundId = newId();
+    await db.insert(messages).values([
+      {
+        id: inboundId, accountId: accountA, conversationId: session, direction: 'inbound',
+        body: 'hola', status: 'received', sentBy: userActor, createdAt: new Date(base),
+      },
+      ...Array.from({ length: 5 }, (_, index) => ({
+        id: newId(), accountId: accountA, conversationId: session, direction: 'outbound',
+        body: `r${index}`, status: 'sent', sentBy: assistantActor,
+        createdAt: new Date(base + (index + 1) * 1000),
+      })),
+    ]);
+
+    const turn = await loadAssistantTurn(db, accountA, leadId, { messageLimit: 2 });
+    expect(turn?.context.messages.map((message) => message.body)).toEqual(['r3', 'r4']);
+    expect(turn?.newestInbound?.id).toBe(inboundId);
+    expect(turn?.answered).toBe(false);
+
+    await db.insert(messages).values({
+      id: newId(), accountId: accountA, conversationId: session, direction: 'outbound',
+      body: 'respuesta', status: 'sent', sentBy: assistantActor, createdAt: new Date(base + 6000),
+      meta: { reply_to_message_id: inboundId },
+    });
+    expect((await loadAssistantTurn(db, accountA, leadId, { messageLimit: 2 }))?.answered)
+      .toBe(true);
+  });
+
   it('counts recent assistant replies beyond the display slice', async () => {
     const db = await freshDb();
     const { leadId, connectionId } = await seedLead(db);
@@ -438,6 +474,22 @@ describe('findOpenSlots', () => {
     expect(slots.map((slot) => slot.startsAt.toISOString())).toEqual([
       '2030-10-27T02:00:00.000Z',
     ]);
+  });
+
+  it('reads an explicit window end on a 25-hour Europe/Madrid day', async () => {
+    await setAvailability(db, madridAgent, 'Europe/Madrid', [
+      { weekday: 0, start_minute: 1380, end_minute: 1440 },
+    ]);
+    // 2030-10-27 is 25 hours long: local midnight is 22:00Z the day before.
+    const from = new Date('2030-10-26T22:00:00.000Z');
+    // 24 hours from local midnight end at 23:00 local, losing the last hour.
+    expect(await findOpenSlots(db, accountA, { from, days: 1, durationMinutes: 60 }))
+      .toEqual([]);
+    expect((await findOpenSlots(db, accountA, {
+      from,
+      until: new Date('2030-10-27T23:00:00.000Z'),
+      durationMinutes: 60,
+    })).map((slot) => slot.startsAt.toISOString())).toEqual(['2030-10-27T22:00:00.000Z']);
   });
 
   it('keeps the Mexico local grid on the Madrid DST-change days', async () => {

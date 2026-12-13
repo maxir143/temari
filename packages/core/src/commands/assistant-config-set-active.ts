@@ -9,6 +9,10 @@ export const assistantConfigSetActiveHandler: Handler = async (tx, input, ctx) =
   const parsed = assistantConfigSetActive.input.parse(input);
   if (!ctx.accountId) throw new CommandError('forbidden');
 
+  // UUID hex is case-insensitive and Postgres returns lowercase, so normalize
+  // before comparing: A1B2... and a1b2... are the same config, not two.
+  const configIds = parsed.config_ids.map((id) => id.toLowerCase());
+
   // Same first lock as create and overwrite, so a concurrent create('replace')
   // cannot interleave and leave both selections active.
   await tx.select({ id: accounts.id })
@@ -20,9 +24,9 @@ export const assistantConfigSetActiveHandler: Handler = async (tx, input, ctx) =
     .from(assistantConfigs)
     .where(and(
       eq(assistantConfigs.accountId, ctx.accountId),
-      inArray(assistantConfigs.id, parsed.config_ids),
+      inArray(assistantConfigs.id, configIds),
     ));
-  if (new Set(owned.map((row) => row.id)).size !== new Set(parsed.config_ids).size) {
+  if (new Set(owned.map((row) => row.id)).size !== new Set(configIds).size) {
     throw new CommandError('invalid_input', 'every config_id must belong to the account');
   }
 

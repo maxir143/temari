@@ -21,8 +21,8 @@ import {
   executeQuery,
   findOpenSlots,
   loadAssistantContext,
+  loadAssistantTurn,
   loadConversationConfig,
-  loadReplyDedupe,
   type CommandContext,
   type Db,
   type Handler,
@@ -160,17 +160,18 @@ export async function runAssistant(
     // The pinned knobs load once per run; the pace preset then sizes the context.
     const config = await loadRunConfig(deps.db, job.accountId, job.leadId);
     const pace = PACE_PRESETS[config.knobs.pace];
-    const context = await loadAssistantContext(deps.db, job.accountId, job.leadId, {
+    const turn = await loadAssistantTurn(deps.db, job.accountId, job.leadId, {
       messageLimit: pace.context_messages,
     });
+    const context = turn?.context;
     if (!context || context.lead.assistantState !== 'active' || context.lead.stage === 'trash') {
       return { status: 'skipped', reason: 'lead not active' };
     }
 
-    // The model window is bounded by pace, so dedupe reads the stored thread instead.
-    const { newestInbound, answered } = await loadReplyDedupe(
-      deps.db, job.accountId, job.leadId,
-    );
+    // Dedupe and history share one snapshot, so the reply that marks the newest
+    // inbound answered was built from a history that contains it. The dedupe read
+    // itself stays unbounded by pace, which only trims `context.messages`.
+    const { newestInbound, answered } = turn;
     const outbound = context.messages.filter((message) =>
       message.direction === 'outbound' && message.status !== 'failed');
 
@@ -234,7 +235,7 @@ export async function runAssistant(
      * or the search runs out of rows.
      */
     async function offerSlots(
-      search: { from: Date; days: number; durationMinutes: number },
+      search: { from: Date; days: number; until?: Date; durationMinutes: number },
       day: string | undefined,
       wanted: number,
     ): Promise<OpenSlot[]> {
@@ -439,16 +440,23 @@ export async function runAssistant(
         }),
         execute: guarded(async ({ days, day }) => {
           // A day-scoped search must reach that day: core applies the row limit
-          // before the day filter, so earlier days would otherwise starve it.
+          // before the day filter, so earlier days would otherwise starve it. The
+          // window ends at the next local midnight, so a 25-hour DST day keeps its
+          // last hour.
           const from = day
             ? new Date(Math.max(dayStartOf(day).getTime(), noticeStart().getTime()))
             : noticeStart();
+          const until = day ? dayStartOf(nextDay(day)) : null;
           const slots = rangeOffers()
             ? await findOpenSlots(deps.db, job.accountId, {
                 from, days: days ?? 7, durationMinutes: 60, limit: 500,
+                ...(until ? { until } : {}),
               })
             : await offerSlots(
-                { from, days: day ? 2 : days ?? 7, durationMinutes: 60 },
+                {
+                  from, days: day ? 2 : days ?? 7, durationMinutes: 60,
+                  ...(until ? { until } : {}),
+                },
                 day,
                 config.knobs.offers === 'one' ? 1 : 3,
               );

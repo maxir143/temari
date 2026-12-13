@@ -4,7 +4,7 @@ import type { Db } from '../db/client.ts';
 import {
   activities, conversationMemories, conversations, leadContacts, leads, messages,
 } from '../db/schema.ts';
-import { withAccount } from '../db/scope.ts';
+import { withAccount, type Tx } from '../db/scope.ts';
 
 export type AssistantContact = { kind: string; value: string };
 export type AssistantConversation = {
@@ -66,53 +66,51 @@ export async function countRecentAssistantReplies(
 
 /** Newest inbound message and whether the thread already answers it. Reads the
  * stored thread, so reply dedupe never depends on the model's message window. */
-export async function loadReplyDedupe(
-  db: Db,
+async function readReplyDedupe(
+  tx: Tx,
   accountId: string,
   leadId: string,
 ): Promise<{
   newestInbound: { id: string; createdAt: Date } | null;
   answered: boolean;
 }> {
-  return withAccount(db, accountId, async (tx) => {
-    const conversationIds = tx
-      .select({ id: conversations.id })
-      .from(conversations)
-      .where(and(
-        eq(conversations.accountId, accountId),
-        eq(conversations.leadId, leadId),
-      ));
-    const [newestInbound] = await tx
-      .select({ id: messages.id, createdAt: messages.createdAt })
-      .from(messages)
-      .where(and(
-        eq(messages.accountId, accountId),
-        inArray(messages.conversationId, conversationIds),
-        eq(messages.direction, 'inbound'),
-      ))
-      .orderBy(desc(messages.createdAt), desc(messages.id))
-      .limit(1);
-    if (!newestInbound) return { newestInbound: null, answered: false };
-    // A reply that points at the inbound, or a person answering after it.
-    const [answer] = await tx
-      .select({ id: messages.id })
-      .from(messages)
-      .where(and(
-        eq(messages.accountId, accountId),
-        inArray(messages.conversationId, conversationIds),
-        eq(messages.direction, 'outbound'),
-        ne(messages.status, 'failed'),
-        or(
-          sql`${messages.meta}->>'reply_to_message_id' = ${newestInbound.id}`,
-          and(
-            sql`${messages.sentBy}->>'type' in ('user', 'api_key')`,
-            gt(messages.createdAt, newestInbound.createdAt),
-          ),
+  const conversationIds = tx
+    .select({ id: conversations.id })
+    .from(conversations)
+    .where(and(
+      eq(conversations.accountId, accountId),
+      eq(conversations.leadId, leadId),
+    ));
+  const [newestInbound] = await tx
+    .select({ id: messages.id, createdAt: messages.createdAt })
+    .from(messages)
+    .where(and(
+      eq(messages.accountId, accountId),
+      inArray(messages.conversationId, conversationIds),
+      eq(messages.direction, 'inbound'),
+    ))
+    .orderBy(desc(messages.createdAt), desc(messages.id))
+    .limit(1);
+  if (!newestInbound) return { newestInbound: null, answered: false };
+  // A reply that points at the inbound, or a person answering after it.
+  const [answer] = await tx
+    .select({ id: messages.id })
+    .from(messages)
+    .where(and(
+      eq(messages.accountId, accountId),
+      inArray(messages.conversationId, conversationIds),
+      eq(messages.direction, 'outbound'),
+      ne(messages.status, 'failed'),
+      or(
+        sql`${messages.meta}->>'reply_to_message_id' = ${newestInbound.id}`,
+        and(
+          sql`${messages.sentBy}->>'type' in ('user', 'api_key')`,
+          gt(messages.createdAt, newestInbound.createdAt),
         ),
-      ))
-      .limit(1);
-    return { newestInbound, answered: answer !== undefined };
-  });
+      ),
+    ))
+    .limit(1);
+  return { newestInbound, answered: answer !== undefined };
 }
 
 /** Scheduled appointments per agent in [from, to), for load-spreading picks. */
@@ -152,92 +150,124 @@ export async function loadAssistantContext(
   leadId: string,
   options: { messageLimit?: number } = {},
 ): Promise<AssistantContext | null> {
+  return withAccount(db, accountId, (tx) => readContext(tx, accountId, leadId, options));
+}
+
+/**
+ * One turn's read: the model context and the reply dedupe in a single snapshot, so
+ * an inbound that commits mid-run is neither deduped against by a reply that never
+ * saw it nor missing from the history that reply was built on.
+ */
+export type AssistantTurn = {
+  context: AssistantContext;
+  newestInbound: { id: string; createdAt: Date } | null;
+  answered: boolean;
+};
+
+export async function loadAssistantTurn(
+  db: Db,
+  accountId: string,
+  leadId: string,
+  options: { messageLimit?: number } = {},
+): Promise<AssistantTurn | null> {
   return withAccount(db, accountId, async (tx) => {
-    const [lead] = await tx
+    const context = await readContext(tx, accountId, leadId, options);
+    if (!context) return null;
+    const dedupe = await readReplyDedupe(tx, accountId, leadId);
+    return { context, ...dedupe };
+  }, { isolationLevel: 'repeatable read' });
+}
+
+async function readContext(
+  tx: Tx,
+  accountId: string,
+  leadId: string,
+  options: { messageLimit?: number } = {},
+): Promise<AssistantContext | null> {
+  const [lead] = await tx
+    .select({
+      id: leads.id,
+      name: leads.name,
+      stage: leads.stage,
+      assistantState: leads.assistantState,
+      attributes: leads.attributes,
+    })
+    .from(leads)
+    .where(and(eq(leads.id, leadId), eq(leads.accountId, accountId)))
+    .limit(1);
+  if (!lead) return null;
+
+  const [contacts, conversationsForLead] = await Promise.all([
+    tx.select({ kind: leadContacts.kind, value: leadContacts.value })
+      .from(leadContacts)
+      .where(and(
+        eq(leadContacts.accountId, accountId),
+        eq(leadContacts.leadId, leadId),
+      ))
+      .orderBy(asc(leadContacts.createdAt), asc(leadContacts.id)),
+    tx.select({
+      id: conversations.id,
+      channel: conversations.channel,
+      connectionId: conversations.connectionId,
+      leadAddress: conversations.leadAddress,
+      lastInboundAt: conversations.lastInboundAt,
+      optOutRequestedAt: conversations.optOutRequestedAt,
+    })
+      .from(conversations)
+      .where(and(
+        eq(conversations.accountId, accountId),
+        eq(conversations.leadId, leadId),
+      ))
+      .orderBy(asc(conversations.createdAt), asc(conversations.id)),
+  ]);
+
+  const conversationIds = conversationsForLead.map((conversation) => conversation.id);
+  let messagesForLead: AssistantMessage[] = [];
+  let memory: string[] = [];
+  if (conversationIds.length > 0) {
+    const recent = await tx
       .select({
-        id: leads.id,
-        name: leads.name,
-        stage: leads.stage,
-        assistantState: leads.assistantState,
-        attributes: leads.attributes,
+        id: messages.id,
+        conversationId: messages.conversationId,
+        direction: messages.direction,
+        body: messages.body,
+        status: messages.status,
+        createdAt: messages.createdAt,
+        sentBy: messages.sentBy,
+        meta: messages.meta,
       })
-      .from(leads)
-      .where(and(eq(leads.id, leadId), eq(leads.accountId, accountId)))
-      .limit(1);
-    if (!lead) return null;
+      .from(messages)
+      .where(and(
+        eq(messages.accountId, accountId),
+        inArray(messages.conversationId, conversationIds),
+      ))
+      .orderBy(desc(messages.createdAt), desc(messages.id))
+      .limit(options.messageLimit ?? 20);
+    messagesForLead = recent.reverse();
 
-    const [contacts, conversationsForLead] = await Promise.all([
-      tx.select({ kind: leadContacts.kind, value: leadContacts.value })
-        .from(leadContacts)
-        .where(and(
-          eq(leadContacts.accountId, accountId),
-          eq(leadContacts.leadId, leadId),
-        ))
-        .orderBy(asc(leadContacts.createdAt), asc(leadContacts.id)),
-      tx.select({
-        id: conversations.id,
-        channel: conversations.channel,
-        connectionId: conversations.connectionId,
-        leadAddress: conversations.leadAddress,
-        lastInboundAt: conversations.lastInboundAt,
-        optOutRequestedAt: conversations.optOutRequestedAt,
-      })
-        .from(conversations)
-        .where(and(
-          eq(conversations.accountId, accountId),
-          eq(conversations.leadId, leadId),
-        ))
-        .orderBy(asc(conversations.createdAt), asc(conversations.id)),
-    ]);
+    const fragments = await tx
+      .select({ text: conversationMemories.text })
+      .from(conversationMemories)
+      .where(and(
+        eq(conversationMemories.accountId, accountId),
+        inArray(conversationMemories.conversationId, conversationIds),
+      ))
+      .orderBy(desc(conversationMemories.createdAt), desc(conversationMemories.id))
+      .limit(50);
+    memory = fragments.reverse().map((fragment) => fragment.text);
+  }
 
-    const conversationIds = conversationsForLead.map((conversation) => conversation.id);
-    let messagesForLead: AssistantMessage[] = [];
-    let memory: string[] = [];
-    if (conversationIds.length > 0) {
-      const recent = await tx
-        .select({
-          id: messages.id,
-          conversationId: messages.conversationId,
-          direction: messages.direction,
-          body: messages.body,
-          status: messages.status,
-          createdAt: messages.createdAt,
-          sentBy: messages.sentBy,
-          meta: messages.meta,
-        })
-        .from(messages)
-        .where(and(
-          eq(messages.accountId, accountId),
-          inArray(messages.conversationId, conversationIds),
-        ))
-        .orderBy(desc(messages.createdAt), desc(messages.id))
-        .limit(options.messageLimit ?? 20);
-      messagesForLead = recent.reverse();
-
-      const fragments = await tx
-        .select({ text: conversationMemories.text })
-        .from(conversationMemories)
-        .where(and(
-          eq(conversationMemories.accountId, accountId),
-          inArray(conversationMemories.conversationId, conversationIds),
-        ))
-        .orderBy(desc(conversationMemories.createdAt), desc(conversationMemories.id))
-        .limit(50);
-      memory = fragments.reverse().map((fragment) => fragment.text);
-    }
-
-    return {
-      lead: {
-        id: lead.id,
-        name: lead.name,
-        stage: lead.stage,
-        assistantState: lead.assistantState,
-        qualification: asRecord(asRecord(lead.attributes).qualification),
-      },
-      contacts,
-      conversations: conversationsForLead,
-      messages: messagesForLead,
-      memory,
-    };
-  });
+  return {
+    lead: {
+      id: lead.id,
+      name: lead.name,
+      stage: lead.stage,
+      assistantState: lead.assistantState,
+      qualification: asRecord(asRecord(lead.attributes).qualification),
+    },
+    contacts,
+    conversations: conversationsForLead,
+    messages: messagesForLead,
+    memory,
+  };
 }

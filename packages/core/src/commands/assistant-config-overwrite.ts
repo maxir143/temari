@@ -15,11 +15,14 @@ export const assistantConfigOverwriteHandler: Handler = async (tx, input, ctx) =
   if (!ctx.accountId) throw new CommandError('forbidden');
 
   // Lock the account row first (same order as create and set_active) so the cutoff
-  // below cannot miss a pin assigned by a transaction still in flight.
+  // below cannot miss a pin assigned by a transaction still in flight. "No key
+  // update" serializes against their FOR UPDATE, but unlike FOR UPDATE it does not
+  // block the FOR KEY SHARE an inbound message takes for its account_id FK while it
+  // still holds the conversation row that the cutoff below waits on.
   await tx.select({ id: accounts.id })
     .from(accounts)
     .where(eq(accounts.id, ctx.accountId))
-    .for('update');
+    .for('no key update');
 
   const config = await tx.query.assistantConfigs.findFirst({
     where: (fields, ops) => ops.and(
