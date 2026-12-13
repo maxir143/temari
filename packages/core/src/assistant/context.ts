@@ -1,5 +1,5 @@
 import type { Actor, MessageMeta } from '@temari/contracts';
-import { and, asc, desc, eq, gte, inArray, isNotNull, lt, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import {
   activities, conversationMemories, conversations, leadContacts, leads, messages,
@@ -61,6 +61,57 @@ export async function countRecentAssistantReplies(
         gte(messages.createdAt, since),
       ));
     return row?.count ?? 0;
+  });
+}
+
+/** Newest inbound message and whether the thread already answers it. Reads the
+ * stored thread, so reply dedupe never depends on the model's message window. */
+export async function loadReplyDedupe(
+  db: Db,
+  accountId: string,
+  leadId: string,
+): Promise<{
+  newestInbound: { id: string; createdAt: Date } | null;
+  answered: boolean;
+}> {
+  return withAccount(db, accountId, async (tx) => {
+    const conversationIds = tx
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(and(
+        eq(conversations.accountId, accountId),
+        eq(conversations.leadId, leadId),
+      ));
+    const [newestInbound] = await tx
+      .select({ id: messages.id, createdAt: messages.createdAt })
+      .from(messages)
+      .where(and(
+        eq(messages.accountId, accountId),
+        inArray(messages.conversationId, conversationIds),
+        eq(messages.direction, 'inbound'),
+      ))
+      .orderBy(desc(messages.createdAt), desc(messages.id))
+      .limit(1);
+    if (!newestInbound) return { newestInbound: null, answered: false };
+    // A reply that points at the inbound, or a person answering after it.
+    const [answer] = await tx
+      .select({ id: messages.id })
+      .from(messages)
+      .where(and(
+        eq(messages.accountId, accountId),
+        inArray(messages.conversationId, conversationIds),
+        eq(messages.direction, 'outbound'),
+        ne(messages.status, 'failed'),
+        or(
+          sql`${messages.meta}->>'reply_to_message_id' = ${newestInbound.id}`,
+          and(
+            sql`${messages.sentBy}->>'type' in ('user', 'api_key')`,
+            gt(messages.createdAt, newestInbound.createdAt),
+          ),
+        ),
+      ))
+      .limit(1);
+    return { newestInbound, answered: answer !== undefined };
   });
 }
 

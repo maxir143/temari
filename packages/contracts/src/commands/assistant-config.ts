@@ -21,21 +21,34 @@ export type SchedulingPreset = z.infer<typeof SchedulingPreset>;
 export const OffersMode = z.enum(['one', 'three', 'five', 'full_day']);
 export type OffersMode = z.infer<typeof OffersMode>;
 
+/** Field schemas shared by the full knob set and the overwrite patch. */
+const knobFields = {
+  goal: AssistantGoal,
+  tone: AssistantTone.nullable(),
+  required_fields: z.array(RequiredField).min(1)
+    .refine((fields) => new Set(fields).size === fields.length, { message: 'required_fields must be unique' }),
+  handoff_on: z.array(HandoffTrigger)
+    .refine((triggers) => new Set(triggers).size === triggers.length, { message: 'handoff_on must be unique' }),
+  pace: PacePreset,
+  scheduling: SchedulingPreset,
+  offers: OffersMode,
+};
+
 /** The closed knob set. `tone: null` means "from the account country": MX warm, ES neutral. */
 export const AssistantKnobs = z.object({
-  goal: AssistantGoal.default('book_visit'),
-  tone: AssistantTone.nullable().default(null),
-  required_fields: z.array(RequiredField).min(1)
-    .refine((fields) => new Set(fields).size === fields.length, { message: 'required_fields must be unique' })
-    .default(['budget', 'zone', 'timing', 'property_type']),
-  handoff_on: z.array(HandoffTrigger)
-    .refine((triggers) => new Set(triggers).size === triggers.length, { message: 'handoff_on must be unique' })
-    .default([]),
-  pace: PacePreset.default('standard'),
-  scheduling: SchedulingPreset.default('same_day'),
-  offers: OffersMode.default('three'),
+  goal: knobFields.goal.default('book_visit'),
+  tone: knobFields.tone.default(null),
+  required_fields: knobFields.required_fields.default(['budget', 'zone', 'timing', 'property_type']),
+  handoff_on: knobFields.handoff_on.default([]),
+  pace: knobFields.pace.default('standard'),
+  scheduling: knobFields.scheduling.default('same_day'),
+  offers: knobFields.offers.default('three'),
 });
 export type AssistantKnobs = z.infer<typeof AssistantKnobs>;
+
+/** Every field optional, no defaults: an omitted field means "keep the stored value". */
+export const AssistantKnobsPatch = z.object(knobFields).partial();
+export type AssistantKnobsPatch = z.infer<typeof AssistantKnobsPatch>;
 
 export const DEFAULT_ASSISTANT_KNOBS: AssistantKnobs = AssistantKnobs.parse({});
 
@@ -78,7 +91,10 @@ export const assistantConfigOverwrite = {
   name: 'assistant_config.overwrite',
   input: z.object({
     config_id: z.uuid(),
-    knobs: AssistantKnobs,
+    knobs: AssistantKnobsPatch.describe(
+      'Patch, not a reset: an omitted field keeps the value already stored on the version. '
+        + 'Send every field explicitly to replace the whole knob set.',
+    ),
   }),
   output: z.object({
     config_id: z.uuid(),

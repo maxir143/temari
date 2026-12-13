@@ -232,7 +232,12 @@ export function AssistantTab() {
                   <p className="text-xs text-muted-foreground">Creada el {formatDate(item.created_at)}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" size="sm" onClick={() => editCopy(item)}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={overwriteConfig.isPending}
+                    onClick={() => editCopy(item)}
+                  >
                     Editar copia
                   </Button>
                   {!item.is_active && (
@@ -241,7 +246,7 @@ export function AssistantTab() {
                         variant="outline"
                         size="sm"
                         disabled={setActive.isPending}
-                        onClick={() => setActive.mutate([...activeIds.filter((id) => id !== item.config_id), item.config_id])}
+                        onClick={() => setActive.mutate([item.config_id])}
                       >
                         Activar sola
                       </Button>
@@ -265,7 +270,12 @@ export function AssistantTab() {
                       Quitar de prueba
                     </Button>
                   )}
-                  <Button variant="ghost" size="sm" onClick={() => startOverwrite(item)}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={overwriteConfig.isPending}
+                    onClick={() => startOverwrite(item)}
+                  >
                     Sobrescribir
                   </Button>
                 </div>
@@ -287,7 +297,7 @@ export function AssistantTab() {
           {overwrite && (
             <p className="text-sm text-muted-foreground">
               Estás editando la versión {overwrite.version}.{' '}
-              <Button variant="link" className="h-auto p-0 text-sm" onClick={() => {
+              <Button variant="link" className="h-auto p-0 text-sm" disabled={overwriteConfig.isPending} onClick={() => {
                 setOverwrite(null);
                 setKnobs(DEFAULT_ASSISTANT_KNOBS);
                 setCopiedFrom(null);

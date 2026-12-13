@@ -114,6 +114,16 @@ describe('assistant_config', () => {
     expect(list.items[0]!.knobs.offers).toBe('five');
     expect(list.items[0]!.version).toBe(created.version);
 
+    // Patch, not a reset: the omitted knobs keep their stored values.
+    await executeCommand(db, 'assistant_config.overwrite', {
+      config_id: created.config_id,
+      knobs: { goal: 'qualify_only' },
+    }, settingsCtx(accountA));
+    const patched = await executeQuery(db, 'assistant_config.list', {}, settingsCtx(accountA)) as {
+      items: Array<{ knobs: { goal: string; tone: string | null; offers: string } }>;
+    };
+    expect(patched.items[0]!.knobs).toMatchObject({ goal: 'qualify_only', tone: 'formal', offers: 'five' });
+
     await expect(executeCommand(db, 'assistant_config.overwrite', {
       config_id: '018f0000-0000-7000-8000-00000000ffff',
       knobs: DEFAULT_ASSISTANT_KNOBS,

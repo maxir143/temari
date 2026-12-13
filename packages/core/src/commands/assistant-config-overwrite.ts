@@ -1,7 +1,7 @@
 import { assistantConfigOverwrite } from '@temari/contracts';
 import { and, eq } from 'drizzle-orm';
-import { knobsToColumns } from '../assistant/knobs.ts';
-import { assistantConfigs, conversations } from '../db/schema.ts';
+import { columnsToKnobs, knobsToColumns } from '../assistant/knobs.ts';
+import { accounts, assistantConfigs, conversations } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { Handler } from '../pipeline.ts';
 
@@ -14,6 +14,13 @@ export const assistantConfigOverwriteHandler: Handler = async (tx, input, ctx) =
   const parsed = assistantConfigOverwrite.input.parse(input);
   if (!ctx.accountId) throw new CommandError('forbidden');
 
+  // Lock the account row first (same order as create and set_active) so the cutoff
+  // below cannot miss a pin assigned by a transaction still in flight.
+  await tx.select({ id: accounts.id })
+    .from(accounts)
+    .where(eq(accounts.id, ctx.accountId))
+    .for('update');
+
   const config = await tx.query.assistantConfigs.findFirst({
     where: (fields, ops) => ops.and(
       eq(fields.id, parsed.config_id),
@@ -22,8 +29,9 @@ export const assistantConfigOverwriteHandler: Handler = async (tx, input, ctx) =
   });
   if (!config) throw new CommandError('not_found', 'config_not_found');
 
+  // Patch semantics: an omitted knob keeps its stored value.
   await tx.update(assistantConfigs).set({
-    ...knobsToColumns(parsed.knobs),
+    ...knobsToColumns({ ...columnsToKnobs(config), ...parsed.knobs }),
     updatedAt: new Date(),
   }).where(and(
     eq(assistantConfigs.id, parsed.config_id),

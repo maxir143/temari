@@ -1,6 +1,6 @@
 import { assistantConfigSetActive } from '@temari/contracts';
 import { and, eq, inArray } from 'drizzle-orm';
-import { assistantConfigs } from '../db/schema.ts';
+import { accounts, assistantConfigs } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { Handler } from '../pipeline.ts';
 
@@ -8,6 +8,13 @@ import type { Handler } from '../pipeline.ts';
 export const assistantConfigSetActiveHandler: Handler = async (tx, input, ctx) => {
   const parsed = assistantConfigSetActive.input.parse(input);
   if (!ctx.accountId) throw new CommandError('forbidden');
+
+  // Same first lock as create and overwrite, so a concurrent create('replace')
+  // cannot interleave and leave both selections active.
+  await tx.select({ id: accounts.id })
+    .from(accounts)
+    .where(eq(accounts.id, ctx.accountId))
+    .for('update');
 
   const owned = await tx.select({ id: assistantConfigs.id })
     .from(assistantConfigs)

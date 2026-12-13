@@ -30,7 +30,9 @@ type GoldenExpect = {
   forbidTools?: string[];
   /** The first trail call of each named tool must carry at least these inputs. */
   toolInputs?: Array<{ name: string; input: Record<string, unknown> }>;
-  /** Tools the model returned that were not in the run's tool set (the code guard). */
+  /** Mock-model only: tools the scripted model returned that were not in the run's
+    * tool set (the code guard). A live model never sees those tools, so asserting an
+    * attempt there would fail a model that obeys the restriction. */
   attemptedTools?: string[];
   /** The find_slots result: exact slot/range counts (each offer carries a non-empty
     * label; ranges also a local day), at least `minSlots` slots, or no slot earlier
@@ -390,7 +392,9 @@ export const GOLDEN_CASES: GoldenCase[] = [
   {
     name: 'booking snaps a requested time 15 minutes after a free start to that exact time',
     locale: 'es-MX',
-    availability: true,
+    // A half-hour grid keeps every 60-minute slot, plus the 15-minute snap, inside one
+    // UTC day whatever hour the run starts: appointment_book validates a single row.
+    availability: { startMinute: 30, endMinute: 1440 },
     history: [
       { direction: 'inbound', body: '¿Tienen visita unos quince minutos después de la hora que ofrecieron?' },
     ],

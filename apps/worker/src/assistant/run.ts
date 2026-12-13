@@ -22,6 +22,7 @@ import {
   findOpenSlots,
   loadAssistantContext,
   loadConversationConfig,
+  loadReplyDedupe,
   type CommandContext,
   type Db,
   type Handler,
@@ -40,6 +41,7 @@ import { durableFacts } from './memory.ts';
 import {
   formatRange,
   formatSlot,
+  localDay,
   nextDay,
   pickOffers,
   snapRequest,
@@ -165,9 +167,10 @@ export async function runAssistant(
       return { status: 'skipped', reason: 'lead not active' };
     }
 
-    const newestInbound = [...context.messages]
-      .reverse()
-      .find((message) => message.direction === 'inbound') ?? null;
+    // The model window is bounded by pace, so dedupe reads the stored thread instead.
+    const { newestInbound, answered } = await loadReplyDedupe(
+      deps.db, job.accountId, job.leadId,
+    );
     const outbound = context.messages.filter((message) =>
       message.direction === 'outbound' && message.status !== 'failed');
 
@@ -220,6 +223,30 @@ export async function runAssistant(
       return countScheduledVisitsByUser(deps.db, job.accountId, dayStart, dayEnd);
     }
 
+    /** Start of a local day as an instant in the account timezone. */
+    function dayStartOf(day: string): Date {
+      return localInstant(`${day}T00:00`, timeZone);
+    }
+
+    /**
+     * One/three offers name distinct start times, but many agents free at the same
+     * minute can fill a fixed row limit with one time. Widen until every offer exists
+     * or the search runs out of rows.
+     */
+    async function offerSlots(
+      search: { from: Date; days: number; durationMinutes: number },
+      day: string | undefined,
+      wanted: number,
+    ): Promise<OpenSlot[]> {
+      for (let limit = 10; ; limit = Math.min(limit * 5, 500)) {
+        const slots = await findOpenSlots(deps.db, job.accountId, { ...search, limit });
+        const times = new Set(slots
+          .filter((slot) => day === undefined || localDay(slot.startsAt.getTime(), timeZone) === day)
+          .map((slot) => slot.startsAt.getTime()));
+        if (times.size >= wanted || slots.length < limit || limit === 500) return slots;
+      }
+    }
+
     /**
      * Compaction runs after every turn and reads the state persisted at the end of it,
      * so a tool that changes a fact during the turn is captured. Safe to repeat: the
@@ -243,10 +270,6 @@ export async function runAssistant(
       return { status: 'skipped', reason: 'already contacted' };
     }
     if (job.purpose === 'reply' && newestInbound) {
-      const answered = outbound.some((message) =>
-        message.meta.reply_to_message_id === newestInbound.id
-        || ((message.sentBy?.type === 'user' || message.sentBy?.type === 'api_key')
-          && message.createdAt > newestInbound.createdAt));
       if (answered) {
         // Retryable: a reply that committed before the compaction step still gets its
         // facts stored on the next run, without sending a second reply.
@@ -415,13 +438,20 @@ export async function runAssistant(
           day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
         }),
         execute: guarded(async ({ days, day }) => {
-          const slots = await findOpenSlots(deps.db, job.accountId, {
-            from: noticeStart(),
-            days: days ?? 7,
-            durationMinutes: 60,
-            // default 10; range offers need every slot to merge into ranges
-            limit: rangeOffers() ? 500 : undefined,
-          });
+          // A day-scoped search must reach that day: core applies the row limit
+          // before the day filter, so earlier days would otherwise starve it.
+          const from = day
+            ? new Date(Math.max(dayStartOf(day).getTime(), noticeStart().getTime()))
+            : noticeStart();
+          const slots = rangeOffers()
+            ? await findOpenSlots(deps.db, job.accountId, {
+                from, days: days ?? 7, durationMinutes: 60, limit: 500,
+              })
+            : await offerSlots(
+                { from, days: day ? 2 : days ?? 7, durationMinutes: 60 },
+                day,
+                config.knobs.offers === 'one' ? 1 : 3,
+              );
           return { ok: true, ...offersPayload(slots, day) };
         }),
       }),
@@ -470,8 +500,7 @@ export async function runAssistant(
         execute: guarded(async ({ requested_at }) => {
           const requested = localInstant(requested_at, timeZone);
           const day = requested_at.slice(0, 10);
-          const dayStart = localInstant(`${day}T00:00`, timeZone);
-          const dayEnd = localInstant(`${nextDay(day)}T00:00`, timeZone);
+          const dayStart = dayStartOf(day);
           // Probes reach −15 and +60 min, so the snap window opens an hour earlier.
           const snapFrom = new Date(Math.max(
             requested.getTime() - 3_600_000,
@@ -483,7 +512,15 @@ export async function runAssistant(
             durationMinutes: 60,
             limit: 500,
           });
-          const snapped = snapRequest(requested, slots, 60, await dayVisits(dayStart, dayEnd));
+          // The snap can land on the next local day (23:45 → 00:00), so the load
+          // spread counts the booked day, not the requested one.
+          const probe = snapRequest(requested, slots, 60);
+          const snappedDay = probe ? localDay(probe.startsAt.getTime(), timeZone) : null;
+          const snapped = probe && snappedDay
+            ? snapRequest(requested, slots, 60, await dayVisits(
+                dayStartOf(snappedDay), dayStartOf(nextDay(snappedDay)),
+              ))
+            : null;
           if (!snapped) {
             // Nothing fits: the day's offers (or the next day's) give the model
             // real alternatives to offer again.

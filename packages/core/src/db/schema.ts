@@ -80,7 +80,7 @@ export const assistantConfigs = pgTable('assistant_configs', {
     sql`${t.offers} in ('one', 'three', 'five', 'full_day')`,
   ),
   check('assistant_configs_version_check', sql`${t.version} >= 1`),
-  check('assistant_configs_required_fields_nonempty_check', sql`array_length(${t.requiredFields}, 1) >= 1`),
+  check('assistant_configs_required_fields_nonempty_check', sql`cardinality(${t.requiredFields}) >= 1`),
   unique('assistant_configs_account_version_key').on(t.accountId, t.version),
   index('assistant_configs_account_active_idx').on(t.accountId, t.isActive),
 ]);

@@ -1,5 +1,5 @@
 import { leadMessages } from '@temari/contracts';
-import { and, asc, desc, eq, gte, ilike, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, inArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { conversations, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
@@ -39,7 +39,8 @@ export const leadMessagesHandler: QueryHandler = async (tx, input, ctx) => {
     inArray(messages.conversationId, leadConversations),
   ];
   if (parsed.channel) filters.push(eq(messages.channel, parsed.channel));
-  if (parsed.since) filters.push(gte(messages.createdAt, new Date(parsed.since)));
+  // Compared as the original string: Date has ms precision, the column has µs.
+  if (parsed.since) filters.push(sql`${messages.createdAt} >= ${parsed.since}::timestamptz`);
   if (parsed.search) {
     filters.push(sql`${messages.body} ilike ${likePattern(parsed.search)} escape '\\'`);
   }

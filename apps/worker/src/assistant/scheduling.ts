@@ -8,7 +8,7 @@ export type MergedRange = { startsAt: Date; endsAt: Date; day: string };
 
 const PROBE_OFFSETS_MIN = [0, 15, -15, 30, 45, 60] as const;
 
-function localDay(t: number, timeZone: string): string {
+export function localDay(t: number, timeZone: string): string {
   return new Intl.DateTimeFormat('en-CA', {
     timeZone,
     year: 'numeric',

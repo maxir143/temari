@@ -319,7 +319,12 @@ function watchModel(
   });
 }
 
-async function checkCase(golden: GoldenCase, model: ConcreteModel, modelId: string): Promise<void> {
+async function checkCase(
+  golden: GoldenCase,
+  model: ConcreteModel,
+  modelId: string,
+  scripted: boolean,
+): Promise<void> {
   const seedData = await seed(golden);
   const caseTz = CASE_TZ[golden.locale];
   const trail: ToolCall[] = [];
@@ -340,8 +345,12 @@ async function checkCase(golden: GoldenCase, model: ConcreteModel, modelId: stri
   if (thrown) throw thrown;
 
   const expectations = golden.expect;
-  for (const name of expectations.attemptedTools ?? []) {
-    expect(attempted.map((call) => call.name)).toContain(name);
+  // Only the scripted model can be forced to attempt a tool the run removed from
+  // its set; a live model that obeys the goal guard is the passing behaviour.
+  if (scripted) {
+    for (const name of expectations.attemptedTools ?? []) {
+      expect(attempted.map((call) => call.name)).toContain(name);
+    }
   }
   const toolNames = trail.map((call) => call.name);
   for (const name of expectations.tools ?? []) expect(toolNames).toContain(name);
@@ -443,7 +452,7 @@ async function checkCase(golden: GoldenCase, model: ConcreteModel, modelId: stri
 describe('golden conversations (mock)', () => {
   for (const golden of GOLDEN_CASES) {
     it(golden.name, async () => {
-      await checkCase(golden, mockModel(golden), MODEL_ID);
+      await checkCase(golden, mockModel(golden), MODEL_ID, true);
     });
   }
 });
@@ -459,7 +468,7 @@ liveDescribe('golden conversations (live)', () => {
   for (const golden of GOLDEN_CASES) {
     it(golden.name, async () => {
       if (!liveModel || !liveModelId) throw new Error('live eval is not configured');
-      await checkCase(golden, liveModel, liveModelId);
+      await checkCase(golden, liveModel, liveModelId, false);
     }, 120_000);
   }
 });

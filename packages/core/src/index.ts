@@ -52,6 +52,7 @@ export {
   countRecentAssistantReplies,
   countScheduledVisitsByUser,
   loadAssistantContext,
+  loadReplyDedupe,
   findOpenSlots,
   loadConversationConfig,
   type AssistantContext,

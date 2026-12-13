@@ -3,6 +3,7 @@ export {
   countRecentAssistantReplies,
   countScheduledVisitsByUser,
   loadAssistantContext,
+  loadReplyDedupe,
   type AssistantContext,
 } from './context.ts';
 export { findOpenSlots } from './slots.ts';

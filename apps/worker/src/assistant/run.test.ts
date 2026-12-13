@@ -194,6 +194,37 @@ async function addHistory(seedData: Seed, rows: HistoryRow[]): Promise<string[]>
   return ids;
 }
 
+async function addAgent(seedData: Seed, endMinute = 1440): Promise<string> {
+  const agentId = newId();
+  await seedData.db.insert(schema.users).values({
+    id: agentId, email: `agent-${agentId}@example.com`,
+  });
+  await seedData.db.insert(schema.memberships).values({
+    accountId: ACCOUNT, userId: agentId, role: 'agent',
+  });
+  await seedData.db.insert(schema.agentAvailability).values(
+    Array.from({ length: 7 }, (_, weekday) => ({
+      id: newId(), accountId: ACCOUNT, userId: agentId,
+      weekday, startMinute: 0, endMinute, timezone: 'UTC',
+    })),
+  );
+  return agentId;
+}
+
+async function addVisit(
+  seedData: Seed,
+  userId: string,
+  iso: string,
+  leadId = seedData.leadId,
+): Promise<void> {
+  await seedData.db.insert(schema.activities).values({
+    id: newId(), accountId: ACCOUNT, leadId, userId,
+    kind: 'appointment', status: 'scheduled',
+    startsAt: new Date(iso), endsAt: new Date(Date.parse(iso) + 3_600_000),
+    createdBy: { type: 'system', id: 'test' },
+  });
+}
+
 describe('runAssistant', () => {
   let seedData: Seed;
 
@@ -354,6 +385,74 @@ describe('runAssistant', () => {
       startsAt: new Date(offered!),
     });
     await assertLeaseReleased(booked);
+  });
+
+  it('searches the requested day before applying the slot limit', async () => {
+    const seeded = await seed({ agent: true });
+    const day = localRequested(new Date(Date.now() + 2 * 86_400_000).toISOString()).slice(0, 10);
+    let offered: OfferedSlot[] = [];
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async (options) => {
+        if (offered.length === 0) {
+          offered = slotsFromPrompt(options.prompt);
+          if (offered.length === 0) return toolStep([toolCall('find_slots', { days: 1, day })]);
+        }
+        return toolStep([toolCall('handoff', { reason: 'Listo' })]);
+      },
+    });
+
+    await runAssistant({ db: seeded.db, model, modelId: MODEL_ID }, jobFor(seeded));
+
+    expect(offered.length).toBeGreaterThan(0);
+    for (const slot of offered) {
+      expect(localRequested(slot.starts_at).slice(0, 10)).toBe(day);
+    }
+  });
+
+  it('offers three distinct start times when agents share the earliest one', async () => {
+    const seeded = await seed({ agent: true });
+    // Ten agents free at the same minute would fill a ten-row search with one time.
+    for (let index = 0; index < 9; index++) await addAgent(seeded);
+    let offered: OfferedSlot[] = [];
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async (options) => {
+        offered = slotsFromPrompt(options.prompt);
+        if (offered.length === 0) return toolStep([toolCall('find_slots', { days: 1 })]);
+        return toolStep([toolCall('handoff', { reason: 'Listo' })]);
+      },
+    });
+
+    await runAssistant({ db: seeded.db, model, modelId: MODEL_ID }, jobFor(seeded));
+
+    expect(new Set(offered.map((slot) => slot.starts_at)).size).toBe(3);
+  });
+
+  it('counts visits on the day the snap actually books', async () => {
+    const booked = await seed({ agent: true, timezone: 'UTC' });
+    // Availability ends at 23:00, so a 23:45 request only fits at 00:00 the next day.
+    await booked.db.update(schema.agentAvailability).set({ startMinute: 0, endMinute: 1380 });
+    const other = await addAgent(booked, 1380);
+    // Visits on a decoy lead: the booked lead must not already have an appointment.
+    const decoyLeadId = newId();
+    await booked.db.insert(schema.leads).values({
+      id: decoyLeadId, accountId: ACCOUNT, stage: 'new',
+    });
+    // The requested day favours the first agent, the booked day the second one.
+    await addVisit(booked, booked.agentId, '2033-05-11T10:00:00Z', decoyLeadId);
+    await addVisit(booked, booked.agentId, '2033-05-11T12:00:00Z', decoyLeadId);
+    await addVisit(booked, other, '2033-05-10T09:00:00Z', decoyLeadId);
+    const model = modelWith(
+      toolStep([toolCall('book_appointment', { requested_at: '2033-05-10T23:45' })]),
+      textStep('Listo, te espero.'),
+    );
+
+    await runAssistant({ db: booked.db, model, modelId: MODEL_ID }, jobFor(booked));
+
+    const [visit] = (await booked.db.select().from(schema.activities))
+      .filter((activity) => activity.startsAt.toISOString() === '2033-05-11T00:00:00.000Z');
+    expect(visit).toMatchObject({ userId: other, status: 'scheduled' });
   });
 
   it('compacts the turn that booked a visit', async () => {
@@ -1475,6 +1574,29 @@ describe('runAssistant', () => {
       const standard = await build();
       await runAssistant({ db: standard.db, model: capturing(), modelId: MODEL_ID }, jobFor(standard));
       expect(prompt).toContain('mensaje 0');
+    });
+
+    it('keeps reply dedupe independent of the compact context window', async () => {
+      const replied = await seed();
+      // Twelve human replies push the inbound out of the compact context window.
+      await addHistory(replied, [
+        inbound('Hola, ¿sigue disponible?', new Date(Date.now() - 13 * 60_000)),
+        ...Array.from({ length: 12 }, (_, index) => ({
+          direction: 'outbound' as const,
+          body: `Te contesto yo ${index}`,
+          status: 'sent',
+          sentBy: { type: 'user' as const, id: 'broker' },
+          createdAt: new Date(Date.now() - (12 - index) * 60_000),
+        })),
+      ]);
+      await pinConfig(replied, { pace: 'compact' });
+
+      const result = await runAssistant({
+        db: replied.db, model: modelWith(), modelId: MODEL_ID,
+      }, jobFor(replied));
+
+      expect(result).toEqual({ status: 'skipped', reason: 'answered' });
+      expect(await replied.db.select().from(schema.messages)).toHaveLength(13);
     });
 
     it('the cutover drops older messages from the model input and from the message tools', async () => {
