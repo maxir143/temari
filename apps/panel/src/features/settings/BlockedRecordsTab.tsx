@@ -3,6 +3,8 @@ import { Button } from '../../components/ui/button';
 import { Card, CardDescription } from '../../components/ui/card';
 import { fetchBlockedRecords, friendlyError, settingsKeys } from './keys';
 
+const columns = ['Origen', 'Clave de dedup', 'Motivo', 'Fase', 'Intentos', 'Actualizado'] as const;
+
 const phaseLabels: Record<string, string> = {
   transform: 'Transformación',
   load: 'Carga',
@@ -14,7 +16,7 @@ function formatDateTime(value: string): string {
 }
 
 export function BlockedRecordsTab() {
-  const { data, isPending, isError, error, refetch } = useQuery({
+  const { data, isPending, error, refetch } = useQuery({
     queryKey: settingsKeys.blockedRecords,
     queryFn: fetchBlockedRecords,
     refetchInterval: 30_000,
@@ -39,12 +41,6 @@ export function BlockedRecordsTab() {
           <Button variant="outline" size="sm" onClick={() => void refetch()}>Reintentar</Button>
         </div>
       )}
-      {isError && !error && (
-        <p role="alert" className="text-sm text-destructive">
-          No pudimos cargar los registros bloqueados.
-        </p>
-      )}
-
       {data && data.items.length === 0 && !loadError && (
         <Card className="gap-2 py-10 text-center">
           <CardDescription>No hay registros bloqueados.</CardDescription>
@@ -57,12 +53,9 @@ export function BlockedRecordsTab() {
             <caption className="sr-only">Registros de entrada bloqueados</caption>
             <thead>
               <tr className="border-b border-border">
-                <th scope="col" className="px-2 py-1 font-mono text-[11px] uppercase text-muted-foreground">Origen</th>
-                <th scope="col" className="px-2 py-1 font-mono text-[11px] uppercase text-muted-foreground">Clave de dedup</th>
-                <th scope="col" className="px-2 py-1 font-mono text-[11px] uppercase text-muted-foreground">Motivo</th>
-                <th scope="col" className="px-2 py-1 font-mono text-[11px] uppercase text-muted-foreground">Fase</th>
-                <th scope="col" className="px-2 py-1 font-mono text-[11px] uppercase text-muted-foreground">Intentos</th>
-                <th scope="col" className="px-2 py-1 font-mono text-[11px] uppercase text-muted-foreground">Actualizado</th>
+                {columns.map((column) => (
+                  <th key={column} scope="col" className="px-2 py-1 font-mono text-[11px] uppercase text-muted-foreground">{column}</th>
+                ))}
               </tr>
             </thead>
             <tbody>
