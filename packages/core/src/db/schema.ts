@@ -445,6 +445,7 @@ export const messages = pgTable(
     ),
     unique('messages_conversation_transport_message_id_key').on(
       t.conversationId,
+      t.channel,
       t.transportMessageId,
     ),
     index('messages_conversation_created_idx').on(t.conversationId, t.createdAt),

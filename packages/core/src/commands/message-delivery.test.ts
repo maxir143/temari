@@ -3,18 +3,35 @@ import { describe, expect, it } from 'vitest';
 import {
   accountA,
   context,
+  email,
   freshDb,
+  phone,
   seedLead,
   systemActor,
   userActor,
 } from '../conversations/test-support.ts';
 import type { Db } from '../db/client.ts';
-import { messages, outbox } from '../db/schema.ts';
+import { connections, conversations, leads, messages, outbox } from '../db/schema.ts';
+import { newId } from '../ids.ts';
 import { executeCommand } from '../pipeline.ts';
 
 async function stored(db: Db, messageId: string) {
   const [row] = await db.select().from(messages).where(eq(messages.id, messageId));
   return row;
+}
+
+async function leadStage(db: Db, leadId: string): Promise<string | undefined> {
+  const [row] = await db.select({ stage: leads.stage }).from(leads).where(eq(leads.id, leadId));
+  return row?.stage;
+}
+
+async function addConnection(
+  db: Db,
+  source: 'whatsapp' | 'sms' | 'email',
+): Promise<string> {
+  const id = newId();
+  await db.insert(connections).values({ id, accountId: accountA, source, name: `Test ${source}` });
+  return id;
 }
 
 async function eventTypes(db: Db): Promise<string[]> {
@@ -32,7 +49,7 @@ const delivery = (db: Db, input: {
 describe('message.reply on a channel session', () => {
   it('queues an external reply on the session channel instead of writing it as sent', async () => {
     const db = await freshDb();
-    const { leadId, connectionId } = await seedLead(db);
+    const { leadId, connectionId } = await seedLead(db, { connectionSource: 'whatsapp' });
     await executeCommand(
       db,
       'message.receive',
@@ -75,23 +92,117 @@ describe('message.reply on a channel session', () => {
     expect(await stored(db, reply.message_id)).toMatchObject({ channel: 'internal', status: 'sent' });
     expect(await eventTypes(db)).not.toContain('temari.message.outbound_requested.v1');
   });
+
+  it('captures the route of the channel the reply goes out on', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const whatsappConnection = await addConnection(db, 'whatsapp');
+    const emailConnection = await addConnection(db, 'email');
+
+    await executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Hola',
+        channel: 'whatsapp',
+        connection_id: whatsappConnection,
+        lead_address: phone,
+        transport_ref: 'wa_thread_1',
+      },
+      context(accountA, userActor),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Hola por correo',
+        channel: 'email',
+        connection_id: emailConnection,
+        lead_address: email,
+        transport_ref: 'mail_thread_1',
+      },
+      context(accountA, userActor),
+    );
+
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Te contesto por correo' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+
+    // The mixed-channel lead: the email reply must not ride the whatsapp connection.
+    const requested = (await db.select().from(outbox))
+      .find((row) => row.type === 'temari.message.outbound_requested.v1');
+    expect(requested?.lane).toBe(`send:${emailConnection}`);
+    expect(requested?.envelope.data).toMatchObject({
+      message_id: reply.message_id,
+      channel: 'email',
+      connection_id: emailConnection,
+      address: email,
+      transport_ref: 'mail_thread_1',
+    });
+  });
+  it('keeps the address and connection of a legacy string route', async () => {
+    const db = await freshDb();
+    const { leadId, connectionId } = await seedLead(db, { connectionSource: 'whatsapp' });
+    await executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Hola',
+        channel: 'whatsapp',
+        connection_id: connectionId,
+        lead_address: phone,
+        transport_ref: 'wa_thread_1',
+      },
+      context(accountA, userActor),
+    );
+    // Fixture: a session stored before routes were objects holds the bare thread ref.
+    const [session] = await db.select().from(conversations).where(eq(conversations.leadId, leadId));
+    await db.update(conversations)
+      .set({ meta: { ...session!.meta, transport: { whatsapp: 'wa_thread_1' } } })
+      .where(eq(conversations.id, session!.id));
+
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Te contesto' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+
+    const requested = (await db.select().from(outbox))
+      .find((row) => row.type === 'temari.message.outbound_requested.v1');
+    expect(requested?.lane).toBe(`send:${connectionId}`);
+    expect(requested?.envelope.data).toMatchObject({
+      message_id: reply.message_id,
+      connection_id: connectionId,
+      address: phone,
+      transport_ref: 'wa_thread_1',
+    });
+  });
 });
 
 describe('message.delivery', () => {
   async function queuedReply(db: Db) {
-    const { leadId, connectionId } = await seedLead(db);
+    const { leadId, connectionId } = await seedLead(db, { connectionSource: 'whatsapp' });
     await executeCommand(
       db,
       'message.receive',
       { lead_id: leadId, body: 'Hola', channel: 'whatsapp', connection_id: connectionId },
       context(accountA, userActor),
     );
-    return executeCommand(
+    const reply = await executeCommand(
       db,
       'message.reply',
       { lead_id: leadId, body: 'Hola de vuelta' },
       context(accountA, userActor),
-    ) as Promise<{ message_id: string }>;
+    ) as { message_id: string };
+    return { ...reply, leadId, connectionId };
   }
 
   it('advances a queued message on a sent receipt and emits the event', async () => {
@@ -152,5 +263,78 @@ describe('message.delivery', () => {
     await expect(delivery(db, { message_id: reply.message_id, status: 'sent' }))
       .rejects.toMatchObject({ code: 'invalid_input' });
     expect(await stored(db, reply.message_id)).toMatchObject({ status: 'delivered' });
+  });
+
+  it('refuses to resurrect a failed message', async () => {
+    const db = await freshDb();
+    const reply = await queuedReply(db);
+    await delivery(db, { message_id: reply.message_id, status: 'failed', error: 'provider rejected' });
+
+    await expect(delivery(db, { message_id: reply.message_id, status: 'sent' }))
+      .rejects.toMatchObject({ code: 'invalid_input', message: 'cannot move failed to sent' });
+    expect(await stored(db, reply.message_id)).toMatchObject({ status: 'failed' });
+  });
+
+  it('keeps the lead at new until an external reply is actually sent', async () => {
+    const db = await freshDb();
+    const reply = await queuedReply(db);
+
+    // Queued is not delivered: the funnel must not claim a contact that never happened.
+    expect(await leadStage(db, reply.leadId)).toBe('new');
+
+    await delivery(db, { message_id: reply.message_id, status: 'sent' });
+    expect(await leadStage(db, reply.leadId)).toBe('contacted');
+  });
+
+  it('does not move the funnel on a receipt for an internal message', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', channel: 'internal' },
+      context(accountA, userActor),
+    );
+    // Fixture: nothing emits an internal receipt today, so the row is written directly.
+    const [session] = await db.select().from(conversations).where(eq(conversations.leadId, leadId));
+    const messageId = newId();
+    await db.insert(messages).values({
+      id: messageId,
+      accountId: accountA,
+      conversationId: session!.id,
+      direction: 'outbound',
+      channel: 'internal',
+      body: 'Nota interna',
+      status: 'queued',
+      sentBy: { type: 'system', id: 'test_system' },
+    });
+
+    await delivery(db, { message_id: messageId, status: 'sent' });
+
+    // No transport carried it, so nothing proves the lead was contacted.
+    expect(await stored(db, messageId)).toMatchObject({ status: 'sent' });
+    expect(await leadStage(db, leadId)).toBe('new');
+  });
+
+  it('leaves the lead stage alone when the delivery fails', async () => {
+    const db = await freshDb();
+    const reply = await queuedReply(db);
+
+    await delivery(db, { message_id: reply.message_id, status: 'failed', error: 'provider rejected' });
+
+    expect(await leadStage(db, reply.leadId)).toBe('new');
+    expect(await eventTypes(db)).not.toContain('temari.lead.stage_changed.v1');
+  });
+
+  it('clears a stored error once the message reaches the lead', async () => {
+    const db = await freshDb();
+    const reply = await queuedReply(db);
+    // Fixture: an old reason left on the row must not survive a successful send.
+    await db.update(messages).set({ error: 'stale provider reason' })
+      .where(eq(messages.id, reply.message_id));
+
+    await delivery(db, { message_id: reply.message_id, status: 'sent' });
+
+    expect(await stored(db, reply.message_id)).toMatchObject({ status: 'sent', error: null });
   });
 });

@@ -23,13 +23,21 @@ export type ChannelSender = {
 
 export type ChannelSenders = Record<MessageChannel, ChannelSender>;
 
+/** One recorded dispatch, so a test can assert the route the worker actually used. */
+export type SentMessage = {
+  channel: MessageChannel;
+  conversation: OutboundConversation;
+  message: OutboundMessage;
+};
+
 /**
  * Dev-only transports: no vendor HTTP and no credentials, a deterministic id so a
  * test can assert the delivery without mocking the provider.
  */
-export function createFakeSenders(): ChannelSenders {
+export function createFakeSenders(sent: SentMessage[] = []): ChannelSenders {
   const sender = (channel: MessageChannel): ChannelSender => ({
-    async send(_conversation, message) {
+    async send(conversation, message) {
+      sent.push({ channel, conversation, message });
       return { transportMessageId: `test-${channel}-${message.id}` };
     },
   });

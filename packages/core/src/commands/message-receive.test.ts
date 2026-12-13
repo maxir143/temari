@@ -1,9 +1,28 @@
 import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { accountA, context, freshDb, seedLead, userActor } from '../conversations/test-support.ts';
+import {
+  accountA,
+  accountB,
+  context,
+  freshDb,
+  seedLead,
+  userActor,
+} from '../conversations/test-support.ts';
 import type { Db } from '../db/client.ts';
-import { conversations, messages } from '../db/schema.ts';
+import { connections, conversations, messages, outbox } from '../db/schema.ts';
+import { newId } from '../ids.ts';
 import { executeCommand } from '../pipeline.ts';
+
+async function addConnection(
+  db: Db,
+  accountId: string,
+  source: 'whatsapp' | 'sms' | 'email',
+  status: 'active' | 'disabled' = 'active',
+): Promise<string> {
+  const id = newId();
+  await db.insert(connections).values({ id, accountId, source, name: `Test ${source}`, status });
+  return id;
+}
 
 async function channelsOf(db: Db, conversationId: string) {
   const rows = await db
@@ -41,5 +60,126 @@ describe('message.receive channel', () => {
       messageChannels: ['internal', 'whatsapp'],
       conversationChannel: 'internal',
     });
+  });
+});
+
+describe('message.receive connection', () => {
+  it('rejects a connection another account owns', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const foreign = await addConnection(db, accountB, 'whatsapp');
+
+    await expect(executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', channel: 'whatsapp', connection_id: foreign },
+      context(accountA, userActor),
+    )).rejects.toMatchObject({ code: 'invalid_input', message: 'connection not found' });
+    expect(await db.select().from(messages)).toEqual([]);
+  });
+
+  it('rejects an own connection that does not carry the message channel', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const whatsappConnection = await addConnection(db, accountA, 'whatsapp');
+
+    await expect(executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', channel: 'email', connection_id: whatsappConnection },
+      context(accountA, userActor),
+    )).rejects.toMatchObject({
+      code: 'invalid_input',
+      message: 'connection does not carry this channel',
+    });
+    expect(await db.select().from(messages)).toEqual([]);
+  });
+
+  it('rejects a disabled connection', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const disabled = await addConnection(db, accountA, 'whatsapp', 'disabled');
+
+    await expect(executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', channel: 'whatsapp', connection_id: disabled },
+      context(accountA, userActor),
+    )).rejects.toMatchObject({ code: 'invalid_input', message: 'connection is disabled' });
+  });
+
+  it('stores the per-channel route from the inbound connection and address', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const whatsappConnection = await addConnection(db, accountA, 'whatsapp');
+
+    const received = await executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Hola',
+        channel: 'whatsapp',
+        connection_id: whatsappConnection,
+        lead_address: '+52 55 1234 5678',
+        transport_ref: 'wa_thread_1',
+      },
+      context(accountA, userActor),
+    ) as { conversation_id: string };
+
+    const [session] = await db
+      .select()
+      .from(conversations)
+      .where(eq(conversations.id, received.conversation_id));
+    expect(session?.meta.transport).toEqual({
+      whatsapp: {
+        connection_id: whatsappConnection,
+        address: '+525512345678',
+        transport_ref: 'wa_thread_1',
+      },
+    });
+  });
+});
+
+describe('message.receive transport dedup', () => {
+  it('stores the same provider id on two channels instead of swallowing the second', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const whatsappConnection = await addConnection(db, accountA, 'whatsapp');
+    const emailConnection = await addConnection(db, accountA, 'email');
+
+    const whatsapp = await executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Hola',
+        channel: 'whatsapp',
+        connection_id: whatsappConnection,
+        transport_message_id: '1',
+      },
+      context(accountA, userActor),
+    ) as { message_id: string; conversation_id: string };
+    const mail = await executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Hola por correo',
+        channel: 'email',
+        connection_id: emailConnection,
+        transport_message_id: '1',
+      },
+      context(accountA, userActor),
+    ) as { message_id: string; conversation_id: string };
+
+    expect(mail.message_id).not.toBe(whatsapp.message_id);
+    expect(mail.conversation_id).toBe(whatsapp.conversation_id);
+    expect(await db.select().from(messages)).toHaveLength(2);
+    const received = await db
+      .select()
+      .from(outbox)
+      .where(eq(outbox.type, 'temari.message.received.v1'));
+    expect(received).toHaveLength(2);
   });
 });

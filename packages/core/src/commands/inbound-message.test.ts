@@ -74,7 +74,9 @@ describe('inbound conversation message', () => {
     expect(session?.channel).toBe('whatsapp');
     expect(session?.connectionId).toBe(connectionId);
     expect(session?.leadAddress).toBe(phone);
-    expect(session?.meta.transport).toEqual({ whatsapp: 'wa_thread_1' });
+    expect(session?.meta.transport).toEqual({
+      whatsapp: { connection_id: connectionId, address: phone, transport_ref: 'wa_thread_1' },
+    });
     const [record] = await db.select().from(inboundRecords);
     expect(record).toMatchObject({ status: 'loaded', leadId });
     const types = (await db.select().from(outbox)).map((row) => row.type);
@@ -84,7 +86,7 @@ describe('inbound conversation message', () => {
 
   it('ingests the lead first when no contact owns the address', async () => {
     const db = await freshDb();
-    const { connectionId } = await seedLead(db);
+    const { connectionId } = await seedLead(db, { connectionSource: 'whatsapp' });
     const stranger = '+525599887766';
     const accepted = await acceptInbound(db, connectionId);
     await executeCommand(db, 'inbound.transform', {

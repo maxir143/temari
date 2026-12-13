@@ -15,7 +15,12 @@ export {
   QUERY_ACCESS,
 } from './identity/index.ts';
 export { claimBatch, markDone, markFailed } from './outbox.ts';
-export { loadOutboundDelivery, type OutboundDelivery } from './conversations/delivery.ts';
+export {
+  claimOutboundDelivery,
+  loadOutboundDelivery,
+  releaseOutboundClaim,
+  type OutboundDelivery,
+} from './conversations/delivery.ts';
 
 export {
   findConnectionByRef,

@@ -25,6 +25,22 @@ export const MessageMeta = z.strictObject({
 export type MessageMeta = z.infer<typeof MessageMeta>;
 
 /**
+ * Where a channel reaches this lead: the connection that carries it, the normalized
+ * address it answers to, and the provider thread a reply must stay in. Captured when
+ * the inbound arrives, so a later reply cannot borrow another channel's connection.
+ */
+export const ChannelRoute = z.strictObject({
+  connection_id: z.uuid().nullable(),
+  address: z.string().max(320).nullable(),
+  transport_ref: z.string().max(300).nullable(),
+});
+export type ChannelRoute = z.infer<typeof ChannelRoute>;
+
+/** A stored route: the old shape was the bare provider thread ref. */
+export const ChannelRouteStored = z.union([z.string().max(300), ChannelRoute]);
+export type ChannelRouteStored = z.infer<typeof ChannelRouteStored>;
+
+/**
  * What a transport imposes on one session: body cap, delivery latency, and the
  * provider-side thread id. The message body and the agent stay transport-free.
  */
@@ -33,14 +49,11 @@ export const ConversationMeta = z.strictObject({
   /** True when a reply is not a round trip (mail, SMS): a turn must not wait on it. */
   async_delivery: z.boolean().optional(),
   transport_ref: z.string().max(300).optional(),
-  /**
-   * Provider thread per channel, so one session can carry several transports.
-   * shortcut: transport[channel] only holds the provider thread ref, upgrade when a channel needs more.
-   */
+  /** One inbound route per channel, so one session can carry several transports. */
   transport: z.strictObject({
-    whatsapp: z.string().max(300).optional(),
-    sms: z.string().max(300).optional(),
-    email: z.string().max(300).optional(),
+    whatsapp: ChannelRouteStored.optional(),
+    sms: ChannelRouteStored.optional(),
+    email: ChannelRouteStored.optional(),
   }).optional(),
 });
 export type ConversationMeta = z.infer<typeof ConversationMeta>;

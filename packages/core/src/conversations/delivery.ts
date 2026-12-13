@@ -1,20 +1,14 @@
 import { and, eq } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
-import { conversations, messages } from '../db/schema.ts';
+import { conversations, leads, messages } from '../db/schema.ts';
 import { withAccount, type Tx } from '../db/scope.ts';
 
 export type OutboundDelivery = {
   message: { id: string; channel: string; body: string; status: string };
-  conversation: {
-    id: string;
-    channel: string;
-    leadAddress: string | null;
-    connectionId: string | null;
-    transportRef: string | null;
-  };
+  conversation: { id: string; channel: string };
 };
 
-/** What a sender needs to deliver one stored message. The worker owns the transport call. */
+/** What a sender needs from storage to deliver one stored message: the body and the route. */
 export async function loadOutboundDelivery(
   db: Db,
   accountId: string,
@@ -38,9 +32,6 @@ async function loadWithinTenant(
       status: messages.status,
       conversationId: conversations.id,
       conversationChannel: conversations.channel,
-      leadAddress: conversations.leadAddress,
-      connectionId: conversations.connectionId,
-      meta: conversations.meta,
     })
     .from(messages)
     .innerJoin(conversations, and(
@@ -58,12 +49,68 @@ async function loadWithinTenant(
       body: row.body,
       status: row.status,
     },
-    conversation: {
-      id: row.conversationId,
-      channel: row.conversationChannel,
-      leadAddress: row.leadAddress,
-      connectionId: row.connectionId,
-      transportRef: row.meta.transport?.[row.channel as 'whatsapp' | 'sms' | 'email'] ?? null,
-    },
+    conversation: { id: row.conversationId, channel: row.conversationChannel },
   };
+}
+
+/**
+ * Why a claim answered what it did. `opted_out` is distinct because the caller must
+ * still record the failure: a silent skip would leave the message queued forever.
+ */
+export type OutboundClaim = 'claimed' | 'denied' | 'opted_out';
+
+/**
+ * The dispatch claim: one transaction decides who may call the sender. A cancelled
+ * (failed, opted-out) message loses here, so a send the lead cancelled never happens.
+ */
+export async function claimOutboundDelivery(
+  db: Db,
+  accountId: string,
+  messageId: string,
+): Promise<OutboundClaim> {
+  return withAccount(db, accountId, async (tx) => {
+    const [row] = await tx
+      .select({
+        status: messages.status,
+        assistantState: leads.assistantState,
+        optOutRequestedAt: conversations.optOutRequestedAt,
+      })
+      .from(messages)
+      .innerJoin(conversations, and(
+        eq(conversations.id, messages.conversationId),
+        eq(conversations.accountId, messages.accountId),
+      ))
+      .innerJoin(leads, and(
+        eq(leads.id, conversations.leadId),
+        eq(leads.accountId, messages.accountId),
+      ))
+      .where(and(eq(messages.id, messageId), eq(messages.accountId, accountId)))
+      .limit(1)
+      // Lock order: the message row only. `message.reply` takes the lead first and
+      // `lead.opt_out` writes queued messages, so this row is the one that serializes.
+      .for('update', { of: [messages] });
+    if (!row || row.status !== 'queued') return 'denied';
+    // The same gate `message.reply` applies, re-checked inside the claim.
+    if (row.assistantState === 'opted_out' || row.optOutRequestedAt) return 'opted_out';
+
+    await tx.update(messages)
+      .set({ status: 'sending', updatedAt: new Date() })
+      .where(and(eq(messages.id, messageId), eq(messages.accountId, accountId)));
+    return 'claimed';
+  });
+}
+
+/** A retryable failure proved the provider did not accept it: hand the claim back. */
+export async function releaseOutboundClaim(
+  db: Db,
+  accountId: string,
+  messageId: string,
+): Promise<void> {
+  await withAccount(db, accountId, (tx) => tx.update(messages)
+    .set({ status: 'queued', updatedAt: new Date() })
+    .where(and(
+      eq(messages.id, messageId),
+      eq(messages.accountId, accountId),
+      eq(messages.status, 'sending'),
+    )));
 }

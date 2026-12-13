@@ -20,8 +20,14 @@ export const messageOutboundRequestedV1 = {
     conversation_id: z.uuid(),
     message_id: z.uuid(),
     channel: MessageChannel,
-    /** Drives the `send:<connection_id>` lane; null when the session has no transport yet. */
+    /** Drives the `send:<connection_id>` lane; null when the channel has no connection. */
     connection_id: z.uuid().nullable(),
+    /**
+     * The route captured at queue time: the address and thread the reply must use.
+     * Optional because rows queued before the route existed carry neither key.
+     */
+    address: z.string().max(320).nullable().optional(),
+    transport_ref: z.string().max(300).nullable().optional(),
   }),
   internal: true,
 } as const;

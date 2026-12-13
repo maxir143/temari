@@ -1,10 +1,12 @@
-import { messageReceive, type ConversationMeta } from '@temari/contracts';
+import { messageReceive, type ChannelRoute, type MessageChannel } from '@temari/contracts';
 import { and, eq } from 'drizzle-orm';
-import { conversations, leads, messages } from '../db/schema.ts';
+import { accounts, connections, conversations, leads, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { CommandContext, EmittedEvent, Tx } from '../pipeline.ts';
+import { channelContactKind, normalizeContactAddress } from './address.ts';
 import { loadOrCreateSession } from './conversation.ts';
+import { readChannelRoute, withChannelRoute } from './route.ts';
 
 type Input = ReturnType<typeof messageReceive.input.parse>;
 type Result = {
@@ -19,6 +21,45 @@ const ACTOR_TYPES = ['user', 'api_key', 'system'];
  * execute `lead.opt_out`, so the session carries the pending request instead.
  */
 const OPT_OUT_INTENT = /\b(baja|bajas|no me escriban|no molestar|no contactar|stop|unsubscribe)\b/iu;
+
+/** A caller-supplied connection may only be one this account owns, active, on that channel. */
+async function checkConnection(
+  tx: Tx,
+  input: { accountId: string; channel: MessageChannel; connectionId: string },
+): Promise<void> {
+  if (input.channel === 'internal') {
+    throw new CommandError('invalid_input', 'the owned channel carries no connection');
+  }
+  const [connection] = await tx
+    .select({ source: connections.source, status: connections.status })
+    .from(connections)
+    .where(and(
+      eq(connections.id, input.connectionId),
+      eq(connections.accountId, input.accountId),
+    ))
+    .limit(1);
+  if (!connection) throw new CommandError('invalid_input', 'connection not found');
+  if (connection.status !== 'active') throw new CommandError('invalid_input', 'connection is disabled');
+  if (connection.source !== input.channel) {
+    throw new CommandError('invalid_input', 'connection does not carry this channel');
+  }
+}
+
+/** The route's address is the normalized one, so a sender gets what the contact match used. */
+async function normalizeAddress(
+  tx: Tx,
+  input: { accountId: string; channel: MessageChannel; address: string },
+): Promise<string | null> {
+  const kind = channelContactKind(input.channel);
+  if (!kind) return null;
+  const [account] = await tx
+    .select({ country: accounts.country })
+    .from(accounts)
+    .where(eq(accounts.id, input.accountId))
+    .limit(1);
+  if (!account) return null;
+  return normalizeContactAddress(kind, input.address, account.country) ?? input.address;
+}
 
 /** Every inbound goes through here, whether a transport resolved the lead or a human typed it. */
 export async function receiveMessage(
@@ -37,6 +78,9 @@ export async function receiveMessage(
     .limit(1);
   if (!lead) throw new CommandError('invalid_input', 'lead not found');
   if (lead.stage === 'trash') throw new CommandError('invalid_input', 'lead is trashed');
+  if (parsed.connection_id) {
+    await checkConnection(tx, { accountId, channel: parsed.channel, connectionId: parsed.connection_id });
+  }
 
   const session = await loadOrCreateSession(tx, {
     accountId,
@@ -55,6 +99,8 @@ export async function receiveMessage(
       .where(and(
         eq(messages.accountId, accountId),
         eq(messages.conversationId, session.id),
+        // Scoped by channel: two transports may reuse the same provider id.
+        eq(messages.channel, parsed.channel),
         eq(messages.transportMessageId, parsed.transport_message_id),
       ))
       .limit(1);
@@ -79,17 +125,22 @@ export async function receiveMessage(
     updatedAt: now,
   });
 
-  // The session keeps the first connection, address and thread it saw; later ones do not rewrite it.
+  // The session keeps the first connection and address it saw; the route is per channel.
   const patch: Partial<typeof conversations.$inferInsert> = { lastInboundAt: now, updatedAt: now };
   if (requestedOut) patch.optOutRequestedAt = now;
   if (!session.connectionId && parsed.connection_id) patch.connectionId = parsed.connection_id;
   if (!session.leadAddress && parsed.lead_address) patch.leadAddress = parsed.lead_address;
-  if (parsed.transport_ref && !session.meta.transport?.[parsed.channel as 'whatsapp' | 'sms' | 'email']) {
-    const transport: ConversationMeta['transport'] = {
-      ...session.meta.transport,
-      [parsed.channel]: parsed.transport_ref,
+  if (parsed.channel !== 'internal') {
+    const current = readChannelRoute(session.meta, parsed.channel);
+    const address = parsed.lead_address
+      ? await normalizeAddress(tx, { accountId, channel: parsed.channel, address: parsed.lead_address })
+      : null;
+    const route: ChannelRoute = {
+      connection_id: parsed.connection_id ?? current?.connection_id ?? null,
+      address: address ?? current?.address ?? null,
+      transport_ref: parsed.transport_ref ?? current?.transport_ref ?? null,
     };
-    patch.meta = { ...session.meta, transport };
+    patch.meta = withChannelRoute(session.meta, parsed.channel, route);
   }
   await tx.update(conversations)
     .set(patch)

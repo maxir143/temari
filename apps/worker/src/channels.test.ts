@@ -1,10 +1,22 @@
-import { createFakeSenders, RetryableError } from '@temari/adapters';
+import { createFakeSenders, RetryableError, type SentMessage } from '@temari/adapters';
 import { executeCommand, newId, type Db } from '@temari/core';
 import { createTestDb, schema } from '@temari/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { drainOnce } from './drain.ts';
 import { createMappers } from './mappers.ts';
 import { createSubscribers } from './subscribers.ts';
+
+// The claim->load window cannot be produced from the outside: break the load on demand.
+const loadOverride = vi.hoisted(() => ({ fail: false }));
+
+vi.mock('@temari/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@temari/core')>();
+  return {
+    ...actual,
+    loadOutboundDelivery: async (...args: Parameters<typeof actual.loadOutboundDelivery>) =>
+      loadOverride.fail ? null : actual.loadOutboundDelivery(...args),
+  };
+});
 
 const accountId = '018f0000-0000-7000-8000-00000000000a';
 const phone = '+525512345678';
@@ -46,6 +58,8 @@ async function seedQueuedWhatsappReply(db: Db): Promise<{ messageId: string; con
     channel: 'whatsapp',
     connection_id: connectionId,
     transport_message_id: 'wamid_1',
+    lead_address: phone,
+    transport_ref: 'wa_thread_1',
   }, systemCtx());
   // A human reply on the channel the session was opened on.
   const reply = await executeCommand(db, 'message.reply', {
@@ -64,11 +78,161 @@ async function outboxRows(db: Db) {
   return db.select().from(schema.outbox);
 }
 
+async function outboundRequestedRow(db: Db) {
+  return (await outboxRows(db)).find((row) => row.type === 'temari.message.outbound_requested.v1');
+}
+
 describe('outbound channel delivery', () => {
   let db: Db;
 
   beforeEach(async () => {
+    loadOverride.fail = false;
     db = await createTestDb();
+  });
+
+  it('hands the sender the route captured when the reply queued', async () => {
+    const { messageId, connectionId } = await seedQueuedWhatsappReply(db);
+    const sent: SentMessage[] = [];
+    const subscribers = createSubscribers({
+      db,
+      mailer: { send: vi.fn() },
+      mappers: createMappers(),
+      senders: createFakeSenders(sent),
+    });
+
+    await drainOnce(db, subscribers);
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      channel: 'whatsapp',
+      conversation: {
+        connectionId,
+        leadAddress: phone,
+        transportRef: 'wa_thread_1',
+      },
+      message: { id: messageId },
+    });
+  });
+
+  it('does not call the sender when the lead opted out after the reply queued', async () => {
+    const { messageId } = await seedQueuedWhatsappReply(db);
+    await executeCommand(db, 'lead.opt_out', { lead_id: (await db.select().from(schema.leads))[0]!.id },
+      { ...systemCtx(), actor: { type: 'user', id: 'test_user' } });
+    const sent: SentMessage[] = [];
+    const subscribers = createSubscribers({
+      db,
+      mailer: { send: vi.fn() },
+      mappers: createMappers(),
+      senders: createFakeSenders(sent),
+    });
+
+    await drainOnce(db, subscribers);
+
+    expect(sent).toEqual([]);
+    // The opt-out cancelled it first and the claim must not revive it.
+    expect(await messageRow(db, messageId)).toMatchObject({
+      status: 'failed',
+      error: 'lead opted out',
+    });
+  });
+
+  it('records the delivery fallback when the sender gives no reason', async () => {
+    const { messageId } = await seedQueuedWhatsappReply(db);
+    const subscribers = createSubscribers({
+      db,
+      mailer: { send: vi.fn() },
+      mappers: createMappers(),
+      senders: {
+        ...createFakeSenders(),
+        whatsapp: {
+          async send() {
+            throw new Error();
+          },
+        },
+      },
+    });
+
+    await drainOnce(db, subscribers);
+
+    expect(await messageRow(db, messageId)).toMatchObject({
+      status: 'failed',
+      error: 'delivery failed',
+    });
+  });
+
+  it('drains an event queued before the route keys existed', async () => {
+    const { messageId } = await seedQueuedWhatsappReply(db);
+    const sent: SentMessage[] = [];
+    const subscribers = createSubscribers({
+      db,
+      mailer: { send: vi.fn() },
+      mappers: createMappers(),
+      senders: createFakeSenders(sent),
+    });
+    // Fixture: a row queued before routes were captured carries neither key.
+    const row = (await outboundRequestedRow(db))!;
+    const data = { ...(row.envelope.data as Record<string, unknown>) };
+    delete data.address;
+    delete data.transport_ref;
+
+    const [subscriber] = subscribers['temari.message.outbound_requested.v1']!;
+    await subscriber!({ ...row.envelope, data });
+
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ conversation: { leadAddress: null, transportRef: null } });
+    expect(await messageRow(db, messageId)).toMatchObject({ status: 'sent' });
+  });
+
+  it('fails a message whose opt-out request is still pending', async () => {
+    const { messageId, connectionId } = await seedQueuedWhatsappReply(db);
+    const [lead] = await db.select().from(schema.leads);
+    // The lead asks to stop: the request is recorded but nobody has resolved it yet.
+    await executeCommand(db, 'message.receive', {
+      lead_id: lead!.id,
+      body: 'baja',
+      channel: 'whatsapp',
+      connection_id: connectionId,
+      transport_message_id: 'wamid_2',
+      lead_address: phone,
+      transport_ref: 'wa_thread_1',
+    }, systemCtx());
+
+    const sent: SentMessage[] = [];
+    const subscribers = createSubscribers({
+      db,
+      mailer: { send: vi.fn() },
+      mappers: createMappers(),
+      senders: createFakeSenders(sent),
+    });
+
+    await drainOnce(db, subscribers);
+
+    expect(sent).toEqual([]);
+    expect(await messageRow(db, messageId)).toMatchObject({
+      status: 'failed',
+      error: 'lead opted out',
+    });
+    expect((await outboxRows(db)).map((row) => row.type)).toContain('temari.message.failed.v1');
+  });
+
+  it('hands the claim back when the message cannot be loaded', async () => {
+    const { messageId } = await seedQueuedWhatsappReply(db);
+    loadOverride.fail = true;
+    const subscribers = createSubscribers({
+      db,
+      mailer: { send: vi.fn() },
+      mappers: createMappers(),
+      senders: createFakeSenders(),
+    });
+
+    await drainOnce(db, subscribers);
+
+    // The retry finds the message claimable again instead of stuck in `sending`.
+    expect(await messageRow(db, messageId)).toMatchObject({ status: 'queued' });
+    expect(await outboundRequestedRow(db)).toMatchObject({
+      status: 'queued',
+      lastError: 'outbound message not found',
+    });
   });
 
   it('sends a queued whatsapp reply on the send lane and records its transport id', async () => {

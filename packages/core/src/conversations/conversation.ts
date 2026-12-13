@@ -23,7 +23,8 @@ export async function loadOrCreateSession(
     eq(conversations.accountId, input.accountId),
     eq(conversations.leadId, input.leadId),
   );
-  const [existing] = await tx.select().from(conversations).where(where).limit(1);
+  // Locked so two overlapping receives serialize their `meta` (per-channel route) writes.
+  const [existing] = await tx.select().from(conversations).where(where).limit(1).for('update');
   if (existing) return existing;
 
   const [inserted] = await tx

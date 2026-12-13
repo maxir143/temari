@@ -1,7 +1,8 @@
 import { messageDelivery, type MessageStatus } from '@temari/contracts';
 import { and, eq } from 'drizzle-orm';
-import { conversations, messages } from '../db/schema.ts';
+import { conversations, leads, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
+import { moveLeadStage, type Stage } from '../leads/stage.ts';
 import type { EmittedEvent, Handler } from '../pipeline.ts';
 
 /** Delivery moves forward only: a provider receipt never walks a message back. */
@@ -15,8 +16,8 @@ const RANK: Partial<Record<MessageStatus, number>> = {
 
 /**
  * A transport receipt (or the worker's dispatch result) writes the message status.
- * `failed` is reachable from every status; nothing else moves backwards, and
- * `sending` is never reset because the provider may have accepted the message.
+ * `failed` is reachable from every status and is terminal; nothing else moves
+ * backwards, and `sending` is never reset because the provider may have accepted it.
  */
 export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
   const parsed = messageDelivery.input.parse(input);
@@ -31,15 +32,22 @@ export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
       direction: messages.direction,
       conversationId: messages.conversationId,
       leadId: conversations.leadId,
+      stage: leads.stage,
     })
     .from(messages)
     .innerJoin(conversations, and(
       eq(conversations.id, messages.conversationId),
       eq(conversations.accountId, messages.accountId),
     ))
+    .innerJoin(leads, and(
+      eq(leads.id, conversations.leadId),
+      eq(leads.accountId, messages.accountId),
+    ))
     .where(and(eq(messages.id, parsed.message_id), eq(messages.accountId, accountId)))
     .limit(1)
-    .for('update');
+    // Lock order: messages then leads, never the conversation. `message.reply` takes the
+    // lead first and locks no existing message, so the two orders cannot form a cycle.
+    .for('update', { of: [messages, leads] });
   if (!stored) throw new CommandError('invalid_input', 'message not found');
   if (stored.direction !== 'outbound') throw new CommandError('invalid_input', 'message is inbound');
   if (stored.status === parsed.status) {
@@ -48,19 +56,22 @@ export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
 
   const current = RANK[stored.status as MessageStatus];
   const target = RANK[parsed.status];
-  const backward = stored.status !== 'failed'
-    && parsed.status !== 'failed'
-    && current !== undefined
-    && target !== undefined
-    && target <= current;
+  // A cancelled message stays cancelled: a late receipt must not resurrect it.
+  const backward = stored.status === 'failed'
+    || (parsed.status !== 'failed'
+      && current !== undefined
+      && target !== undefined
+      && target <= current);
   if (backward) throw new CommandError('invalid_input', `cannot move ${stored.status} to ${parsed.status}`);
 
+  const now = new Date();
   await tx.update(messages)
     .set({
       status: parsed.status,
       ...(parsed.transport_message_id ? { transportMessageId: parsed.transport_message_id } : {}),
-      ...(parsed.status === 'failed' ? { error: parsed.error ?? 'delivery failed' } : {}),
-      updatedAt: new Date(),
+      // A message that reached the lead is not a failed one: drop the old reason.
+      error: parsed.status === 'failed' ? (parsed.error ?? 'delivery failed') : null,
+      updatedAt: now,
     })
     .where(and(eq(messages.id, stored.id), eq(messages.accountId, accountId)));
 
@@ -76,6 +87,18 @@ export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
   };
   const events: EmittedEvent[] = [];
   if (parsed.status === 'sent' || parsed.status === 'delivered') {
+    // First successful delivery is what moves the funnel for an external channel:
+    // a queued or failed reply proves nothing reached the lead. An internal message
+    // was never carried by a transport, so a receipt for it must not move the funnel.
+    if (stored.stage === 'new' && stored.channel !== 'internal') {
+      events.push(...await moveLeadStage(tx, {
+        accountId,
+        leadId: stored.leadId,
+        from: stored.stage as Stage,
+        to: 'contacted',
+        now,
+      }));
+    }
     events.push({ type: 'temari.message.sent.v1', ...base, data: { ...base.data, status: parsed.status } });
   } else if (parsed.status === 'failed') {
     events.push({

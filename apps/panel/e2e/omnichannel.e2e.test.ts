@@ -174,14 +174,20 @@ async function startModelStub(): Promise<{ name: string; baseUrl: string }> {
     '-e', `STUB_REPLY=${STUB_REPLY}`,
     image, 'node', '/stub.mjs',
   ]);
-  const ip = await containerIp(name);
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
-    const logs = await sh(['docker', 'logs', name]).catch(() => '');
-    if (logs.includes('listening')) return { name, baseUrl: `http://${ip}:4599/v1` };
-    await Bun.sleep(500);
+  // `--rm` only removes on exit: anything that fails after the launch would leak it.
+  try {
+    const ip = await containerIp(name);
+    const deadline = Date.now() + 30_000;
+    while (Date.now() < deadline) {
+      const logs = await sh(['docker', 'logs', name]).catch(() => '');
+      if (logs.includes('listening')) return { name, baseUrl: `http://${ip}:4599/v1` };
+      await Bun.sleep(500);
+    }
+    throw new Error(`model stub ${name} did not start`);
+  } catch (error) {
+    shSync(['docker', 'rm', '-f', name]);
+    throw error;
   }
-  throw new Error(`model stub ${name} did not start`);
 }
 
 /** Binds the account's chat slot to the stub endpoint through the real commands. */
@@ -405,8 +411,15 @@ test('walk 8 · canal interno: el lead escribe y el asistente responde en el cha
       `select coalesce(string_agg(channel, ','), '') from conversations where lead_id = '${leadId}'`,
     );
     const events = await dbScalar(
-      `select count(*) from outbox where type = 'temari.message.outbound_requested.v1'
-         and envelope->'data'->>'lead_id' = '${leadId}'`,
+      // El evento es `internal`: `markDone` borra `data` al procesarlo, así que un
+      // dispatch indebido no se ve por `lead_id`. La identidad sobrevive en el
+      // `subject` (message/<id>) de este lead, esté la fila en cola o ya procesada.
+      `select count(*) from outbox o
+       where o.type = 'temari.message.outbound_requested.v1'
+         and exists (
+           select 1 from messages m join conversations c on c.id = m.conversation_id
+           where c.lead_id = '${leadId}' and o.subject = 'message/' || m.id::text
+         )`,
     );
     return { row, state, session, events };
   });

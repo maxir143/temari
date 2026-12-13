@@ -73,6 +73,7 @@ export function Timeline({
             className="w-56"
             aria-label="Buscar en la conversación"
             placeholder="Buscar en la conversación"
+            maxLength={200}
             value={search}
             onChange={(event) => onSearchChange(event.target.value)}
           />

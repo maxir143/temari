@@ -13,10 +13,12 @@ import {
   type EventType,
 } from '@temari/contracts';
 import {
+  claimOutboundDelivery,
   CommandError,
   executeCommand,
   loadInboundRecord,
   loadOutboundDelivery,
+  releaseOutboundClaim,
   type CommandContext,
   type Db,
   type Handler,
@@ -134,46 +136,76 @@ export function createSubscribers({
     ],
     'temari.message.outbound_requested.v1': [
       async (envelope) => {
-        const { message_id } = messageOutboundRequestedV1.data.parse(envelope.data);
+        const { message_id, channel, connection_id, address, transport_ref } =
+          messageOutboundRequestedV1.data.parse(envelope.data);
         const accountId = accountFromSource(envelope.source);
         if (!accountId) throw new Error('outbound event has no account');
 
-        const delivery = await loadOutboundDelivery(db, accountId, message_id);
-        if (!delivery) throw new Error('outbound message not found');
-        // Already dispatched, failed or delivered: an outbox retry must not send twice.
-        if (delivery.message.status !== 'queued') return;
-
+        // The claim is the only gate: an opt-out committed after the reply queued
+        // cancels the send here instead of losing a race with the provider call.
+        const claim = await claimOutboundDelivery(db, accountId, message_id);
         const ctx: CommandContext = {
           accountId,
           actor: { type: 'system', id: 'worker' },
           correlationId: envelope.id,
         };
-        const sender = senders?.[delivery.message.channel as MessageChannel];
+        // A pending opt-out has not failed the message yet: record it, or the row
+        // would sit queued until the lead resolves a request nobody can see.
+        if (claim === 'opted_out') {
+          await executeCommand(db, 'message.delivery', {
+            message_id,
+            status: 'failed',
+            error: 'lead opted out',
+          }, ctx, handlers);
+          return;
+        }
+        if (claim !== 'claimed') return;
+
+        const delivery = await loadOutboundDelivery(db, accountId, message_id);
+        if (!delivery) {
+          // Hand the claim back and let the outbox retry: returning done would scrub
+          // the event and strand the message in `queued` with nothing left to dispatch it.
+          await releaseOutboundClaim(db, accountId, message_id);
+          throw new Error('outbound message not found');
+        }
+        // The route was captured when the reply queued: a later inbound on another
+        // channel must not move this send onto that channel's connection or address.
+        const conversation = {
+          id: delivery.conversation.id,
+          channel,
+          leadAddress: address ?? null,
+          connectionId: connection_id,
+          transportRef: transport_ref ?? null,
+        };
+        const sender = senders?.[channel as MessageChannel];
         if (!sender) {
           await executeCommand(db, 'message.delivery', {
             message_id,
             status: 'failed',
-            error: `no sender for ${delivery.message.channel}`,
+            error: `no sender for ${channel}`,
           }, ctx, handlers);
           return;
         }
 
         let transportMessageId: string;
         try {
-          ({ transportMessageId } = await sender.send(delivery.conversation, delivery.message));
+          ({ transportMessageId } = await sender.send(conversation, delivery.message));
         } catch (error) {
           // A transient provider failure retries the lane; anything else fails the message now.
-          if (error instanceof RetryableError) throw error;
-          const reason = error instanceof Error ? error.message : String(error);
+          if (error instanceof RetryableError) {
+            await releaseOutboundClaim(db, accountId, message_id);
+            throw error;
+          }
+          // An empty reason would hide `message.delivery`'s own fallback.
+          const reason = (error instanceof Error ? error.message : String(error)).trim();
           await executeCommand(db, 'message.delivery', {
             message_id,
             status: 'failed',
-            error: reason.slice(0, 500),
+            ...(reason ? { error: reason.slice(0, 500) } : {}),
           }, ctx, handlers);
           return;
         }
 
-        // shortcut: the message stays queued while the sender runs (no sending write), add it with a real provider timeout.
         await executeCommand(db, 'message.delivery', {
           message_id,
           status: 'sent',

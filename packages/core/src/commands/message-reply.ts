@@ -1,6 +1,7 @@
-import { messageReply, type MessageChannel } from '@temari/contracts';
+import { messageReply, type ChannelRoute, type MessageChannel } from '@temari/contracts';
 import { and, desc, eq } from 'drizzle-orm';
 import { latestOptOutRequestedAt, loadOrCreateSession } from '../conversations/conversation.ts';
+import { readChannelRoute } from '../conversations/route.ts';
 import { leads, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
@@ -77,8 +78,9 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
     updatedAt: now,
   });
 
-  // A delivered first contact is what moves the funnel: nothing else can prove it reached the lead.
-  const events: EmittedEvent[] = lead.stage === 'new'
+  // A delivered first contact is what moves the funnel, so only the owned channel
+  // (delivered on write) moves it here; an external reply waits for `message.delivery`.
+  const events: EmittedEvent[] = channel === 'internal' && lead.stage === 'new'
     ? await moveLeadStage(tx, {
       accountId,
       leadId: lead.id,
@@ -89,17 +91,29 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
     : [];
 
   if (channel !== 'internal') {
+    // The route is captured here, in the same transaction as the queued write: a later
+    // inbound on another channel must not change where this reply goes.
+    // Per field: a legacy string route stores only the thread ref, so the address and
+    // connection still come from the session instead of being dropped by the fallback.
+    const storedRoute = readChannelRoute(session.meta, channel);
+    const route: ChannelRoute = {
+      connection_id: storedRoute?.connection_id ?? session.connectionId,
+      address: storedRoute?.address ?? session.leadAddress,
+      transport_ref: storedRoute?.transport_ref ?? null,
+    };
     events.push({
       type: 'temari.message.outbound_requested.v1',
       accountId,
       subject: `message/${messageId}`,
-      lane: session.connectionId ? `send:${session.connectionId}` : undefined,
+      lane: route.connection_id ? `send:${route.connection_id}` : undefined,
       data: {
         lead_id: lead.id,
         conversation_id: session.id,
         message_id: messageId,
         channel,
-        connection_id: session.connectionId,
+        connection_id: route.connection_id,
+        address: route.address,
+        transport_ref: route.transport_ref,
       },
     });
   }

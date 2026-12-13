@@ -596,6 +596,46 @@ describe('runAssistant', () => {
     await assertLeaseReleased(seedData);
   });
 
+  it('compacts durable facts on an already-answered inbound without replying again', async () => {
+    const inboundId = newId();
+    await addHistory(seedData, [
+      {
+        id: inboundId,
+        direction: 'inbound',
+        body: 'Mi presupuesto es de dos millones',
+        status: 'received',
+        sentBy: { type: 'system', id: 'lead' },
+        createdAt: new Date(Date.now() - 60_000),
+      },
+      {
+        direction: 'outbound',
+        body: 'Sí, te escribo pronto',
+        status: 'sent',
+        sentBy: { type: 'assistant', id: 'assistant' },
+        meta: { reply_to_message_id: inboundId },
+        createdAt: new Date(Date.now() - 30_000),
+      },
+    ]);
+    // The reply committed but the compaction step of that run never stored its facts.
+    await seedData.db.update(schema.leads).set({
+      attributes: { qualification: { budget_max: 2000000, currency: 'MXN' } },
+    });
+
+    const result = await runAssistant({
+      db: seedData.db, model: modelWith(), modelId: MODEL_ID,
+    }, { ...jobFor(seedData), purpose: 'reply' });
+
+    expect(result).toEqual({ status: 'skipped', reason: 'answered' });
+    const fragments = (await seedData.db.select().from(schema.conversationMemories))
+      .map((row) => row.text);
+    expect(fragments).toContain('presupuesto máximo: 2,000,000 MXN');
+    // Never a second reply for one inbound.
+    const outbound = (await seedData.db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound');
+    expect(outbound).toHaveLength(1);
+    await assertLeaseReleased(seedData);
+  });
+
   it('skips an inbound already answered by a human', async () => {
     await addHistory(seedData, [
       {
@@ -871,6 +911,23 @@ describe('runAssistant', () => {
     const texts = second.map((row) => row.text);
     expect(texts.filter((text) => text === 'presupuesto máximo: 5,000,000 MXN')).toHaveLength(1);
     expect(new Set(texts).size).toBe(texts.length);
+  });
+
+  it('compacts the facts the turn left behind, not the ones it started with', async () => {
+    await seedData.db.update(schema.leads).set({
+      attributes: { qualification: { budget_max: 1000000, currency: 'MXN' } },
+    });
+    const model = modelWith(
+      toolStep([toolCall('qualify', { budget_max: 2000000 })]),
+      textStep('Anotado, tu presupuesto es de dos millones.'),
+    );
+
+    expect(await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData)))
+      .toEqual({ status: 'replied' });
+    const fragments = (await seedData.db.select().from(schema.conversationMemories))
+      .map((row) => row.text);
+    expect(fragments).toContain('presupuesto máximo: 2,000,000 MXN');
+    expect(fragments.some((text) => text.includes('1,000,000'))).toBe(false);
   });
 
   it('lists the lead thread through the list_messages tool, capped by limit', async () => {
