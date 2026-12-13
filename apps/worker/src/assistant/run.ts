@@ -1,11 +1,13 @@
 import {
-  appointmentBook,
+  DEFAULT_ASSISTANT_KNOBS,
   leadHandoff,
   leadOptOut,
   localeForCountry,
+  PACE_PRESETS,
   propertyGet,
   propertySearch,
   qualificationFields,
+  SCHEDULING_PRESETS,
   vocabularySearch,
   type CommandName,
   type ModelSlot,
@@ -14,10 +16,13 @@ import {
 import {
   CommandError,
   countRecentAssistantReplies,
+  countScheduledVisitsByUser,
   executeCommand,
   executeQuery,
   findOpenSlots,
   loadAssistantContext,
+  loadAssistantTurn,
+  loadConversationConfig,
   type CommandContext,
   type Db,
   type Handler,
@@ -33,8 +38,22 @@ import {
 } from 'ai';
 import { z } from 'zod';
 import { durableFacts } from './memory.ts';
+import {
+  formatRange,
+  formatSlot,
+  localDay,
+  nextDay,
+  pickOffers,
+  snapRequest,
+  tzOffsetMs,
+  type MergedRange,
+  type Slot,
+} from './scheduling.ts';
 import { REPLY_PROMPT } from './prompts.ts';
 import { listMessages, listMessagesInput, searchMessages, searchMessagesInput } from './thread.ts';
+
+/** Same shape as core `OpenSlot`; the type itself stays private to core. */
+type OpenSlot = { userId: string; startsAt: Date; endsAt: Date };
 
 type PropertyCard = z.infer<typeof propertySearch.output>['items'][number];
 type PropertyGetOutput = z.infer<typeof propertyGet.output>;
@@ -86,6 +105,25 @@ function unavailableStatus(error: unknown): string | null {
   return null;
 }
 
+/** Instant of a local wall-clock "YYYY-MM-DDTHH:mm" in `timeZone`; the second
+ * pass absorbs DST between the guess and the real offset. */
+function localInstant(local: string, timeZone: string): Date {
+  const asUtc = Date.parse(`${local}:00Z`);
+  return new Date(asUtc - tzOffsetMs(asUtc - tzOffsetMs(asUtc, timeZone), timeZone));
+}
+
+/** Pinned knobs per run; a lead with no session yet runs the built-in defaults. */
+async function loadRunConfig(db: Db, accountId: string, leadId: string) {
+  try {
+    return await loadConversationConfig(db, accountId, leadId);
+  } catch (error) {
+    if (error instanceof Error && error.message === 'conversation not found') {
+      return { configId: null, version: null, knobs: DEFAULT_ASSISTANT_KNOBS, contextFrom: null };
+    }
+    throw error;
+  }
+}
+
 export async function runAssistant(
   deps: AssistantRunDeps,
   job: AssistantRunJob,
@@ -119,26 +157,96 @@ export async function runAssistant(
   if (!claim.run_id) return { status: 'busy' };
 
   try {
-    const context = await loadAssistantContext(deps.db, job.accountId, job.leadId);
+    // The pinned knobs load once per run; the pace preset then sizes the context.
+    const config = await loadRunConfig(deps.db, job.accountId, job.leadId);
+    const pace = PACE_PRESETS[config.knobs.pace];
+    const turn = await loadAssistantTurn(deps.db, job.accountId, job.leadId, {
+      messageLimit: pace.context_messages,
+    });
+    const context = turn?.context;
     if (!context || context.lead.assistantState !== 'active' || context.lead.stage === 'trash') {
       return { status: 'skipped', reason: 'lead not active' };
     }
 
-    const newestInbound = [...context.messages]
-      .reverse()
-      .find((message) => message.direction === 'inbound') ?? null;
+    // Dedupe and history share one snapshot, so the reply that marks the newest
+    // inbound answered was built from a history that contains it. The dedupe read
+    // itself stays unbounded by pace, which only trims `context.messages`.
+    const { newestInbound, answered } = turn;
     const outbound = context.messages.filter((message) =>
       message.direction === 'outbound' && message.status !== 'failed');
 
     // Render locale and the account's vocabulary, loaded once per run: every tool
     // result and memory fact carries the account's words.
     const me = await executeQuery(deps.db, 'account.me', {}, readCtx) as
-      { account: { country: string } };
+      { account: { country: string; timezone: string } };
     const renderLocale = localeForCountry(me.account.country);
     const vocabulary = await executeQuery(deps.db, 'vocabulary.get', { locale: renderLocale }, readCtx) as
       { entries: VocabEntry[] };
     const labels = new Map(vocabulary.entries.map((entry) => [entry.key, entry.label]));
     const label = (key: string): string | undefined => labels.get(key);
+    const timeZone = me.account.timezone;
+
+    const noticeStart = () =>
+      new Date(Date.now() + SCHEDULING_PRESETS[config.knobs.scheduling].notice_minutes * 60_000);
+
+    /** Range offers need every slot of the window; one/three only the first few. */
+    const rangeOffers = () =>
+      config.knobs.offers === 'five' || config.knobs.offers === 'full_day';
+
+    /** Tool payload in the offers mode's shape: discrete slots for `one`/`three`,
+      * merged ranges for `five`/`full_day`. Labels in the account's locale and
+      * timezone; never a `user_id` — the model picks times, not agents. */
+    function offersPayload(slots: OpenSlot[], day?: string): {
+      slots?: Array<{ label: string; starts_at: string }>;
+      ranges?: Array<{ label: string; day: string }>;
+    } {
+      const mode = config.knobs.offers;
+      const offers = pickOffers(slots, mode, timeZone, day ? { day } : {});
+      if (mode === 'one' || mode === 'three') {
+        return {
+          slots: (offers as Slot[]).map((slot) => ({
+            label: formatSlot(slot, renderLocale, timeZone),
+            starts_at: slot.startsAt.toISOString(),
+          })),
+        };
+      }
+      return {
+        ranges: (offers as MergedRange[]).map((range) => ({
+          label: formatRange(range, renderLocale, timeZone),
+          day: range.day,
+        })),
+      };
+    }
+
+    /** Scheduled appointments per agent on a local day, for the load-spreading
+      * agent pick. */
+    function dayVisits(dayStart: Date, dayEnd: Date): Promise<Record<string, number>> {
+      return countScheduledVisitsByUser(deps.db, job.accountId, dayStart, dayEnd);
+    }
+
+    /** Start of a local day as an instant in the account timezone. */
+    function dayStartOf(day: string): Date {
+      return localInstant(`${day}T00:00`, timeZone);
+    }
+
+    /**
+     * One/three offers name distinct start times, but many agents free at the same
+     * minute can fill a fixed row limit with one time. Widen until every offer exists
+     * or the search runs out of rows.
+     */
+    async function offerSlots(
+      search: { from: Date; days: number; until?: Date; durationMinutes: number },
+      day: string | undefined,
+      wanted: number,
+    ): Promise<OpenSlot[]> {
+      for (let limit = 10; ; limit = Math.min(limit * 5, 500)) {
+        const slots = await findOpenSlots(deps.db, job.accountId, { ...search, limit });
+        const times = new Set(slots
+          .filter((slot) => day === undefined || localDay(slot.startsAt.getTime(), timeZone) === day)
+          .map((slot) => slot.startsAt.getTime()));
+        if (times.size >= wanted || slots.length < limit || limit === 500) return slots;
+      }
+    }
 
     /**
      * Compaction runs after every turn and reads the state persisted at the end of it,
@@ -163,10 +271,6 @@ export async function runAssistant(
       return { status: 'skipped', reason: 'already contacted' };
     }
     if (job.purpose === 'reply' && newestInbound) {
-      const answered = outbound.some((message) =>
-        message.meta.reply_to_message_id === newestInbound.id
-        || ((message.sentBy?.type === 'user' || message.sentBy?.type === 'api_key')
-          && message.createdAt > newestInbound.createdAt));
       if (answered) {
         // Retryable: a reply that committed before the compaction step still gets its
         // facts stored on the next run, without sending a second reply.
@@ -179,7 +283,7 @@ export async function runAssistant(
     const recentAssistantReplies = await countRecentAssistantReplies(
       deps.db, job.accountId, job.leadId, new Date(cutoff),
     );
-    if (recentAssistantReplies >= 8) {
+    if (recentAssistantReplies >= pace.replies_24h) {
       await executeCommand(deps.db, 'lead.handoff', {
         lead_id: job.leadId,
         reason: 'turn budget',
@@ -328,22 +432,35 @@ export async function runAssistant(
         })),
       }),
       find_slots: tool({
-        description: 'Devuelve horarios libres del agente para ofrecer una visita.',
-        inputSchema: z.object({ days: z.int().min(1).max(14).optional() }),
-        execute: guarded(async ({ days }) => {
-          const slots = await findOpenSlots(deps.db, job.accountId, {
-            from: new Date(Date.now() + 2 * 3600_000),
-            days: days ?? 7,
-            durationMinutes: 60,
-          });
-          return {
-            ok: true,
-            slots: slots.map((slot) => ({
-              user_id: slot.userId,
-              starts_at: slot.startsAt.toISOString(),
-              ends_at: slot.endsAt.toISOString(),
-            })),
-          };
+        description:
+          'Devuelve horarios libres de los agentes para ofrecer una visita, en el modo de ofertas configurado.',
+        inputSchema: z.object({
+          days: z.int().min(1).max(14).optional(),
+          day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+        }),
+        execute: guarded(async ({ days, day }) => {
+          // A day-scoped search must reach that day: core applies the row limit
+          // before the day filter, so earlier days would otherwise starve it. The
+          // window ends at the next local midnight, so a 25-hour DST day keeps its
+          // last hour.
+          const from = day
+            ? new Date(Math.max(dayStartOf(day).getTime(), noticeStart().getTime()))
+            : noticeStart();
+          const until = day ? dayStartOf(nextDay(day)) : null;
+          const slots = rangeOffers()
+            ? await findOpenSlots(deps.db, job.accountId, {
+                from, days: days ?? 7, durationMinutes: 60, limit: 500,
+                ...(until ? { until } : {}),
+              })
+            : await offerSlots(
+                {
+                  from, days: day ? 2 : days ?? 7, durationMinutes: 60,
+                  ...(until ? { until } : {}),
+                },
+                day,
+                config.knobs.offers === 'one' ? 1 : 3,
+              );
+          return { ok: true, ...offersPayload(slots, day) };
         }),
       }),
       property_search: tool({
@@ -380,14 +497,58 @@ export async function runAssistant(
           return { ok: true, ...result.output as { locale: string; matches: Array<{ key: string; label: string }> } };
         }),
       }),
+      // Booking resolves time in code, not in the model: the lead's requested
+      // time is snapped onto real availability (docs/domains/assistant.md).
       book_appointment: tool({
-        description: 'Reserva la visita en el horario elegido por el lead.',
-        inputSchema: appointmentBook.input.pick({ user_id: true, starts_at: true }),
-        execute: guarded(async ({ user_id, starts_at }) => {
+        description:
+          'Reserva la visita a la hora que pide el lead; el código la ajusta a un hueco libre real.',
+        inputSchema: z.object({
+          requested_at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/),
+        }),
+        execute: guarded(async ({ requested_at }) => {
+          const requested = localInstant(requested_at, timeZone);
+          const day = requested_at.slice(0, 10);
+          const dayStart = dayStartOf(day);
+          // Probes reach −15 and +60 min, so the snap window opens an hour earlier.
+          const snapFrom = new Date(Math.max(
+            requested.getTime() - 3_600_000,
+            noticeStart().getTime(),
+          ));
+          const slots = await findOpenSlots(deps.db, job.accountId, {
+            from: snapFrom,
+            days: 1,
+            durationMinutes: 60,
+            limit: 500,
+          });
+          // The snap can land on the next local day (23:45 → 00:00), so the load
+          // spread counts the booked day, not the requested one.
+          const probe = snapRequest(requested, slots, 60);
+          const snappedDay = probe ? localDay(probe.startsAt.getTime(), timeZone) : null;
+          const snapped = probe && snappedDay
+            ? snapRequest(requested, slots, 60, await dayVisits(
+                dayStartOf(snappedDay), dayStartOf(nextDay(snappedDay)),
+              ))
+            : null;
+          if (!snapped) {
+            // Nothing fits: the day's offers (or the next day's) give the model
+            // real alternatives to offer again.
+            const daySlots = await findOpenSlots(deps.db, job.accountId, {
+              from: new Date(Math.max(dayStart.getTime(), noticeStart().getTime())),
+              days: 3,
+              durationMinutes: 60,
+              limit: 500,
+            });
+            let options = offersPayload(daySlots, day);
+            const empty = config.knobs.offers === 'one' || config.knobs.offers === 'three'
+              ? (options.slots ?? []).length === 0
+              : (options.ranges ?? []).length === 0;
+            if (empty) options = offersPayload(daySlots, nextDay(day));
+            return { ok: false, error: 'not_available', options };
+          }
           const result = await runCommand('appointment.book', {
             lead_id: job.leadId,
-            user_id,
-            starts_at,
+            user_id: snapped.userId,
+            starts_at: snapped.startsAt.toISOString(),
             duration_minutes: 60,
           });
           if (result.ok) booked = true;
@@ -417,25 +578,45 @@ export async function runAssistant(
           'Lista los mensajes más recientes de esta conversación, del más nuevo al más viejo.',
         inputSchema: listMessagesInput,
         execute: guarded(async (input) =>
-          listMessages({ db: deps.db, ctx: readCtx, leadId: job.leadId }, input)),
+          listMessages({
+            db: deps.db, ctx: readCtx, leadId: job.leadId,
+            since: config.contextFrom?.toISOString() ?? null,
+          }, input)),
       }),
       search_messages: tool({
         description:
           'Busca un término en el texto de los mensajes de esta conversación.',
         inputSchema: searchMessagesInput,
         execute: guarded(async (input) =>
-          searchMessages({ db: deps.db, ctx: readCtx, leadId: job.leadId }, input)),
+          searchMessages({
+            db: deps.db, ctx: readCtx, leadId: job.leadId,
+            since: config.contextFrom?.toISOString() ?? null,
+          }, input)),
       }),
     };
+    // Code guard, not only a prompt rule: a non-booking goal cannot call the booking
+    // tools, so the funnel's end state is real even if the model tries.
+    const { find_slots: _slots, book_appointment: _book, ...nonBookingTools } = allTools;
+    const goalTools = config.knobs.goal === 'book_visit' ? allTools : nonBookingTools;
     const tools = optOutPending
       ? { opt_out: allTools.opt_out, handoff: allTools.handoff }
-      : allTools;
+      : goalTools;
 
-    const history: ModelMessage[] = context.messages.length === 0
-      ? [{ role: 'user', content: '(nuevo lead, primer contacto)' }]
-      : context.messages
-        .filter((message) => message.direction === 'inbound' || message.status !== 'failed')
-        .map((message) => ({
+    // The cutover is a view for the model only: dedupe and the reply budget above read
+    // the full stored thread, never contextFrom.
+    const visibleHistory = context.messages
+      .filter((message) => !config.contextFrom || message.createdAt >= config.contextFrom)
+      .filter((message) => message.direction === 'inbound' || message.status !== 'failed');
+    const history: ModelMessage[] = visibleHistory.length === 0
+      ? [{
+          role: 'user',
+          // Stored thread, not the filtered window: a window of only failed
+          // outbounds still counts as a conversation in progress.
+          content: context.storedMessageCount === 0
+            ? '(nuevo lead, primer contacto)'
+            : '(la conversación continúa; usa la memoria)',
+        }]
+      : visibleHistory.map((message) => ({
           role: message.direction === 'inbound' ? 'user' as const : 'assistant' as const,
           content: message.body.slice(0, 2000),
         }));
@@ -447,8 +628,10 @@ export async function runAssistant(
           leadName: context.lead.name,
           qualification: context.lead.qualification,
           memory: context.memory,
-          locale: deps.locale ?? 'es-MX',
+          locale: deps.locale ?? renderLocale,
+          timeZone: me.account.timezone,
           optOutPending,
+          knobs: config.knobs,
         }),
       },
       ...history,
@@ -499,8 +682,10 @@ export async function runAssistant(
           leadName: context.lead.name,
           qualification: context.lead.qualification,
           memory: context.memory,
-          locale: deps.locale ?? 'es-MX',
+          locale: deps.locale ?? renderLocale,
+          timeZone: me.account.timezone,
           optOutPending,
+          knobs: config.knobs,
         }),
         messages,
         tools,
@@ -514,7 +699,7 @@ export async function runAssistant(
         stopWhen: [
           hasToolCall('handoff'),
           hasToolCall('opt_out'),
-          isStepCount(6),
+          isStepCount(pace.max_steps),
         ],
       });
     } catch (error) {

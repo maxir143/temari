@@ -27,6 +27,9 @@ const AccountTab = lazy(() =>
 const AgentTab = lazy(() =>
   import('./features/settings/AgentTab').then((m) => ({ default: m.AgentTab })),
 );
+const AssistantTab = lazy(() =>
+  import('./features/settings/AssistantTab').then((m) => ({ default: m.AssistantTab })),
+);
 const BlockedRecordsTab = lazy(() =>
   import('./features/settings/BlockedRecordsTab').then((m) => ({ default: m.BlockedRecordsTab })),
 );
@@ -81,6 +84,7 @@ export function App() {
           <Route index element={<Navigate to="/ajustes/claves" replace />} />
           <Route path="claves" element={withLoading(<SecretsTab />)} />
           <Route path="agente" element={withLoading(<AgentTab />)} />
+          <Route path="asistente" element={withLoading(<AssistantTab />)} />
           <Route path="disponibilidad" element={withLoading(<AvailabilityTab />)} />
           <Route path="webhooks" element={withLoading(<WebhooksTab />)} />
           <Route path="bloqueados" element={withLoading(<BlockedRecordsTab />)} />

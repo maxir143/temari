@@ -85,6 +85,20 @@
       "when": 1797122031827,
       "tag": "0011_dry_marvel_apes",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1797155813842,
+      "tag": "0012_puzzling_molecule_man",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797184287650,
+      "tag": "0013_white_shaman",
+      "breakpoints": true
     }
   ]
 }

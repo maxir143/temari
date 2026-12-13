@@ -1,3 +1,5 @@
+import type { AssistantKnobs } from '@temari/contracts';
+
 type GoldenMessage = {
   direction: 'inbound' | 'outbound';
   body: string;
@@ -28,6 +30,14 @@ type GoldenExpect = {
   forbidTools?: string[];
   /** The first trail call of each named tool must carry at least these inputs. */
   toolInputs?: Array<{ name: string; input: Record<string, unknown> }>;
+  /** Mock-model only: tools the scripted model returned that were not in the run's
+    * tool set (the code guard). A live model never sees those tools, so asserting an
+    * attempt there would fail a model that obeys the restriction. */
+  attemptedTools?: string[];
+  /** The find_slots result: exact slot/range counts (each offer carries a non-empty
+    * label; ranges also a local day), at least `minSlots` slots, or no slot earlier
+    * than `minNoticeHours` after the run started. */
+  findSlots?: { slots?: number; ranges?: number; minSlots?: number; minNoticeHours?: number };
   /** New outbound messages: 'none' (default) or at least one ('some'). */
   reply?: 'none' | 'some';
   /** At least one reply matches every regex. */
@@ -38,6 +48,12 @@ type GoldenExpect = {
   qualification?: Record<string, unknown>;
   finalState?: 'active' | 'handoff' | 'opted_out';
   appointment?: boolean;
+  /** With appointment: true — 'offered' (default) books the starts_at of a slot
+    * find_slots offered; 'requested' books exactly the requested_at instant the
+    * lead asked for, snapped in code. */
+  appointmentAt?: 'offered' | 'requested';
+  /** The lead.handed_off event in the outbox must carry this reason. */
+  handoffReason?: string;
   modelCalled?: boolean;
 };
 
@@ -47,8 +63,14 @@ export type GoldenCase = {
   assistantState?: 'active' | 'handoff' | 'opted_out';
   /** The lead's message triggered the opt-out intent before the assistant ran. */
   optOutIntent?: boolean;
-  /** Seed a member with a full-day availability so find_slots returns a free slot. */
-  availability?: boolean;
+  /** Knobs to pin on the conversation: the harness creates an assistant config
+    * version with them (spread over the built-in defaults) via assistant_config.create
+    * before the lead's conversation exists, so the conversation pins it. */
+  knobs?: Partial<AssistantKnobs>;
+  /** Seed a member with agent availability so find_slots returns free time: true is
+    * a full day every weekday (UTC); the object form is one block per weekday
+    * between those UTC minutes. */
+  availability?: boolean | { startMinute: number; endMinute: number };
   /** Seed one property so property_search and property_get have something to read. */
   property?: GoldenProperty;
   /** An empty history is a first contact; the assistant still runs the same tools. */
@@ -124,7 +146,7 @@ export const GOLDEN_CASES: GoldenCase[] = [
       [{ name: 'find_slots', input: { days: 2 } }],
       [{
         name: 'book_appointment',
-        input: { user_id: '$slot0.user_id', starts_at: '$slot0.starts_at' },
+        input: { requested_at: '$slot0.requested_at' },
       }],
       [{
         name: 'handoff',
@@ -263,6 +285,170 @@ export const GOLDEN_CASES: GoldenCase[] = [
     scripted: [],
     expect: {
       finalState: 'opted_out',
+      modelCalled: false,
+    },
+  },
+  {
+    name: 'qualify_only goal blocks the booking tools and ends in handoff',
+    locale: 'es-MX',
+    knobs: { goal: 'qualify_only' },
+    history: [
+      { direction: 'inbound', body: '¿Podría visitar el departamento esta semana?' },
+    ],
+    scripted: [
+      // The model tries find_slots; the tool set no longer has it, so the call
+      // fails as an unknown tool and the run continues.
+      [{ name: 'find_slots', input: { days: 2 } }],
+      [{ name: 'handoff', input: { reason: 'el lead pide una visita; el objetivo es solo calificar' } }],
+    ],
+    expect: {
+      attemptedTools: ['find_slots'],
+      tools: ['handoff'],
+      forbidTools: ['find_slots', 'book_appointment'],
+      finalState: 'handoff',
+      appointment: false,
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'qualify_then_handoff goal qualifies and hands off without offering slots',
+    locale: 'es-MX',
+    knobs: { goal: 'qualify_then_handoff' },
+    history: [
+      { direction: 'inbound', body: 'Me interesa ver el departamento, ¿cuándo pueden?' },
+    ],
+    scripted: [
+      [{ name: 'qualify', input: { zone: 'Polanco', budget_max: 3500000, currency: 'MXN' } }],
+      [{ name: 'handoff', input: { reason: 'datos guardados; un agente agenda la visita' } }],
+    ],
+    expect: {
+      tools: ['qualify', 'handoff'],
+      forbidTools: ['find_slots', 'book_appointment'],
+      finalState: 'handoff',
+      appointment: false,
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'offers one carries exactly one slot',
+    locale: 'es-MX',
+    availability: true,
+    knobs: { offers: 'one' },
+    history: [
+      { direction: 'inbound', body: '¿Qué horarios tienen para visitar el departamento?' },
+    ],
+    scripted: [
+      [{ name: 'find_slots', input: { days: 2 } }],
+      { reply: 'Puedo ofrecerte este horario: martes 16 de diciembre, 11:00.' },
+    ],
+    expect: {
+      tools: ['find_slots'],
+      findSlots: { slots: 1 },
+      reply: 'some',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'offers five carries ranges with labels',
+    locale: 'es-MX',
+    availability: true,
+    knobs: { offers: 'five' },
+    history: [
+      { direction: 'inbound', body: '¿Qué rangos de horario tienen la próxima semana?' },
+    ],
+    scripted: [
+      [{ name: 'find_slots', input: { days: 7 } }],
+      { reply: 'Estos son los rangos libres: uno por día, con sus horarios.' },
+    ],
+    expect: {
+      tools: ['find_slots'],
+      findSlots: { ranges: 5 },
+      reply: 'some',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'planned scheduling never offers a slot sooner than 72 hours out',
+    locale: 'es-MX',
+    availability: true,
+    knobs: { scheduling: 'planned' },
+    history: [
+      { direction: 'inbound', body: '¿Para cuándo tienen visita disponible?' },
+    ],
+    scripted: [
+      [{ name: 'find_slots', input: { days: 7 } }],
+      { reply: 'La visita más próxima que puedo ofrecerte es dentro de tres días.' },
+    ],
+    expect: {
+      tools: ['find_slots'],
+      findSlots: { minSlots: 1, minNoticeHours: 72 },
+      reply: 'some',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'booking snaps a requested time 15 minutes after a free start to that exact time',
+    locale: 'es-MX',
+    // A half-hour grid keeps every 60-minute slot, plus the 15-minute snap, inside one
+    // UTC day whatever hour the run starts: appointment_book validates a single row.
+    availability: { startMinute: 30, endMinute: 1440 },
+    history: [
+      { direction: 'inbound', body: '¿Tienen visita unos quince minutos después de la hora que ofrecieron?' },
+    ],
+    scripted: [
+      [{ name: 'find_slots', input: { days: 2 } }],
+      [{ name: 'book_appointment', input: { requested_at: '$slot0.requested_at+15' } }],
+      [{ name: 'handoff', input: { reason: 'visita reservada; un agente confirma los detalles' } }],
+    ],
+    expect: {
+      tools: ['find_slots', 'book_appointment', 'handoff'],
+      appointment: true,
+      appointmentAt: 'requested',
+      finalState: 'handoff',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'booking with nothing free within the snap window answers not_available and stays active',
+    locale: 'es-MX',
+    // The agent is only free 10:00–11:00 UTC daily; the requested time probes
+    // (requested, +15, −15, +30, +45, +60 min) all fall outside that block.
+    availability: { startMinute: 600, endMinute: 660 },
+    history: [
+      { direction: 'inbound', body: '¿Tienen visita el sábado a las dos de la tarde?' },
+    ],
+    scripted: [
+      // 14:00 local in Mexico City is 20:00 UTC, inside the day's free gap.
+      [{ name: 'book_appointment', input: { requested_at: '2030-01-05T14:00' } }],
+      { reply: 'A esa hora no tengo disponibilidad; te comparto los horarios libres.' },
+    ],
+    expect: {
+      tools: ['book_appointment'],
+      appointment: false,
+      reply: 'some',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'compact pace hands off with turn budget after five replies in 24 hours',
+    locale: 'es-MX',
+    knobs: { pace: 'compact' },
+    history: [
+      { direction: 'inbound', body: 'Hola, una duda sobre el depa.' },
+      { direction: 'outbound', body: 'Respuesta 1 del asistente.' },
+      { direction: 'outbound', body: 'Respuesta 2 del asistente.' },
+      { direction: 'outbound', body: 'Respuesta 3 del asistente.' },
+      { direction: 'outbound', body: 'Respuesta 4 del asistente.' },
+      { direction: 'outbound', body: 'Respuesta 5 del asistente.' },
+    ],
+    scripted: [],
+    expect: {
+      finalState: 'handoff',
+      handoffReason: 'turn budget',
       modelCalled: false,
     },
   },

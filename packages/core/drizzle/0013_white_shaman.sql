@@ -1,0 +1,2 @@
+ALTER TABLE "assistant_configs" DROP CONSTRAINT "assistant_configs_required_fields_nonempty_check";--> statement-breakpoint
+ALTER TABLE "assistant_configs" ADD CONSTRAINT "assistant_configs_required_fields_nonempty_check" CHECK (cardinality("assistant_configs"."required_fields") >= 1);

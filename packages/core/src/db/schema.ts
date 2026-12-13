@@ -27,10 +27,62 @@ export const accounts = pgTable('accounts', {
   name: text('name').notNull(),
   country: text('country').notNull(),
   timezone: text('timezone').notNull(),
+  assistantRrCursor: integer('assistant_rr_cursor').notNull().default(0),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check('accounts_country_check', sql`${t.country} in ('MX', 'ES')`),
+]);
+
+/** One versioned set of assistant knobs per account; immutable except by overwrite. */
+export const assistantConfigs = pgTable('assistant_configs', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id').notNull().references(() => accounts.id),
+  version: integer('version').notNull(),
+  goal: text('goal').notNull(),
+  tone: text('tone'),
+  requiredFields: text('required_fields').array().notNull(),
+  handoffOn: text('handoff_on').array().notNull(),
+  pace: text('pace').notNull(),
+  scheduling: text('scheduling').notNull(),
+  offers: text('offers').notNull(),
+  isActive: boolean('is_active').notNull().default(false),
+  createdBy: jsonb('created_by').$type<Actor>().notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  check(
+    'assistant_configs_goal_check',
+    sql`${t.goal} in ('book_visit', 'qualify_only', 'qualify_then_handoff')`,
+  ),
+  check(
+    'assistant_configs_tone_check',
+    sql`${t.tone} is null or ${t.tone} in ('warm', 'neutral', 'formal')`,
+  ),
+  check(
+    'assistant_configs_required_fields_check',
+    sql`${t.requiredFields} <@ array['budget','zone','timing','property_type','operation']::text[]`,
+  ),
+  check(
+    'assistant_configs_handoff_on_check',
+    sql`${t.handoffOn} <@ array['price_negotiation','financing']::text[]`,
+  ),
+  check(
+    'assistant_configs_pace_check',
+    sql`${t.pace} in ('compact', 'standard', 'extended')`,
+  ),
+  check(
+    'assistant_configs_scheduling_check',
+    sql`${t.scheduling} in ('same_day', 'next_day', 'planned')`,
+  ),
+  check(
+    'assistant_configs_offers_check',
+    sql`${t.offers} in ('one', 'three', 'five', 'full_day')`,
+  ),
+  check('assistant_configs_version_check', sql`${t.version} >= 1`),
+  check('assistant_configs_required_fields_nonempty_check', sql`cardinality(${t.requiredFields}) >= 1`),
+  unique('assistant_configs_account_version_key').on(t.accountId, t.version),
+  index('assistant_configs_account_active_idx').on(t.accountId, t.isActive),
 ]);
 
 /** A commercial umbrella grouping root properties; it carries no property fields. */
@@ -374,6 +426,10 @@ export const conversations = pgTable(
     connectionId: uuid('connection_id').references(() => connections.id),
     // Transport-side address. The owned channel has none: one session per lead.
     leadAddress: text('lead_address'),
+    // The pinned assistant config version; null runs built-in defaults.
+    assistantConfigId: uuid('assistant_config_id').references(() => assistantConfigs.id),
+    // Cutover mark: the model reads only messages after it (overwrite/repin).
+    contextFrom: timestamp('context_from', { withTimezone: true }),
     meta: jsonb('meta').$type<ConversationMeta>().notNull().default({}),
     lastInboundAt: timestamp('last_inbound_at', { withTimezone: true }),
     optOutRequestedAt: timestamp('opt_out_requested_at', { withTimezone: true }),

@@ -11,6 +11,8 @@ export const leadMessages = {
     search: z.string().trim().min(1).max(200).optional(),
     cursor: z.string().max(1000).optional(),
     limit: z.number().int().min(1).max(100).default(50),
+    // The assistant's cutover mark: the tools cannot read past it.
+    since: z.iso.datetime().optional(),
   }),
   output: z.object({
     conversations: z.array(z.object({

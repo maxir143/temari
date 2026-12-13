@@ -1,7 +1,6 @@
 # Model
 ## 1. Legend
 How Temari's concepts relate and which state changes are legal. Terms: [glossary](glossary.md). Single-domain rules: [docs/domains/](domains/). This doc owns structure and cross-domain invariants. Solid = built: tables in [schema.ts](../packages/core/src/db/schema.ts), handlers in [commands/](../packages/core/src/commands/), commands in [catalog.ts](../packages/contracts/src/catalog.ts); dashed = planned with phase from [vision](vision.md). Phase 1: [Deal](glossary.md), deal stage, [Owner](glossary.md), lead assignment, MCP, per-account declarative mapping, activity on a deal, activity `call`/`notification` kinds; `paused` is a built state with no command setting it, and activity `done`, `assistant.ask`, quiet hours, send rate limits, commercial soft delete and Telegram are planned (§5). Mermaid ER entities cannot be dashed: planned entities carry `(planned P1)` in the relationship label and are listed in §5; single-domain rules are linked, never copied here.
-
 ## 2. Concept map
 Relations and cardinality only; columns live in the schema. [Deal](glossary.md) and [Owner](glossary.md) are target shapes, not tables.
 
@@ -32,12 +31,12 @@ erDiagram
   ACCOUNT_SECRET["Account secret"]
   MODEL_SLOT["Model slot"]
   MODEL_CALL["Model call"]
+  ASSISTANT_CONFIG["Assistant config"]
   OUTBOX_EVENT["Outbox event"]
   OUTBOX_LANE["Outbox lane"]
   QUARANTINED_INBOUND["Quarantined inbound (platform, no account)"]
   DEAL["Deal"]
   OWNER["Owner"]
-
   ACCOUNT ||--o{ MEMBERSHIP : has
   USER ||--o{ MEMBERSHIP : joins
   ACCOUNT ||--o{ API_KEY : issues
@@ -71,6 +70,8 @@ erDiagram
   ACCOUNT ||--o{ MODEL_SLOT : configures
   ACCOUNT ||--o{ MODEL_CALL : logs
   LEAD |o--o{ MODEL_CALL : attributed_to
+  ACCOUNT ||--o{ ASSISTANT_CONFIG : versions
+  ASSISTANT_CONFIG |o--o{ CONVERSATION : "pins (round-robin)"
   ACCOUNT |o--o{ OUTBOX_EVENT : queues
   ACCOUNT ||--o{ OUTBOX_LANE : queues
   OUTBOX_LANE ||--o{ OUTBOX_EVENT : groups
@@ -89,7 +90,6 @@ stateDiagram-v2
     new --> contacted : message.reply · user|api_key|assistant · first delivered reply, not opted out
     contacted --> appointment : appointment.book · user|api_key|assistant · assistant active if automated, slot free
     new --> appointment : appointment.book · user|api_key|assistant · assistant active if automated, slot free
-    contacted --> appointment : appointment.book · user|api_key|assistant · assistant active if automated, slot free
     new --> trash : lead.trash · user|api_key · reason required
     contacted --> trash : lead.trash · user|api_key · reason required
     appointment --> trash : lead.trash · user|api_key · reason required

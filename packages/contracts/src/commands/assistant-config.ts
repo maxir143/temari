@@ -1,0 +1,130 @@
+import { z } from 'zod';
+
+export const AssistantGoal = z.enum(['book_visit', 'qualify_only', 'qualify_then_handoff']);
+export type AssistantGoal = z.infer<typeof AssistantGoal>;
+
+export const AssistantTone = z.enum(['warm', 'neutral', 'formal']);
+export type AssistantTone = z.infer<typeof AssistantTone>;
+
+export const RequiredField = z.enum(['budget', 'zone', 'timing', 'property_type', 'operation']);
+export type RequiredField = z.infer<typeof RequiredField>;
+
+export const HandoffTrigger = z.enum(['price_negotiation', 'financing']);
+export type HandoffTrigger = z.infer<typeof HandoffTrigger>;
+
+export const PacePreset = z.enum(['compact', 'standard', 'extended']);
+export type PacePreset = z.infer<typeof PacePreset>;
+
+export const SchedulingPreset = z.enum(['same_day', 'next_day', 'planned']);
+export type SchedulingPreset = z.infer<typeof SchedulingPreset>;
+
+export const OffersMode = z.enum(['one', 'three', 'five', 'full_day']);
+export type OffersMode = z.infer<typeof OffersMode>;
+
+/** Field schemas shared by the full knob set and the overwrite patch. */
+const knobFields = {
+  goal: AssistantGoal,
+  tone: AssistantTone.nullable(),
+  required_fields: z.array(RequiredField).min(1)
+    .refine((fields) => new Set(fields).size === fields.length, { message: 'required_fields must be unique' }),
+  handoff_on: z.array(HandoffTrigger)
+    .refine((triggers) => new Set(triggers).size === triggers.length, { message: 'handoff_on must be unique' }),
+  pace: PacePreset,
+  scheduling: SchedulingPreset,
+  offers: OffersMode,
+};
+
+/** The closed knob set. `tone: null` means "from the account country": MX warm, ES neutral. */
+export const AssistantKnobs = z.object({
+  goal: knobFields.goal.default('book_visit'),
+  tone: knobFields.tone.default(null),
+  required_fields: knobFields.required_fields.default(['budget', 'zone', 'timing', 'property_type']),
+  handoff_on: knobFields.handoff_on.default([]),
+  pace: knobFields.pace.default('standard'),
+  scheduling: knobFields.scheduling.default('same_day'),
+  offers: knobFields.offers.default('three'),
+});
+export type AssistantKnobs = z.infer<typeof AssistantKnobs>;
+
+/** Every field optional, no defaults: an omitted field means "keep the stored value". */
+export const AssistantKnobsPatch = z.object(knobFields).partial().refine(
+  // An empty patch still cuts conversations over to now(), silently dropping context.
+  (patch) => Object.values(patch).some((value) => value !== undefined),
+  { message: 'knobs must define at least one field' },
+);
+export type AssistantKnobsPatch = z.infer<typeof AssistantKnobsPatch>;
+
+export const DEFAULT_ASSISTANT_KNOBS: AssistantKnobs = AssistantKnobs.parse({});
+
+/**
+ * Preset values are ceilings the worker reads; a panel shows the name, never the
+ * numbers, so one change updates every consumer.
+ */
+export const PACE_PRESETS = {
+  compact: { replies_24h: 5, context_messages: 12, max_steps: 4 },
+  standard: { replies_24h: 8, context_messages: 20, max_steps: 6 },
+  extended: { replies_24h: 15, context_messages: 40, max_steps: 8 },
+} as const satisfies Record<PacePreset, { replies_24h: number; context_messages: number; max_steps: number }>;
+
+export const SCHEDULING_PRESETS = {
+  same_day: { notice_minutes: 120 },
+  next_day: { notice_minutes: 1440 },
+  planned: { notice_minutes: 4320 },
+} as const satisfies Record<SchedulingPreset, { notice_minutes: number }>;
+
+export const OFFERS_MODES = {
+  one: { kind: 'slots', count: 1 },
+  three: { kind: 'slots', count: 3 },
+  five: { kind: 'ranges', count: 5 },
+  full_day: { kind: 'ranges_one_day', ceiling: 24 },
+} as const;
+
+export const assistantConfigCreate = {
+  name: 'assistant_config.create',
+  input: z.object({
+    knobs: AssistantKnobs.optional().default(DEFAULT_ASSISTANT_KNOBS),
+    activation: z.enum(['replace', 'add']).default('replace'),
+  }),
+  output: z.object({
+    config_id: z.uuid(),
+    version: z.int().min(1),
+  }),
+} as const;
+
+export const assistantConfigOverwrite = {
+  name: 'assistant_config.overwrite',
+  input: z.object({
+    config_id: z.uuid(),
+    knobs: AssistantKnobsPatch.describe(
+      'Patch, not a reset: an omitted field keeps the value already stored on the version. '
+        + 'Send every field explicitly to replace the whole knob set.',
+    ),
+  }),
+  output: z.object({
+    config_id: z.uuid(),
+    version: z.int().min(1),
+  }),
+} as const;
+
+/** Manual re-pin of one conversation to any version of the account (active or not). */
+export const conversationAssistantRepin = {
+  name: 'conversation.assistant_repin',
+  input: z.object({
+    conversation_id: z.uuid(),
+    config_id: z.uuid(),
+  }),
+  output: z.object({
+    conversation_id: z.uuid(),
+    config_id: z.uuid(),
+  }),
+} as const;
+
+export const assistantConfigSetActive = {
+  name: 'assistant_config.set_active',
+  input: z.object({
+    config_ids: z.array(z.uuid()).min(1),
+  }),
+  output: z.object({
+    config_ids: z.array(z.uuid()).min(1),
+  }),
+} as const;

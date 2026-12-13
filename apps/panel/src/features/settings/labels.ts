@@ -1,3 +1,15 @@
+import {
+  OFFERS_MODES,
+  PACE_PRESETS,
+  SCHEDULING_PRESETS,
+  type AssistantGoal,
+  type AssistantTone,
+  type HandoffTrigger,
+  type OffersMode,
+  type PacePreset,
+  type RequiredField,
+  type SchedulingPreset,
+} from '@temari/contracts';
 import type { connectionList } from '@temari/contracts';
 import type { z } from 'zod';
 import type { CountryCode } from '../../lib/timezones';
@@ -29,6 +41,59 @@ export const weekdays = [
 export const startMinutes = Array.from({ length: 48 }, (_, index) => index * 30);
 // 1440 means local midnight at the end of the day (see docs/domains/activities.md).
 export const endMinutes = Array.from({ length: 48 }, (_, index) => (index + 1) * 30);
+
+// Assistant knobs: numbers come from the contract preset constants, never hardcoded.
+export const goalLabels: Record<AssistantGoal, string> = {
+  book_visit: 'Agendar visita',
+  qualify_only: 'Solo calificar',
+  qualify_then_handoff: 'Calificar y pasar a un agente',
+};
+
+export const toneLabels: Record<AssistantTone, string> = {
+  warm: 'Cálido',
+  neutral: 'Neutral',
+  formal: 'Formal (usted)',
+};
+
+export const requiredFieldLabels: Record<RequiredField, string> = {
+  budget: 'Presupuesto',
+  zone: 'Zona',
+  timing: 'Momento',
+  property_type: 'Tipo de inmueble',
+  operation: 'Compra o renta',
+};
+
+export const handoffLabels: Record<HandoffTrigger, string> = {
+  price_negotiation: 'Negocia el precio',
+  financing: 'Pregunta por financiamiento',
+};
+
+export const pacePresetLabels: Record<PacePreset, string> = {
+  compact: `Compacto — hasta ${PACE_PRESETS.compact.replies_24h} respuestas al día`,
+  standard: `Estándar — hasta ${PACE_PRESETS.standard.replies_24h} respuestas al día`,
+  extended: `Extendido — hasta ${PACE_PRESETS.extended.replies_24h} respuestas al día. Más tokens`,
+};
+
+/** 120 → "2 h", 1440 → "24 h", 4320 → "3 días". */
+function formatNotice(minutes: number): string {
+  return minutes <= 1440 ? `${minutes / 60} h` : `${minutes / 1440} días`;
+}
+
+export const schedulingPresetLabels: Record<SchedulingPreset, string> = {
+  same_day: `Mismo día — desde ${formatNotice(SCHEDULING_PRESETS.same_day.notice_minutes)}`,
+  next_day: `Día siguiente — desde ${formatNotice(SCHEDULING_PRESETS.next_day.notice_minutes)}`,
+  planned: `Planeada — desde ${formatNotice(SCHEDULING_PRESETS.planned.notice_minutes)}`,
+};
+
+export const offersLabels: Record<OffersMode, string> = {
+  one: `${OFFERS_MODES.one.count} horario (agenda muy limitada)`,
+  three: `${OFFERS_MODES.three.count} horarios`,
+  five: `${OFFERS_MODES.five.count} franjas`,
+  full_day: 'Día completo (franjas)',
+};
+
+export const requiredFields = Object.keys(requiredFieldLabels) as RequiredField[];
+export const handoffTriggers = Object.keys(handoffLabels) as HandoffTrigger[];
 
 export function formatMinute(minute: number): string {
   if (minute === 1440) return '24:00';

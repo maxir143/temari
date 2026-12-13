@@ -9,6 +9,7 @@ export const settingsKeys = {
   webhooks: ['settings', 'webhooks'] as const,
   eventTypes: ['settings', 'event-types'] as const,
   agentKeys: ['settings', 'agent-keys'] as const,
+  assistantConfigs: ['settings', 'assistant-configs'] as const,
   setupStatus: ['settings', 'setup-status'] as const,
   blockedRecords: ['import', 'records', 'blocked'] as const,
 };

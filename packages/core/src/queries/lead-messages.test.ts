@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { newId, type CommandContext, type Db } from '../index.ts';
 import { executeQuery } from './pipeline.ts';
@@ -126,6 +127,46 @@ describe('lead.messages', () => {
     }, ctx()) as MessagesOutput;
     expect(bodies(second)).toEqual(['uno']);
     expect(second.next_cursor).toBeNull();
+  });
+
+  it('returns only messages created at or after since', async () => {
+    const seeded = await seed();
+    await addMessage(seeded, { channel: 'internal', body: 'viejo', createdAt: new Date('2026-01-01T10:00:00Z') });
+    await addMessage(seeded, { channel: 'internal', body: 'nuevo', createdAt: new Date('2026-01-01T11:00:00Z') });
+
+    const output = await executeQuery(seeded.db, 'lead.messages', {
+      lead_id: seeded.leadId,
+      since: '2026-01-01T10:30:00.000Z',
+    }, ctx());
+
+    expect(bodies(output)).toEqual(['nuevo']);
+  });
+
+  it('keeps the sub-millisecond precision of since', async () => {
+    const seeded = await seed();
+    for (const [body, stamp] of [
+      ['antes', '2026-01-01T10:30:00.000400Z'],
+      ['despues', '2026-01-01T10:30:00.000600Z'],
+    ] as const) {
+      await seeded.db.insert(messages).values({
+        id: newId(),
+        accountId: ACCOUNT,
+        conversationId: seeded.conversationId,
+        direction: 'inbound',
+        channel: 'internal',
+        body,
+        status: 'received',
+        sentBy: { type: 'system', id: 'test' },
+        createdAt: sql`${stamp}::timestamptz`,
+      });
+    }
+
+    const output = await executeQuery(seeded.db, 'lead.messages', {
+      lead_id: seeded.leadId,
+      since: '2026-01-01T10:30:00.000500Z',
+    }, ctx());
+
+    expect(bodies(output)).toEqual(['despues']);
   });
 
   it('reads nothing from another account\'s lead', async () => {

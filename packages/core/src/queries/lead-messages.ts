@@ -39,6 +39,8 @@ export const leadMessagesHandler: QueryHandler = async (tx, input, ctx) => {
     inArray(messages.conversationId, leadConversations),
   ];
   if (parsed.channel) filters.push(eq(messages.channel, parsed.channel));
+  // Compared as the original string: Date has ms precision, the column has µs.
+  if (parsed.since) filters.push(sql`${messages.createdAt} >= ${parsed.since}::timestamptz`);
   if (parsed.search) {
     filters.push(sql`${messages.body} ilike ${likePattern(parsed.search)} escape '\\'`);
   }

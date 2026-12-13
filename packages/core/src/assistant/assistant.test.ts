@@ -25,7 +25,12 @@ import {
 } from '../db/schema.ts';
 import { newId } from '../ids.ts';
 import { executeCommand } from '../pipeline.ts';
-import { countRecentAssistantReplies, loadAssistantContext } from './context.ts';
+import {
+  countRecentAssistantReplies,
+  countScheduledVisitsByUser,
+  loadAssistantContext,
+  loadAssistantTurn,
+} from './context.ts';
 import { findOpenSlots } from './slots.ts';
 
 const mxAgent = '018f0000-0000-7000-8000-0000000000c1';
@@ -101,6 +106,67 @@ describe('assistant lease', () => {
 });
 
 describe('loadAssistantContext', () => {
+  it('reads the reply dedupe beyond the trimmed message window', async () => {
+    const db = await freshDb();
+    const { leadId, connectionId } = await seedLead(db);
+    const base = Date.UTC(2030, 0, 1, 12);
+    const session = newId();
+    await db.insert(conversations).values({
+      id: session, accountId: accountA, leadId, channel: 'email', connectionId, leadAddress: email,
+    });
+    const inboundId = newId();
+    await db.insert(messages).values([
+      {
+        id: inboundId, accountId: accountA, conversationId: session, direction: 'inbound',
+        body: 'hola', status: 'received', sentBy: userActor, createdAt: new Date(base),
+      },
+      ...Array.from({ length: 5 }, (_, index) => ({
+        id: newId(), accountId: accountA, conversationId: session, direction: 'outbound',
+        body: `r${index}`, status: 'sent', sentBy: assistantActor,
+        createdAt: new Date(base + (index + 1) * 1000),
+      })),
+    ]);
+
+    const turn = await loadAssistantTurn(db, accountA, leadId, { messageLimit: 2 });
+    expect(turn?.context.messages.map((message) => message.body)).toEqual(['r3', 'r4']);
+    expect(turn?.newestInbound?.id).toBe(inboundId);
+    expect(turn?.answered).toBe(false);
+
+    await db.insert(messages).values({
+      id: newId(), accountId: accountA, conversationId: session, direction: 'outbound',
+      body: 'respuesta', status: 'sent', sentBy: assistantActor, createdAt: new Date(base + 6000),
+      meta: { reply_to_message_id: inboundId },
+    });
+    expect((await loadAssistantTurn(db, accountA, leadId, { messageLimit: 2 }))?.answered)
+      .toBe(true);
+  });
+
+  it('keeps the unanswered inbound when failed outbounds fill the window', async () => {
+    const db = await freshDb();
+    const { leadId, connectionId } = await seedLead(db);
+    const base = Date.UTC(2030, 0, 1, 12);
+    const session = newId();
+    await db.insert(conversations).values({
+      id: session, accountId: accountA, leadId, channel: 'email', connectionId, leadAddress: email,
+    });
+    await db.insert(messages).values([
+      {
+        id: newId(), accountId: accountA, conversationId: session, direction: 'inbound',
+        body: 'hola', status: 'received', sentBy: userActor, createdAt: new Date(base),
+      },
+      // Compact pace holds 5; 12 failed sends must not push the inbound out.
+      ...Array.from({ length: 12 }, (_, index) => ({
+        id: newId(), accountId: accountA, conversationId: session, direction: 'outbound',
+        body: `f${index}`, status: 'failed', sentBy: assistantActor,
+        createdAt: new Date(base + (index + 1) * 1000),
+      })),
+    ]);
+
+    const loaded = await loadAssistantContext(db, accountA, leadId, { messageLimit: 5 });
+    expect(loaded?.messages.map((message) => message.body)).toEqual(['hola']);
+    expect(loaded?.storedMessageCount).toBe(13);
+  });
+
   it('counts recent assistant replies beyond the display slice', async () => {
     const db = await freshDb();
     const { leadId, connectionId } = await seedLead(db);
@@ -350,6 +416,27 @@ describe('findOpenSlots', () => {
       .toEqual(slots.map((slot) => slot.startsAt.getTime()).sort((a, b) => a - b));
   });
 
+  it('honors the requested limit above the default ten', async () => {
+    await setAvailability(db, mxAgent, 'UTC', [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({
+      weekday,
+      start_minute: 0,
+      end_minute: 1440,
+    })));
+    const from = new Date('2030-01-01T00:00:00.000Z');
+
+    const slots = await findOpenSlots(db, accountA, {
+      from,
+      days: 14,
+      durationMinutes: 15,
+      limit: 25,
+    });
+
+    expect(slots).toHaveLength(25);
+    expect(slots[0]!.startsAt).toEqual(from);
+    expect(slots.map((slot) => slot.startsAt.getTime()))
+      .toEqual(slots.map((slot) => slot.startsAt.getTime()).sort((a, b) => a - b));
+  });
+
   it('does not read another account availability or appointment', async () => {
     const weekly = [{ weekday: 2, start_minute: 600, end_minute: 720 }];
     await setAvailability(db, mxAgent, 'UTC', weekly);
@@ -415,6 +502,22 @@ describe('findOpenSlots', () => {
     ]);
   });
 
+  it('reads an explicit window end on a 25-hour Europe/Madrid day', async () => {
+    await setAvailability(db, madridAgent, 'Europe/Madrid', [
+      { weekday: 0, start_minute: 1380, end_minute: 1440 },
+    ]);
+    // 2030-10-27 is 25 hours long: local midnight is 22:00Z the day before.
+    const from = new Date('2030-10-26T22:00:00.000Z');
+    // 24 hours from local midnight end at 23:00 local, losing the last hour.
+    expect(await findOpenSlots(db, accountA, { from, days: 1, durationMinutes: 60 }))
+      .toEqual([]);
+    expect((await findOpenSlots(db, accountA, {
+      from,
+      until: new Date('2030-10-27T23:00:00.000Z'),
+      durationMinutes: 60,
+    })).map((slot) => slot.startsAt.toISOString())).toEqual(['2030-10-27T22:00:00.000Z']);
+  });
+
   it('keeps the Mexico local grid on the Madrid DST-change days', async () => {
     await setAvailability(db, mxAgent, 'America/Mexico_City', [
       { weekday: 0, start_minute: 120, end_minute: 240 },
@@ -477,5 +580,41 @@ describe('findOpenSlots', () => {
     ]);
     await expect(executeCommand(db, 'appointment.book', input, context(accountA, userActor)))
       .resolves.toMatchObject({ activity_id: expect.any(String) });
+  });
+});
+
+describe('countScheduledVisitsByUser', () => {
+  it('counts scheduled appointments per user, scoped to account and window', async () => {
+    const db = await freshDb();
+    const { leadId, connectionId } = await seedLead(db);
+    await db.insert(users).values([
+      { id: mxAgent, email: 'mx@example.com' },
+      { id: madridAgent, email: 'madrid@example.com' },
+    ]);
+    await db.insert(memberships).values([
+      { accountId: accountA, userId: mxAgent, role: 'agent' },
+      { accountId: accountB, userId: madridAgent, role: 'agent' },
+    ]);
+    const otherLead = (await seedLead(db, { accountId: accountB })).leadId;
+    const day = new Date('2030-01-07T18:00:00.000Z');
+    const dayEnd = new Date('2030-01-08T18:00:00.000Z');
+    await db.insert(activities).values([
+      { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'appointment', status: 'scheduled', startsAt: day, createdBy: systemActor },
+      { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'appointment', status: 'scheduled', startsAt: new Date('2030-01-07T23:00:00.000Z'), createdBy: systemActor },
+      { id: newId(), accountId: accountA, leadId, userId: madridAgent, kind: 'appointment', status: 'scheduled', startsAt: new Date('2030-01-07T20:00:00.000Z'), createdBy: systemActor },
+      // Ignored: cancelled, other kind, other status, outside window, no user.
+      { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'appointment', status: 'cancelled', startsAt: day, createdBy: systemActor },
+      { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'call', status: 'scheduled', startsAt: day, createdBy: systemActor },
+      { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'appointment', status: 'done', startsAt: day, createdBy: systemActor },
+      { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'appointment', status: 'scheduled', startsAt: new Date('2030-01-08T18:00:00.000Z'), createdBy: systemActor },
+      { id: newId(), accountId: accountA, leadId, userId: null, kind: 'appointment', status: 'scheduled', startsAt: day, createdBy: systemActor },
+      // Ignored: other account.
+      { id: newId(), accountId: accountB, leadId: otherLead, userId: madridAgent, kind: 'appointment', status: 'scheduled', startsAt: day, createdBy: systemActor },
+    ]);
+
+    expect(await countScheduledVisitsByUser(db, accountA, day, dayEnd)).toEqual({
+      [mxAgent]: 2,
+      [madridAgent]: 1,
+    });
   });
 });

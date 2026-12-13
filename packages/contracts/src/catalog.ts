@@ -17,6 +17,10 @@ import {
   leadQualify,
   modelCallRecord,
 } from './commands/assistant.ts';
+import {
+  assistantConfigCreate, assistantConfigOverwrite, assistantConfigSetActive,
+  conversationAssistantRepin,
+} from './commands/assistant-config.ts';
 import { laneResume } from './commands/lane.ts';
 import { messageDelivery, messageReceive, messageReply } from './commands/message.ts';
 import { conversationRemember } from './commands/conversation.ts';
@@ -29,6 +33,7 @@ import { leadIngest, leadReopen, leadTrash } from './commands/lead.ts';
 import { waitlistJoin } from './commands/waitlist.ts';
 import { webhookCreate, webhookDelete, webhookFanout } from './commands/webhook.ts';
 import { accountMe } from './queries/account-me.ts';
+import { assistantConfigList } from './queries/assistant-config.ts';
 import { setupStatus } from './queries/setup.ts';
 import { apikeyList } from './queries/apikey-list.ts';
 import { setupStart } from './commands/setup.ts';
@@ -137,9 +142,14 @@ export const commands = {
   [webhookDelete.name]: webhookDelete,
   [webhookFanout.name]: webhookFanout,
   [laneResume.name]: laneResume,
+  [assistantConfigCreate.name]: assistantConfigCreate,
+  [assistantConfigOverwrite.name]: assistantConfigOverwrite,
+  [assistantConfigSetActive.name]: assistantConfigSetActive,
+  [conversationAssistantRepin.name]: conversationAssistantRepin,
 };
 export const queries = {
   [accountMe.name]: accountMe,
+  [assistantConfigList.name]: assistantConfigList,
   [setupStatus.name]: setupStatus,
   [apikeyList.name]: apikeyList,
   [secretGet.name]: secretGet,

@@ -22,6 +22,8 @@ export type ThreadActor = {
   db: Db;
   ctx: CommandContext;
   leadId: string;
+  /** Cutover mark (ISO datetime); when set the tools cannot read past it. */
+  since?: string | null;
 };
 
 type Page = z.infer<typeof leadMessages.output>;
@@ -34,6 +36,7 @@ export type ThreadPage = {
 async function read(actor: ThreadActor, input: Record<string, unknown>): Promise<ThreadPage> {
   const page = await executeQuery(actor.db, 'lead.messages', {
     lead_id: actor.leadId,
+    ...(actor.since ? { since: actor.since } : {}),
     ...input,
   }, actor.ctx) as Page;
   return {

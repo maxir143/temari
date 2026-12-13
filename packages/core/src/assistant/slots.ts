@@ -103,7 +103,11 @@ function zonedInstant(date: CalendarDate, minute: number, timeZone: string): Dat
 const slotSearch = z.object({
   from: z.date(),
   days: z.number().int().min(1).max(14).default(7),
+  /** Exclusive window end; overrides `days`. A caller that names a local day passes
+   * the next local midnight, because a DST day is 23 or 25 hours long. */
+  until: z.date().optional(),
   durationMinutes: z.number().int().min(15).max(240).default(60),
+  limit: z.number().int().min(1).max(500).default(10),
 });
 
 export type OpenSlot = { userId: string; startsAt: Date; endsAt: Date };
@@ -128,7 +132,7 @@ export async function findOpenSlots(
     if (availability.length === 0) return [];
 
     const fromMs = parsed.from.getTime();
-    const windowEndMs = fromMs + parsed.days * 86_400_000;
+    const windowEndMs = parsed.until?.getTime() ?? fromMs + parsed.days * 86_400_000;
     const nowMs = Date.now();
     const appointments = await tx
       .select({ userId: activities.userId, startsAt: activities.startsAt, endsAt: activities.endsAt })
@@ -181,6 +185,6 @@ export async function findOpenSlots(
 
     return open
       .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime() || a.userId.localeCompare(b.userId))
-      .slice(0, 10);
+      .slice(0, parsed.limit);
   });
 }

@@ -81,10 +81,15 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'webhook.delete': 'webhooks:write',
   'webhook.fanout': 'internal',
   'lane.resume': 'connections:write',
+  'assistant_config.create': 'connections:write',
+  'assistant_config.overwrite': 'connections:write',
+  'assistant_config.set_active': 'connections:write',
+  'conversation.assistant_repin': 'connections:write',
 };
 
 export const QUERY_ACCESS: Record<QueryName, Scope> = {
   'account.me': 'leads:read',
+  'assistant_config.list': 'connections:write',
   'setup.status': 'leads:read',
   'apikey.list': 'leads:read',
   'secret.get': 'connections:write',
