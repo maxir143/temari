@@ -141,6 +141,32 @@ describe('loadAssistantContext', () => {
       .toBe(true);
   });
 
+  it('keeps the unanswered inbound when failed outbounds fill the window', async () => {
+    const db = await freshDb();
+    const { leadId, connectionId } = await seedLead(db);
+    const base = Date.UTC(2030, 0, 1, 12);
+    const session = newId();
+    await db.insert(conversations).values({
+      id: session, accountId: accountA, leadId, channel: 'email', connectionId, leadAddress: email,
+    });
+    await db.insert(messages).values([
+      {
+        id: newId(), accountId: accountA, conversationId: session, direction: 'inbound',
+        body: 'hola', status: 'received', sentBy: userActor, createdAt: new Date(base),
+      },
+      // Compact pace holds 5; 12 failed sends must not push the inbound out.
+      ...Array.from({ length: 12 }, (_, index) => ({
+        id: newId(), accountId: accountA, conversationId: session, direction: 'outbound',
+        body: `f${index}`, status: 'failed', sentBy: assistantActor,
+        createdAt: new Date(base + (index + 1) * 1000),
+      })),
+    ]);
+
+    const loaded = await loadAssistantContext(db, accountA, leadId, { messageLimit: 5 });
+    expect(loaded?.messages.map((message) => message.body)).toEqual(['hola']);
+    expect(loaded?.storedMessageCount).toBe(13);
+  });
+
   it('counts recent assistant replies beyond the display slice', async () => {
     const db = await freshDb();
     const { leadId, connectionId } = await seedLead(db);

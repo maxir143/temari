@@ -36,6 +36,9 @@ export type AssistantContext = {
   contacts: AssistantContact[];
   conversations: AssistantConversation[];
   messages: AssistantMessage[];
+  /** All rows ever stored for the lead, failed outbounds included. The window in
+   * `messages` is filtered and limited, so it cannot drive placeholder decisions. */
+  storedMessageCount: number;
   /** Compacted durable facts, oldest first. Empty until the first turn is compacted. */
   memory: string[];
 };
@@ -224,6 +227,7 @@ async function readContext(
   const conversationIds = conversationsForLead.map((conversation) => conversation.id);
   let messagesForLead: AssistantMessage[] = [];
   let memory: string[] = [];
+  let storedMessageCount = 0;
   if (conversationIds.length > 0) {
     const recent = await tx
       .select({
@@ -240,10 +244,23 @@ async function readContext(
       .where(and(
         eq(messages.accountId, accountId),
         inArray(messages.conversationId, conversationIds),
+        // Failed outbounds are dropped in SQL, before the limit: a window full of
+        // failures would otherwise push the unanswered inbound out of the context.
+        or(eq(messages.direction, 'inbound'), ne(messages.status, 'failed')),
       ))
       .orderBy(desc(messages.createdAt), desc(messages.id))
       .limit(options.messageLimit ?? 20);
     messagesForLead = recent.reverse();
+    // Stored count stays unfiltered: the continuation placeholder must fire even
+    // when every stored row is a failed outbound.
+    const [stored] = await tx
+      .select({ count: sql<number>`count(*)::int` })
+      .from(messages)
+      .where(and(
+        eq(messages.accountId, accountId),
+        inArray(messages.conversationId, conversationIds),
+      ));
+    storedMessageCount = stored?.count ?? 0;
 
     const fragments = await tx
       .select({ text: conversationMemories.text })
@@ -268,6 +285,7 @@ async function readContext(
     contacts,
     conversations: conversationsForLead,
     messages: messagesForLead,
+    storedMessageCount,
     memory,
   };
 }

@@ -610,7 +610,9 @@ export async function runAssistant(
     const history: ModelMessage[] = visibleHistory.length === 0
       ? [{
           role: 'user',
-          content: context.messages.length === 0
+          // Stored thread, not the filtered window: a window of only failed
+          // outbounds still counts as a conversation in progress.
+          content: context.storedMessageCount === 0
             ? '(nuevo lead, primer contacto)'
             : '(la conversación continúa; usa la memoria)',
         }]
