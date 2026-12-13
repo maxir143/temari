@@ -48,7 +48,7 @@ export function BlockedRecordsTab() {
       )}
 
       {data && data.items.length > 0 && (
-        <div className="overflow-x-auto border border-border">
+        <div className="overflow-x-auto border border-border" tabIndex={0}>
           <table className="w-full text-left text-xs" aria-label="Registros bloqueados">
             <caption className="sr-only">Registros de entrada bloqueados</caption>
             <thead>
