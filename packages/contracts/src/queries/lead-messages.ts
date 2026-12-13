@@ -1,10 +1,14 @@
 import { z } from 'zod';
 import { Actor } from '../actor.ts';
+import { MessageChannel } from '../message.ts';
 
 export const leadMessages = {
   name: 'lead.messages',
   input: z.object({
     lead_id: z.uuid(),
+    channel: MessageChannel.optional(),
+    // Substring match on the body; the gin trgm index serves it.
+    search: z.string().trim().min(1).max(200).optional(),
     cursor: z.string().max(1000).optional(),
     limit: z.number().int().min(1).max(100).default(50),
   }),
@@ -22,6 +26,7 @@ export const leadMessages = {
       direction: z.enum(['inbound', 'outbound']),
       body: z.string(),
       status: z.string(),
+      channel: z.string(),
       actor_type: Actor.shape.type.optional(),
       created_at: z.iso.datetime(),
     })),

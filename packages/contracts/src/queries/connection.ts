@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ConnectionSource } from '../common.ts';
+import { ConnectionSourceRead } from '../common.ts';
 
 /**
  * Settings view of source connections. Never expose secret_hash or credentials
@@ -11,7 +11,7 @@ export const connectionList = {
   output: z.object({
     items: z.array(z.object({
       id: z.uuid(),
-      kind: ConnectionSource,
+      kind: ConnectionSourceRead,
       status: z.enum(['active', 'disabled']),
       label: z.string(),
       external_ref_display: z.string().nullable(),

@@ -1,4 +1,4 @@
-import { newId, type Db } from '@temari/core';
+import { createDefaultHandlers, newId, type Db, type Handler } from '@temari/core';
 import { schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { APICallError } from 'ai';
@@ -98,7 +98,7 @@ function toolStep(calls: ReturnType<typeof toolCall>[]) {
   };
 }
 
-function modelWith(...steps: ReturnType<typeof toolStep>[]) {
+function modelWith(...steps: Array<ReturnType<typeof toolStep> | ReturnType<typeof textStep>>) {
   const remaining = [...steps];
   return new MockLanguageModelV4({
     modelId: MODEL_ID,
@@ -142,6 +142,11 @@ async function assertLeaseReleased(seedData: Seed) {
   expect(await leadState(seedData)).toMatchObject({
     assistantRunId: null, assistantRunUntil: null,
   });
+}
+
+/** The durable facts this lead carries, as stored by `conversation.remember`. */
+async function memoryFragments(seedData: Seed): Promise<string[]> {
+  return (await seedData.db.select().from(schema.conversationMemories)).map((row) => row.text);
 }
 
 type HistoryRow = {
@@ -210,6 +215,16 @@ describe('runAssistant', () => {
   });
 
   it('hands off when the model calls handoff', async () => {
+    await addHistory(seedData, [{
+      direction: 'inbound',
+      body: 'Hola, ¿tienen algo en Polanco?',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    await seedData.db.update(schema.leads).set({
+      attributes: { qualification: { budget_max: 2000000, currency: 'MXN' } },
+    });
     const result = await runAssistant({
       db: seedData.db,
       model: modelWith(toolStep([toolCall('handoff', { reason: 'pide una persona' })])),
@@ -218,6 +233,8 @@ describe('runAssistant', () => {
 
     expect(result).toEqual({ status: 'handed_off' });
     expect((await leadState(seedData)).assistantState).toBe('handoff');
+    // A handed-off lead gets no more turns, so this turn's facts must land now.
+    expect(await memoryFragments(seedData)).toContain('presupuesto máximo: 2,000,000 MXN');
     await assertLeaseReleased(seedData);
   });
 
@@ -329,6 +346,142 @@ describe('runAssistant', () => {
       kind: 'appointment', status: 'scheduled', leadId: booked.leadId, userId: booked.agentId,
     });
     await assertLeaseReleased(booked);
+  });
+
+  it('compacts the turn that booked a visit', async () => {
+    const booking = await seed({ agent: true });
+    await addHistory(booking, [{
+      direction: 'inbound',
+      body: '¿Puedo ver el lunes?',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    await booking.db.update(schema.leads).set({
+      attributes: { qualification: { budget_max: 2000000, currency: 'MXN' } },
+    });
+    const model = modelWith(
+      toolStep([toolCall('book_appointment', {
+        user_id: booking.agentId, starts_at: '2030-01-07T10:00:00Z',
+      })]),
+      textStep('Listo, te espero el lunes.'),
+    );
+
+    const result = await runAssistant({ db: booking.db, model, modelId: MODEL_ID }, jobFor(booking));
+
+    expect(result).toEqual({ status: 'handed_off' });
+    // A booked visit leaves the assistant loop, so its facts must land now.
+    expect(await memoryFragments(booking)).toContain('presupuesto máximo: 2,000,000 MXN');
+  });
+
+  it('hands off a booked visit even when the memory write throws', async () => {
+    const booking = await seed({ agent: true });
+    const model = modelWith(
+      toolStep([toolCall('book_appointment', { user_id: booking.agentId, starts_at: '2030-01-07T10:00:00Z' })]),
+      textStep('Listo, te espero el lunes.'),
+    );
+    const remember: Handler = async () => {
+      throw new Error('memory down');
+    };
+
+    // A partial handler map replaces the registry, so start from the real one.
+    const handlers = {
+      ...createDefaultHandlers({ secretsKey: process.env.SECRETS_KEY ?? '' }),
+      'conversation.remember': remember,
+    };
+
+    await expect(runAssistant({
+      db: booking.db, model, modelId: MODEL_ID, handlers,
+    }, jobFor(booking))).rejects.toThrow('memory down');
+
+    // A booked visit ends automated handling: the handoff must not wait on compaction.
+    expect((await leadState(booking)).assistantState).toBe('handoff');
+    const outbound = () => booking.db.select().from(schema.messages)
+      .then((rows) => rows.filter((message) => message.direction === 'outbound'));
+    expect(await outbound()).toHaveLength(1);
+
+    // The retry finds a lead that is no longer active and never answers twice.
+    expect(await runAssistant({
+      db: booking.db, model: modelWith(), modelId: MODEL_ID,
+    }, jobFor(booking))).toEqual({ status: 'skipped', reason: 'lead not active' });
+    expect(await outbound()).toHaveLength(1);
+  });
+
+  it('compacts an empty reply before handing off', async () => {
+    const empty = await seed();
+    await addHistory(empty, [{
+      direction: 'inbound',
+      body: 'Hola, ¿sigue disponible?',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    await empty.db.update(schema.leads).set({
+      attributes: { qualification: { budget_max: 2000000, currency: 'MXN' } },
+    });
+
+    expect(await runAssistant({
+      db: empty.db, model: modelWith(textStep('')), modelId: MODEL_ID,
+    }, jobFor(empty))).toEqual({ status: 'handed_off' });
+
+    // An empty reply leaves the assistant loop, so its facts must land now.
+    expect((await leadState(empty)).assistantState).toBe('handoff');
+    expect(await memoryFragments(empty)).toContain('presupuesto máximo: 2,000,000 MXN');
+  });
+
+  it('hands off an empty reply even when the memory write throws', async () => {
+    const empty = await seed();
+    await addHistory(empty, [{
+      direction: 'inbound',
+      body: 'Hola, ¿sigue disponible?',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    // A durable fact makes the compaction step call `conversation.remember`, which throws below.
+    await empty.db.update(schema.leads).set({
+      attributes: { qualification: { budget_max: 2000000, currency: 'MXN' } },
+    });
+    const remember: Handler = async () => {
+      throw new Error('memory down');
+    };
+    const handlers = {
+      ...createDefaultHandlers({ secretsKey: process.env.SECRETS_KEY ?? '' }),
+      'conversation.remember': remember,
+    };
+
+    // The handoff runs first, so the throw cannot skip it: the loss is the fragments only.
+    await expect(runAssistant({
+      db: empty.db, model: modelWith(textStep('')), modelId: MODEL_ID, handlers,
+    }, jobFor(empty))).rejects.toThrow('memory down');
+
+    expect((await leadState(empty)).assistantState).toBe('handoff');
+    const outbound = () => empty.db.select().from(schema.messages)
+      .then((rows) => rows.filter((message) => message.direction === 'outbound'));
+    expect(await outbound()).toHaveLength(0);
+  });
+
+  it('compacts the turn that opted the lead out', async () => {
+    const opted = await seed();
+    await addHistory(opted, [{
+      direction: 'inbound',
+      body: 'Baja, no me escriban más',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    await opted.db.update(schema.leads).set({
+      attributes: { qualification: { budget_max: 2000000, currency: 'MXN' } },
+    });
+    const model = modelWith(toolStep([toolCall('opt_out', {})]));
+
+    const result = await runAssistant({ db: opted.db, model, modelId: MODEL_ID }, jobFor(opted));
+
+    expect(result).toEqual({ status: 'opted_out' });
+    expect((await leadState(opted)).assistantState).toBe('opted_out');
+    const fragments = (await opted.db.select().from(schema.conversationMemories))
+      .map((row) => row.text);
+    expect(fragments).toContain('presupuesto máximo: 2,000,000 MXN');
   });
 
   it('keeps system prompt, history and reply text out of logs and model_calls', async () => {
@@ -596,6 +749,46 @@ describe('runAssistant', () => {
     await assertLeaseReleased(seedData);
   });
 
+  it('compacts durable facts on an already-answered inbound without replying again', async () => {
+    const inboundId = newId();
+    await addHistory(seedData, [
+      {
+        id: inboundId,
+        direction: 'inbound',
+        body: 'Mi presupuesto es de dos millones',
+        status: 'received',
+        sentBy: { type: 'system', id: 'lead' },
+        createdAt: new Date(Date.now() - 60_000),
+      },
+      {
+        direction: 'outbound',
+        body: 'Sí, te escribo pronto',
+        status: 'sent',
+        sentBy: { type: 'assistant', id: 'assistant' },
+        meta: { reply_to_message_id: inboundId },
+        createdAt: new Date(Date.now() - 30_000),
+      },
+    ]);
+    // The reply committed but the compaction step of that run never stored its facts.
+    await seedData.db.update(schema.leads).set({
+      attributes: { qualification: { budget_max: 2000000, currency: 'MXN' } },
+    });
+
+    const result = await runAssistant({
+      db: seedData.db, model: modelWith(), modelId: MODEL_ID,
+    }, { ...jobFor(seedData), purpose: 'reply' });
+
+    expect(result).toEqual({ status: 'skipped', reason: 'answered' });
+    const fragments = (await seedData.db.select().from(schema.conversationMemories))
+      .map((row) => row.text);
+    expect(fragments).toContain('presupuesto máximo: 2,000,000 MXN');
+    // Never a second reply for one inbound.
+    const outbound = (await seedData.db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound');
+    expect(outbound).toHaveLength(1);
+    await assertLeaseReleased(seedData);
+  });
+
   it('skips an inbound already answered by a human', async () => {
     await addHistory(seedData, [
       {
@@ -849,6 +1042,57 @@ describe('runAssistant', () => {
     expect((await leadState(seedData)).attributes).toMatchObject({
       qualification: { kind: 'unit', subtype: 'apartment' },
     });
+  });
+
+  it('compacts durable facts after every turn without duplicating them', async () => {
+    await seedData.db.update(schema.leads).set({
+      attributes: { qualification: { budget_max: 5000000, currency: 'MXN' } },
+    });
+    const turn = () => runAssistant({
+      db: seedData.db,
+      model: modelWith(textStep('¿En qué zona buscas?')),
+      modelId: MODEL_ID,
+    }, jobFor(seedData));
+
+    expect(await turn()).toEqual({ status: 'replied' });
+    const first = await seedData.db.select().from(schema.conversationMemories);
+    expect(first.map((row) => row.text)).toContain('presupuesto máximo: 5,000,000 MXN');
+
+    // Same facts on the next turn: the fragment is already stored, so nothing repeats.
+    expect(await turn()).toEqual({ status: 'replied' });
+    const second = await seedData.db.select().from(schema.conversationMemories);
+    const texts = second.map((row) => row.text);
+    expect(texts.filter((text) => text === 'presupuesto máximo: 5,000,000 MXN')).toHaveLength(1);
+    expect(new Set(texts).size).toBe(texts.length);
+  });
+
+  it('compacts the facts the turn left behind, not the ones it started with', async () => {
+    await seedData.db.update(schema.leads).set({
+      attributes: { qualification: { budget_max: 1000000, currency: 'MXN' } },
+    });
+    const model = modelWith(
+      toolStep([toolCall('qualify', { budget_max: 2000000 })]),
+      textStep('Anotado, tu presupuesto es de dos millones.'),
+    );
+
+    expect(await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData)))
+      .toEqual({ status: 'replied' });
+    const fragments = (await seedData.db.select().from(schema.conversationMemories))
+      .map((row) => row.text);
+    expect(fragments).toContain('presupuesto máximo: 2,000,000 MXN');
+    expect(fragments.some((text) => text.includes('1,000,000'))).toBe(false);
+  });
+
+  it('lists the lead thread through the list_messages tool, capped by limit', async () => {
+    await addHistory(seedData, [
+      { direction: 'inbound', body: 'mensaje viejo', status: 'received', sentBy: { type: 'system', id: 'test' }, createdAt: new Date('2026-01-01T10:00:00Z') },
+      { direction: 'inbound', body: 'mensaje nuevo', status: 'received', sentBy: { type: 'system', id: 'test' }, createdAt: new Date('2026-01-01T11:00:00Z') },
+    ]);
+
+    const output = await toolOutput(seedData, { name: 'list_messages', input: { limit: 1 } });
+    expect(output).toMatchObject({ ok: true });
+    expect((output?.messages as Array<{ body: string }>).map((message) => message.body))
+      .toEqual(['mensaje nuevo']);
   });
 });
 

@@ -350,7 +350,10 @@ export const connections = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    check('connections_source_check', sql`${t.source} in ('csv', 'api')`),
+    check(
+      'connections_source_check',
+      sql`${t.source} in ('csv', 'api', 'whatsapp', 'sms', 'email')`,
+    ),
     check('connections_status_check', sql`${t.status} in ('active', 'disabled')`),
     unique('connections_source_external_ref_key').on(t.source, t.externalRef),
   ],
@@ -418,6 +421,8 @@ export const messages = pgTable(
       .notNull()
       .references(() => conversations.id),
     direction: text('direction').notNull(),
+    /** Authoritative channel of this message; the conversation keeps the first seen. */
+    channel: text('channel').notNull().default('internal'),
     body: text('body').notNull(),
     templateKey: text('template_key'),
     meta: jsonb('meta').$type<MessageMeta>().notNull().default({}),
@@ -431,13 +436,21 @@ export const messages = pgTable(
   (t) => [
     check('messages_direction_check', sql`${t.direction} in ('inbound', 'outbound')`),
     check(
+      'messages_channel_check',
+      sql`${t.channel} in ('internal', 'whatsapp', 'sms', 'email')`,
+    ),
+    check(
       'messages_status_check',
       sql`${t.status} in ('queued', 'sending', 'sent', 'delivered', 'read', 'failed', 'received')`,
     ),
     unique('messages_conversation_transport_message_id_key').on(
       t.conversationId,
+      t.channel,
       t.transportMessageId,
     ),
+    index('messages_conversation_created_idx').on(t.conversationId, t.createdAt),
+    // Thread search: substring match on the body, the pattern the lead search uses.
+    index('messages_body_trgm_idx').using('gin', sql`${t.body} gin_trgm_ops`),
   ],
 );
 
@@ -508,7 +521,10 @@ export const inboundRecords = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
-    check('inbound_records_source_check', sql`${t.source} in ('csv', 'api')`),
+    check(
+      'inbound_records_source_check',
+      sql`${t.source} in ('csv', 'api', 'whatsapp', 'sms', 'email')`,
+    ),
     // shortcut: mapped stays in the CHECK for one deploy; drop it in the next migration once no running build writes it.
     check('inbound_records_status_check', sql`${t.status} in ('received', 'mapped', 'transformed', 'loaded', 'blocked')`),
     check('inbound_records_blocked_phase_check', sql`${t.blockedPhase} in ('transform', 'load')`),

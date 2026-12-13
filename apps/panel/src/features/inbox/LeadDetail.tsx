@@ -1,4 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
+import type { MessageChannel } from '@temari/contracts';
 import { Link } from 'react-router';
 import { query } from '../../lib/api';
 import { Button } from '../../components/ui/button';
@@ -13,7 +15,19 @@ export function LeadDetail({ leadId }: { leadId: string }) {
     queryKey: leadKeys.get(leadId),
     queryFn: () => query('lead.get', { lead_id: leadId }),
   });
-  const messages = useLeadMessages(leadId);
+  const [channel, setChannel] = useState<MessageChannel | undefined>();
+  const [search, setSearch] = useState('');
+  const [debounced, setDebounced] = useState('');
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebounced(search.trim()), 300);
+    return () => window.clearTimeout(timer);
+  }, [search]);
+
+  const messages = useLeadMessages(leadId, {
+    channel,
+    search: debounced || undefined,
+  });
   const lead = leadQuery.data;
 
   if (leadQuery.isPending) {
@@ -44,7 +58,14 @@ export function LeadDetail({ leadId }: { leadId: string }) {
           <OptOutActions leadId={lead.id} />
         </div>
       )}
-      <Timeline key={`timeline:${leadId}`} result={messages} />
+      <Timeline
+        key={`timeline:${leadId}`}
+        result={messages}
+        channel={channel}
+        search={search}
+        onChannelChange={setChannel}
+        onSearchChange={setSearch}
+      />
     </div>
   );
 }

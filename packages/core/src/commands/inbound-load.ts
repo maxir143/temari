@@ -1,7 +1,8 @@
-import { inboundLoad, leadIngest, propertyUpsert } from '@temari/contracts';
+import { InboundMessage, inboundLoad, leadIngest, propertyUpsert, type LeadSource } from '@temari/contracts';
 import { and, eq } from 'drizzle-orm';
 import { inboundRecords } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
+import { loadInboundMessage } from '../conversations/inbound.ts';
 import { ingestLead } from '../leads/ingest.ts';
 import { loadNeutralProperty } from '../inventory/property.ts';
 import type { EmittedEvent, Handler } from '../pipeline.ts';
@@ -33,8 +34,19 @@ export const inboundLoadHandler: Handler = async (tx, input, ctx) => {
   };
   let loadedProperty = false;
   try {
+    const message = InboundMessage.safeParse(record.transformed);
     const lead = leadIngest.input.safeParse(record.transformed);
-    if (lead.success) {
+    if (message.success) {
+      // A transport message: the address decides the lead, and a new address is ingested first.
+      const loaded = await loadInboundMessage(tx, {
+        accountId: ctx.accountId,
+        source: record.source as LeadSource,
+        connectionId: record.connectionId,
+        inboundRecordId: record.id,
+        message: message.data,
+      }, ctx);
+      result = { output: { lead_id: loaded.leadId }, events: loaded.events };
+    } else if (lead.success) {
       result = await ingestLead(
         tx,
         { ...lead.data, inbound_record_id: record.id },

@@ -43,7 +43,7 @@ export async function seedLead(
     leadPhone?: string;
     leadEmail?: string | null;
     assistantState?: string;
-    connectionSource?: 'csv' | 'api';
+    connectionSource?: 'csv' | 'api' | 'whatsapp' | 'sms' | 'email';
     connectionStatus?: 'active' | 'disabled';
   } = {},
 ): Promise<{ leadId: string; connectionId: string }> {

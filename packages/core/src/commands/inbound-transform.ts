@@ -47,7 +47,7 @@ export const inboundTransformHandler: Handler = async (tx, input, ctx) => {
     };
   }
 
-  const neutral = parsed.lead ?? parsed.property;
+  const neutral = parsed.lead ?? parsed.property ?? parsed.message;
 
   await tx
     .update(inboundRecords)

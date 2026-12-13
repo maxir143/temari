@@ -1,9 +1,10 @@
 import { leadMessages } from '@temari/contracts';
-import { and, asc, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
+import { and, asc, desc, eq, ilike, inArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { conversations, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { decodeCursor, encodeCursor } from './cursor.ts';
+import { likePattern } from './lead-list.ts';
 import type { QueryHandler } from './pipeline.ts';
 
 const Cursor = z.object({ created_at: z.iso.datetime(), id: z.uuid() });
@@ -37,6 +38,10 @@ export const leadMessagesHandler: QueryHandler = async (tx, input, ctx) => {
     eq(messages.accountId, ctx.accountId),
     inArray(messages.conversationId, leadConversations),
   ];
+  if (parsed.channel) filters.push(eq(messages.channel, parsed.channel));
+  if (parsed.search) {
+    filters.push(sql`${messages.body} ilike ${likePattern(parsed.search)} escape '\\'`);
+  }
   if (parsed.cursor) {
     const cursor = decodeCursor(Cursor, parsed.cursor);
     if (!cursor) throw new CommandError('invalid_input', 'invalid cursor');
@@ -50,6 +55,7 @@ export const leadMessagesHandler: QueryHandler = async (tx, input, ctx) => {
       id: messages.id,
       conversationId: messages.conversationId,
       direction: messages.direction,
+      channel: messages.channel,
       body: messages.body,
       status: messages.status,
       sentBy: messages.sentBy,
@@ -77,6 +83,7 @@ export const leadMessagesHandler: QueryHandler = async (tx, input, ctx) => {
       id: message.id,
       conversation_id: message.conversationId,
       direction: message.direction,
+      channel: message.channel,
       body: message.body,
       status: message.status,
       ...(message.sentBy?.type ? { actor_type: message.sentBy.type } : {}),

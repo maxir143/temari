@@ -18,7 +18,7 @@ import {
   modelCallRecord,
 } from './commands/assistant.ts';
 import { laneResume } from './commands/lane.ts';
-import { messageReceive, messageReply } from './commands/message.ts';
+import { messageDelivery, messageReceive, messageReply } from './commands/message.ts';
 import { conversationRemember } from './commands/conversation.ts';
 import { apikeyIssue, apikeyRevoke, apikeySetupIssue, apikeyExchange } from './commands/apikey.ts';
 import { authLogout, authOtpRequest, authOtpVerify } from './commands/auth.ts';
@@ -70,7 +70,12 @@ import {
 } from './events/property.ts';
 import { projectCreatedV1, projectUpdatedV1 } from './events/project.ts';
 import { webhookDeliveryRequestedV1 } from './events/webhook.ts';
-import { messageReceivedV1 } from './events/message.ts';
+import {
+  messageFailedV1,
+  messageOutboundRequestedV1,
+  messageReceivedV1,
+  messageSentV1,
+} from './events/message.ts';
 
 export const commands = {
   [secretSet.name]: secretSet,
@@ -113,6 +118,7 @@ export const commands = {
   [leadQualify.name]: leadQualify,
   [messageReceive.name]: messageReceive,
   [messageReply.name]: messageReply,
+  [messageDelivery.name]: messageDelivery,
   [conversationRemember.name]: conversationRemember,
   [leadAssistantClaim.name]: leadAssistantClaim,
   [leadAssistantRelease.name]: leadAssistantRelease,
@@ -173,6 +179,9 @@ export const events = {
   [leadAssistantResumedV1.type]: leadAssistantResumedV1,
   [leadStageChangedV1.type]: leadStageChangedV1,
   [messageReceivedV1.type]: messageReceivedV1,
+  [messageOutboundRequestedV1.type]: messageOutboundRequestedV1,
+  [messageSentV1.type]: messageSentV1,
+  [messageFailedV1.type]: messageFailedV1,
   [authOtpRequestedV1.type]: authOtpRequestedV1,
   [inboundReceivedV1.type]: inboundReceivedV1,
   [inboundTransformedV1.type]: inboundTransformedV1,

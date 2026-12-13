@@ -9,7 +9,7 @@ import type { QueryHandler } from './pipeline.ts';
 const Cursor = z.object({ updated_at: z.iso.datetime(), id: z.uuid() });
 
 /** Backslash is the escape character, so a literal % or _ in q stays literal. */
-function likePattern(q: string): string {
+export function likePattern(q: string): string {
   return `%${q.replace(/[\\%_]/g, '\\$&')}%`;
 }
 

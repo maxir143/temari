@@ -23,7 +23,8 @@ export async function loadOrCreateSession(
     eq(conversations.accountId, input.accountId),
     eq(conversations.leadId, input.leadId),
   );
-  const [existing] = await tx.select().from(conversations).where(where).limit(1);
+  // Locked so two overlapping receives serialize their `meta` (per-channel route) writes.
+  const [existing] = await tx.select().from(conversations).where(where).limit(1).for('update');
   if (existing) return existing;
 
   const [inserted] = await tx
@@ -41,7 +42,9 @@ export async function loadOrCreateSession(
     .returning();
   if (inserted) return inserted;
 
-  const [raced] = await tx.select().from(conversations).where(where).limit(1);
+  // Locked like the first read: without it two overlapping receives could both read
+  // `meta` here and the later write would drop the other channel's route.
+  const [raced] = await tx.select().from(conversations).where(where).limit(1).for('update');
   if (!raced) throw new Error('session not found after insert');
   return raced;
 }

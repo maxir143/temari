@@ -1,17 +1,23 @@
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { query } from '../../lib/api';
-import { leadKeys } from './keys';
+import { leadKeys, type MessageFilters } from './keys';
 
 const PAGE_SIZE = 50;
 
-export function useLeadMessages(leadId: string, enabled = true) {
+export function useLeadMessages(
+  leadId: string,
+  filters: MessageFilters = {},
+  enabled = true,
+) {
   const result = useInfiniteQuery({
-    queryKey: leadKeys.messages(leadId),
+    // Filters live in the key: changing one refetches from page 1.
+    queryKey: leadKeys.messages(leadId, filters),
     queryFn: ({ pageParam }) => query('lead.messages', {
       lead_id: leadId,
       cursor: pageParam,
       limit: PAGE_SIZE,
+      ...filters,
     }),
     enabled,
     initialPageParam: undefined as string | undefined,

@@ -1,0 +1,141 @@
+import { describe, expect, it } from 'vitest';
+import { newId, type CommandContext, type Db } from '../index.ts';
+import { executeQuery } from './pipeline.ts';
+import { accounts, conversations, leads, messages } from '../db/schema.ts';
+import { createTestDb } from '../testing.ts';
+
+const ACCOUNT = '018f0000-0000-7000-8000-00000000000a';
+const OTHER_ACCOUNT = '018f0000-0000-7000-8000-00000000000b';
+
+type Seed = { db: Db; leadId: string; conversationId: string };
+
+async function seed(): Promise<Seed> {
+  const db = await createTestDb();
+  const leadId = newId();
+  const conversationId = newId();
+  await db.insert(accounts).values([
+    { id: ACCOUNT, name: 'Broker', country: 'MX', timezone: 'America/Mexico_City' },
+    { id: OTHER_ACCOUNT, name: 'Otro', country: 'MX', timezone: 'America/Mexico_City' },
+  ]);
+  await db.insert(leads).values({ id: leadId, accountId: ACCOUNT, stage: 'new' });
+  await db.insert(conversations).values({
+    id: conversationId, accountId: ACCOUNT, leadId, channel: 'internal',
+  });
+  return { db, leadId, conversationId };
+}
+
+async function addMessage(
+  seeded: Seed,
+  message: { channel: string; body: string; createdAt: Date },
+): Promise<string> {
+  const id = newId();
+  await seeded.db.insert(messages).values({
+    id,
+    accountId: ACCOUNT,
+    conversationId: seeded.conversationId,
+    direction: 'inbound',
+    channel: message.channel,
+    body: message.body,
+    status: 'received',
+    sentBy: { type: 'system', id: 'test' },
+    createdAt: message.createdAt,
+  });
+  return id;
+}
+
+function ctx(accountId = ACCOUNT): CommandContext {
+  return {
+    accountId,
+    actor: { type: 'assistant', id: 'assistant' },
+    scopes: ['leads:read'],
+    correlationId: 'query_test',
+  };
+}
+
+type MessagesOutput = {
+  messages: Array<{ id: string; body: string }>;
+  next_cursor: string | null;
+};
+
+function bodies(output: unknown): string[] {
+  return (output as MessagesOutput).messages.map((message) => message.body);
+}
+
+describe('lead.messages', () => {
+  it('returns only the messages of the requested channel', async () => {
+    const seeded = await seed();
+    await addMessage(seeded, { channel: 'internal', body: 'te escribo por la app', createdAt: new Date('2026-01-01T10:00:00Z') });
+    await addMessage(seeded, { channel: 'whatsapp', body: 'te escribo por whatsapp', createdAt: new Date('2026-01-01T11:00:00Z') });
+
+    const output = await executeQuery(seeded.db, 'lead.messages', {
+      lead_id: seeded.leadId,
+      channel: 'whatsapp',
+    }, ctx());
+
+    expect(bodies(output)).toEqual(['te escribo por whatsapp']);
+  });
+
+  it('matches a body substring, case-insensitively', async () => {
+    const seeded = await seed();
+    await addMessage(seeded, { channel: 'internal', body: 'busco en Polanco', createdAt: new Date('2026-01-01T10:00:00Z') });
+    await addMessage(seeded, { channel: 'internal', body: 'busco en Roma', createdAt: new Date('2026-01-01T11:00:00Z') });
+
+    const output = await executeQuery(seeded.db, 'lead.messages', {
+      lead_id: seeded.leadId,
+      search: 'polanco',
+    }, ctx());
+
+    expect(bodies(output)).toEqual(['busco en Polanco']);
+  });
+
+  it('narrows by channel and search together', async () => {
+    const seeded = await seed();
+    await addMessage(seeded, { channel: 'whatsapp', body: 'busco en Polanco', createdAt: new Date('2026-01-01T10:00:00Z') });
+    await addMessage(seeded, { channel: 'email', body: 'busco en Polanco', createdAt: new Date('2026-01-01T11:00:00Z') });
+    await addMessage(seeded, { channel: 'whatsapp', body: 'busco en Roma', createdAt: new Date('2026-01-01T12:00:00Z') });
+
+    const output = await executeQuery(seeded.db, 'lead.messages', {
+      lead_id: seeded.leadId,
+      channel: 'whatsapp',
+      search: 'Polanco',
+    }, ctx());
+
+    expect(bodies(output)).toEqual(['busco en Polanco']);
+  });
+
+  it('keeps cursor pagination over the filtered thread', async () => {
+    const seeded = await seed();
+    await addMessage(seeded, { channel: 'email', body: 'uno', createdAt: new Date('2026-01-01T10:00:00Z') });
+    await addMessage(seeded, { channel: 'email', body: 'dos', createdAt: new Date('2026-01-01T11:00:00Z') });
+    await addMessage(seeded, { channel: 'email', body: 'tres', createdAt: new Date('2026-01-01T12:00:00Z') });
+    await addMessage(seeded, { channel: 'internal', body: 'ignorado', createdAt: new Date('2026-01-01T13:00:00Z') });
+
+    const first = await executeQuery(seeded.db, 'lead.messages', {
+      lead_id: seeded.leadId,
+      channel: 'email',
+      limit: 2,
+    }, ctx()) as MessagesOutput;
+    expect(bodies(first)).toEqual(['tres', 'dos']);
+    expect(first.next_cursor).not.toBeNull();
+
+    const second = await executeQuery(seeded.db, 'lead.messages', {
+      lead_id: seeded.leadId,
+      channel: 'email',
+      limit: 2,
+      cursor: first.next_cursor,
+    }, ctx()) as MessagesOutput;
+    expect(bodies(second)).toEqual(['uno']);
+    expect(second.next_cursor).toBeNull();
+  });
+
+  it('reads nothing from another account\'s lead', async () => {
+    const seeded = await seed();
+    await addMessage(seeded, { channel: 'email', body: 'hola', createdAt: new Date('2026-01-01T10:00:00Z') });
+
+    const output = await executeQuery(seeded.db, 'lead.messages', {
+      lead_id: seeded.leadId,
+    }, ctx(OTHER_ACCOUNT));
+
+    expect(bodies(output)).toEqual([]);
+  });
+});

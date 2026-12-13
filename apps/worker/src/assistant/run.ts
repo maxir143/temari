@@ -34,6 +34,7 @@ import {
 import { z } from 'zod';
 import { durableFacts } from './memory.ts';
 import { REPLY_PROMPT } from './prompts.ts';
+import { listMessages, listMessagesInput, searchMessages, searchMessagesInput } from './thread.ts';
 
 type PropertyCard = z.infer<typeof propertySearch.output>['items'][number];
 type PropertyGetOutput = z.infer<typeof propertyGet.output>;
@@ -129,6 +130,33 @@ export async function runAssistant(
     const outbound = context.messages.filter((message) =>
       message.direction === 'outbound' && message.status !== 'failed');
 
+    // Render locale and the account's vocabulary, loaded once per run: every tool
+    // result and memory fact carries the account's words.
+    const me = await executeQuery(deps.db, 'account.me', {}, readCtx) as
+      { account: { country: string } };
+    const renderLocale = localeForCountry(me.account.country);
+    const vocabulary = await executeQuery(deps.db, 'vocabulary.get', { locale: renderLocale }, readCtx) as
+      { entries: VocabEntry[] };
+    const labels = new Map(vocabulary.entries.map((entry) => [entry.key, entry.label]));
+    const label = (key: string): string | undefined => labels.get(key);
+
+    /**
+     * Compaction runs after every turn and reads the state persisted at the end of it,
+     * so a tool that changes a fact during the turn is captured. Safe to repeat: the
+     * command skips fragments already stored.
+     */
+    async function compact(): Promise<void> {
+      const state = await loadAssistantContext(deps.db, job.accountId, job.leadId);
+      // No session means nothing to append to; the reply above creates one on first contact.
+      if (!state || state.conversations.length === 0) return;
+      const fragments = durableFacts(state, vocabulary.entries);
+      if (fragments.length === 0) return;
+      await executeCommand(deps.db, 'conversation.remember', {
+        lead_id: job.leadId,
+        fragments,
+      }, assistantCtx, deps.handlers);
+    }
+
     // Dedupe belongs under the lease: an older event may answer the newest inbound,
     // but that inbound's own event must not produce a second reply.
     if (job.purpose === 'first_contact' && outbound.length > 0) {
@@ -139,7 +167,12 @@ export async function runAssistant(
         message.meta.reply_to_message_id === newestInbound.id
         || ((message.sentBy?.type === 'user' || message.sentBy?.type === 'api_key')
           && message.createdAt > newestInbound.createdAt));
-      if (answered) return { status: 'skipped', reason: 'answered' };
+      if (answered) {
+        // Retryable: a reply that committed before the compaction step still gets its
+        // facts stored on the next run, without sending a second reply.
+        await compact();
+        return { status: 'skipped', reason: 'answered' };
+      }
     }
 
     const cutoff = Date.now() - 24 * 3600_000;
@@ -156,26 +189,6 @@ export async function runAssistant(
 
     const optOutPending = context.conversations.some((conversation) =>
       conversation.optOutRequestedAt !== null);
-
-    // Render locale and the account's vocabulary, loaded once per run: every tool
-    // result and memory fact carries the account's words.
-    const me = await executeQuery(deps.db, 'account.me', {}, readCtx) as
-      { account: { country: string } };
-    const renderLocale = localeForCountry(me.account.country);
-    const vocabulary = await executeQuery(deps.db, 'vocabulary.get', { locale: renderLocale }, readCtx) as
-      { entries: VocabEntry[] };
-    const labels = new Map(vocabulary.entries.map((entry) => [entry.key, entry.label]));
-    const label = (key: string): string | undefined => labels.get(key);
-
-    // Compaction: durable facts of the turns so far, so the next turn reads a summary
-    // instead of re-deriving them from the history.
-    const facts = durableFacts(context, vocabulary.entries);
-    if (facts.length > 0 && context.conversations.length > 0) {
-      await executeCommand(deps.db, 'conversation.remember', {
-        lead_id: job.leadId,
-        fragments: facts,
-      }, assistantCtx, deps.handlers);
-    }
 
     let handedOff = false;
     let optedOut = false;
@@ -399,6 +412,20 @@ export async function runAssistant(
           return result;
         }),
       }),
+      list_messages: tool({
+        description:
+          'Lista los mensajes más recientes de esta conversación, del más nuevo al más viejo.',
+        inputSchema: listMessagesInput,
+        execute: guarded(async (input) =>
+          listMessages({ db: deps.db, ctx: readCtx, leadId: job.leadId }, input)),
+      }),
+      search_messages: tool({
+        description:
+          'Busca un término en el texto de los mensajes de esta conversación.',
+        inputSchema: searchMessagesInput,
+        execute: guarded(async (input) =>
+          searchMessages({ db: deps.db, ctx: readCtx, leadId: job.leadId }, input)),
+      }),
     };
     const tools = optOutPending
       ? { opt_out: allTools.opt_out, handoff: allTools.handoff }
@@ -509,11 +536,17 @@ export async function runAssistant(
     }
     await recordOk(completion.totalUsage);
 
-    if (optedOut) return { status: 'opted_out' };
+    // A successful opt-out ends the turn, but the turn's facts still compact: a later
+    // inbound to an opted-out lead must not lose what this run learned.
+    if (optedOut) {
+      await compact();
+      return { status: 'opted_out' };
+    }
 
-    // The reply is the delivered message on the owned conversation: there is no queue.
+    // The reply lands through message.reply: internal stores sent, a channel transport queues.
     const reply = completion.text.trim();
-    if (reply !== '' && !optOutPending) {
+    const replied = reply !== '' && !optOutPending;
+    if (replied) {
       await executeCommand(deps.db, 'message.reply', {
         lead_id: job.leadId,
         body: reply,
@@ -521,26 +554,46 @@ export async function runAssistant(
       }, assistantCtx, deps.handlers);
     }
 
-    if (handedOff) return { status: 'handed_off' };
+    // A handoff the model already executed still compacts: a later inbound must not lose
+    // this turn's facts. The handoff came first, so a compaction throw cannot skip it.
+    if (handedOff) {
+      await compact();
+      return { status: 'handed_off' };
+    }
+
+    // A booked visit ends the automated funnel: a human confirms the details. The handoff
+    // runs before compaction so a compaction throw cannot skip it. Accepted limitation: the
+    // memory write is best-effort, so a throw loses this turn's fragments. That is fine
+    // because the lead left the assistant loop; revival or re-ingestion re-seeds the facts.
+    if (booked) {
+      await executeCommand(deps.db, 'lead.handoff', {
+        lead_id: job.leadId,
+        reason: 'appointment booked',
+      }, assistantCtx, deps.handlers);
+      // Only a reply stores the session this fragment lands in.
+      if (replied) {
+        await executeCommand(deps.db, 'conversation.remember', {
+          lead_id: job.leadId,
+          fragments: ['visita agendada'],
+        }, assistantCtx, deps.handlers);
+      }
+      await compact();
+      return { status: 'handed_off' };
+    }
+
+    // An empty reply also ends automated handling: the handoff runs before compaction so
+    // a compaction throw cannot skip it.
     if (reply === '') {
       await executeCommand(deps.db, 'lead.handoff', {
         lead_id: job.leadId,
         reason: 'assistant produced no text',
       }, assistantCtx, deps.handlers);
+      await compact();
       return { status: 'handed_off' };
     }
-    // A booked visit ends the automated funnel: a human confirms the details.
-    if (booked) {
-      await executeCommand(deps.db, 'conversation.remember', {
-        lead_id: job.leadId,
-        fragments: ['visita agendada'],
-      }, assistantCtx, deps.handlers);
-      await executeCommand(deps.db, 'lead.handoff', {
-        lead_id: job.leadId,
-        reason: 'appointment booked',
-      }, assistantCtx, deps.handlers);
-      return { status: 'handed_off' };
-    }
+
+    // Every replied turn compacts, from the state the turn left behind.
+    await compact();
 
     return { status: 'replied' };
   } finally {

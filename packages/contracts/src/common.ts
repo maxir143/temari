@@ -43,7 +43,9 @@ export const Scope = z.enum([
 ]);
 export type Scope = z.infer<typeof Scope>;
 
-export const LeadSource = z.enum(['csv', 'api', 'manual']);
+/** Where a lead came from. A conversation channel is also a lead source. */
+export const LeadSource = z.enum(['csv', 'api', 'manual', 'whatsapp', 'sms', 'email']);
+export type LeadSource = z.infer<typeof LeadSource>;
 
 /** Speakers of inventory facts. A property can hold refs from several sources after a merge. */
 export const PropertySource = z.enum(['manual', 'api', 'csv']);
@@ -71,3 +73,6 @@ export type PropertyLabels = z.infer<typeof PropertyLabels>;
 
 export const ConnectionSource = z.enum(['csv', 'api']);
 export type ConnectionSource = z.infer<typeof ConnectionSource>;
+/** Read-side sources: creates stay api|csv, but vendors can ingest on every channel. */
+export const ConnectionSourceRead = z.enum(['csv', 'api', 'whatsapp', 'sms', 'email']);
+export type ConnectionSourceRead = z.infer<typeof ConnectionSourceRead>;

@@ -1,3 +1,4 @@
+import { createFakeSenders } from '@temari/adapters';
 import { createDb, createDefaultHandlers, decodeSecretsKey } from '@temari/core';
 import { createAssistantModelResolver } from './assistant/model.ts';
 import { drainOnce } from './drain.ts';
@@ -12,6 +13,10 @@ function sleep(ms: number): Promise<void> {
 async function main(): Promise<void> {
   if (process.env.NODE_ENV === 'production' && process.env.WEBHOOK_ALLOW_PRIVATE === '1') {
     console.error('WEBHOOK_ALLOW_PRIVATE=1 is forbidden in production');
+    process.exit(1);
+  }
+  if (process.env.NODE_ENV === 'production' && process.env.MESSAGE_SENDERS_FAKE === '1') {
+    console.error('MESSAGE_SENDERS_FAKE=1 is forbidden in production');
     process.exit(1);
   }
 
@@ -58,6 +63,9 @@ async function main(): Promise<void> {
     db,
     mailer: createMailer(),
     mappers: createMappers(),
+    // Dev-only transports: no vendor client ships yet; fakes are opt-in so a real
+    // deployment fails delivery honestly instead of marking messages sent.
+    senders: process.env.MESSAGE_SENDERS_FAKE === '1' ? createFakeSenders() : undefined,
     secretsKey,
     assistant: { ...assistant, handlers },
     webhook: { allowPrivate: webhookAllowPrivate },
