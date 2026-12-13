@@ -51,6 +51,7 @@ export * from './queries/availability.ts';
 export * from './queries/connection.ts';
 export * from './queries/csv-mapping.ts';
 export * from './queries/csv-file.ts';
+export * from './queries/import.ts';
 export * from './queries/event-list.ts';
 export * from './queries/lane-list.ts';
 export * from './queries/lead-get.ts';

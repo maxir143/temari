@@ -7,6 +7,7 @@ import { csvMappingListHandler } from './csv-mapping-list.ts';
 import { csvFileGetHandler } from './csv-file-get.ts';
 import { csvFileListHandler } from './csv-file-list.ts';
 import { eventListHandler } from './event-list.ts';
+import { importRecordsHandler } from './import-records.ts';
 import { laneListHandler } from './lane-list.ts';
 import { leadGetHandler } from './lead-get.ts';
 import { leadListHandler } from './lead-list.ts';
@@ -39,6 +40,7 @@ export const defaultQueryHandlers = {
   'csv_mapping.list': csvMappingListHandler,
   'csv_file.list': csvFileListHandler,
   'csv_file.get': csvFileGetHandler,
+  'import.records': importRecordsHandler,
   'event.list': eventListHandler,
   'lead.list': leadListHandler,
   'lead.get': leadGetHandler,

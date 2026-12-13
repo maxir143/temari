@@ -27,6 +27,9 @@ const AccountTab = lazy(() =>
 const AgentTab = lazy(() =>
   import('./features/settings/AgentTab').then((m) => ({ default: m.AgentTab })),
 );
+const BlockedRecordsTab = lazy(() =>
+  import('./features/settings/BlockedRecordsTab').then((m) => ({ default: m.BlockedRecordsTab })),
+);
 const InventoryPage = lazy(() =>
   import('./pages/InventoryPage').then((m) => ({ default: m.InventoryPage })),
 );
@@ -80,6 +83,7 @@ export function App() {
           <Route path="agente" element={withLoading(<AgentTab />)} />
           <Route path="disponibilidad" element={withLoading(<AvailabilityTab />)} />
           <Route path="webhooks" element={withLoading(<WebhooksTab />)} />
+          <Route path="bloqueados" element={withLoading(<BlockedRecordsTab />)} />
           <Route path="cuenta" element={withLoading(<AccountTab />)} />
           <Route path="vocabulario" element={withLoading(<VocabularyPage />)} />
           <Route path="*" element={<Navigate to="/ajustes/claves" replace />} />

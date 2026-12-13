@@ -102,6 +102,7 @@ export const QUERY_ACCESS: Record<QueryName, Scope> = {
   'csv_mapping.list': 'leads:read',
   'csv_file.list': 'leads:read',
   'csv_file.get': 'leads:read',
+  'import.records': 'leads:read',
   'event.list': 'webhooks:write',
   'lead.list': 'leads:read',
   'lead.get': 'leads:read',

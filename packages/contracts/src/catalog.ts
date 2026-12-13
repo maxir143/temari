@@ -38,6 +38,7 @@ import { projectGet, projectList } from './queries/project.ts';
 import { vocabularyGet, vocabularySearch } from './queries/vocabulary.ts';
 import { csvMappingList } from './queries/csv-mapping.ts';
 import { csvFileGet, csvFileList } from './queries/csv-file.ts';
+import { importRecords } from './queries/import.ts';
 import { secretGet, secretList } from './queries/secret.ts';
 import { availabilityList } from './queries/availability.ts';
 import { connectionList } from './queries/connection.ts';
@@ -162,6 +163,7 @@ export const queries = {
   [csvMappingList.name]: csvMappingList,
   [csvFileList.name]: csvFileList,
   [csvFileGet.name]: csvFileGet,
+  [importRecords.name]: importRecords,
 };
 
 export const events = {
