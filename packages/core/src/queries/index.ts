@@ -15,6 +15,7 @@ import { leadListHandler } from './lead-list.ts';
 import { leadMessagesHandler } from './lead-messages.ts';
 import { modelSlotListHandler } from './model-slot.ts';
 import { projectGetHandler, projectListHandler } from './project.ts';
+import { propertyBriefHandler } from './property-brief.ts';
 import { propertyGetHandler, propertyListHandler, propertySearchHandler } from './property.ts';
 import { vocabularyGetHandler, vocabularySearchHandler } from './vocabulary.ts';
 import { secretGetHandler, secretListHandler } from './secret.ts';
@@ -30,6 +31,7 @@ export const defaultQueryHandlers = {
   'secret.get': secretGetHandler,
   'secret.list': secretListHandler,
   'model_slot.list': modelSlotListHandler,
+  'property.brief': propertyBriefHandler,
   'property.get': propertyGetHandler,
   'property.list': propertyListHandler,
   'property.search': propertySearchHandler,

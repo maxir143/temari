@@ -38,7 +38,7 @@ import { setupStatus } from './queries/setup.ts';
 import { apikeyList } from './queries/apikey-list.ts';
 import { setupStart } from './commands/setup.ts';
 import { modelSlotList } from './queries/model-slot.ts';
-import { propertyGet, propertyList, propertySearch } from './queries/property.ts';
+import { propertyBrief, propertyGet, propertyList, propertySearch } from './queries/property.ts';
 import { projectGet, projectList } from './queries/project.ts';
 import { vocabularyGet, vocabularySearch } from './queries/vocabulary.ts';
 import { csvMappingList } from './queries/csv-mapping.ts';
@@ -155,6 +155,7 @@ export const queries = {
   [secretGet.name]: secretGet,
   [secretList.name]: secretList,
   [modelSlotList.name]: modelSlotList,
+  [propertyBrief.name]: propertyBrief,
   [propertyGet.name]: propertyGet,
   [propertyList.name]: propertyList,
   [propertySearch.name]: propertySearch,

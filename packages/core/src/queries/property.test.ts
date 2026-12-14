@@ -266,12 +266,14 @@ describe('property.search', () => {
     expect(filtered.items.map((item) => item.name)).not.toContain('poa-flat');
 
     const unfiltered = await executeQuery(db, 'property.search', {}, context(accountA)) as {
-      items: Array<{ name: string; operations: Array<{ price: number | null; price_on_request: boolean }> }>;
+      items: Array<{ name: string; operations: Array<Record<string, unknown>> }>;
     };
     const poa = unfiltered.items.find((item) => item.name === 'poa-flat');
-    expect(poa?.operations).toEqual([
-      { type: 'sale', price: null, price_on_request: true, currency: 'MXN', price_basis: 'total', rental_period: null },
-    ]);
+    expect(poa?.operations).toEqual([{
+      type: 'sale', type_label: 'venta', price: null, price_on_request: true,
+      price_label: 'precio a consultar', currency: 'MXN', price_basis: 'total',
+      rental_period: null, rental_period_label: null,
+    }]);
   });
 
   it('a price-filtered search skips a container matched only through an on-request child', async () => {
@@ -322,5 +324,91 @@ describe('property.search', () => {
     const byName = new Map(result.items.map((item) => [item.name, item.address]));
     expect(byName.get('public')).toBe('Colonia Roma, CDMX');
     expect(byName.get('private')).toBeNull();
+  });
+
+  it('a search card carries the labels of the account vocabulary', async () => {
+    const result = await executeQuery(db, 'property.search', {}, context(accountA)) as {
+      items: Array<{ name: string; kind_label: string; subtype_label: string | null; use_label: string | null }>;
+    };
+    const flat = result.items.find((item) => item.name === 'flat-2br');
+    expect(flat).toMatchObject({ kind_label: 'unidad', subtype_label: 'departamento', use_label: 'residencial' });
+  });
+});
+
+describe('property.brief', () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await freshDb();
+  });
+
+  it('a private-address brief carries no address and no coordinates anywhere', async () => {
+    const id = await executeCommand(db, 'property.upsert', unit('brief-private', {
+      location: { latitude: 19.43, longitude: -99.17, address: 'Av. Polanco 123', address_private: true },
+    }), context(accountA)) as { property_id: string };
+
+    const brief = await executeQuery(db, 'property.brief',
+      { property_id: id.property_id }, context(accountA)) as { address: string | null };
+    expect(brief.address).toBeNull();
+    expect(JSON.stringify(brief)).not.toContain('19.43');
+    expect(JSON.stringify(brief)).not.toContain('latitude');
+    expect(JSON.stringify(brief)).not.toContain('longitude');
+  });
+
+  it('an inactive property is not_found', async () => {
+    const id = await executeCommand(db, 'property.upsert', unit('brief-closed', {
+      active: false,
+    }), context(accountA)) as { property_id: string };
+
+    await expect(executeQuery(db, 'property.brief',
+      { property_id: id.property_id }, context(accountA))).rejects.toMatchObject({ code: 'not_found' });
+  });
+
+  it('labels follow an account vocabulary override', async () => {
+    await executeCommand(db, 'vocabulary.set', {
+      locale: 'es-MX', key: 'kind.unit', label: 'Casa depto',
+    }, context(accountA));
+    const id = await executeCommand(db, 'property.upsert', unit('brief-override'), context(accountA)) as { property_id: string };
+
+    const brief = await executeQuery(db, 'property.brief',
+      { property_id: id.property_id }, context(accountA)) as { kind_label: string };
+    expect(brief.kind_label).toBe('Casa depto');
+  });
+
+  it('a unit without its own address inherits the parent address and privacy', async () => {
+    const dev = await executeCommand(db, 'property.upsert', {
+      external: { source: 'csv', external_id: 'brief-dev' },
+      kind: 'development',
+      use: 'residential',
+      name: 'Fraccionamiento',
+      active: true,
+      location: { address: 'Roma Norte, CDMX', address_private: true },
+    }, context(accountA)) as { property_id: string };
+    const child = await executeCommand(db, 'property.upsert', unit('brief-child', {
+      external: { source: 'csv', external_id: 'brief-child' },
+      parent_id: dev.property_id,
+      location: {},
+    }), context(accountA)) as { property_id: string };
+
+    const brief = await executeQuery(db, 'property.brief',
+      { property_id: child.property_id }, context(accountA)) as { address: string | null };
+    expect(brief.address).toBeNull();
+
+    await executeCommand(db, 'property.upsert', {
+      external: { source: 'csv', external_id: 'brief-dev' },
+      kind: 'development',
+      use: 'residential',
+      name: 'Fraccionamiento',
+      active: true,
+      location: { address: 'Roma Norte, CDMX', address_private: false },
+    }, context(accountA));
+    const publicChild = await executeCommand(db, 'property.upsert', unit('brief-child-2', {
+      external: { source: 'csv', external_id: 'brief-child-2' },
+      parent_id: dev.property_id,
+      location: {},
+    }), context(accountA)) as { property_id: string };
+    const publicBrief = await executeQuery(db, 'property.brief',
+      { property_id: publicChild.property_id }, context(accountA)) as { address: string | null };
+    expect(publicBrief.address).toBe('Roma Norte, CDMX');
   });
 });

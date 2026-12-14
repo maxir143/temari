@@ -3,6 +3,7 @@ import {
   CANONICAL_PROPERTY_KINDS,
   CanonicalCharge,
   CanonicalSpecInput,
+  deliveryDateLabel,
   deliveryPeriodEnd,
   PropertyKind,
   ProjectFields,
@@ -240,5 +241,28 @@ describe('property shape', () => {
         { ...rental, rental_period: 'week' as const },
       ],
     }).success).toBe(false);
+  });
+});
+
+describe('deliveryDateLabel', () => {
+  it('labels a day precision with the stored day', () => {
+    expect(deliveryDateLabel('2027-03-15', 'day', 'es-MX')).toBe('15 de marzo de 2027');
+    expect(deliveryDateLabel('2027-03-15', 'day', 'en')).toBe('March 15, 2027');
+  });
+
+  it('labels a month precision with month and year', () => {
+    expect(deliveryDateLabel('2027-03-01', 'month', 'es-MX')).toBe('marzo de 2027');
+    expect(deliveryDateLabel('2027-03-01', 'month', 'en')).toBe('March 2027');
+  });
+
+  it('labels a quarter precision with the ordinal in Spanish and Q-notation in English', () => {
+    expect(deliveryDateLabel('2027-07-01', 'quarter', 'es-MX')).toBe('3er trimestre de 2027');
+    expect(deliveryDateLabel('2027-07-01', 'quarter', 'es-ES')).toBe('3er trimestre de 2027');
+    expect(deliveryDateLabel('2027-07-01', 'quarter', 'en')).toBe('Q3 2027');
+  });
+
+  it('labels a year precision with the year alone', () => {
+    expect(deliveryDateLabel('2027-01-01', 'year', 'es-MX')).toBe('2027');
+    expect(deliveryDateLabel('2027-01-01', 'year', 'en')).toBe('2027');
   });
 });

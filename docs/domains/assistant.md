@@ -78,7 +78,7 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 ### Tools map to commands, with reads
 
 - **Problem:** a model that writes state directly bypasses authorization and leaves no audit trail.
-- **Choice:** back four tools with one command each (`qualify`, `book_appointment`, `handoff`, `opt_out`); the reads `find_slots`, `property_search`, `property_get` and `vocabulary_search` call read helpers, and `property_get` returns the container rollup. Stop on `handoff` or `opt_out` and cap steps at six.
+- **Choice:** back four tools with one command each (`qualify`, `book_appointment`, `handoff`, `opt_out`); the reads `find_slots`, `property_search`, `property_get` and `vocabulary_search` call read helpers, and `property_get` returns the core-built `property.brief`. Stop on `handoff` or `opt_out` and cap steps at six.
 - **Keep aligned:** [tool wiring](../../apps/worker/src/assistant/run.ts), [command contracts](../../packages/contracts/src/commands/assistant.ts), [command pipeline](../architecture.md).
 
 ### The owned conversation is the only channel

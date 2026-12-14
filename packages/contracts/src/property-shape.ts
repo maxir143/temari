@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { OperationType, SpecScope } from './common.ts';
+import type { VocabularyLocale } from './vocabulary/keys.ts';
 
 export const CANONICAL_PROPERTY_KINDS = ['terrain', 'house', 'building', 'unit', 'development'] as const;
 export const PropertyKind = z.enum(CANONICAL_PROPERTY_KINDS);
@@ -208,6 +209,28 @@ export function deliveryPeriodEnd(date: string, precision: DeliveryDatePrecision
   const endMonth = precision === 'year' ? 12 : precision === 'quarter' ? Math.ceil(month / 3) * 3 : month;
   const lastDay = new Date(Date.UTC(year, endMonth, 0)).getUTCDate();
   return `${date.slice(0, 4)}-${String(endMonth).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+}
+
+/** Palabras ordinales de trimestre en español: 1er, 2do, 3er, 4to. */
+const ES_QUARTER_ORDINALS = ['1er', '2do', '3er', '4to'];
+
+/** Etiqueta lista para el modelo según precisión ("15 de marzo de 2027",
+  * "marzo de 2027", "3er trimestre de 2027", "2027"; en: "March 2027",
+  * "Q3 2027"). La fecha se construye con Date.UTC para que el host fuera de UTC
+  * no la recorra un día. */
+export function deliveryDateLabel(date: string, precision: DeliveryDatePrecision, locale: VocabularyLocale): string {
+  const [year, month, day] = date.split('-').map(Number);
+  if (precision === 'year') return String(year);
+  if (precision === 'quarter') {
+    const quarter = Math.ceil(month / 3);
+    return locale.startsWith('es')
+      ? `${ES_QUARTER_ORDINALS[quarter - 1]} trimestre de ${year}`
+      : `Q${quarter} ${year}`;
+  }
+  return new Intl.DateTimeFormat(locale, precision === 'month'
+    ? { month: 'long', year: 'numeric', timeZone: 'UTC' }
+    : { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' },
+  ).format(new Date(Date.UTC(year, month - 1, day)));
 }
 
 /** The stored date is the first day of its period: month day 01, quarter Jan/Apr/Jul/Oct 01, year Jan 01. */

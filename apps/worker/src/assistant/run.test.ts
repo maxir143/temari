@@ -1230,11 +1230,8 @@ describe('runAssistant', () => {
     const output = await toolOutput(seedData, {
       name: 'property_get', input: { property_id: id },
     });
-    const property = output?.property as {
-      location?: { address?: string; latitude?: number };
-    };
-    expect(property.location).toEqual({ address: 'Av. Polanco 123, depto 4' });
-    expect(property.location).not.toHaveProperty('latitude');
+    const property = output?.property as { address?: string };
+    expect(property.address).toEqual('Av. Polanco 123, depto 4');
   });
 
   it('property_get labels a year delivery date for the run locale', async () => {
@@ -1266,8 +1263,8 @@ describe('runAssistant', () => {
     const output = await toolOutput(seedData, {
       name: 'property_get', input: { property_id: id },
     });
-    const property = output?.property as { financials?: { charges?: Array<Record<string, unknown>> } };
-    expect(property.financials?.charges).toEqual([
+    const property = output?.property as { charges?: Array<Record<string, unknown>> };
+    expect(property.charges).toEqual([
       { kind: 'deposit', kind_label: 'depósito', amount: 25000, currency: 'MXN', period: 'once', period_label: 'pago único', operation: 'rental' },
       { kind: 'maintenance_fee', kind_label: 'cuota de mantenimiento', amount: 2500, currency: 'MXN', period: 'month', period_label: 'mensual', operation: null },
     ]);

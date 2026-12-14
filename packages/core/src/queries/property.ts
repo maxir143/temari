@@ -10,6 +10,7 @@ import { loadProperty, propertyFilters } from '../inventory/property.ts';
 import type { Tx } from '../pipeline.ts';
 import { encodeCursor, requireCursor } from './cursor.ts';
 import type { QueryHandler } from './pipeline.ts';
+import { loadLabels } from './property-brief.ts';
 
 const CONTAINER_KINDS = ['building', 'development'] as const;
 type Rollup = z.infer<typeof Rollup>;
@@ -87,14 +88,22 @@ export async function rollupFor(
 
 const Cursor = z.object({ updated_at: z.iso.datetime(), id: z.uuid() });
 
+/** Rollup for a container kind, else null: the one rule both get and brief share. */
+export async function containerRollup(
+  tx: Tx, accountId: string, row: { id: string; kind: string },
+): Promise<Rollup | null> {
+  return (CONTAINER_KINDS as readonly string[]).includes(row.kind)
+    ? (await rollupFor(tx, accountId, [row.id])).get(row.id)
+      ?? { units_total: 0, units_available: 0, from_prices: [] }
+    : null;
+}
+
 export const propertyGetHandler: QueryHandler = async (tx, input, ctx) => {
   const parsed = propertyGet.input.parse(input);
   const found = await loadProperty(tx, ctx.accountId!, parsed.property_id);
   if (!found) throw new CommandError('not_found', 'property_not_found');
   const { row } = found;
-  const rollup = (CONTAINER_KINDS as readonly string[]).includes(row.kind)
-    ? (await rollupFor(tx, ctx.accountId, [row.id])).get(row.id) ?? { units_total: 0, units_available: 0, from_prices: [] }
-    : null;
+  const rollup = await containerRollup(tx, ctx.accountId, row);
   return {
     rollup,
     id: row.id,
@@ -220,6 +229,7 @@ const EMPTY_ROLLUP: Rollup = { units_total: 0, units_available: 0, from_prices: 
 export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
   const parsed = propertySearch.input.parse(input);
   const accountId = ctx.accountId;
+  const { label } = await loadLabels(tx, accountId);
   const where: SQL[] = [
     eq(properties.accountId, accountId),
     eq(properties.active, true),
@@ -307,11 +317,24 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
       id: row.id,
       name: row.name,
       kind: row.kind,
+      kind_label: label(`kind.${row.kind}`),
       subtype: row.subtype,
+      subtype_label: row.subtype ? label(`subtype.${row.kind}.${row.subtype}`) : null,
       use: row.use,
+      use_label: row.use ? label(`use.${row.use}`) : null,
       address: row.addressIsPrivate ? null : row.address,
       delivery_stage: row.deliveryStage,
-      operations: opsById.get(row.id) ?? [],
+      delivery_stage_label: row.deliveryStage
+        ? label(`delivery_stage.${row.deliveryStage}`)
+        : null,
+      operations: (opsById.get(row.id) ?? []).map((operation) => ({
+        ...operation,
+        type_label: label(`operation.${operation.type}`),
+        price_label: operation.price_on_request ? label('operation.price_on_request') : null,
+        rental_period_label: operation.rental_period
+          ? label(`rental_period.${operation.rental_period}`)
+          : null,
+      })),
       specs: specsById.get(row.id) ?? { bedrooms: null, bathrooms: null, built_area: null, lot_area: null },
       rollup: (CONTAINER_KINDS as readonly string[]).includes(row.kind)
         ? rollups.get(row.id) ?? EMPTY_ROLLUP
