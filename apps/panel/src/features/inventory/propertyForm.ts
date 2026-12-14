@@ -437,7 +437,7 @@ export function validateForm(
   values.financials.forEach((operation, index) => {
     if (!operation.price_on_request) {
       const price = operation.price.trim() === '' ? Number.NaN : Number(operation.price);
-      if (Number.isNaN(price) || price < 0) {
+      if (Number.isNaN(price) || price < 0 || price > 1_000_000_000) {
         errors[`fin${index}-price`] = 'Captura el precio como número (0 a 1 000 000 000).';
       }
     }

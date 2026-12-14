@@ -321,7 +321,7 @@ export const CHARGE_PERIODS = ['once', 'month', 'quarter', 'year'] as const;
 
 export const CanonicalCharge = z.object({
   kind: z.enum(CHARGE_KINDS),
-  // 2 decimales: un replay debe coincidir con el numeric(14,2) almacenado
+  // 2 decimals: a replay must match the stored numeric(14,2)
   amount: z.number().min(0).max(1_000_000_000).transform((v) => Math.round(v * 100) / 100),
   currency: z.string().trim().length(3).toUpperCase(),
   period: z.enum(CHARGE_PERIODS),

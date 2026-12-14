@@ -12,18 +12,19 @@ import type { QueryHandler } from './pipeline.ts';
 
 /**
  * Label function from the account's vocabulary in the account's locale. Every
- * catalog key has a base entry, so the fallback to the key only fires when the
- * base dictionary drifts.
+ * catalog key has a base entry, so the fallback only fires when the base
+ * dictionary drifts. A `fallback` value (the raw enum value) takes precedence
+ * over the key itself.
  */
 export async function loadLabels(
   tx: Tx, accountId: string,
-): Promise<{ label: (key: string) => string; locale: string }> {
+): Promise<{ label: (key: string, fallback?: string) => string; locale: string }> {
   const [account] = await tx.select({ country: accounts.country })
     .from(accounts).where(eq(accounts.id, accountId)).limit(1);
   const locale = localeForCountry(account?.country ?? 'MX');
   const { entries } = await loadVocabulary(tx, accountId, locale);
   const labels = new Map(entries.map((entry) => [entry.key, entry.label]));
-  return { label: (key: string): string => labels.get(key) ?? key, locale };
+  return { label: (key: string, fallback?: string): string => labels.get(key) ?? fallback ?? key, locale };
 }
 
 export const propertyBriefHandler: QueryHandler = async (tx, input, ctx) => {
@@ -71,8 +72,8 @@ export const propertyBriefHandler: QueryHandler = async (tx, input, ctx) => {
       rental_period_label: operation.rental_period
         ? label(`rental_period.${operation.rental_period}`)
         : null,
-      includes: operation.includes.map((item) => label(`includes.${item}`)),
-      financing: operation.financing.map((item) => label(`financing.${item}`)),
+      includes: operation.includes.map((item) => label(`includes.${item}`, item)),
+      financing: operation.financing.map((item) => label(`financing.${item}`, item)),
       terms: operation.terms,
     })),
     charges: found.charges.map((charge) => ({
@@ -88,7 +89,7 @@ export const propertyBriefHandler: QueryHandler = async (tx, input, ctx) => {
       key: spec.key,
       label: label(`spec.${spec.key}`),
       value: typeof spec.value === 'string'
-        ? label(`spec.${spec.key}.${spec.value}`)
+        ? label(`spec.${spec.key}.${spec.value}`, spec.value)
         : spec.value,
       unit: spec.unit,
       inherited: spec.inherited,

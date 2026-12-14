@@ -497,8 +497,9 @@ export function PropertyForm({ mode, propertyId, prefill }: {
                   disabled={deliveryInherited}
                   onValueChange={(value) => update({
                     delivery_date_precision: value === NONE ? '' : value,
-                    // Cambiar la precisión invalida la fecha capturada.
+                    // Cambiar la precisión invalida la fecha y sus partes capturadas.
                     delivery_date: '',
+                    delivery_year: '',
                     delivery_quarter: '',
                   })}
                 >

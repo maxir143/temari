@@ -34,7 +34,7 @@ export const propertyUpsert = {
     subtype: z.string().trim().max(60).nullable().optional(),
     name: z.string().trim().min(1).max(200),
     description: PropertyDescription.nullable().optional(),
-    // Absent means "keep the stored flag"; creation still defaults to false.
+    // Omitted keeps the stored flag; a new property starts inactive.
     active: z.boolean().optional(),
     location: PropertyLocation.optional(),
     delivery: PropertyDelivery.nullable().optional(),

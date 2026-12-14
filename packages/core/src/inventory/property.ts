@@ -584,8 +584,8 @@ export async function mergeProperties(
     }
   }
 
-  // Tras mover operaciones y cargos, el destino fusionado debe seguir cumpliendo la
-  // regla de cargos atados; lanzar aquí revierte el merge completo.
+  // After moving operations and charges, the merge target must still satisfy the
+  // tied-charge rule; throwing here rolls the whole merge back.
   const [types, tied] = await Promise.all([
     tx.selectDistinct({ type: propertyOperations.type }).from(propertyOperations).where(and(
       eq(propertyOperations.propertyId, targetId), eq(propertyOperations.accountId, accountId),
