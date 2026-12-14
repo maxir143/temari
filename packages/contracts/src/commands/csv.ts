@@ -138,8 +138,8 @@ export const TRANSFORM_OP_META: Record<TransformOpName, CsvTransformMeta> = {
     label: 'Equivalencia',
     example: {
       value: 'Vendido',
-      args: { map: { Vendido: 'closed', Disponible: 'available' } },
-      out: 'closed',
+      args: { map: { Vendido: 'inactive', Disponible: 'active' } },
+      out: 'inactive',
     },
   },
   default: {
@@ -238,7 +238,7 @@ export const CSV_TARGET_FIELDS: Record<CsvTarget, CsvTargetField[]> = {
     { path: 'use', label: 'Uso', type: 'string' },
     { path: 'name', label: 'Nombre', type: 'string' },
     { path: 'description', label: 'Descripción', type: 'string' },
-    { path: 'status', label: 'Estado', type: 'string' },
+    { path: 'active', label: 'Activa', type: 'boolean' },
     { path: 'location.latitude', label: 'Latitud', type: 'number' },
     { path: 'location.longitude', label: 'Longitud', type: 'number' },
     { path: 'location.address_public', label: 'Dirección pública', type: 'string' },

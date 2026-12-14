@@ -2,7 +2,6 @@ import { z } from 'zod';
 import {
   OperationType,
   PropertySource,
-  PropertyStatus,
   PropertyMetadata,
   SpecScope,
 } from '../common.ts';
@@ -66,7 +65,7 @@ export const PropertyFields = z.object({
   subtype: z.string().nullable(),
   name: z.string(),
   description: z.string().nullable(),
-  status: PropertyStatus,
+  active: z.boolean(),
   location: z.object({
     latitude: z.number().nullable(),
     longitude: z.number().nullable(),
@@ -152,7 +151,7 @@ export const propertyList = {
     use: PropertyUse.optional(),
     subtype: z.string().max(60).optional(),
     project_id: z.uuid().optional(),
-    status: PropertyStatus.optional(),
+    active: z.boolean().optional(),
     source: PropertySource.optional(),
     cursor: z.string().max(1000).optional(),
     limit: z.number().int().min(1).max(100).default(50),

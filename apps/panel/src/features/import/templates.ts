@@ -27,7 +27,7 @@ const EXAMPLES: Record<CsvTarget, Record<string, [string, string]>> = {
     use: ['residencial', 'residencial'],
     name: ['Piso luminoso en Malasaña', 'Casa con jardín en La Moraleja'],
     description: ['Reformado, ascensor y balcón', 'Dos plantas y jardín privado'],
-    status: ['disponible', 'reservado'],
+    active: ['disponible', 'vendido'],
     'location.latitude': ['40.4262', '40.4592'],
     'location.longitude': ['-3.7042', '-3.6431'],
     'location.address_public': ['Calle Fuencarral 24, Madrid', 'Calle del Olmo 7, Madrid'],

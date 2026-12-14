@@ -16,7 +16,7 @@ export const CSV_HEADER_SYNONYMS: Record<string, readonly string[]> = {
   subtype: ['subtipo', 'subtype', 'clase'],
   use: ['uso', 'destino'],
   description: ['descripcion', 'detalles'],
-  status: ['estado', 'status'],
+  active: ['estado', 'status', 'activo', 'active'],
   'location.latitude': ['latitud', 'latitude', 'lat'],
   'location.longitude': ['longitud', 'longitude', 'lng', 'lon'],
   'location.address_public': ['direccion', 'ubicacion', 'address'],

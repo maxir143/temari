@@ -17,7 +17,7 @@ const CARD_SPEC_KEYS = ['bedrooms', 'bathrooms', 'built_area', 'lot_area'] as co
 
 /**
  * Read-time rollup over the direct children of buildings/developments, one query for all ids.
- * A child only offers when its status is available; prices are the minimum per offer.
+ * A child only offers when it is active; prices are the minimum per offer.
  */
 export async function rollupFor(
   tx: Tx, accountId: string, ids: readonly string[],
@@ -27,7 +27,7 @@ export async function rollupFor(
   const rows = await tx.select({
     childId: properties.id,
     parentId: properties.parentId,
-    status: properties.status,
+    active: properties.active,
     type: propertyOperations.type,
     rentalPeriod: propertyOperations.rentalPeriod,
     price: propertyOperations.price,
@@ -54,8 +54,8 @@ export async function rollupFor(
     };
     accs.set(parent, acc);
     acc.ids.add(row.childId);
-    if (row.status === 'available') acc.availableIds.add(row.childId);
-    if (row.status !== 'available' || row.type === null || row.currency === null) continue;
+    if (row.active) acc.availableIds.add(row.childId);
+    if (!row.active || row.type === null || row.currency === null) continue;
     const key = `${row.type}|${row.rentalPeriod}|${row.currency}|${row.priceBasis}`;
     const price = Number(row.price);
     const current = acc.prices.get(key);
@@ -102,7 +102,7 @@ export const propertyGetHandler: QueryHandler = async (tx, input, ctx) => {
     subtype: row.subtype,
     name: row.name,
     description: row.description,
-    status: row.status,
+    active: row.active,
     location: {
       latitude: found.location.latitude,
       longitude: found.location.longitude,
@@ -150,7 +150,7 @@ export const propertyListHandler: QueryHandler = async (tx, input, ctx) => {
     subtype: properties.subtype,
     name: properties.name,
     description: properties.description,
-    status: properties.status,
+    active: properties.active,
     latitude: properties.latitude,
     longitude: properties.longitude,
     locationPrecision: properties.locationPrecision,
@@ -189,7 +189,7 @@ export const propertyListHandler: QueryHandler = async (tx, input, ctx) => {
       subtype: row.subtype,
       name: row.name,
       description: row.description,
-      status: row.status,
+      active: row.active,
       location: {
         latitude: row.latitude,
         longitude: row.longitude,
@@ -232,7 +232,7 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
   const accountId = ctx.accountId;
   const where: SQL[] = [
     eq(properties.accountId, accountId),
-    eq(properties.status, 'available'),
+    eq(properties.active, true),
   ];
   if (parsed.kind) where.push(eq(properties.kind, parsed.kind));
   if (parsed.subtype) where.push(eq(properties.subtype, parsed.subtype));
@@ -254,7 +254,7 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
       ${properties.kind} in ('building', 'development') and exists (
         select 1 from properties child
         where child.parent_id = ${properties.id} and child.account_id = ${accountId}
-          and child.status = 'available'
+          and child.active = true
           and ${operationMatch(sql`child.id`, parsed)})))`);
   }
 

@@ -117,10 +117,10 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   if (!lifecycleScope && existing.name !== input.name) {
     patch.name = input.name; fields.push('name');
   }
-  const statusStale = input.status !== undefined && typeof lifecycleAt === 'string'
+  const activeStale = input.active !== undefined && typeof lifecycleAt === 'string'
     && Boolean(observed && observed < new Date(lifecycleAt));
-  if (input.status !== undefined && !statusStale && existing.status !== input.status) {
-    patch.status = input.status; fields.push('status');
+  if (input.active !== undefined && !activeStale && existing.active !== input.active) {
+    patch.active = input.active; fields.push('active');
   }
   if (!lifecycleScope) {
     if (Object.hasOwn(input, 'use') && existing.use !== input.use) {
@@ -385,7 +385,7 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     projectId: input.project_id ?? null,
     kind: input.kind, use: input.use ?? null, subtype: input.subtype ?? null,
     name: input.name, description: input.description ?? null,
-    status: input.status ?? 'draft',
+    active: input.active ?? false,
     latitude: location?.latitude ?? null, longitude: location?.longitude ?? null,
     locationPrecision: location?.precision ?? null,
     addressPublic: location?.address_public ?? null,
@@ -549,7 +549,7 @@ export async function mergeProperties(
     }
   }
 
-  await tx.update(properties).set({ status: 'closed', updatedAt: new Date(), parentId: null })
+  await tx.update(properties).set({ active: false, updatedAt: new Date(), parentId: null })
     .where(eq(properties.id, sourceId));
   await tx.update(properties).set({ updatedAt: new Date() }).where(eq(properties.id, targetId));
 
@@ -666,12 +666,12 @@ export async function loadProperty(tx: Tx, accountId: string, propertyId: string
 }
 
 export function propertyFilters(accountId: string, filters: {
-  kind?: string; status?: string; source?: string;
+  kind?: string; active?: boolean; source?: string;
   use?: string; subtype?: string; project_id?: string;
 }): SQL[] {
   const where: SQL[] = [eq(properties.accountId, accountId)];
   if (filters.kind) where.push(eq(properties.kind, filters.kind));
-  if (filters.status) where.push(eq(properties.status, filters.status));
+  if (filters.active !== undefined) where.push(eq(properties.active, filters.active));
   if (filters.use) where.push(eq(properties.use, filters.use));
   if (filters.subtype) where.push(eq(properties.subtype, filters.subtype));
   if (filters.project_id) where.push(eq(properties.projectId, filters.project_id));

@@ -51,9 +51,6 @@ export type LeadSource = z.infer<typeof LeadSource>;
 export const PropertySource = z.enum(['manual', 'api', 'csv']);
 export type PropertySource = z.infer<typeof PropertySource>;
 
-export const PropertyStatus = z.enum(['draft', 'available', 'reserved', 'closed']);
-export type PropertyStatus = z.infer<typeof PropertyStatus>;
-
 export const OperationType = z.enum(['sale', 'rental']);
 export type OperationType = z.infer<typeof OperationType>;
 

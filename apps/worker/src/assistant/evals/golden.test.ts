@@ -124,7 +124,7 @@ async function seed(golden: GoldenCase): Promise<Seed> {
     const propertyId = newId();
     await db.insert(schema.properties).values({
       id: propertyId, accountId, kind: 'unit', use: 'residential', subtype: 'apartment',
-      name: 'Depto Polanco', status: 'available',
+      name: 'Depto Polanco', active: true,
       latitude: 19.43, longitude: -99.19, locationPrecision: 'exact',
       addressPublic: 'Polanco, Ciudad de México',
       addressPrivate: 'Av. Polanco 123, depto 4',

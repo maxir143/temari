@@ -19,7 +19,7 @@ const house = (name: string, observed_at?: string) => ({
   kind: 'house' as const,
   use: 'residential' as const,
   name,
-  status: 'available' as const,
+  active: true as const,
   subtype: 'detached' as const,
   location: { latitude: 19.4, longitude: -99.1 },
   financials: { operations: [{ type: 'sale' as const, price: 2500000, currency: 'mxn' }] },
@@ -128,20 +128,33 @@ describe('inventory deep module', () => {
     expect(row.name).toBe('Multi');
   });
 
-  it('keeps the stored status when an update omits it', async () => {
+  it('keeps the stored active flag when an update omits it', async () => {
     const first = await executeCommand(db, 'property.upsert',
       house('NoStatus', '2026-01-01T00:00:00Z'), context(accountA)) as { property_id: string };
 
     await executeCommand(db, 'property.upsert', {
       ...house('NoStatus', '2026-01-02T00:00:00Z'),
       property_id: first.property_id,
-      status: undefined,
+      active: undefined,
     }, context(accountA));
     const stored = await executeQuery(db, 'property.get', {
       property_id: first.property_id,
-    }, context(accountA)) as { status: string };
+    }, context(accountA)) as { active: boolean };
 
-    expect(stored.status).toBe('available');
+    expect(stored.active).toBe(true);
+  });
+
+  it('a property created without active starts inactive', async () => {
+    const first = await executeCommand(db, 'property.upsert', {
+      external: { source: 'csv' as const, external_id: 'eb-silent' },
+      kind: 'house' as const,
+      name: 'Silent',
+    }, context(accountA)) as { property_id: string };
+    const stored = await executeQuery(db, 'property.get', {
+      property_id: first.property_id,
+    }, context(accountA)) as { active: boolean };
+
+    expect(stored.active).toBe(false);
   });
 
   it('clears address_public, address_private and floor with null on a patch', async () => {
@@ -277,7 +290,7 @@ describe('inventory deep module', () => {
     const lifecycle = {
       ...house('Lifecycle'),
       property_id: first.property_id,
-      status: 'closed' as const,
+      active: false as const,
       external: {
         source: 'csv' as const,
         external_id: 'eb-Lifecycle',
@@ -290,40 +303,40 @@ describe('inventory deep module', () => {
     };
     const stored = await executeQuery(db, 'property.get', {
       property_id: first.property_id,
-    }, context(accountA)) as { status: string; financials: { operations: unknown[] } };
+    }, context(accountA)) as { active: boolean; financials: { operations: unknown[] } };
 
     expect(changed.updated).toBe(true);
-    expect(stored.status).toBe('closed');
+    expect(stored.active).toBe(false);
     expect(stored.financials.operations).toHaveLength(1);
   });
 
-  it('keeps lifecycle and detail clocks separate when status creates the property', async () => {
+  it('keeps lifecycle and detail clocks separate when active creates the property', async () => {
     const external = { source: 'csv' as const, external_id: 'eb-lifecycle-first' };
     await executeCommand(db, 'property.upsert', {
       external: {
         ...external, observed_at: '2026-01-15T00:00:00Z', metadata: { scope: 'lifecycle' },
       },
-      kind: 'house', name: 'Status first', status: 'closed',
+      kind: 'house', name: 'Status first', active: false,
     }, context(accountA));
 
     const detail = await executeCommand(db, 'property.upsert', {
       external: { ...external, observed_at: '2026-01-01T00:00:00Z' },
-      kind: 'house', name: 'Detail after', status: 'available',
+      kind: 'house', name: 'Detail after', active: true,
     }, context(accountA)) as { updated: boolean };
     const staleStatus = await executeCommand(db, 'property.upsert', {
       external: {
         ...external, observed_at: '2026-01-10T00:00:00Z', metadata: { scope: 'lifecycle' },
       },
-      kind: 'house', name: 'Detail after', status: 'available',
+      kind: 'house', name: 'Detail after', active: true,
     }, context(accountA)) as { updated: boolean };
 
     const stored = await executeQuery(db, 'property.get', {
       property_id: (await db.query.properties.findFirst())!.id,
-    }, context(accountA)) as { status: string };
+    }, context(accountA)) as { active: boolean };
 
     expect(detail.updated).toBe(true);
     expect(staleStatus.updated).toBe(false);
-    expect(stored.status).toBe('closed');
+    expect(stored.active).toBe(false);
   });
 
   it('keeps units as properties and inherits group specs from the building', async () => {
@@ -331,7 +344,7 @@ describe('inventory deep module', () => {
       external: { source: 'api', external_id: 'building-1' },
       kind: 'building',
       name: 'Torre',
-      status: 'available',
+      active: true,
       specs: [
         { scope: 'group', key: 'pool', value: true },
         { scope: 'unit', key: 'furnishing', value: 'unfurnished' },
@@ -343,7 +356,7 @@ describe('inventory deep module', () => {
       parent_id: building.property_id,
       kind: 'unit',
       name: 'Depto 1',
-      status: 'available',
+      active: true,
       specs: [{ scope: 'unit', key: 'bedrooms', value: 2 }],
     }, context(accountA)) as { property_id: string };
 
@@ -366,7 +379,7 @@ describe('inventory deep module', () => {
 
     await expect(executeCommand(db, 'property.upsert', {
       external: { source: 'api', external_id: 'bad-unit' },
-      parent_id: building.property_id, kind: 'house', name: 'Casa dentro', status: 'draft',
+      parent_id: building.property_id, kind: 'house', name: 'Casa dentro', active: false,
     }, context(accountA))).rejects.toMatchObject({ message: 'invalid_parent' });
   });
 
@@ -378,7 +391,7 @@ describe('inventory deep module', () => {
       external: { source: 'csv', external_id: 'csv-source', observed_at: '2026-01-02T00:00:00Z' },
       kind: 'house',
       name: 'Source',
-      status: 'available',
+      active: true,
       financials: { operations: [{ type: 'rental', price: 12000, currency: 'mxn' }] },
       specs: [
         { scope: 'unit', key: 'bedrooms', value: 3 },
@@ -399,9 +412,9 @@ describe('inventory deep module', () => {
     expect(row.specs.map((spec) => spec.key).sort()).toEqual(['bedrooms', 'parking_spaces']);
 
     const archived = await executeQuery(db, 'property.get', { property_id: source.property_id }, context(accountA)) as {
-      status: string;
+      active: boolean;
     };
-    expect(archived.status).toBe('closed');
+    expect(archived.active).toBe(false);
   });
 
   it('accepts a unit under a development and refuses a house under a building', async () => {
@@ -409,7 +422,7 @@ describe('inventory deep module', () => {
       external: { source: 'api', external_id: 'dev-1' },
       kind: 'development',
       name: 'Fracc',
-      status: 'available',
+      active: true,
     }, context(accountA)) as { property_id: string };
 
     const unit = await executeCommand(db, 'property.upsert', {
@@ -417,7 +430,7 @@ describe('inventory deep module', () => {
       parent_id: development.property_id,
       kind: 'unit',
       name: 'Casa modelo',
-      status: 'available',
+      active: true,
     }, context(accountA)) as { property_id: string };
     const row = await executeQuery(db, 'property.get',
       { property_id: unit.property_id }, context(accountA)) as { parent_id: string };
@@ -427,11 +440,11 @@ describe('inventory deep module', () => {
       external: { source: 'api', external_id: 'bld-1' },
       kind: 'building',
       name: 'Torre',
-      status: 'available',
+      active: true,
     }, context(accountA)) as { property_id: string };
     await expect(executeCommand(db, 'property.upsert', {
       external: { source: 'api', external_id: 'bad-house' },
-      parent_id: building.property_id, kind: 'house', name: 'Casa dentro', status: 'draft',
+      parent_id: building.property_id, kind: 'house', name: 'Casa dentro', active: false,
     }, context(accountA))).rejects.toMatchObject({ message: 'invalid_parent' });
   });
 
@@ -440,7 +453,7 @@ describe('inventory deep module', () => {
       external: { source: 'api', external_id: 'unit-proj' },
       kind: 'unit',
       name: 'Depto',
-      status: 'available',
+      active: true,
       project_id: '01900000-0000-7000-8000-000000000001',
     }, context(accountA))).rejects.toMatchObject({ message: 'invalid_project_member' });
 
@@ -448,7 +461,7 @@ describe('inventory deep module', () => {
       external: { source: 'api', external_id: 'house-proj' },
       kind: 'house',
       name: 'Casa',
-      status: 'available',
+      active: true,
       project_id: '01900000-0000-7000-8000-000000000002',
     }, context(accountA))).rejects.toMatchObject({ message: 'project_not_found' });
   });
@@ -459,17 +472,17 @@ describe('inventory deep module', () => {
     }, context(accountA)) as { project_id: string };
     const development = await executeCommand(db, 'property.upsert', {
       external: { source: 'api', external_id: 'proj-parent-dev' },
-      kind: 'development', name: 'Fracc', status: 'available',
+      kind: 'development', name: 'Fracc', active: true,
     }, context(accountA)) as { property_id: string };
     const building = await executeCommand(db, 'property.upsert', {
       external: { source: 'api', external_id: 'proj-parent-bld' },
-      parent_id: development.property_id, kind: 'building', name: 'Torre', status: 'available',
+      parent_id: development.property_id, kind: 'building', name: 'Torre', active: true,
     }, context(accountA)) as { property_id: string };
 
     // parent_id stays stored on update, so the project assignment has a parent to refuse.
     await expect(executeCommand(db, 'property.upsert', {
       property_id: building.property_id, kind: 'building', name: 'Torre',
-      status: 'available', project_id: project.project_id,
+      active: true, project_id: project.project_id,
     }, context(accountA))).rejects.toMatchObject({ message: 'invalid_project_member' });
   });
 
@@ -506,7 +519,7 @@ describe('inventory deep module', () => {
       external: { source: 'api', external_id: 'bool-1' },
       kind: 'unit',
       name: 'Depto',
-      status: 'available',
+      active: true,
       specs: [{ scope: 'unit', key: 'terrace', value: true }],
     }, context(accountA)) as { property_id: string };
 
@@ -524,7 +537,7 @@ describe('inventory deep module', () => {
       external: { source: 'api', external_id: 'dev-loc' },
       kind: 'development',
       name: 'Fracc',
-      status: 'available',
+      active: true,
       location: { latitude: 20.5, longitude: -103.3, precision: 'neighborhood' as const },
       delivery: { stage: 'presale' as const },
     }, context(accountA)) as { property_id: string };
@@ -533,7 +546,7 @@ describe('inventory deep module', () => {
       parent_id: development.property_id,
       kind: 'unit',
       name: 'Depto 2',
-      status: 'available',
+      active: true,
     }, context(accountA)) as { property_id: string };
 
     const row = await executeQuery(db, 'property.get',
@@ -552,14 +565,14 @@ describe('inventory deep module', () => {
       external: { source: 'api', external_id: 'dev-noloc' },
       kind: 'development',
       name: 'Fracc sin ubicación',
-      status: 'available',
+      active: true,
     }, context(accountA)) as { property_id: string };
     const unit = await executeCommand(db, 'property.upsert', {
       external: { source: 'api', external_id: 'dev-unit-noloc' },
       parent_id: development.property_id,
       kind: 'unit',
       name: 'Depto 3',
-      status: 'available',
+      active: true,
     }, context(accountA)) as { property_id: string };
 
     const row = await executeQuery(db, 'property.get',
@@ -576,7 +589,7 @@ describe('inventory deep module', () => {
       external: { source: 'api', external_id: 'dev-ownloc' },
       kind: 'development',
       name: 'Fracc con ubicación',
-      status: 'available',
+      active: true,
       location: { latitude: 20.5, longitude: -103.3, precision: 'neighborhood' as const },
     }, context(accountA)) as { property_id: string };
     const unit = await executeCommand(db, 'property.upsert', {
@@ -584,7 +597,7 @@ describe('inventory deep module', () => {
       parent_id: development.property_id,
       kind: 'unit',
       name: 'Depto 4',
-      status: 'available',
+      active: true,
       location: { address_public: 'Av. Vallarta 1234, Zapopan' },
     }, context(accountA)) as { property_id: string };
 
@@ -602,7 +615,7 @@ describe('inventory deep module', () => {
       external: { source: 'api', external_id: 'del-1' },
       kind: 'house',
       name: 'Casa',
-      status: 'available',
+      active: true,
       delivery: { stage: 'ready' as const },
     }, context(accountA)) as { property_id: string };
 
@@ -611,7 +624,7 @@ describe('inventory deep module', () => {
       property_id: created.property_id,
       kind: 'house',
       name: 'Casa',
-      status: 'available',
+      active: true,
       delivery: null,
     }, context(accountA));
 
@@ -644,7 +657,7 @@ describe('inventory deep module', () => {
       kind: 'house',
       use: 'commercial',
       name: 'Shop',
-      status: 'available',
+      active: true,
     }, context(accountA)) as { property_id: string };
 
     const byUse = await executeQuery(db, 'property.list', { use: 'commercial' }, context(accountA)) as {

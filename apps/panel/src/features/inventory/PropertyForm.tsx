@@ -44,7 +44,6 @@ import {
   issueMessages,
   FINANCIALS_SECTION_ERROR,
   SPECS_SECTION_ERROR,
-  propertyStatusLabels,
   saveErrorMessage,
   stateFromProperty,
   validateForm,
@@ -304,18 +303,16 @@ export function PropertyForm({ mode, propertyId, prefill }: {
                 </SelectContent>
               </Select>
             </Field>
-            <Field label="Estado" htmlFor="pf-status" error={fieldErrors.status}>
-              <Select
-                value={values.status}
-                onValueChange={(value) => update({ status: value as PropertyFormValues['status'] })}
-              >
-                <SelectTrigger id="pf-status"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {(Object.keys(propertyStatusLabels) as PropertyFormValues['status'][]).map((status) => (
-                    <SelectItem key={status} value={status}>{propertyStatusLabels[status]}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            <Field
+              label="Activa"
+              htmlFor="pf-active"
+              hint="Solo las propiedades activas llegan al asistente y a la búsqueda."
+            >
+              <Switch
+                id="pf-active"
+                checked={values.active}
+                onCheckedChange={(checked) => update({ active: checked })}
+              />
             </Field>
           </div>
           {showParent && (

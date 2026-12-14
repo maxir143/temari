@@ -110,20 +110,10 @@ export function csvLeadMapper(payload: unknown): LeadInput {
   };
 }
 
-const PROPERTY_STATUS: Record<string, NonNullable<PropertyInput['status']>> = {
-  available: 'available',
-  disponible: 'available',
-  active: 'available',
-  activo: 'available',
-  reserved: 'reserved',
-  reservado: 'reserved',
-  closed: 'closed',
-  cerrado: 'closed',
-  sold: 'closed',
-  vendido: 'closed',
-  draft: 'draft',
-  borrador: 'draft',
-};
+/** An offerable vendor status word makes the property active; any other non-empty value deactivates it. */
+const ACTIVE_WORDS = new Set([
+  'active', 'activo', 'activa', 'available', 'disponible', 'true', 'si', 'sí', '1', 'yes',
+]);
 
 const SPEC_PATHS = [
   'bedrooms', 'bathrooms', 'half_bathrooms', 'parking_spaces',
@@ -158,7 +148,7 @@ function numberValue(value: unknown): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-/** Property neutral shape: vendor status and kind become core enums before upsert. */
+/** Property neutral shape: vendor status becomes the active flag and kind a core enum before upsert. */
 export function csvPropertyMapper(payload: unknown): PropertyInput {
   const { values, row_index } = valuesPayloadSchema.parse(payload);
 
@@ -218,7 +208,7 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
 
   const externalValues = record(values.external);
   const externalId = textValue(externalValues?.external_id) ?? `csv:${row_index}`;
-  const status = textValue(values.status);
+  const activeText = textValue(values.active);
 
   return {
     external: {
@@ -231,7 +221,8 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
     ...(use ? { use } : {}),
     name,
     ...(fullDescription ? { description: fullDescription } : {}),
-    status: status ? (PROPERTY_STATUS[status.toLowerCase()] ?? 'draft') : 'draft',
+    // Empty/missing omits the flag: an update keeps the stored one, a creation defaults to inactive.
+    ...(activeText !== undefined ? { active: ACTIVE_WORDS.has(activeText.toLowerCase()) } : {}),
     ...(Object.keys(location).length > 0 ? { location } : {}),
     ...(operations.length > 0 ? { financials: { operations } } : {}),
     ...(specs.length > 0 ? { specs } : {}),

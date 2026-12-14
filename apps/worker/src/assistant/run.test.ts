@@ -1235,8 +1235,8 @@ describe('runAssistant', () => {
     expect(property.location.address_private).toBe('Av. Polanco 123, depto 4');
   });
 
-  it('property_get reads available listings only', async () => {
-    const closedId = await seedProperty(seedData, { status: 'closed' });
+  it('property_get reads active listings only', async () => {
+    const closedId = await seedProperty(seedData, { active: false });
     const output = await toolOutput(seedData, {
       name: 'property_get', input: { property_id: closedId },
     });
@@ -1803,11 +1803,11 @@ function toolResultFromPrompt(prompt: unknown, toolName: string): Record<string,
   return undefined;
 }
 
-async function seedProperty(seedData: Seed, options: { reveal?: boolean; status?: 'available' | 'closed' } = {}) {
+async function seedProperty(seedData: Seed, options: { reveal?: boolean; active?: boolean } = {}) {
   const propertyId = newId();
   await seedData.db.insert(schema.properties).values({
     id: propertyId, accountId: ACCOUNT, kind: 'unit', use: 'residential', subtype: 'apartment',
-    name: 'Depto Polanco', status: options.status ?? 'available',
+    name: 'Depto Polanco', active: options.active ?? true,
     latitude: 19.43, longitude: -99.19, locationPrecision: 'exact',
     addressPublic: 'Polanco, Ciudad de México',
     addressPrivate: 'Av. Polanco 123, depto 4',

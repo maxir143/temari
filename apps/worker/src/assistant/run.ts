@@ -482,8 +482,8 @@ export async function runAssistant(
           const result = await runQuery('property.get', { property_id });
           if (!result.ok) return result;
           const found = result.output as PropertyGetOutput;
-          // The lead-facing assistant reads available inventory only, like property.search.
-          if (found.status !== 'available') return { ok: false, error: 'not_found' };
+          // The lead-facing assistant reads active inventory only, like property.search.
+          if (!found.active) return { ok: false, error: 'not_found' };
           return { ok: true, property: propertyForModel(found) };
         }),
       }),

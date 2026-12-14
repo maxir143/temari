@@ -3,7 +3,6 @@ import {
   RENTAL_INCLUDES,
   SALE_FINANCING,
   SPEC_CATALOG,
-  type PropertyStatus,
 } from '@temari/contracts';
 import { propertyGet, propertyUpsert } from '@temari/contracts';
 import { ApiError } from '../../lib/api';
@@ -31,7 +30,7 @@ export type PropertyFormValues = {
   subtype: string;
   name: string;
   description: string;
-  status: PropertyStatus;
+  active: boolean;
   latitude: string;
   longitude: string;
   precision: string;
@@ -81,15 +80,6 @@ export const SPECS_SECTION_ERROR
 export type PropertyUpsertInput = z.input<(typeof propertyUpsert)['input']>;
 export type PropertyGet = z.output<(typeof propertyGet)['output']>;
 
-// Etiquetas de estado en duro, como en InventoryTree: el vocabulario cubre las
-// llaves de propiedad, no el ciclo de vida del CRM.
-export const propertyStatusLabels: Record<PropertyStatus, string> = {
-  draft: 'Borrador',
-  available: 'Disponible',
-  reserved: 'Reservada',
-  closed: 'Cerrada',
-};
-
 // Sin llave de vocabulario: el vocabulario solo cubre catálogos de propiedad.
 export const deliveryDatePrecisionLabels: Record<'day' | 'quarter', string> = {
   day: 'Día',
@@ -115,7 +105,7 @@ export function emptyFormState(): PropertyFormValues {
     subtype: '',
     name: '',
     description: '',
-    status: 'draft',
+    active: false,
     latitude: '',
     longitude: '',
     precision: '',
@@ -149,7 +139,7 @@ export function stateFromProperty(property: PropertyGet, fallbackCurrency: strin
     subtype: property.subtype ?? '',
     name: property.name,
     description: property.description ?? '',
-    status: property.status,
+    active: property.active,
     // location heredada: los campos propios quedan vacíos para capturar los suyos.
     latitude: !property.location_inherited && property.location.latitude !== null
       ? String(property.location.latitude) : '',
@@ -381,7 +371,7 @@ export function buildCreateInput(values: PropertyFormValues): PropertyUpsertInpu
     subtype: values.subtype || null,
     name: values.name.trim(),
     description: values.description.trim() || null,
-    status: values.status,
+    active: values.active,
   };
   const location = createLocation(values);
   if (location) input.location = location;
@@ -412,7 +402,7 @@ export function buildEditInput(
   if (values.description.trim() !== initial.description.trim()) {
     input.description = values.description.trim() || null;
   }
-  if (values.status !== initial.status) input.status = values.status;
+  if (values.active !== initial.active) input.active = values.active;
   if (values.project_id !== initial.project_id) input.project_id = values.project_id || null;
   const location = locationPatch(values, initial, meta);
   if (location) input.location = location;
@@ -491,7 +481,7 @@ const ISSUE_MESSAGES: Record<string, string> = {
   description: 'La descripción no puede pasar de 10 000 caracteres.',
   subtype: 'El subtipo no es válido para este tipo.',
   use: 'El uso no es válido.',
-  status: 'El estado no es válido.',
+  active: 'La opción Activa no es válida.',
   parent_id: 'La propiedad padre no es válida para este tipo.',
   project_id: 'El proyecto no es válido.',
   latitude: 'Captura latitud y longitud juntas, en grados decimales.',

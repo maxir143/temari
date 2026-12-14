@@ -19,7 +19,7 @@ const unit = (name: string, extra: Record<string, unknown> = {}) => ({
   use: 'residential',
   subtype: 'apartment',
   name,
-  status: 'available',
+  active: true,
   location: { address_public: `Colonia ${name}` },
   financials: { operations: [{ type: 'sale', price: 2_000_000, currency: 'mxn' }] },
   specs: [{ scope: 'unit', key: 'bedrooms', value: 2 }],
@@ -33,17 +33,17 @@ async function seedDevelopment(db: Db, accountId: string): Promise<string> {
     use: 'residential',
     subtype: 'residential',
     name: 'Fraccionamiento',
-    status: 'available',
+    active: true,
   }, context(accountId)) as { property_id: string };
 
-  for (const [name, status, price] of [
-    ['unit-a', 'available', 2_000_000],
-    ['unit-b', 'available', 3_000_000],
-    ['unit-c', 'reserved', 1_000_000],
+  for (const [name, active, price] of [
+    ['unit-a', true, 2_000_000],
+    ['unit-b', true, 3_000_000],
+    ['unit-c', false, 1_000_000],
   ] as const) {
     await executeCommand(db, 'property.upsert', unit(name, {
       parent_id: dev.property_id,
-      status,
+      active,
       financials: { operations: [{ type: 'sale', price, currency: 'mxn' }] },
     }), context(accountId));
   }
@@ -57,7 +57,7 @@ describe('property.get rollup', () => {
     db = await freshDb();
   });
 
-  it('counts children and the lowest available price per offer', async () => {
+  it('an inactive child is excluded from units_available and from_prices; prices are the lowest per offer', async () => {
     const developmentId = await seedDevelopment(db, accountA);
     const result = await executeQuery(db, 'property.get',
       { property_id: developmentId }, context(accountA)) as {
@@ -81,7 +81,7 @@ describe('property.get rollup', () => {
       use: 'residential',
       subtype: 'residential',
       name: 'Dev dos ofertas',
-      status: 'available',
+      active: true,
     }, context(accountA)) as { property_id: string };
 
     await executeCommand(db, 'property.upsert', unit('dual-unit', {
@@ -120,14 +120,14 @@ describe('property.get rollup', () => {
       kind: 'house',
       subtype: 'detached',
       name: 'Casa',
-      status: 'available',
+      active: true,
     }, context(accountA)) as { property_id: string };
     const building = await executeCommand(db, 'property.upsert', {
       external: { source: 'csv', external_id: 'building' },
       kind: 'building',
       subtype: 'residential',
       name: 'Edificio',
-      status: 'available',
+      active: true,
     }, context(accountA)) as { property_id: string };
 
     const houseRead = await executeQuery(db, 'property.get',
@@ -184,7 +184,7 @@ describe('property.search', () => {
       specs: [{ scope: 'unit', key: 'bedrooms', value: 3 }],
     }), context(accountA));
     await executeCommand(db, 'property.upsert', unit('reserved-3br', {
-      status: 'reserved',
+      active: false,
       financials: { operations: [{ type: 'sale', price: 1_000_000, currency: 'mxn' }] },
       specs: [{ scope: 'unit', key: 'bedrooms', value: 3 }],
     }), context(accountA));
@@ -234,6 +234,13 @@ describe('property.search', () => {
       units_available: 2,
       from_prices: [{ type: 'sale', rental_period: null, price: 2_000_000, currency: 'MXN', price_basis: 'total' }],
     });
+  });
+
+  it('never returns an inactive property, even with matching operations', async () => {
+    const result = await executeQuery(db, 'property.search', {}, context(accountA)) as {
+      items: Array<{ name: string }>;
+    };
+    expect(result.items.map((item) => item.name)).not.toContain('reserved-3br');
   });
 
   it('never carries the private address', async () => {

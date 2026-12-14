@@ -55,7 +55,7 @@ describe('csvSourceMapper', () => {
   const values = {
     row: { Nombre: 'Casa Roma' },
     row_index: 7,
-    values: { name: 'Casa Roma', kind: 'casa', status: 'vendido' },
+    values: { name: 'Casa Roma', kind: 'casa', active: 'vendido' },
   };
 
   it('maps pre-mapped values to a lead neutral shape', () => {
@@ -100,9 +100,22 @@ describe('csvSourceMapper', () => {
       external: { source: 'csv', external_id: 'csv:7' },
       kind: 'house',
       name: 'Casa Roma',
-      status: 'closed',
+      active: false,
     });
     expect(mapped.property).not.toHaveProperty('metadata');
+  });
+
+  it('maps vendido to inactive, Disponible to active and an empty cell to no flag', () => {
+    const statusOf = (active: string | undefined) => (csvSourceMapper({
+      row_index: 1,
+      target: 'property',
+      values: { name: 'X', kind: 'casa', ...(active !== undefined ? { active } : {}) },
+    }) as { property: Record<string, unknown> }).property;
+
+    expect(statusOf('vendido').active).toBe(false);
+    expect(statusOf('Disponible').active).toBe(true);
+    expect(statusOf('')).not.toHaveProperty('active');
+    expect(statusOf(undefined)).not.toHaveProperty('active');
   });
 
   it('maps the new property targets into location, financials and specs', () => {
@@ -115,7 +128,7 @@ describe('csvSourceMapper', () => {
         subtype: 'Departamento',
         use: 'Residencial',
         description: 'Luminoso',
-        status: 'disponible',
+        active: 'disponible',
         location: { latitude: 19.42, longitude: -99.16, address_public: 'Av. Reforma 120' },
         financials: {
           sale: { price: 8950000, currency: 'MXN' },
@@ -140,7 +153,7 @@ describe('csvSourceMapper', () => {
       use: 'residential',
       name: 'Depa Roma',
       description: 'Luminoso',
-      status: 'available',
+      active: true,
       // The reveal opt-in is panel-managed: a CSV row never patches it.
       location: { latitude: 19.42, longitude: -99.16, address_public: 'Av. Reforma 120' },
       financials: {
