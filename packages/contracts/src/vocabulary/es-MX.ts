@@ -161,10 +161,5 @@ export const ES_MX_VOCABULARY: Record<VocabularyKey, VocabularyEntry> = {
   'finish.white_shell': { label: 'obra blanca' },
   'finish.finished': { label: 'terminado' },
 
-  'location_precision.exact': { label: 'exacta' },
-  'location_precision.street': { label: 'a nivel calle' },
-  'location_precision.neighborhood': { label: 'a nivel colonia' },
-  'location_precision.approximate': { label: 'aproximada' },
-
   'entity.project': { label: 'proyecto', plural: 'proyectos' },
 };

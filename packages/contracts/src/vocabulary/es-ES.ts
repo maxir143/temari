@@ -37,6 +37,4 @@ export const ES_ES_VOCABULARY: Partial<Record<VocabularyKey, VocabularyEntry>> =
 
   'delivery_stage.presale': { label: 'sobre plano' },
   'finish.finished': { label: 'acabado' },
-
-  'location_precision.neighborhood': { label: 'a nivel barrio' },
 };

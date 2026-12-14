@@ -1179,9 +1179,9 @@ test('walk 7: árbol de inventario, unidad con operaciones, dirección privada, 
 
     await step(view, 'walk7-db-direccion', async () => {
       const row = await dbScalar(
-        `select coalesce(address_private, 'null') || '|' || reveal_private_address::text from properties where name = 'Depto 101'`,
+        `select coalesce(address, 'null') || '|' || address_is_private::text from properties where name = 'Depto 101'`,
       );
-      check(notes, 'db: address_private null and reveal false', row === 'null|false', row);
+      check(notes, 'db: address null and private true', row === 'null|true', row);
     });
 
     // W7f — proyectos

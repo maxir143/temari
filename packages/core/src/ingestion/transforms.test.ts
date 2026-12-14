@@ -156,24 +156,24 @@ describe('applyMapping', () => {
   it('remaps enum values and reports an unmapped value without a default', () => {
     const mapping: CsvMapping = {
       fields: [{
-        target: 'status',
+        target: 'active',
         columns: ['Estado'], mode: 'single',
         transforms: [{ op: 'enum_remap', map: { vendido: 'closed' }, default: 'available' }],
       }],
     };
     const strict: CsvMapping = {
       fields: [{
-        target: 'status',
+        target: 'active',
         columns: ['Estado'], mode: 'single',
         transforms: [{ op: 'enum_remap', map: { vendido: 'closed' } }],
       }],
     };
 
-    expect(map({ Estado: 'vendido' }, mapping, 'property').values).toEqual({ status: 'closed' });
-    expect(map({ Estado: 'otro' }, mapping, 'property').values).toEqual({ status: 'available' });
+    expect(map({ Estado: 'vendido' }, mapping, 'property').values).toEqual({ active: 'closed' });
+    expect(map({ Estado: 'otro' }, mapping, 'property').values).toEqual({ active: 'available' });
     expect(map({ Estado: 'otro' }, strict, 'property')).toEqual({
-      values: { status: null },
-      errors: ['status: unmapped value: otro'],
+      values: { active: null },
+      errors: ['active: unmapped value: otro'],
     });
   });
 

@@ -1214,25 +1214,27 @@ describe('runAssistant', () => {
     });
   });
 
-  it('property_get hides the private address unless the property reveals it', async () => {
-    // One seed per case: a handoff stops the assistant, so the two reads cannot share a lead.
-    const hiddenSeed = await seed();
-    const hiddenId = await seedProperty(hiddenSeed, { reveal: false });
-    const hidden = await toolOutput(hiddenSeed, {
-      name: 'property_get', input: { property_id: hiddenId },
+  it('property_get carries no address and no coordinates for a private-address property', async () => {
+    const id = await seedProperty(seedData, { private: true });
+    const output = await toolOutput(seedData, {
+      name: 'property_get', input: { property_id: id },
     });
-    expect(hidden?.property).toMatchObject({ name: 'Depto Polanco' });
-    expect(JSON.stringify(hidden)).not.toContain('Av. Polanco 123');
+    expect(output?.property).toMatchObject({ name: 'Depto Polanco' });
+    expect(JSON.stringify(output)).not.toContain('Av. Polanco 123');
+    expect(JSON.stringify(output)).not.toContain('19.43');
+    expect(JSON.stringify(output)).not.toContain('location');
+  });
 
-    const revealedSeed = await seed();
-    const revealedId = await seedProperty(revealedSeed, { reveal: true });
-    const revealed = await toolOutput(revealedSeed, {
-      name: 'property_get', input: { property_id: revealedId },
+  it('property_get carries the address of a public-address property', async () => {
+    const id = await seedProperty(seedData, { private: false });
+    const output = await toolOutput(seedData, {
+      name: 'property_get', input: { property_id: id },
     });
-    const property = revealed?.property as {
-      location: { address_private?: string };
+    const property = output?.property as {
+      location?: { address?: string; latitude?: number };
     };
-    expect(property.location.address_private).toBe('Av. Polanco 123, depto 4');
+    expect(property.location).toEqual({ address: 'Av. Polanco 123, depto 4' });
+    expect(property.location).not.toHaveProperty('latitude');
   });
 
   it('property_get reads active listings only', async () => {
@@ -1803,15 +1805,13 @@ function toolResultFromPrompt(prompt: unknown, toolName: string): Record<string,
   return undefined;
 }
 
-async function seedProperty(seedData: Seed, options: { reveal?: boolean; active?: boolean } = {}) {
+async function seedProperty(seedData: Seed, options: { private?: boolean; active?: boolean } = {}) {
   const propertyId = newId();
   await seedData.db.insert(schema.properties).values({
     id: propertyId, accountId: ACCOUNT, kind: 'unit', use: 'residential', subtype: 'apartment',
     name: 'Depto Polanco', active: options.active ?? true,
-    latitude: 19.43, longitude: -99.19, locationPrecision: 'exact',
-    addressPublic: 'Polanco, Ciudad de México',
-    addressPrivate: 'Av. Polanco 123, depto 4',
-    revealPrivateAddress: options.reveal ?? false,
+    address: 'Av. Polanco 123, depto 4',
+    addressIsPrivate: options.private ?? true,
     deliveryStage: 'ready',
   });
   await seedData.db.insert(schema.propertyOperations).values({

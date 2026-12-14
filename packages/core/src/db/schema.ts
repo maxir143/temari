@@ -649,12 +649,8 @@ export const properties = pgTable(
     active: boolean('active').notNull().default(false),
     latitude: doublePrecision('latitude'),
     longitude: doublePrecision('longitude'),
-    locationPrecision: text('location_precision'),
-    addressPublic: text('address_public'),
-    addressPrivate: text('address_private'),
-    revealPrivateAddress: boolean('reveal_private_address').notNull().default(false),
-    floor: integer('floor'),
-    tower: text('tower'),
+    address: text('address'),
+    addressIsPrivate: boolean('address_is_private').notNull().default(true),
     deliveryStage: text('delivery_stage'),
     deliveryDate: date('delivery_date'),
     deliveryDatePrecision: text('delivery_date_precision'),
@@ -676,18 +672,6 @@ export const properties = pgTable(
     check(
       'properties_coordinates_check',
       sql`(${t.latitude} is null) = (${t.longitude} is null)`,
-    ),
-    check(
-      'properties_location_precision_check',
-      sql`${t.locationPrecision} is null or ${t.locationPrecision} in ('exact', 'street', 'neighborhood', 'approximate')`,
-    ),
-    check(
-      'properties_location_precision_needs_coords_check',
-      sql`${t.locationPrecision} is null or ${t.latitude} is not null`,
-    ),
-    check(
-      'properties_reveal_address_check',
-      sql`not ${t.revealPrivateAddress} or ${t.addressPrivate} is not null`,
     ),
     check(
       'properties_delivery_stage_check',

@@ -131,7 +131,7 @@ describe('query routes', () => {
       use: 'residential',
       name: 'Depa Roma',
       active: true,
-      location: { latitude: 19.42, longitude: -99.16, address_public: 'Av. Reforma 120' },
+      location: { latitude: 19.42, longitude: -99.16, address: 'Av. Reforma 120' },
       financials: { operations: [{ type: 'sale', price: 8950000, currency: 'MXN' }] },
       specs: [{ key: 'bedrooms', scope: 'unit', value: 2 }],
     }, key);
@@ -144,7 +144,7 @@ describe('query routes', () => {
       id: propertyId,
       kind: 'unit',
       subtype: 'apartment',
-      location: { latitude: 19.42, longitude: -99.16, address_public: 'Av. Reforma 120' },
+      location: { latitude: 19.42, longitude: -99.16, address: 'Av. Reforma 120' },
       financials: { operations: [{ type: 'sale', price: 8950000, currency: 'MXN' }] },
       specs: [{ key: 'bedrooms', scope: 'unit', value: 2 }],
     });

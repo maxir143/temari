@@ -30,7 +30,7 @@ const EXAMPLES: Record<CsvTarget, Record<string, [string, string]>> = {
     active: ['disponible', 'vendido'],
     'location.latitude': ['40.4262', '40.4592'],
     'location.longitude': ['-3.7042', '-3.6431'],
-    'location.address_public': ['Calle Fuencarral 24, Madrid', 'Calle del Olmo 7, Madrid'],
+    'location.address': ['Calle Fuencarral 24, Madrid', 'Calle del Olmo 7, Madrid'],
     'financials.sale.price': ['285000', '895000'],
     'financials.sale.currency': ['EUR', 'EUR'],
     'financials.rental.price': ['1450', '3200'],

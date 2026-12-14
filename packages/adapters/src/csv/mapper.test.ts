@@ -129,7 +129,7 @@ describe('csvSourceMapper', () => {
         use: 'Residencial',
         description: 'Luminoso',
         active: 'disponible',
-        location: { latitude: 19.42, longitude: -99.16, address_public: 'Av. Reforma 120' },
+        location: { latitude: 19.42, longitude: -99.16, address: 'Av. Reforma 120' },
         financials: {
           sale: { price: 8950000, currency: 'MXN' },
           rental: { price: 32000, currency: 'MXN' },
@@ -154,8 +154,8 @@ describe('csvSourceMapper', () => {
       name: 'Depa Roma',
       description: 'Luminoso',
       active: true,
-      // The reveal opt-in is panel-managed: a CSV row never patches it.
-      location: { latitude: 19.42, longitude: -99.16, address_public: 'Av. Reforma 120' },
+      // An implicit private flag never moves: a CSV row without the word omits it.
+      location: { latitude: 19.42, longitude: -99.16, address: 'Av. Reforma 120' },
       financials: {
         operations: [
           { type: 'sale', price: 8950000, currency: 'MXN', price_basis: 'total' },
@@ -207,11 +207,31 @@ describe('csvSourceMapper', () => {
     const mapped = csvSourceMapper({
       row_index: 2,
       target: 'property',
-      values: { name: 'Casa Sur', kind: 'house', location: { latitude: 19.4, address_public: 'Sur 10' } },
+      values: { name: 'Casa Sur', kind: 'house', location: { latitude: 19.4, address: 'Sur 10' } },
     }) as { property: { location: Record<string, unknown> } };
 
-    expect(mapped.property.location).toEqual({ address_public: 'Sur 10' });
-    expect(mapped.property.location).not.toHaveProperty('reveal_private_address');
+    expect(mapped.property.location).toEqual({ address: 'Sur 10' });
+  });
+
+  it('maps explicit address_private words and omits anything else', () => {
+    const flagOf = (value: string | undefined) => {
+      const mapped = csvSourceMapper({
+        row_index: 1,
+        target: 'property',
+        values: {
+          name: 'X', kind: 'casa',
+          ...(value !== undefined ? { location: { address: 'Sur 10', address_private: value } } : {}),
+        },
+      }) as { property: { location?: Record<string, unknown> } };
+      return mapped.property.location?.address_private;
+    };
+
+    expect(flagOf('privada')).toBe(true);
+    expect(flagOf('Sí')).toBe(true);
+    expect(flagOf('publica')).toBe(false);
+    expect(flagOf('No')).toBe(false);
+    expect(flagOf('quizá')).toBeUndefined();
+    expect(flagOf(undefined)).toBeUndefined();
   });
 
   it('keeps the legacy row and mapping payload working', () => {

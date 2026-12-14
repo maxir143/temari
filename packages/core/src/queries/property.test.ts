@@ -20,7 +20,7 @@ const unit = (name: string, extra: Record<string, unknown> = {}) => ({
   subtype: 'apartment',
   name,
   active: true,
-  location: { address_public: `Colonia ${name}` },
+  location: { address: `Colonia ${name}` },
   financials: { operations: [{ type: 'sale', price: 2_000_000, currency: 'mxn' }] },
   specs: [{ scope: 'unit', key: 'bedrooms', value: 2 }],
   ...extra,
@@ -243,18 +243,21 @@ describe('property.search', () => {
     expect(result.items.map((item) => item.name)).not.toContain('reserved-3br');
   });
 
-  it('never carries the private address', async () => {
+  it('a search card carries a private address as null and a public one as the text', async () => {
     await executeCommand(db, 'property.upsert', unit('private', {
-      location: {
-        address_public: 'Colonia Roma, CDMX',
-        address_private: 'Calle 5 #12, int. 3',
-        reveal_private_address: true,
-      },
+      external: { source: 'csv', external_id: 'private' },
+      location: { address: 'Calle 5 #12, int. 3', address_private: true },
+    }), context(accountA));
+    await executeCommand(db, 'property.upsert', unit('public', {
+      external: { source: 'csv', external_id: 'public' },
+      location: { address: 'Colonia Roma, CDMX', address_private: false },
     }), context(accountA));
 
     const result = await executeQuery(db, 'property.search', {}, context(accountA)) as {
-      items: unknown[];
+      items: Array<{ name: string; address: string | null }>;
     };
-    expect(JSON.stringify(result)).not.toContain('address_private');
+    const byName = new Map(result.items.map((item) => [item.name, item.address]));
+    expect(byName.get('public')).toBe('Colonia Roma, CDMX');
+    expect(byName.get('private')).toBeNull();
   });
 });

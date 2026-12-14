@@ -7,7 +7,6 @@ import {
   DELIVERY_DATE_PRECISIONS,
   DELIVERY_FINISHES,
   DELIVERY_STAGES,
-  LOCATION_PRECISIONS,
   PROPERTY_PARENT_KINDS,
   PROPERTY_SUBTYPES,
   PROPERTY_USES,
@@ -178,24 +177,17 @@ export function PropertyForm({ mode, propertyId, prefill }: {
   };
 
   const onKindChange = (kind: PropertyKind): void => {
-    // subtype, parent y placement dependen del kind: se reinician al cambiarlo.
+    // subtype y parent dependen del kind: se reinician al cambiarlo.
     update({
       kind,
       subtype: '',
       parent_id: '',
       project_id: projectMemberAllowed(kind, false) ? values.project_id : '',
-      floor: '',
-      tower: '',
     });
   };
 
   const onCoordChange = (which: 'latitude' | 'longitude', text: string): void => {
-    const other = which === 'latitude' ? values.longitude : values.latitude;
-    update({
-      [which]: text,
-      // la precisión califica el punto: sin coordenadas completas no aplica
-      precision: other.trim() === '' || text.trim() === '' ? '' : values.precision,
-    } as Partial<PropertyFormValues>);
+    update({ [which]: text } as Partial<PropertyFormValues>);
   };
 
   function submit(event: FormEvent): void {
@@ -256,7 +248,6 @@ export function PropertyForm({ mode, propertyId, prefill }: {
     (PROPERTY_PARENT_KINDS[values.kind] as readonly string[]).includes(item.kind));
   const showParent = values.kind !== 'development';
   const showProject = !values.parent_id && projectMemberAllowed(values.kind, false);
-  const coords = values.latitude.trim() !== '' && values.longitude.trim() !== '';
   const locationInherited = mode === 'edit' && meta.locationInherited;
   const deliveryInherited = mode === 'edit' && meta.deliveryInherited;
   const parent = values.parent_id ? catalogById.get(values.parent_id) : undefined;
@@ -438,93 +429,30 @@ export function PropertyForm({ mode, propertyId, prefill }: {
               />
             </Field>
           </div>
-          <Field label="Precisión" htmlFor="pf-precision" error={fieldErrors.precision}>
-            <Select
-              value={values.precision || NONE}
-              disabled={!coords}
-              onValueChange={(value) => update({ precision: value === NONE ? '' : value })}
-            >
-              <SelectTrigger id="pf-precision"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NONE}>Sin precisión</SelectItem>
-                {LOCATION_PRECISIONS.map((precision) => (
-                  <SelectItem key={precision} value={precision}>{label(`location_precision.${precision}`)}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-          <Field label="Dirección pública" htmlFor="pf-address-public" error={fieldErrors.address_public}>
-            <Input
-              id="pf-address-public"
-              value={values.address_public}
-              maxLength={500}
-              onChange={(event) => update({ address_public: event.target.value })}
-              aria-invalid={Boolean(fieldErrors.address_public)}
-              aria-describedby={fieldErrors.address_public ? 'pf-address-public-error' : undefined}
-            />
-          </Field>
           <Field
-            label="Dirección privada"
-            htmlFor="pf-address-private"
-            error={fieldErrors.address_private}
-            hint="Calle, número e interior. Solo se comparte si lo autorizas abajo."
+            label="Dirección"
+            htmlFor="pf-address"
+            error={fieldErrors.address}
+            hint="Incluye torre, piso o interior si aplica. Escribe solo lo que quieras compartir."
           >
-            <Input
-              id="pf-address-private"
-              value={values.address_private}
+            <Textarea
+              id="pf-address"
+              value={values.address}
               maxLength={500}
-              onChange={(event) => update({
-                address_private: event.target.value,
-                // Vaciarla revoca el permiso: se desmarca y va en el mismo parche.
-                ...(event.target.value.trim() === '' && values.reveal_private_address
-                  ? { reveal_private_address: false }
-                  : {}),
-              })}
-              aria-invalid={Boolean(fieldErrors.address_private)}
-              aria-describedby={fieldErrors.address_private ? 'pf-address-private-error' : undefined}
+              onChange={(event) => update({ address: event.target.value })}
+              aria-invalid={Boolean(fieldErrors.address)}
+              aria-describedby={fieldErrors.address ? 'pf-address-error' : undefined}
             />
           </Field>
           <div className="flex items-center gap-2">
             <Switch
-              id="pf-reveal"
-              checked={values.reveal_private_address}
-              disabled={values.address_private.trim() === ''}
-              onCheckedChange={(checked) => update({ reveal_private_address: checked })}
+              id="pf-address-private"
+              checked={values.address_private}
+              onCheckedChange={(checked) => update({ address_private: checked })}
             />
-            <Label htmlFor="pf-reveal">Compartir la dirección privada con el asistente</Label>
+            <Label htmlFor="pf-address-private">Dirección privada (el asistente no la comparte)</Label>
           </div>
-          <FieldError id="pf-reveal-error" message={fieldErrors.reveal_private_address} />
         </Section>
-
-        {values.kind === 'unit' && (
-          <Section title="Ubicación en el edificio">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Piso" htmlFor="pf-floor" error={fieldErrors.floor}>
-                <Input
-                  id="pf-floor"
-                  type="number"
-                  step={1}
-                  min={-10}
-                  max={300}
-                  value={values.floor}
-                  onChange={(event) => update({ floor: event.target.value })}
-                  aria-invalid={Boolean(fieldErrors.floor)}
-                  aria-describedby={fieldErrors.floor ? 'pf-floor-error' : undefined}
-                />
-              </Field>
-              <Field label="Torre" htmlFor="pf-tower" error={fieldErrors.tower}>
-                <Input
-                  id="pf-tower"
-                  value={values.tower}
-                  maxLength={60}
-                  onChange={(event) => update({ tower: event.target.value })}
-                  aria-invalid={Boolean(fieldErrors.tower)}
-                  aria-describedby={fieldErrors.tower ? 'pf-tower-error' : undefined}
-                />
-              </Field>
-            </div>
-          </Section>
-        )}
 
         <Section title="Entrega">
           {deliveryInherited && <p className="text-xs text-muted-foreground">{inheritedNote('entrega')}</p>}

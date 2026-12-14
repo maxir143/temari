@@ -157,130 +157,92 @@ describe('inventory deep module', () => {
     expect(stored.active).toBe(false);
   });
 
-  it('clears address_public, address_private and floor with null on a patch', async () => {
+  it('a new property without address_private stores it private', async () => {
     const first = await executeCommand(db, 'property.upsert', {
-      ...house('Clearable', '2026-01-01T00:00:00Z'),
-      location: {
-        latitude: 19.4, longitude: -99.1,
-        address_public: 'Colonia Roma, CDMX', address_private: 'Calle 5 #12, int. 3',
-      },
-      placement: { floor: 3, tower: 'A' },
+      ...house('PrivateByDefault', '2026-01-01T00:00:00Z'),
+      location: { address: 'Calle 5 #12, int. 3' },
     }, context(accountA)) as { property_id: string };
-
-    await executeCommand(db, 'property.upsert', {
-      ...house('Clearable', '2026-01-02T00:00:00Z'),
-      property_id: first.property_id,
-      location: { address_public: null, address_private: null },
-      placement: { floor: null },
-    }, context(accountA)) as { updated: boolean };
     const stored = await executeQuery(db, 'property.get', {
       property_id: first.property_id,
-    }, context(accountA)) as {
-      location: { address_public: string | null; address_private: string | null };
-      placement: { floor: number | null; tower: string | null };
-    };
+    }, context(accountA)) as { location: { address: string | null; address_private: boolean } };
 
-    expect(stored.location.address_public).toBeNull();
-    expect(stored.location.address_private).toBeNull();
-    expect(stored.placement.floor).toBeNull();
-    expect(stored.placement.tower).toBe('A');
+    expect(stored.location).toMatchObject({ address: 'Calle 5 #12, int. 3', address_private: true });
   });
 
-  it('refuses clearing address_private while reveal_private_address stays true', async () => {
+  it('an update omitting address_private keeps the stored flag', async () => {
     const first = await executeCommand(db, 'property.upsert', {
-      ...house('RevealClear', '2026-01-01T00:00:00Z'),
-      location: {
-        latitude: 19.4, longitude: -99.1,
-        address_private: 'Calle 5 #12, int. 3', reveal_private_address: true,
-      },
-    }, context(accountA)) as { property_id: string };
-
-    await expect(executeCommand(db, 'property.upsert', {
-      ...house('RevealClear', '2026-01-02T00:00:00Z'),
-      property_id: first.property_id,
-      location: { address_private: null },
-    }, context(accountA))).rejects.toMatchObject({ message: 'reveal_requires_private_address' });
-  });
-
-  it('clears address_private together with reveal_private_address false', async () => {
-    const first = await executeCommand(db, 'property.upsert', {
-      ...house('RevealOff', '2026-01-01T00:00:00Z'),
-      location: {
-        latitude: 19.4, longitude: -99.1,
-        address_private: 'Calle 5 #12, int. 3', reveal_private_address: true,
-      },
+      ...house('PrivateKept', '2026-01-01T00:00:00Z'),
+      location: { address: 'Calle 5 #12, int. 3' },
     }, context(accountA)) as { property_id: string };
 
     await executeCommand(db, 'property.upsert', {
-      ...house('RevealOff', '2026-01-02T00:00:00Z'),
+      ...house('PrivateKept', '2026-01-02T00:00:00Z'),
       property_id: first.property_id,
-      location: { address_private: null, reveal_private_address: false },
-    }, context(accountA)) as { updated: boolean };
-    const stored = await executeQuery(db, 'property.get', {
-      property_id: first.property_id,
-    }, context(accountA)) as {
-      location: { address_private: string | null; reveal_private_address: boolean };
-    };
-
-    expect(stored.location.address_private).toBeNull();
-    expect(stored.location.reveal_private_address).toBe(false);
-  });
-
-  it('keeps a stored reveal_private_address when a location patch omits it', async () => {
-    const first = await executeCommand(db, 'property.upsert', {
-      ...house('Reveal', '2026-01-01T00:00:00Z'),
-      location: {
-        latitude: 19.4, longitude: -99.1,
-        address_private: 'Calle 5 #12, int. 3', reveal_private_address: true,
-      },
-    }, context(accountA)) as { property_id: string };
-
-    await executeCommand(db, 'property.upsert', {
-      ...house('Reveal', '2026-01-02T00:00:00Z'),
-      property_id: first.property_id,
-      location: { address_public: 'Colonia Roma, CDMX' },
+      location: { latitude: 19.4, longitude: -99.1 },
     }, context(accountA));
     const stored = await executeQuery(db, 'property.get', {
       property_id: first.property_id,
-    }, context(accountA)) as { location: { reveal_private_address: boolean } };
+    }, context(accountA)) as { location: { address_private: boolean } };
 
-    expect(stored.location.reveal_private_address).toBe(true);
+    expect(stored.location.address_private).toBe(true);
   });
 
-  it('rejects reveal_private_address true without a stored private address', async () => {
-    const first = await executeCommand(db, 'property.upsert',
-      house('Revealless', '2026-01-01T00:00:00Z'), context(accountA)) as { property_id: string };
-
-    await expect(executeCommand(db, 'property.upsert', {
-      ...house('Revealless', '2026-01-02T00:00:00Z'),
-      property_id: first.property_id,
-      location: { reveal_private_address: true },
-    }, context(accountA))).rejects.toMatchObject({ code: 'invalid_input' });
-  });
-
-  it('rejects reveal_private_address true without address_private on create', async () => {
-    await expect(executeCommand(db, 'property.upsert', {
-      ...house('RevealCreate'),
-      location: { latitude: 19.4, longitude: -99.1, reveal_private_address: true },
-    }, context(accountA))).rejects.toMatchObject({ code: 'invalid_input' });
-  });
-
-  it('accepts a reveal_private_address patch when the private address is already stored', async () => {
+  it('an address_private patch publishes the address and a null clears it', async () => {
     const first = await executeCommand(db, 'property.upsert', {
-      ...house('RevealStored', '2026-01-01T00:00:00Z'),
-      location: { address_private: 'Calle 5 #12, int. 3' },
+      ...house('Publishable', '2026-01-01T00:00:00Z'),
+      location: { latitude: 19.4, longitude: -99.1, address: 'Calle 5 #12, int. 3' },
     }, context(accountA)) as { property_id: string };
 
     await executeCommand(db, 'property.upsert', {
-      ...house('RevealStored', '2026-01-02T00:00:00Z'),
+      ...house('Publishable', '2026-01-02T00:00:00Z'),
       property_id: first.property_id,
-      location: { reveal_private_address: true },
+      location: { address_private: false },
     }, context(accountA));
-    const stored = await executeQuery(db, 'property.get', {
+    let stored = await executeQuery(db, 'property.get', {
       property_id: first.property_id,
-    }, context(accountA)) as { location: { reveal_private_address: boolean } };
+    }, context(accountA)) as { location: { address_private: boolean } };
+    expect(stored.location.address_private).toBe(false);
 
-    expect(stored.location.reveal_private_address).toBe(true);
+    await executeCommand(db, 'property.upsert', {
+      ...house('Publishable', '2026-01-03T00:00:00Z'),
+      property_id: first.property_id,
+      location: { address: null },
+    }, context(accountA));
+    stored = await executeQuery(db, 'property.get', {
+      property_id: first.property_id,
+    }, context(accountA)) as {
+      location: { address: string | null; address_private: boolean; latitude: number | null };
+    };
+    expect(stored.location).toMatchObject({ address: null, address_private: false, latitude: 19.4 });
+  });
+
+  it('a unit without own coordinates and address inherits the parent address with its private flag', async () => {
+    const building = await executeCommand(db, 'property.upsert', {
+      external: { source: 'api' as const, external_id: 'bld-inherit' },
+      kind: 'building' as const,
+      name: 'Torre',
+      active: true as const,
+      location: {
+        latitude: 19.4, longitude: -99.1,
+        address: 'Av. Reforma 222, Torre B', address_private: true,
+      },
+    }, context(accountA)) as { property_id: string };
+    const unit = await executeCommand(db, 'property.upsert', {
+      external: { source: 'api' as const, external_id: 'unit-inherit' },
+      parent_id: building.property_id,
+      kind: 'unit' as const,
+      name: 'Depto 12',
+      active: true as const,
+    }, context(accountA)) as { property_id: string };
+
+    const row = await executeQuery(db, 'property.get', { property_id: unit.property_id }, context(accountA)) as {
+      location: { address: string | null; address_private: boolean; latitude: number | null };
+      location_inherited: boolean;
+    };
+    expect(row.location).toMatchObject({
+      latitude: 19.4, address: 'Av. Reforma 222, Torre B', address_private: true,
+    });
+    expect(row.location_inherited).toBe(true);
   });
 
   it('applies a lifecycle update even when detail freshness is newer', async () => {
@@ -538,7 +500,7 @@ describe('inventory deep module', () => {
       kind: 'development',
       name: 'Fracc',
       active: true,
-      location: { latitude: 20.5, longitude: -103.3, precision: 'neighborhood' as const },
+      location: { latitude: 20.5, longitude: -103.3, address: 'Fracc Las Palmas' },
       delivery: { stage: 'presale' as const },
     }, context(accountA)) as { property_id: string };
     const unit = await executeCommand(db, 'property.upsert', {
@@ -551,11 +513,11 @@ describe('inventory deep module', () => {
 
     const row = await executeQuery(db, 'property.get',
       { property_id: unit.property_id }, context(accountA)) as {
-      location: { latitude: number | null; precision: string | null };
+      location: { latitude: number | null; address: string | null };
       location_inherited: boolean;
       delivery: { stage: string; inherited: boolean } | null;
     };
-    expect(row.location).toMatchObject({ latitude: 20.5, precision: 'neighborhood' });
+    expect(row.location).toMatchObject({ latitude: 20.5, address: 'Fracc Las Palmas' });
     expect(row.location_inherited).toBe(true);
     expect(row.delivery).toMatchObject({ stage: 'presale', inherited: true });
   });
@@ -577,10 +539,10 @@ describe('inventory deep module', () => {
 
     const row = await executeQuery(db, 'property.get',
       { property_id: unit.property_id }, context(accountA)) as {
-      location: { latitude: number | null; address_public: string | null };
+      location: { latitude: number | null; address: string | null };
       location_inherited: boolean;
     };
-    expect(row.location).toMatchObject({ latitude: null, address_public: null });
+    expect(row.location).toMatchObject({ latitude: null, address: null });
     expect(row.location_inherited).toBe(false);
   });
 
@@ -590,7 +552,7 @@ describe('inventory deep module', () => {
       kind: 'development',
       name: 'Fracc con ubicación',
       active: true,
-      location: { latitude: 20.5, longitude: -103.3, precision: 'neighborhood' as const },
+      location: { latitude: 20.5, longitude: -103.3 },
     }, context(accountA)) as { property_id: string };
     const unit = await executeCommand(db, 'property.upsert', {
       external: { source: 'api', external_id: 'dev-unit-ownloc' },
@@ -598,15 +560,15 @@ describe('inventory deep module', () => {
       kind: 'unit',
       name: 'Depto 4',
       active: true,
-      location: { address_public: 'Av. Vallarta 1234, Zapopan' },
+      location: { address: 'Av. Vallarta 1234, Zapopan' },
     }, context(accountA)) as { property_id: string };
 
     const row = await executeQuery(db, 'property.get',
       { property_id: unit.property_id }, context(accountA)) as {
-      location: { latitude: number | null; address_public: string | null };
+      location: { latitude: number | null; address: string | null };
       location_inherited: boolean;
     };
-    expect(row.location).toMatchObject({ latitude: null, address_public: 'Av. Vallarta 1234, Zapopan' });
+    expect(row.location).toMatchObject({ latitude: null, address: 'Av. Vallarta 1234, Zapopan' });
     expect(row.location_inherited).toBe(false);
   });
 

@@ -51,7 +51,7 @@ type Result = {
 
 /**
  * The only writer of inventory state. Callers send a neutral patch; dedupe,
- * merge, child replacement and side effects stay inside this module.
+ * merge, child moves and side effects stay inside this module.
  */
 export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandContext): Promise<Result> {
   const accountId = ctx.accountId;
@@ -143,38 +143,17 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
           || existing.longitude !== location.longitude)) {
         patch.latitude = location.latitude ?? null;
         patch.longitude = location.longitude ?? null;
-        // precision qualifies the point; without coordinates it must go too
-        if (location.latitude == null) patch.locationPrecision = null;
         locationChanged = true;
       }
-      if (Object.hasOwn(location, 'precision')
-        && existing.locationPrecision !== (location.precision ?? null)) {
-        patch.locationPrecision = location.precision ?? null; locationChanged = true;
-      }
-      if (Object.hasOwn(location, 'address_public')
-        && existing.addressPublic !== (location.address_public ?? null)) {
-        patch.addressPublic = location.address_public ?? null; locationChanged = true;
+      if (Object.hasOwn(location, 'address')
+        && existing.address !== (location.address ?? null)) {
+        patch.address = location.address ?? null; locationChanged = true;
       }
       if (Object.hasOwn(location, 'address_private')
-        && existing.addressPrivate !== (location.address_private ?? null)) {
-        patch.addressPrivate = location.address_private ?? null; locationChanged = true;
-      }
-      if (Object.hasOwn(location, 'reveal_private_address')
-        && existing.revealPrivateAddress !== location.reveal_private_address) {
-        patch.revealPrivateAddress = location.reveal_private_address; locationChanged = true;
+        && existing.addressIsPrivate !== location.address_private) {
+        patch.addressIsPrivate = location.address_private; locationChanged = true;
       }
       if (locationChanged) fields.push('location');
-    }
-    const placement = input.placement;
-    if (placement) {
-      let placementChanged = false;
-      if (Object.hasOwn(placement, 'floor') && existing.floor !== (placement.floor ?? null)) {
-        patch.floor = placement.floor ?? null; placementChanged = true;
-      }
-      if (Object.hasOwn(placement, 'tower') && existing.tower !== (placement.tower ?? null)) {
-        patch.tower = placement.tower ?? null; placementChanged = true;
-      }
-      if (placementChanged) fields.push('placement');
     }
     if (Object.hasOwn(input, 'delivery') && input.delivery !== undefined) {
       const next = input.delivery === null ? null : {
@@ -286,29 +265,10 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   }
 
   if (fields.length > 0) patch.updatedAt = new Date();
-  // reveal requires a private address to reveal; patch value wins over stored
-  const locationInput = !lifecycleScope ? input.location : undefined;
-  const revealNext = locationInput && Object.hasOwn(locationInput, 'reveal_private_address')
-    ? locationInput.reveal_private_address
-    : existing.revealPrivateAddress;
-  const addressPrivateNext = locationInput && Object.hasOwn(locationInput, 'address_private')
-    ? locationInput.address_private ?? null
-    : existing.addressPrivate;
-  if (revealNext && addressPrivateNext === null) {
-    throw new CommandError('invalid_input', 'reveal_requires_private_address');
-  }
   if (Object.keys(patch).length > 0) {
-    // A reveal that leans on the stored address is bound to it: a concurrent replacement
-    // rejects this write instead of revealing a different address (docs/domains/properties.md).
-    const revealBound = patch.revealPrivateAddress === true
-      && addressPrivateNext !== null
-      && patch.addressPrivate === undefined
-      ? eq(properties.addressPrivate, addressPrivateNext)
-      : undefined;
-    const written = await tx.update(properties).set(patch).where(and(
-      eq(properties.id, propertyId), eq(properties.accountId, accountId), revealBound,
-    )).returning({ id: properties.id });
-    if (written.length === 0) throw new CommandError('invalid_input', 'reveal_address_changed');
+    await tx.update(properties).set(patch).where(and(
+      eq(properties.id, propertyId), eq(properties.accountId, accountId),
+    ));
   }
 
   if (input.external) {
@@ -376,10 +336,6 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     ? { [lifecycleScope ? 'lifecycle_observed_at' : 'detail_observed_at']: observed.toISOString() }
     : {};
   const location = input.location;
-  // reveal requires a private address to reveal (same guard as upsert)
-  if (location?.reveal_private_address && (location.address_private ?? null) === null) {
-    throw new CommandError('invalid_input', 'reveal_requires_private_address');
-  }
   await tx.insert(properties).values({
     id: propertyId, accountId, parentId: input.parent_id ?? null,
     projectId: input.project_id ?? null,
@@ -387,11 +343,9 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     name: input.name, description: input.description ?? null,
     active: input.active ?? false,
     latitude: location?.latitude ?? null, longitude: location?.longitude ?? null,
-    locationPrecision: location?.precision ?? null,
-    addressPublic: location?.address_public ?? null,
-    addressPrivate: location?.address_private ?? null,
-    revealPrivateAddress: location?.reveal_private_address ?? false,
-    floor: input.placement?.floor ?? null, tower: input.placement?.tower ?? null,
+    address: location?.address ?? null,
+    // private by default: a street address an import shares by accident cannot be taken back
+    addressIsPrivate: location?.address_private ?? true,
     deliveryStage: input.delivery?.stage ?? null,
     deliveryDate: input.delivery?.date ?? null,
     deliveryDatePrecision: input.delivery?.date_precision ?? null,
@@ -573,9 +527,7 @@ export async function loadProperty(tx: Tx, accountId: string, propertyId: string
 
   const parentColumns = {
     latitude: properties.latitude, longitude: properties.longitude,
-    locationPrecision: properties.locationPrecision,
-    addressPublic: properties.addressPublic, addressPrivate: properties.addressPrivate,
-    revealPrivateAddress: properties.revealPrivateAddress,
+    address: properties.address, addressIsPrivate: properties.addressIsPrivate,
     parentId: properties.parentId,
     deliveryStage: properties.deliveryStage, deliveryDate: properties.deliveryDate,
     deliveryDatePrecision: properties.deliveryDatePrecision,
@@ -607,10 +559,10 @@ export async function loadProperty(tx: Tx, accountId: string, propertyId: string
   ]);
   const parent = parentRows[0];
 
-  // a property with no coordinates and no address reads the nearest ancestor that has a public location
-  const hasOwnLocation = row.latitude !== null || row.addressPublic !== null || row.addressPrivate !== null;
+  // a property with no coordinates and no address reads the nearest ancestor that has one
+  const hasOwnLocation = row.latitude !== null || row.address !== null;
   let locationSource = hasOwnLocation || !parent ? row : parent;
-  if (!hasOwnLocation && parent && parent.latitude === null && parent.addressPublic === null) {
+  if (!hasOwnLocation && parent && parent.latitude === null && parent.address === null) {
     locationSource = row;
     let ancestorId: string | null = parent.parentId ?? null;
     while (ancestorId) {
@@ -618,7 +570,7 @@ export async function loadProperty(tx: Tx, accountId: string, propertyId: string
         eq(properties.id, ancestorId), eq(properties.accountId, accountId),
       )).limit(1);
       if (!ancestor) break;
-      if (ancestor.latitude !== null || ancestor.addressPublic !== null) {
+      if (ancestor.latitude !== null || ancestor.address !== null) {
         locationSource = ancestor;
         break;
       }
@@ -647,10 +599,8 @@ export async function loadProperty(tx: Tx, accountId: string, propertyId: string
     })),
     location: {
       latitude: locationSource.latitude, longitude: locationSource.longitude,
-      precision: locationSource.locationPrecision,
-      address_public: locationSource.addressPublic,
-      address_private: locationSource.addressPrivate,
-      reveal_private_address: locationSource.revealPrivateAddress,
+      address: locationSource.address,
+      address_private: locationSource.addressIsPrivate,
       inherited: locationSource !== row,
     },
     delivery: {

@@ -348,8 +348,8 @@ export async function runAssistant(
       };
     }
 
-    /** Full property detail for the model; the private address never leaves this
-      * function unless the property reveals it (docs/domains/assistant.md). */
+    /** Full property detail for the model; a private address and coordinates
+      * never leave this function (docs/domains/assistant.md). */
     function propertyForModel(found: PropertyGetOutput) {
       return {
         id: found.id,
@@ -358,20 +358,10 @@ export async function runAssistant(
         subtype_label: found.subtype ? label(`subtype.${found.kind}.${found.subtype}`) : undefined,
         use_label: found.use ? label(`use.${found.use}`) : undefined,
         description: found.description,
-        location: {
-          latitude: found.location.latitude,
-          longitude: found.location.longitude,
-          precision: found.location.precision,
-          precision_label: found.location.precision
-            ? label(`location_precision.${found.location.precision}`)
-            : undefined,
-          address_public: found.location.address_public,
-          // Code guard: the private address only travels when the property reveals it.
-          ...(found.location.reveal_private_address
-            ? { address_private: found.location.address_private }
-            : {}),
-        },
-        placement: found.placement,
+        // Code guard: a private address travels as no location at all.
+        ...(found.location.address_private || found.location.address === null
+          ? {}
+          : { location: { address: found.location.address } }),
         delivery: found.delivery === null ? null : {
           stage: found.delivery.stage,
           delivery_stage_label: label(`delivery_stage.${found.delivery.stage}`),

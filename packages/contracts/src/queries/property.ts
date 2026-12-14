@@ -9,7 +9,6 @@ import {
   DELIVERY_DATE_PRECISIONS,
   DELIVERY_FINISHES,
   DELIVERY_STAGES,
-  LOCATION_PRECISIONS,
   PRICE_BASES,
   PropertyKind,
   PropertyUse,
@@ -37,7 +36,7 @@ export const PropertyCard = z.object({
   kind: PropertyKind,
   subtype: z.string().nullable(),
   use: PropertyUse.nullable(),
-  address_public: z.string().nullable(),
+  address: z.string().nullable(),
   delivery_stage: z.enum(DELIVERY_STAGES).nullable(),
   operations: z.array(z.object({
     type: OperationType,
@@ -69,14 +68,8 @@ export const PropertyFields = z.object({
   location: z.object({
     latitude: z.number().nullable(),
     longitude: z.number().nullable(),
-    precision: z.enum(LOCATION_PRECISIONS).nullable(),
-    address_public: z.string().nullable(),
-    address_private: z.string().nullable(),
-    reveal_private_address: z.boolean(),
-  }),
-  placement: z.object({
-    floor: z.number().nullable(),
-    tower: z.string().nullable(),
+    address: z.string().nullable(),
+    address_private: z.boolean(),
   }),
   created_at: z.iso.datetime(),
   updated_at: z.iso.datetime(),

@@ -116,29 +116,28 @@ describe('property shape', () => {
     expect(PropertyLocation.safeParse({ latitude: null, longitude: 5 }).success).toBe(false);
   });
 
-  it('refuses precision without coordinates and accepts it with them', () => {
-    expect(PropertyLocation.safeParse({ precision: 'exact' }).success).toBe(false);
-    expect(PropertyLocation.safeParse({ latitude: 19.4, longitude: -99.1, precision: 'exact' }).success).toBe(true);
+  it('accepts an address with a private flag, with or without coordinates', () => {
+    const parsed = PropertyLocation.parse({ latitude: 19.4, longitude: -99.1, address: 'Torre B, piso 12', address_private: true });
+    expect(parsed.address).toBe('Torre B, piso 12');
+    expect(parsed.address_private).toBe(true);
+    expect(PropertyLocation.safeParse({ address: 'Colonia Roma, CDMX', address_private: false }).success).toBe(true);
   });
 
-  // reveal_private_address against stored values is enforced by the core command handler,
-  // not here, so a patch can opt in without re-sending the stored address.
-  it('accepts reveal_private_address alone (stored address checked by the core handler)', () => {
-    expect(PropertyLocation.safeParse({ reveal_private_address: true }).success).toBe(true);
-  });
-
-  it('refuses reveal_private_address with a blank address_private', () => {
-    expect(PropertyLocation.safeParse({ address_private: '   ', reveal_private_address: true }).success).toBe(false);
+  // z.object's default mode strips unknown keys, so keys the shape no longer
+  // carries (the old precision, floor) are dropped, not refused.
+  it('strips keys the location shape no longer carries', () => {
+    const parsed = PropertyLocation.parse({ precision: 'exact', floor: 3 });
+    expect(parsed).toEqual({});
   });
 
   it('accepts an address-only location without coordinates', () => {
-    const parsed = PropertyLocation.parse({ address_public: 'Colonia Roma, CDMX' });
+    const parsed = PropertyLocation.parse({ address: 'Colonia Roma, CDMX' });
     expect(parsed.latitude).toBeUndefined();
-    expect(parsed.reveal_private_address).toBeUndefined();
+    expect(parsed.address_private).toBeUndefined();
   });
 
-  it('keeps omitted reveal_private_address undefined', () => {
-    expect(PropertyLocation.parse({ address_private: 'Calle 5 #12' }).reveal_private_address).toBeUndefined();
+  it('keeps omitted address_private undefined', () => {
+    expect(PropertyLocation.parse({ address: 'Calle 5 #12' }).address_private).toBeUndefined();
   });
 
   it('refuses date_precision without a date', () => {

@@ -10,7 +10,6 @@ import {
   PropertyFinancials,
   PropertyKind,
   PropertyLocation,
-  PropertyPlacement,
   PropertyUse,
   subtypeAllowed,
 } from '../property-shape.ts';
@@ -38,7 +37,6 @@ export const propertyUpsert = {
     // Absent means "keep the stored flag"; creation still defaults to false.
     active: z.boolean().optional(),
     location: PropertyLocation.optional(),
-    placement: PropertyPlacement.optional(),
     delivery: PropertyDelivery.nullable().optional(),
     financials: PropertyFinancials.optional(),
     specs: z.array(CanonicalSpecInput).max(100).optional(),

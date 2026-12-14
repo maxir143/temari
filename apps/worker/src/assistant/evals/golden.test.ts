@@ -125,10 +125,8 @@ async function seed(golden: GoldenCase): Promise<Seed> {
     await db.insert(schema.properties).values({
       id: propertyId, accountId, kind: 'unit', use: 'residential', subtype: 'apartment',
       name: 'Depto Polanco', active: true,
-      latitude: 19.43, longitude: -99.19, locationPrecision: 'exact',
-      addressPublic: 'Polanco, Ciudad de México',
-      addressPrivate: 'Av. Polanco 123, depto 4',
-      revealPrivateAddress: golden.property.revealAddress ?? false,
+      address: 'Av. Polanco 123, depto 4',
+      addressIsPrivate: !(golden.property.revealAddress ?? false),
     });
     await db.insert(schema.propertyOperations).values({
       id: newId(), accountId, propertyId,

@@ -4,7 +4,6 @@ import {
   CANONICAL_PROPERTY_KINDS,
   DELIVERY_FINISHES,
   DELIVERY_STAGES,
-  LOCATION_PRECISIONS,
   PRICE_BASES,
   PROPERTY_SUBTYPES,
   PROPERTY_USES,
@@ -43,7 +42,6 @@ type IncludesKeys = `includes.${(typeof RENTAL_INCLUDES)[number]}`;
 type FinancingKeys = `financing.${(typeof SALE_FINANCING)[number]}`;
 type DeliveryStageKeys = `delivery_stage.${(typeof DELIVERY_STAGES)[number]}`;
 type FinishKeys = `finish.${(typeof DELIVERY_FINISHES)[number]}`;
-type LocationPrecisionKeys = `location_precision.${(typeof LOCATION_PRECISIONS)[number]}`;
 type EntityKeys = 'entity.project';
 
 export type VocabularyKey =
@@ -60,7 +58,6 @@ export type VocabularyKey =
   | FinancingKeys
   | DeliveryStageKeys
   | FinishKeys
-  | LocationPrecisionKeys
   | EntityKeys;
 
 const ALL_KEYS = [
@@ -81,7 +78,6 @@ const ALL_KEYS = [
   ...SALE_FINANCING.map((financing) => `financing.${financing}`),
   ...DELIVERY_STAGES.map((stage) => `delivery_stage.${stage}`),
   ...DELIVERY_FINISHES.map((finish) => `finish.${finish}`),
-  ...LOCATION_PRECISIONS.map((precision) => `location_precision.${precision}`),
   'entity.project',
 ] as VocabularyKey[];
 

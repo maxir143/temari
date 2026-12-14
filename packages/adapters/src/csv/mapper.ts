@@ -115,6 +115,11 @@ const ACTIVE_WORDS = new Set([
   'active', 'activo', 'activa', 'available', 'disponible', 'true', 'si', 'sí', '1', 'yes',
 ]);
 
+/** An explicit private word makes the address private, an explicit public word publishes it;
+  * anything else omits the flag so a feed never changes the panel-managed choice. */
+const PRIVATE_TRUE = new Set(['true', 'si', 'sí', '1', 'yes', 'privada', 'private']);
+const PRIVATE_FALSE = new Set(['false', 'no', '0', 'publica', 'pública', 'public']);
+
 const SPEC_PATHS = [
   'bedrooms', 'bathrooms', 'half_bathrooms', 'parking_spaces',
   'built_area', 'lot_area', 'year_built',
@@ -195,15 +200,19 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
   const locationValues = record(values.location);
   const latitude = numberValue(locationValues?.latitude);
   const longitude = numberValue(locationValues?.longitude);
-  const addressPublic = textValue(locationValues?.address_public);
+  const address = textValue(locationValues?.address);
+  const privateText = textValue(locationValues?.address_private)?.toLowerCase();
   // shortcut: a lone coordinate is dropped instead of stored; upgrade when a source pairs coords loosely
-  // No reveal target exists in the CSV field list: the flag stays absent so an import never
-  // revokes the panel-managed opt-in; creation falls back to false in core.
   const location: PropertyInput['location'] = {
     ...(latitude !== undefined && longitude !== undefined
       ? { latitude, longitude }
       : {}),
-    ...(addressPublic ? { address_public: addressPublic } : {}),
+    ...(address ? { address } : {}),
+    ...(privateText !== undefined && PRIVATE_TRUE.has(privateText)
+      ? { address_private: true }
+      : privateText !== undefined && PRIVATE_FALSE.has(privateText)
+        ? { address_private: false }
+        : {}),
   };
 
   const externalValues = record(values.external);

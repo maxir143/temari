@@ -206,43 +206,24 @@ export const CanonicalSpecInput = z.object({
 }).transform((input) => ({ ...input, unit: canonicalSpecUnit(input.key, input.unit) }));
 export type CanonicalSpecInput = z.output<typeof CanonicalSpecInput>;
 
-export const LOCATION_PRECISIONS = ['exact', 'street', 'neighborhood', 'approximate'] as const;
-export const LocationPrecision = z.enum(LOCATION_PRECISIONS);
-export type LocationPrecision = z.infer<typeof LocationPrecision>;
-
 /**
  * Coordinates are the canonical location: place names (country, state, municipality,
  * neighborhood, postal code) derive from them through the places database at read.
- * Addresses are free text the user seeds; the agent shares `address_private` only
- * when `reveal_private_address` is set. A null address clears the stored one;
- * an omitted key keeps it.
+ * The address is one free text (tower, floor and interior go inside it) and is
+ * private by default: a private address never reaches the assistant. A null
+ * address clears the stored one; an omitted key keeps it.
  */
 export const PropertyLocation = z.object({
   latitude: z.number().min(-90).max(90).nullable().optional(),
   longitude: z.number().min(-180).max(180).nullable().optional(),
-  precision: z.enum(LOCATION_PRECISIONS).optional(),
-  address_public: z.string().trim().min(1).max(500).nullable().optional(),
-  address_private: z.string().trim().min(1).max(500).nullable().optional(),
-  reveal_private_address: z.boolean().optional(),
+  address: z.string().trim().min(1).max(500).nullable().optional(),
+  address_private: z.boolean().optional(),
 }).superRefine((location, ctx) => {
   if ((location.latitude == null) !== (location.longitude == null)) {
     ctx.addIssue({ code: 'custom', message: 'latitude and longitude must both be present or both absent', path: ['latitude'] });
   }
-  if (location.precision !== undefined && location.latitude == null) {
-    ctx.addIssue({ code: 'custom', message: 'precision requires coordinates', path: ['precision'] });
-  }
-  // reveal_private_address requires a stored address_private; the core command handler
-  // enforces that against stored values so a patch can opt in without re-sending it.
 });
 export type PropertyLocation = z.infer<typeof PropertyLocation>;
-
-// interior_number lives in `address_private`; placement keeps only floor and tower.
-export const PropertyPlacement = z.object({
-  // null clears the stored value; omitted keeps it
-  floor: z.number().int().min(-10).max(300).nullable().optional(),
-  tower: z.string().trim().max(60).nullable().optional(),
-});
-export type PropertyPlacement = z.infer<typeof PropertyPlacement>;
 
 export const DELIVERY_STAGES = ['ready', 'under_construction', 'presale'] as const;
 export const DELIVERY_DATE_PRECISIONS = ['day', 'quarter'] as const;

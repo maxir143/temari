@@ -198,7 +198,7 @@ describe('contracts', () => {
         { target: 'kind', columns: ['Tipo de propiedad'], mode: 'single' },
         { target: 'use', columns: ['Uso'], mode: 'single' },
         { target: 'name', columns: ['Nombre'], mode: 'single' },
-        { target: 'location.address_public', columns: ['Dirección'], mode: 'single' },
+        { target: 'location.address', columns: ['Dirección'], mode: 'single' },
         { target: 'specs.bedrooms', columns: ['Recámaras'], mode: 'single' },
         { target: 'specs.built_area', columns: ['M² construidos'], mode: 'single' },
         { target: 'specs.year_built', columns: ['Año de construcción'], mode: 'single' },

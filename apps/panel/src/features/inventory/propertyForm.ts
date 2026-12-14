@@ -33,12 +33,8 @@ export type PropertyFormValues = {
   active: boolean;
   latitude: string;
   longitude: string;
-  precision: string;
-  address_public: string;
-  address_private: string;
-  reveal_private_address: boolean;
-  floor: string;
-  tower: string;
+  address: string;
+  address_private: boolean;
   no_delivery: boolean;
   delivery_stage: string;
   delivery_date: string;
@@ -108,12 +104,9 @@ export function emptyFormState(): PropertyFormValues {
     active: false,
     latitude: '',
     longitude: '',
-    precision: '',
-    address_public: '',
-    address_private: '',
-    reveal_private_address: false,
-    floor: '',
-    tower: '',
+    address: '',
+    // Privada por defecto: una calle compartida por error no se puede retractar.
+    address_private: true,
     no_delivery: true,
     delivery_stage: '',
     delivery_date: '',
@@ -145,12 +138,9 @@ export function stateFromProperty(property: PropertyGet, fallbackCurrency: strin
       ? String(property.location.latitude) : '',
     longitude: !property.location_inherited && property.location.longitude !== null
       ? String(property.location.longitude) : '',
-    precision: property.location_inherited ? '' : property.location.precision ?? '',
-    address_public: property.location_inherited ? '' : property.location.address_public ?? '',
-    address_private: property.location_inherited ? '' : property.location.address_private ?? '',
-    reveal_private_address: property.location_inherited ? false : property.location.reveal_private_address,
-    floor: property.placement.floor === null ? '' : String(property.placement.floor),
-    tower: property.placement.tower ?? '',
+    // location heredada: los campos propios quedan vacíos para capturar los suyos.
+    address: property.location_inherited ? '' : property.location.address ?? '',
+    address_private: property.location.address_private,
     no_delivery: !ownDelivery,
     delivery_stage: ownDelivery && delivery ? delivery.stage : '',
     delivery_date: ownDelivery && delivery ? delivery.date ?? '' : '',
@@ -192,7 +182,7 @@ export function stateFromProperty(property: PropertyGet, fallbackCurrency: strin
     ? [
       property.location.latitude !== null && property.location.longitude !== null
         ? `${property.location.latitude}, ${property.location.longitude}` : null,
-      property.location.address_public,
+      property.location.address,
     ].filter(Boolean).join(' · ') || null
     : null;
   return {
@@ -216,24 +206,17 @@ function coordNumber(text: string): number | null {
 }
 
 type LocationPatch = NonNullable<PropertyUpsertInput['location']>;
-type PlacementPatch = NonNullable<PropertyUpsertInput['placement']>;
 type DeliveryPatch = PropertyUpsertInput['delivery'];
 
 function createLocation(values: PropertyFormValues): LocationPatch | undefined {
   const latitude = coordNumber(values.latitude);
   const longitude = coordNumber(values.longitude);
-  const addressPublic = values.address_public.trim();
-  const addressPrivate = values.address_private.trim();
-  if (latitude === null && longitude === null && !values.precision && !addressPublic && !addressPrivate
-    && !values.reveal_private_address) {
-    return undefined;
-  }
+  const address = values.address.trim();
+  if (latitude === null && longitude === null && !address) return undefined;
   return {
     ...(latitude !== null || longitude !== null ? { latitude: latitude ?? undefined, longitude: longitude ?? undefined } : {}),
-    ...(values.precision ? { precision: values.precision } : {}),
-    ...(addressPublic ? { address_public: addressPublic } : {}),
-    ...(addressPrivate ? { address_private: addressPrivate } : {}),
-    ...(values.reveal_private_address ? { reveal_private_address: true } : {}),
+    ...(address ? { address } : {}),
+    address_private: values.address_private,
   } as LocationPatch;
 }
 
@@ -250,41 +233,10 @@ function locationPatch(values: PropertyFormValues, initial: PropertyFormValues, 
     patch.latitude = latitude ?? null;
     patch.longitude = longitude ?? null;
   }
-  // Vaciar la precisión sin borrar coordenadas no es posible por contrato; la
-  // validación lo bloquea. Con coordenadas borradas el núcleo la limpia solo.
-  if (values.precision !== (initial.precision || '') && values.precision) patch.precision = values.precision;
-  const addressPublic = values.address_public.trim();
-  if (addressPublic !== initial.address_public.trim()) patch.address_public = addressPublic || null;
-  const addressPrivate = values.address_private.trim();
-  if (addressPrivate !== initial.address_private.trim()) patch.address_private = addressPrivate || null;
-  if (values.reveal_private_address !== initial.reveal_private_address) {
-    patch.reveal_private_address = values.reveal_private_address;
-  }
+  const address = values.address.trim();
+  if (address !== initial.address.trim()) patch.address = address || null;
+  if (values.address_private !== initial.address_private) patch.address_private = values.address_private;
   return Object.keys(patch).length > 0 ? (patch as LocationPatch) : undefined;
-}
-
-function createPlacement(values: PropertyFormValues): PlacementPatch | undefined {
-  if (values.kind !== 'unit') return undefined;
-  const floor = values.floor.trim() === '' ? undefined : Number(values.floor);
-  const tower = values.tower.trim();
-  if (floor === undefined && tower === '') return undefined;
-  return {
-    ...(floor !== undefined ? { floor } : {}),
-    ...(tower ? { tower } : {}),
-  } as PlacementPatch;
-}
-
-function placementPatch(values: PropertyFormValues, initial: PropertyFormValues): PlacementPatch | undefined {
-  if (values.kind !== 'unit') return undefined;
-  const patch: Record<string, unknown> = {};
-  const floor = values.floor.trim() === '' ? null : Number(values.floor);
-  const floor0 = initial.floor.trim() === '' ? null : Number(initial.floor);
-  if (floor !== floor0 && !(Number.isNaN(floor) && Number.isNaN(floor0))) {
-    patch.floor = floor; // null borra el piso capturado
-  }
-  const tower = values.tower.trim();
-  if (tower !== initial.tower.trim()) patch.tower = tower || null;
-  return Object.keys(patch).length > 0 ? (patch as PlacementPatch) : undefined;
 }
 
 type FinancialsSection = NonNullable<PropertyUpsertInput['financials']>;
@@ -375,8 +327,6 @@ export function buildCreateInput(values: PropertyFormValues): PropertyUpsertInpu
   };
   const location = createLocation(values);
   if (location) input.location = location;
-  const placement = createPlacement(values);
-  if (placement) input.placement = placement;
   if (!values.no_delivery) input.delivery = createDelivery(values);
   const financials = financialsSection(values.financials);
   if (financials) input.financials = financials;
@@ -406,8 +356,6 @@ export function buildEditInput(
   if (values.project_id !== initial.project_id) input.project_id = values.project_id || null;
   const location = locationPatch(values, initial, meta);
   if (location) input.location = location;
-  const placement = placementPatch(values, initial);
-  if (placement) input.placement = placement;
   const delivery = deliveryPatch(values, initial, meta);
   if (delivery !== undefined) input.delivery = delivery; // null limpia la entrega
   // Secciones completas: se envían solo si cambiaron; enviar `{operations: []}` o `[]` limpia el conjunto.
@@ -436,20 +384,6 @@ export function validateForm(
   if ((latitude === null) !== (longitude === null) || Number.isNaN(latitude) || Number.isNaN(longitude)) {
     errors.latitude = 'Captura latitud y longitud juntas, en grados decimales.';
     errors.longitude = errors.latitude;
-  }
-  const coords = latitude !== null && longitude !== null && !Number.isNaN(latitude) && !Number.isNaN(longitude);
-  if (!coords && values.precision) errors.precision = 'La precisión requiere coordenadas.';
-  if (coords && !values.precision && (initial.precision || '') && !meta.locationInherited) {
-    errors.precision = 'Para quitar la precisión, borra las coordenadas.';
-  }
-  if (values.reveal_private_address && !values.address_private.trim()) {
-    errors.reveal_private_address = 'Escribe primero la dirección privada para poder compartirla.';
-  }
-  if (values.kind === 'unit' && values.floor.trim() !== '') {
-    const floor = Number(values.floor);
-    if (!Number.isInteger(floor) || floor < -10 || floor > 300) {
-      errors.floor = 'El piso debe ser un número entero entre −10 y 300.';
-    }
   }
   if (!values.no_delivery && !meta.deliveryInherited) {
     if (!values.delivery_stage) errors.delivery_stage = 'Elige la etapa de entrega.';
@@ -486,12 +420,8 @@ const ISSUE_MESSAGES: Record<string, string> = {
   project_id: 'El proyecto no es válido.',
   latitude: 'Captura latitud y longitud juntas, en grados decimales.',
   longitude: 'Captura latitud y longitud juntas, en grados decimales.',
-  precision: 'La precisión requiere coordenadas.',
-  address_public: 'Máximo 500 caracteres.',
-  address_private: 'Máximo 500 caracteres.',
-  reveal_private_address: 'Para compartirla, escribe primero la dirección privada.',
-  floor: 'El piso debe ser un número entero entre −10 y 300.',
-  tower: 'La torre no puede pasar de 60 caracteres.',
+  address: 'Máximo 500 caracteres.',
+  address_private: 'La opción Dirección privada no es válida.',
   stage: 'Elige la etapa de entrega.',
   date: 'La fecha debe tener formato AAAA-MM-DD.',
   date_precision: 'La precisión de fecha requiere una fecha.',
@@ -511,9 +441,6 @@ export function issueMessages(error: z.ZodError): Record<string, string> {
 /** Mensajes específicos para los códigos del núcleo; el resto cae a friendlyError. */
 export function saveErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.reason === 'reveal_requires_private_address') {
-      return 'Para compartir la dirección privada, primero escríbela.';
-    }
     if (error.reason === 'invalid_parent') return 'La propiedad padre no es válida para este tipo.';
     if (error.reason === 'invalid_project_member') return 'Este tipo de propiedad no puede pertenecer a un proyecto.';
     if (error.reason === 'project_not_found') return 'El proyecto elegido ya no existe. Elige otro.';

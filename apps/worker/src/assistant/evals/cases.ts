@@ -17,7 +17,7 @@ export type GoldenProperty = {
   currency?: 'MXN' | 'EUR';
   /** Operation type of the price; default 'sale'. */
   operation?: 'sale' | 'rental';
-  /** Store the private address and let property_get return it. */
+  /** Store the address; a private one never reaches property_get's output. */
   revealAddress?: boolean;
   /** Seed a bedrooms spec; without it the property has no specs at all. */
   bedrooms?: number;

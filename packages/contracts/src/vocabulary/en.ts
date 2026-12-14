@@ -161,10 +161,5 @@ export const EN_VOCABULARY: Record<VocabularyKey, VocabularyEntry> = {
   'finish.white_shell': { label: 'white shell' },
   'finish.finished': { label: 'finished' },
 
-  'location_precision.exact': { label: 'exact' },
-  'location_precision.street': { label: 'street level' },
-  'location_precision.neighborhood': { label: 'neighborhood level' },
-  'location_precision.approximate': { label: 'approximate' },
-
   'entity.project': { label: 'project', plural: 'projects' },
 };
