@@ -577,6 +577,23 @@ export async function mergeProperties(
     }
   }
 
+  // Tras mover operaciones y cargos, el destino fusionado debe seguir cumpliendo la
+  // regla de cargos atados; lanzar aquí revierte el merge completo.
+  const [types, tied] = await Promise.all([
+    tx.selectDistinct({ type: propertyOperations.type }).from(propertyOperations).where(and(
+      eq(propertyOperations.propertyId, targetId), eq(propertyOperations.accountId, accountId),
+    )),
+    tx.select({ operationType: propertyCharges.operationType }).from(propertyCharges).where(and(
+      eq(propertyCharges.propertyId, targetId), eq(propertyCharges.accountId, accountId),
+    )),
+  ]);
+  const offered = new Set(types.map((row) => row.type));
+  for (const charge of tied) {
+    if (charge.operationType && !offered.has(charge.operationType)) {
+      throw new CommandError('invalid_input', 'charge_operation_missing');
+    }
+  }
+
   const sourceSpecs = await tx.select().from(propertySpecs)
     .where(and(eq(propertySpecs.accountId, accountId), eq(propertySpecs.propertyId, sourceId)));
   for (const spec of sourceSpecs) {

@@ -294,12 +294,13 @@ function buildCharges(charges: ChargeForm[]): ChargeInput[] {
   }));
 }
 
-/** La sección completa se reemplaza en el núcleo; sin filas no se envía. */
+/** La sección completa se reemplaza en el núcleo; sin filas no se envía. Los cargos
+ *  siempre viajan con la sección: borrar todos en edición debe enviar `charges: []`. */
 function financialsSection(operations: OperationForm[], charges: ChargeForm[]): FinancialsSection | undefined {
   if (operations.length === 0 && charges.length === 0) return undefined;
   return {
     operations: buildOperations(operations),
-    ...(charges.length > 0 ? { charges: buildCharges(charges) } : {}),
+    charges: buildCharges(charges),
   };
 }
 
@@ -398,7 +399,7 @@ export function buildEditInput(
   const financials = financialsSection(values.financials, values.charges);
   if (JSON.stringify(financials ?? null)
     !== JSON.stringify(financialsSection(initial.financials, initial.charges) ?? null)) {
-    input.financials = financials ?? { operations: [] };
+    input.financials = financials ?? { operations: [], charges: [] };
   }
   const specs = buildSpecs(values);
   if (JSON.stringify(specs) !== JSON.stringify(buildSpecs(initial))) input.specs = specs;

@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../db/client.ts';
 import { accountA, accountB, freshDb } from '../conversations/test-support.ts';
-import { outbox, projects } from '../db/schema.ts';
+import { outbox, projects, propertyCharges } from '../db/schema.ts';
 import { executeCommand, executeQuery } from '../index.ts';
+import { newId } from '../ids.ts';
 import type { CommandContext } from '../pipeline.ts';
 
 function context(accountId: string): CommandContext {
@@ -574,6 +575,31 @@ describe('inventory deep module', () => {
       active: boolean;
     };
     expect(archived.active).toBe(false);
+  });
+
+  it('rolls the merge back when the merged target keeps a charge tied to a missing operation', async () => {
+    const target = await executeCommand(db, 'property.upsert', house('MergeChargeTarget'), context(accountA)) as {
+      property_id: string;
+    };
+    const source = await executeCommand(db, 'property.upsert', house('MergeChargeSource', '2026-01-02T00:00:00Z'),
+      context(accountA)) as { property_id: string };
+
+    // Only reachable as drift: a rental deposit on a property that offers no rental.
+    await db.insert(propertyCharges).values({
+      id: newId(), accountId: accountA, propertyId: source.property_id,
+      kind: 'deposit', amount: '12000', currency: 'MXN', period: 'once', operationType: 'rental',
+    });
+
+    await expect(executeCommand(db, 'property.merge', {
+      property_id: target.property_id, source_property_id: source.property_id,
+    }, context(accountA))).rejects.toMatchObject({ code: 'invalid_input', message: 'charge_operation_missing' });
+
+    // the whole merge rolled back: the source stays active with its drift untouched
+    const archived = await executeQuery(db, 'property.get', { property_id: source.property_id }, context(accountA)) as {
+      active: boolean; financials: { charges: Array<{ kind: string }> };
+    };
+    expect(archived.active).toBe(true);
+    expect(archived.financials.charges.map((charge) => charge.kind)).toEqual(['deposit']);
   });
 
   it('accepts a unit under a development and refuses a house under a building', async () => {

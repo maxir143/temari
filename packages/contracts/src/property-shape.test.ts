@@ -101,6 +101,11 @@ describe('property shape', () => {
     expect(PropertyFinancials.safeParse({ operations: [], charges: [{ kind: 'maintenance_fee', amount: 2500, currency: 'MXN', period: 'month' }] }).success).toBe(true);
   });
 
+  it('rounds the charge amount to 2 decimals', () => {
+    expect(CanonicalCharge.parse({ kind: 'maintenance_fee', amount: 0.005, currency: 'MXN', period: 'month' }).amount).toBe(0.01);
+    expect(CanonicalCharge.parse({ kind: 'maintenance_fee', amount: 2500.333, currency: 'MXN', period: 'month' }).amount).toBe(2500.33);
+  });
+
   it('refuses duplicate charges by kind and operation', () => {
     const charges = [
       { kind: 'maintenance_fee', amount: 2500, currency: 'MXN', period: 'month' },
