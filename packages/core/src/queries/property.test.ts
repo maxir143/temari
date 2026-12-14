@@ -355,6 +355,50 @@ describe('property.brief', () => {
     expect(JSON.stringify(brief)).not.toContain('longitude');
   });
 
+  it('a private-address unit under a private-address parent serializes brief and card with no address, coordinates, metadata or external refs anywhere', async () => {
+    const dev = await executeCommand(db, 'property.upsert', {
+      external: { source: 'csv', external_id: 'brief-dev-private' },
+      kind: 'development',
+      use: 'residential',
+      name: 'Fraccionamiento',
+      active: true,
+      location: { latitude: 19.42, longitude: -99.16, address: 'Roma Norte, CDMX', address_private: true },
+    }, context(accountA)) as { property_id: string };
+    const child = await executeCommand(db, 'property.upsert', unit('brief-child-private', {
+      parent_id: dev.property_id,
+      location: { latitude: 19.43, longitude: -99.17, address: 'Av. Polanco 123', address_private: true },
+    }), context(accountA)) as { property_id: string };
+
+    const brief = await executeQuery(db, 'property.brief',
+      { property_id: child.property_id }, context(accountA)) as
+      { address: string | null; rollup: unknown };
+    expect(brief.address).toBeNull();
+    const briefJson = JSON.stringify(brief);
+    expect(briefJson).not.toContain('19.43');
+    expect(briefJson).not.toContain('-99.17');
+    expect(briefJson).not.toContain('latitude');
+    expect(briefJson).not.toContain('longitude');
+    expect(briefJson).not.toContain('metadata');
+    expect(briefJson).not.toContain('external');
+    expect(briefJson).not.toContain('Roma Norte');
+    expect(briefJson).not.toContain('Polanco');
+
+    const search = await executeQuery(db, 'property.search',
+      {}, context(accountA)) as { items: Array<{ name: string; address: string | null }> };
+    const card = search.items.find((item) => item.name === 'brief-child-private');
+    expect(card).toBeDefined();
+    expect(card?.address).toBeNull();
+    const cardJson = JSON.stringify(card);
+    expect(cardJson).not.toContain('19.43');
+    expect(cardJson).not.toContain('-99.17');
+    expect(cardJson).not.toContain('latitude');
+    expect(cardJson).not.toContain('longitude');
+    expect(cardJson).not.toContain('metadata');
+    expect(cardJson).not.toContain('external');
+    expect(cardJson).not.toContain('Roma Norte');
+    expect(cardJson).not.toContain('Polanco');
+  });
+
   it('an inactive property is not_found', async () => {
     const id = await executeCommand(db, 'property.upsert', unit('brief-closed', {
       active: false,
