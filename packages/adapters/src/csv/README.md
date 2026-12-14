@@ -16,7 +16,11 @@ subtype match (so `terreno`, `casa`, `edificio`, `desarrollo` and
 `subtype` and `use` resolve in `subtype.<kind>` / `use`; wording the vocabulary
 does not know is never a refusal — it is appended to the description.
 Spec numbers become `{ key, scope: 'unit', value }` specs (the unit is implied
-by the catalog), operation prices move under `financials.operations`, and
+by the catalog), operation prices move under `financials.operations`, the
+maintenance fee becomes a monthly `maintenance_fee` charge (with its own
+currency, else the sale or rental currency of the same row; with neither the
+charge is skipped because a charge cannot carry a currency the row does not
+state), and
 coordinates land under `location` (a lone coordinate is dropped; both or
 none). The `active` target maps the vendor status to the flag: active words
 (`disponible`, `activo`, `available`, …) set it true, any other non-empty value

@@ -190,6 +190,19 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
     operations.push({ type, price, currency, price_basis: 'total' });
   }
 
+  // The fee maps to a monthly maintenance_fee charge; without its own currency it
+  // borrows the sale (or rental) currency of the same row, and with neither it is skipped.
+  const charges: NonNullable<PropertyInput['financials']>['charges'] = [];
+  const fee = record(financials?.maintenance_fee);
+  const feeAmount = numberValue(fee?.amount);
+  if (feeAmount !== undefined) {
+    const ownCurrency = textValue(fee?.currency)?.toUpperCase();
+    const currency = ownCurrency && ownCurrency.length === 3 ? ownCurrency : operations[0]?.currency;
+    if (currency) {
+      charges.push({ kind: 'maintenance_fee', amount: feeAmount, currency, period: 'month' });
+    }
+  }
+
   const specValues = record(values.specs);
   const specs: NonNullable<PropertyInput['specs']> = [];
   for (const key of SPEC_PATHS) {
@@ -233,7 +246,9 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
     // Empty/missing omits the flag: an update keeps the stored one, a creation defaults to inactive.
     ...(activeText !== undefined ? { active: ACTIVE_WORDS.has(activeText.toLowerCase()) } : {}),
     ...(Object.keys(location).length > 0 ? { location } : {}),
-    ...(operations.length > 0 ? { financials: { operations } } : {}),
+    ...(operations.length > 0 || charges.length > 0
+      ? { financials: { operations, ...(charges.length > 0 ? { charges } : {}) } }
+      : {}),
     ...(specs.length > 0 ? { specs } : {}),
   };
 }

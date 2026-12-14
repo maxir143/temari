@@ -26,8 +26,15 @@ export const ES_ES_VOCABULARY: Partial<Record<VocabularyKey, VocabularyEntry>> =
   'spec.visitor_parking': { label: 'aparcamiento para visitas' },
   'spec.padel_court': { label: 'pista de pádel' },
   'spec.tennis_court': { label: 'pista de tenis' },
-  'spec.maintenance_fee': { label: 'gastos de comunidad' },
-  'spec.property_tax': { label: 'IBI', aliases: ['impuesto sobre bienes inmuebles'] },
+
+  'charge.maintenance_fee': { label: 'gastos de comunidad' },
+  'charge.property_tax': { label: 'IBI', aliases: ['impuesto sobre bienes inmuebles'] },
+  'charge.deposit': { label: 'fianza' },
+  'charge.agency_fee': { label: 'honorarios de agencia' },
+  'charge_period.once': { label: 'pago único' },
+  'charge_period.month': { label: 'mensual' },
+  'charge_period.quarter': { label: 'trimestral' },
+  'charge_period.year': { label: 'anual' },
 
   'operation.rental': { label: 'alquiler' },
 

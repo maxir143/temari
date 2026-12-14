@@ -25,6 +25,8 @@ export const CSV_HEADER_SYNONYMS: Record<string, readonly string[]> = {
   'financials.sale.currency': ['moneda', 'moneda venta', 'currency'],
   'financials.rental.price': ['precio renta', 'precio alquiler', 'rent price'],
   'financials.rental.currency': ['moneda renta', 'moneda alquiler', 'rent currency'],
+  'financials.maintenance_fee.amount': ['mantenimiento', 'cuota mantenimiento', 'gastos de comunidad'],
+  'financials.maintenance_fee.currency': ['moneda mantenimiento', 'moneda cuota mantenimiento'],
   'specs.bedrooms': ['recamaras', 'dormitorios', 'habitaciones'],
   'specs.bathrooms': ['banos', 'banos completos'],
   'specs.half_bathrooms': ['medios banos', 'medio bano', 'aseos'],

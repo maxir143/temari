@@ -611,23 +611,22 @@ export function PropertyForm({ mode, propertyId, prefill }: {
 
         <FinancialsEditor
           operations={values.financials}
+          charges={values.charges}
           currency={values.specCurrency}
           label={label}
           errors={fieldErrors}
           error={fieldErrors.financials}
           onChange={(financials) => update({ financials })}
+          onChargesChange={(charges) => update({ charges })}
         />
         <SpecsEditor
           kind={values.kind}
           specs={values.specs}
-          specPeriods={values.specPeriods}
-          specCurrencies={values.specCurrencies}
           inherited={meta.inheritedSpecs}
           currency={values.specCurrency}
           label={label}
           error={fieldErrors.specs}
           onSpecChange={(specs) => update({ specs })}
-          onPeriodChange={(specPeriods) => update({ specPeriods })}
         />
 
         {(mutation.isError || saved) && (

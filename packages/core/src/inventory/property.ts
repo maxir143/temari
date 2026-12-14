@@ -5,7 +5,7 @@ import {
 import { and, asc, eq, or, sql, type SQL } from 'drizzle-orm';
 import type { z } from 'zod';
 import {
-  projects, properties, propertyExternalRefs, propertyOperations, propertySpecs,
+  projects, properties, propertyCharges, propertyExternalRefs, propertyOperations, propertySpecs,
 } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
@@ -98,7 +98,7 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     return {
       output: {
         property_id: propertyId, created: false, updated: false,
-        operations_written: 0, specs_written: 0,
+        operations_written: 0, charges_written: 0, specs_written: 0,
       },
       events: [],
     };
@@ -228,6 +228,56 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     }
   }
 
+  let chargesWritten = 0;
+  if (!lifecycleScope && input.financials?.charges) {
+    const next = input.financials.charges.map((charge) => ({
+      kind: charge.kind, amount: String(charge.amount), currency: charge.currency,
+      period: charge.period, operation_type: charge.operation ?? null,
+    })).sort((a, b) => canonicalHash(a).localeCompare(canonicalHash(b)));
+    const current = (await tx.select({
+      kind: propertyCharges.kind, amount: propertyCharges.amount,
+      currency: propertyCharges.currency, period: propertyCharges.period,
+      operationType: propertyCharges.operationType,
+    }).from(propertyCharges).where(and(
+      eq(propertyCharges.propertyId, propertyId), eq(propertyCharges.accountId, accountId),
+    ))).map((row) => ({
+      kind: row.kind, amount: String(Number(row.amount)), currency: row.currency,
+      period: row.period, operation_type: row.operationType,
+    })).sort((a, b) => canonicalHash(a).localeCompare(canonicalHash(b)));
+    if (canonicalHash(current) !== canonicalHash(next)) {
+      await tx.delete(propertyCharges).where(and(
+        eq(propertyCharges.propertyId, propertyId), eq(propertyCharges.accountId, accountId),
+      ));
+      if (next.length > 0) {
+        await tx.insert(propertyCharges).values(next.map((charge) => ({
+          id: newId(), accountId, propertyId,
+          kind: charge.kind, amount: charge.amount, currency: charge.currency,
+          period: charge.period, operationType: charge.operation_type,
+        })));
+      }
+      fields.push('charges');
+      chargesWritten = next.length;
+    }
+  }
+  // A tied charge must match an operation the property still offers after the write;
+  // throwing here rolls the whole command back, operations included.
+  if (!lifecycleScope && input.financials) {
+    const [types, tied] = await Promise.all([
+      tx.selectDistinct({ type: propertyOperations.type }).from(propertyOperations).where(and(
+        eq(propertyOperations.propertyId, propertyId), eq(propertyOperations.accountId, accountId),
+      )),
+      tx.select({ operationType: propertyCharges.operationType }).from(propertyCharges).where(and(
+        eq(propertyCharges.propertyId, propertyId), eq(propertyCharges.accountId, accountId),
+      )),
+    ]);
+    const offered = new Set(types.map((row) => row.type));
+    for (const charge of tied) {
+      if (charge.operationType && !offered.has(charge.operationType)) {
+        throw new CommandError('invalid_input', 'charge_operation_missing');
+      }
+    }
+  }
+
   let specsWritten = 0;
   if (!lifecycleScope && input.specs) {
     const next = input.specs.map((spec) => ({
@@ -302,6 +352,7 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
       created: false,
       updated: fields.length > 0,
       operations_written: operationsWritten,
+      charges_written: chargesWritten,
       specs_written: specsWritten,
     },
     events,
@@ -362,6 +413,19 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
       terms: op.terms ?? null,
     })));
   }
+  if (input.financials?.charges?.length) {
+    const offered = new Set(input.financials.operations.map((op) => op.type));
+    for (const charge of input.financials.charges) {
+      if (charge.operation && !offered.has(charge.operation)) {
+        throw new CommandError('invalid_input', 'charge_operation_missing');
+      }
+    }
+    await tx.insert(propertyCharges).values(input.financials.charges.map((charge) => ({
+      id: newId(), accountId, propertyId, kind: charge.kind,
+      amount: String(charge.amount), currency: charge.currency,
+      period: charge.period, operationType: charge.operation ?? null,
+    })));
+  }
   if (input.specs?.length) {
     await tx.insert(propertySpecs).values(input.specs.map((spec) => ({
       id: newId(), accountId, propertyId, scope: spec.scope, key: spec.key,
@@ -382,6 +446,7 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     output: {
       property_id: propertyId, created: true, updated: false,
       operations_written: input.financials?.operations.length ?? 0,
+      charges_written: input.financials?.charges?.length ?? 0,
       specs_written: input.specs?.length ?? 0,
     },
     events: [{
@@ -480,6 +545,38 @@ export async function mergeProperties(
     }
   }
 
+  const sourceCharges = await tx.select().from(propertyCharges)
+    .where(and(eq(propertyCharges.accountId, accountId), eq(propertyCharges.propertyId, sourceId)));
+  for (const charge of sourceCharges) {
+    // one charge per kind and tied operation; an untied charge conflicts only with an untied one
+    const conflictFilter = charge.operationType === null
+      ? and(
+        eq(propertyCharges.accountId, accountId),
+        eq(propertyCharges.propertyId, targetId),
+        eq(propertyCharges.kind, charge.kind),
+        sql`${propertyCharges.operationType} is null`,
+      )
+      : and(
+        eq(propertyCharges.accountId, accountId),
+        eq(propertyCharges.propertyId, targetId),
+        eq(propertyCharges.kind, charge.kind),
+        eq(propertyCharges.operationType, charge.operationType),
+      );
+    const [conflict] = await tx.select().from(propertyCharges).where(conflictFilter).limit(1);
+    if (!conflict) {
+      await tx.update(propertyCharges).set({ propertyId: targetId, updatedAt: new Date() })
+        .where(eq(propertyCharges.id, charge.id));
+    } else if (charge.updatedAt > conflict.updatedAt) {
+      await tx.update(propertyCharges).set({
+        amount: charge.amount, currency: charge.currency, period: charge.period,
+        updatedAt: new Date(),
+      }).where(eq(propertyCharges.id, conflict.id));
+      await tx.delete(propertyCharges).where(eq(propertyCharges.id, charge.id));
+    } else {
+      await tx.delete(propertyCharges).where(eq(propertyCharges.id, charge.id));
+    }
+  }
+
   const sourceSpecs = await tx.select().from(propertySpecs)
     .where(and(eq(propertySpecs.accountId, accountId), eq(propertySpecs.propertyId, sourceId)));
   for (const spec of sourceSpecs) {
@@ -533,10 +630,14 @@ export async function loadProperty(tx: Tx, accountId: string, propertyId: string
     deliveryDatePrecision: properties.deliveryDatePrecision,
     deliveryFinish: properties.deliveryFinish,
   };
-  const [ops, specs, refs, parentRows] = await Promise.all([
+  const [ops, charges, specs, refs, parentRows] = await Promise.all([
     tx.select().from(propertyOperations)
       .where(and(eq(propertyOperations.propertyId, propertyId), eq(propertyOperations.accountId, accountId)))
       .orderBy(asc(propertyOperations.type), asc(propertyOperations.rentalPeriod)),
+    // charges never inherit: a building's fee per unit differs by unit
+    tx.select().from(propertyCharges)
+      .where(and(eq(propertyCharges.propertyId, propertyId), eq(propertyCharges.accountId, accountId)))
+      .orderBy(asc(propertyCharges.kind), asc(propertyCharges.operationType)),
     tx.select().from(propertySpecs).where(and(
       eq(propertySpecs.accountId, accountId),
       or(
@@ -584,6 +685,10 @@ export async function loadProperty(tx: Tx, accountId: string, propertyId: string
       type: op.type, price: Number(op.price), currency: op.currency,
       price_basis: op.priceBasis, rental_period: op.rentalPeriod,
       includes: op.includes, financing: op.financing, terms: op.terms,
+    })),
+    charges: charges.map((charge) => ({
+      kind: charge.kind, amount: Number(charge.amount), currency: charge.currency,
+      period: charge.period, operation: charge.operationType,
     })),
     specs: specs.map((spec) => ({
       scope: spec.scope, key: spec.key,

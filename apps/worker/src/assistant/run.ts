@@ -76,8 +76,8 @@ function deliveryDateLabel(date: string | null, precision: string | null, locale
       : `Q${quarter} ${year}`;
   }
   return new Intl.DateTimeFormat(locale, precision === 'month'
-    ? { month: 'long', year: 'numeric' }
-    : { day: 'numeric', month: 'long', year: 'numeric' },
+    ? { month: 'long', year: 'numeric', timeZone: 'UTC' }
+    : { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' },
   ).format(new Date(Date.UTC(year, month - 1, day)));
 }
 
@@ -407,6 +407,15 @@ export async function runAssistant(
             includes: operation.includes.map((item) => label(`includes.${item}`) ?? item),
             financing: operation.financing.map((item) => label(`financing.${item}`) ?? item),
             terms: operation.terms,
+          })),
+          charges: found.financials.charges.map((charge) => ({
+            kind: charge.kind,
+            kind_label: label(`charge.${charge.kind}`) ?? charge.kind,
+            amount: charge.amount,
+            currency: charge.currency,
+            period: charge.period,
+            period_label: label(`charge_period.${charge.period}`) ?? charge.period,
+            operation: charge.operation,
           })),
         },
         specs: found.specs.map((spec) => ({

@@ -110,6 +110,97 @@ describe('inventory deep module', () => {
     expect(stored.specs).toEqual([]);
   });
 
+  it('round-trips charges through property.get', async () => {
+    const financials = {
+      operations: [{ type: 'rental' as const, price: 12000, currency: 'MXN' }],
+      charges: [
+        { kind: 'maintenance_fee' as const, amount: 2500, currency: 'MXN', period: 'month' as const },
+        { kind: 'deposit' as const, amount: 12000, currency: 'MXN', period: 'once' as const, operation: 'rental' as const },
+      ],
+    };
+    const first = await executeCommand(db, 'property.upsert', {
+      ...house('Charges', '2026-01-01T00:00:00Z'),
+      financials,
+    }, context(accountA)) as { property_id: string; charges_written: number };
+    expect(first.charges_written).toBe(2);
+
+    const stored = await executeQuery(db, 'property.get', {
+      property_id: first.property_id,
+    }, context(accountA)) as { financials: { charges: Array<Record<string, unknown>> } };
+    expect(stored.financials.charges).toEqual([
+      { kind: 'deposit', amount: 12000, currency: 'MXN', period: 'once', operation: 'rental' },
+      { kind: 'maintenance_fee', amount: 2500, currency: 'MXN', period: 'month', operation: null },
+    ]);
+  });
+
+  it('keeps charges when financials omits them and replaces the set when sent', async () => {
+    const charges = [{ kind: 'maintenance_fee' as const, amount: 2500, currency: 'MXN', period: 'month' as const }];
+    const first = await executeCommand(db, 'property.upsert', {
+      ...house('KeepCharges', '2026-01-01T00:00:00Z'),
+      financials: {
+        operations: [{ type: 'sale' as const, price: 2500000, currency: 'MXN' }],
+        charges,
+      },
+    }, context(accountA)) as { property_id: string };
+
+    await executeCommand(db, 'property.upsert', {
+      ...house('KeepCharges', '2026-01-02T00:00:00Z'),
+      property_id: first.property_id,
+      financials: { operations: [{ type: 'sale' as const, price: 2600000, currency: 'MXN' }] },
+    }, context(accountA));
+    const kept = await executeQuery(db, 'property.get', {
+      property_id: first.property_id,
+    }, context(accountA)) as { financials: { charges: unknown[] } };
+    expect(kept.financials.charges).toHaveLength(1);
+
+    await executeCommand(db, 'property.upsert', {
+      ...house('KeepCharges', '2026-01-03T00:00:00Z'),
+      property_id: first.property_id,
+      financials: {
+        operations: [{ type: 'sale' as const, price: 2600000, currency: 'MXN' }],
+        charges: [{ kind: 'property_tax' as const, amount: 8000, currency: 'MXN', period: 'year' as const }],
+      },
+    }, context(accountA));
+    const replaced = await executeQuery(db, 'property.get', {
+      property_id: first.property_id,
+    }, context(accountA)) as { financials: { charges: Array<{ kind: string }> } };
+    expect(replaced.financials.charges.map((charge) => charge.kind)).toEqual(['property_tax']);
+  });
+
+  it('refuses a charge tied to an operation the property does not offer', async () => {
+    await expect(executeCommand(db, 'property.upsert', {
+      ...house('DepositOnSale', '2026-01-01T00:00:00Z'),
+      financials: {
+        operations: [{ type: 'sale' as const, price: 2500000, currency: 'MXN' }],
+        charges: [{ kind: 'deposit' as const, amount: 12000, currency: 'MXN', period: 'once' as const, operation: 'rental' as const }],
+      },
+    }, context(accountA))).rejects.toMatchObject({ code: 'invalid_input', message: 'charge_operation_missing' });
+  });
+
+  it('never inherits charges from the parent', async () => {
+    const parent = await executeCommand(db, 'property.upsert', {
+      ...house('FeeBuilding', '2026-01-01T00:00:00Z'),
+      kind: 'building' as const,
+      subtype: 'residential' as const,
+      financials: {
+        operations: [{ type: 'rental' as const, price: 12000, currency: 'MXN' }],
+        charges: [{ kind: 'maintenance_fee' as const, amount: 2500, currency: 'MXN', period: 'month' as const }],
+      },
+    }, context(accountA)) as { property_id: string };
+    const unit = await executeCommand(db, 'property.upsert', {
+      external: { source: 'csv' as const, external_id: 'eb-fee-unit' },
+      kind: 'unit' as const,
+      parent_id: parent.property_id,
+      name: 'Fee unit',
+      financials: { operations: [{ type: 'rental' as const, price: 15000, currency: 'MXN' }] },
+    }, context(accountA)) as { property_id: string };
+
+    const stored = await executeQuery(db, 'property.get', {
+      property_id: unit.property_id,
+    }, context(accountA)) as { financials: { charges: unknown[] } };
+    expect(stored.financials.charges).toEqual([]);
+  });
+
   it('ignores a stale replay from a second external ref', async () => {
     const first = await executeCommand(db, 'property.upsert',
       house('Multi', '2026-01-03T00:00:00Z'), context(accountA)) as { property_id: string };

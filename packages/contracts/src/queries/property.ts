@@ -6,6 +6,8 @@ import {
   SpecScope,
 } from '../common.ts';
 import {
+  CHARGE_KINDS,
+  CHARGE_PERIODS,
   DELIVERY_DATE_PRECISIONS,
   DELIVERY_FINISHES,
   DELIVERY_STAGES,
@@ -98,6 +100,13 @@ export const propertyGet = {
         includes: z.array(z.string()),
         financing: z.array(z.string()),
         terms: z.string().nullable(),
+      })),
+      charges: z.array(z.object({
+        kind: z.enum(CHARGE_KINDS),
+        amount: z.number(),
+        currency: z.string(),
+        period: z.enum(CHARGE_PERIODS),
+        operation: OperationType.nullable(),
       })),
     }),
     specs: z.array(z.object({

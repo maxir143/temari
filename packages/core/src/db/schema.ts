@@ -767,6 +767,32 @@ export const propertySpecs = pgTable(
   ],
 );
 
+export const propertyCharges = pgTable(
+  'property_charges',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id').notNull().references(() => accounts.id),
+    propertyId: uuid('property_id').notNull().references(() => properties.id),
+    kind: text('kind').notNull(),
+    amount: numeric('amount', { precision: 14, scale: 2 }).notNull(),
+    currency: text('currency').notNull(),
+    period: text('period').notNull(),
+    operationType: text('operation_type'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('property_charges_kind_check', sql`${t.kind} in ('maintenance_fee', 'property_tax', 'deposit', 'agency_fee')`),
+    check('property_charges_period_check', sql`${t.period} in ('once', 'month', 'quarter', 'year')`),
+    check('property_charges_operation_type_check', sql`${t.operationType} is null or ${t.operationType} in ('sale', 'rental')`),
+    check('property_charges_amount_check', sql`${t.amount} >= 0`),
+    check('property_charges_currency_check', sql`length(${t.currency}) = 3`),
+    unique('property_charges_property_kind_operation_key')
+      .on(t.propertyId, t.kind, t.operationType)
+      .nullsNotDistinct(),
+  ],
+);
+
 export const propertyExternalRefs = pgTable(
   'property_external_refs',
   {

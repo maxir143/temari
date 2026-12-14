@@ -2,6 +2,8 @@ import { z } from 'zod';
 import { OperationType, SpecScope } from '../common.ts';
 import {
   CANONICAL_PROPERTY_KINDS,
+  CHARGE_KINDS,
+  CHARGE_PERIODS,
   DELIVERY_DATE_PRECISIONS,
   DELIVERY_FINISHES,
   DELIVERY_STAGES,
@@ -36,6 +38,8 @@ type SpecKeys = `spec.${SpecKey}`;
 type SpecValueKeys = {
   [K in EnumSpecKey & string]: `spec.${K}.${(typeof SPEC_CATALOG)[K]['values'][number] & string}`;
 }[EnumSpecKey & string];
+type ChargeKindKeys = `charge.${(typeof CHARGE_KINDS)[number]}`;
+type ChargePeriodKeys = `charge_period.${(typeof CHARGE_PERIODS)[number]}`;
 type OperationKeys = `operation.${(typeof OperationType.options)[number]}`;
 type PriceBasisKeys = `price_basis.${(typeof PRICE_BASES)[number]}`;
 type RentalPeriodKeys = `rental_period.${(typeof RENTAL_PERIODS)[number]}`;
@@ -53,6 +57,8 @@ export type VocabularyKey =
   | ScopeKeys
   | SpecKeys
   | SpecValueKeys
+  | ChargeKindKeys
+  | ChargePeriodKeys
   | OperationKeys
   | PriceBasisKeys
   | RentalPeriodKeys
@@ -74,6 +80,8 @@ const ALL_KEYS = [
   ...(Object.entries(SPEC_CATALOG) as [SpecKey, { type: string; values?: readonly string[] }][]).flatMap(
     ([key, entry]) =>
       (entry.type === 'enum' ? (entry.values ?? []).map((value) => `spec.${key}.${value}` as VocabularyKey) : [])),
+  ...CHARGE_KINDS.map((kind) => `charge.${kind}`),
+  ...CHARGE_PERIODS.map((period) => `charge_period.${period}`),
   ...OperationType.options.map((operation) => `operation.${operation}`),
   ...PRICE_BASES.map((basis) => `price_basis.${basis}`),
   ...RENTAL_PERIODS.map((period) => `rental_period.${period}`),

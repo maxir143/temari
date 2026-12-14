@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   CANONICAL_PROPERTY_KINDS,
+  CanonicalCharge,
   CanonicalSpecInput,
   deliveryPeriodEnd,
   PropertyKind,
@@ -89,13 +90,38 @@ describe('property shape', () => {
     expect(CanonicalSpecInput.safeParse({ key: 'condition', scope: 'unit', value: 'broken' }).success).toBe(false);
   });
 
-  it('uppercases a lowercase money currency', () => {
-    const parsed = CanonicalSpecInput.parse({ key: 'maintenance_fee', scope: 'unit', value: 1500, unit: 'mxn/month' });
-    expect(parsed.unit).toBe('MXN/month');
+  it('refuses the removed money spec keys', () => {
+    expect(CanonicalSpecInput.safeParse({ key: 'maintenance_fee', scope: 'unit', value: 1500 }).success).toBe(false);
+    expect(CanonicalSpecInput.safeParse({ key: 'property_tax', scope: 'unit', value: 8000 }).success).toBe(false);
   });
 
-  it('refuses a money unit per week', () => {
-    expect(CanonicalSpecInput.safeParse({ key: 'maintenance_fee', scope: 'unit', value: 1500, unit: 'MXN/week' }).success).toBe(false);
+  it('parses a valid charge and uppercases the currency', () => {
+    const parsed = CanonicalCharge.parse({ kind: 'deposit', amount: 15000, currency: 'mxn', period: 'once', operation: 'rental' });
+    expect(parsed).toEqual({ kind: 'deposit', amount: 15000, currency: 'MXN', period: 'once', operation: 'rental' });
+    expect(PropertyFinancials.safeParse({ operations: [], charges: [{ kind: 'maintenance_fee', amount: 2500, currency: 'MXN', period: 'month' }] }).success).toBe(true);
+  });
+
+  it('refuses duplicate charges by kind and operation', () => {
+    const charges = [
+      { kind: 'maintenance_fee', amount: 2500, currency: 'MXN', period: 'month' },
+      { kind: 'maintenance_fee', amount: 3000, currency: 'MXN', period: 'month' },
+    ];
+    expect(PropertyFinancials.safeParse({ operations: [], charges }).success).toBe(false);
+  });
+
+  it('allows the same kind tied to sale and rental', () => {
+    const charges = [
+      { kind: 'agency_fee', amount: 10000, currency: 'MXN', period: 'once', operation: 'sale' },
+      { kind: 'agency_fee', amount: 5000, currency: 'MXN', period: 'once', operation: 'rental' },
+    ];
+    expect(PropertyFinancials.safeParse({ operations: [], charges }).success).toBe(true);
+  });
+
+  it('refuses a charge outside its closed lists or bounds', () => {
+    expect(CanonicalCharge.safeParse({ kind: 'tip', amount: 100, currency: 'MXN', period: 'month' }).success).toBe(false);
+    expect(CanonicalCharge.safeParse({ kind: 'deposit', amount: 100, currency: 'MXN', period: 'week' }).success).toBe(false);
+    expect(CanonicalCharge.safeParse({ kind: 'deposit', amount: -1, currency: 'MXN', period: 'once' }).success).toBe(false);
+    expect(CanonicalCharge.safeParse({ kind: 'deposit', amount: 1, currency: 'MXN', period: 'once', operation: 'swap' }).success).toBe(false);
   });
 
   it('refuses usage weeks outside 1..52', () => {

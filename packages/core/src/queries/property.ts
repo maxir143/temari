@@ -119,7 +119,7 @@ export const propertyGetHandler: QueryHandler = async (tx, input, ctx) => {
       finish: found.delivery.finish,
       inherited: found.delivery.inherited,
     },
-    financials: { operations: found.operations },
+    financials: { operations: found.operations, charges: found.charges },
     specs: found.specs,
     external_refs: found.external_refs,
   };

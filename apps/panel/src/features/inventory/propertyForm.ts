@@ -22,6 +22,15 @@ export type OperationForm = {
   terms: string;
 };
 
+/** Fila del editor de cargos: `operation` '' = aplica a cualquier oferta. */
+export type ChargeForm = {
+  kind: string;
+  amount: string;
+  currency: string;
+  period: string;
+  operation: string;
+};
+
 export type PropertyFormValues = {
   kind: 'terrain' | 'house' | 'building' | 'unit' | 'development';
   parent_id: string;
@@ -45,10 +54,8 @@ export type PropertyFormValues = {
   delivery_quarter: string;
   delivery_finish: string;
   financials: OperationForm[];
+  charges: ChargeForm[];
   specs: Record<string, string>;
-  specPeriods: Record<string, string>;
-  /** Moneda propia de cada característica de dinero; `specCurrency` es solo el valor por defecto. */
-  specCurrencies: Record<string, string>;
   specCurrency: string;
 };
 
@@ -73,7 +80,7 @@ export const CREATE_META: PropertyFormMeta = {
 
 /** Mensajes de sección para los safeParse de contratos antes de enviar. */
 export const FINANCIALS_SECTION_ERROR
-  = 'Revisa las operaciones: precio entre 0 y 1 000 000 000, moneda de 3 letras y sin repetir tipo y periodo.';
+  = 'Revisa las operaciones y cargos: montos entre 0 y 1 000 000 000, moneda de 3 letras y sin repetir tipo y operación.';
 export const SPECS_SECTION_ERROR
   = 'Revisa las características: hay valores vacíos, incompletos o fuera de rango.';
 
@@ -129,9 +136,8 @@ export function emptyFormState(): PropertyFormValues {
     delivery_quarter: '',
     delivery_finish: '',
     financials: [],
+    charges: [],
     specs: {},
-    specPeriods: {},
-    specCurrencies: {},
     specCurrency: '',
   };
 }
@@ -177,10 +183,15 @@ export function stateFromProperty(property: PropertyGet, fallbackCurrency: strin
       terms: operation.terms ?? '',
     })),
     specs: {},
-    specPeriods: {},
-    specCurrencies: {},
     specCurrency: '',
   };
+  values.charges = property.financials.charges.map((charge) => ({
+    kind: charge.kind,
+    amount: String(charge.amount),
+    currency: charge.currency,
+    period: charge.period,
+    operation: charge.operation ?? '',
+  }));
   let specCurrency = fallbackCurrency;
   for (const spec of property.specs) {
     if (spec.inherited) continue;
@@ -190,11 +201,6 @@ export function stateFromProperty(property: PropertyGet, fallbackCurrency: strin
       if (spec.value === true) values.specs[spec.key] = 'true';
     } else {
       values.specs[spec.key] = String(spec.value);
-      if (entry.type === 'money' && spec.unit && /^[A-Za-z]{3}\//.test(spec.unit)) {
-        specCurrency = spec.unit.slice(0, 3).toUpperCase();
-        values.specCurrencies[spec.key] = specCurrency;
-        values.specPeriods[spec.key] = spec.unit.endsWith('/year') ? 'year' : 'month';
-      }
     }
   }
   values.specCurrency = specCurrency;
@@ -260,6 +266,7 @@ function locationPatch(values: PropertyFormValues, initial: PropertyFormValues, 
 }
 
 type FinancialsSection = NonNullable<PropertyUpsertInput['financials']>;
+type ChargeInput = NonNullable<FinancialsSection['charges']>[number];
 type SpecInput = NonNullable<PropertyUpsertInput['specs']>[number];
 
 function buildOperations(operations: OperationForm[]): FinancialsSection['operations'] {
@@ -277,10 +284,23 @@ function buildOperations(operations: OperationForm[]): FinancialsSection['operat
   }));
 }
 
+function buildCharges(charges: ChargeForm[]): ChargeInput[] {
+  return charges.map((charge) => ({
+    kind: charge.kind as ChargeInput['kind'],
+    amount: Number(charge.amount),
+    currency: charge.currency.trim().toUpperCase(),
+    period: charge.period as ChargeInput['period'],
+    ...(charge.operation ? { operation: charge.operation as 'sale' | 'rental' } : {}),
+  }));
+}
+
 /** La sección completa se reemplaza en el núcleo; sin filas no se envía. */
-function financialsSection(operations: OperationForm[]): FinancialsSection | undefined {
-  if (operations.length === 0) return undefined;
-  return { operations: buildOperations(operations) };
+function financialsSection(operations: OperationForm[], charges: ChargeForm[]): FinancialsSection | undefined {
+  if (operations.length === 0 && charges.length === 0) return undefined;
+  return {
+    operations: buildOperations(operations),
+    ...(charges.length > 0 ? { charges: buildCharges(charges) } : {}),
+  };
 }
 
 function buildSpecs(values: PropertyFormValues): SpecInput[] {
@@ -292,11 +312,7 @@ function buildSpecs(values: PropertyFormValues): SpecInput[] {
     const base = { key: key as keyof typeof SPEC_CATALOG, scope };
     if (entry.type === 'bool') out.push({ ...base, value: true });
     else if (entry.type === 'enum') out.push({ ...base, value: raw });
-    else if (entry.type === 'money') {
-      const period = values.specPeriods[key] === 'year' ? 'year' : 'month';
-      const currency = values.specCurrencies[key] || values.specCurrency;
-      out.push({ ...base, value: Number(raw), unit: `${currency}/${period}` });
-    } else out.push({ ...base, value: Number(raw) });
+    else out.push({ ...base, value: Number(raw) });
   }
   return out;
 }
@@ -348,7 +364,7 @@ export function buildCreateInput(values: PropertyFormValues): PropertyUpsertInpu
   const location = createLocation(values);
   if (location) input.location = location;
   if (!values.no_delivery) input.delivery = createDelivery(values);
-  const financials = financialsSection(values.financials);
+  const financials = financialsSection(values.financials, values.charges);
   if (financials) input.financials = financials;
   const specs = buildSpecs(values);
   if (specs.length > 0) input.specs = specs;
@@ -379,8 +395,9 @@ export function buildEditInput(
   const delivery = deliveryPatch(values, initial, meta);
   if (delivery !== undefined) input.delivery = delivery; // null limpia la entrega
   // Secciones completas: se envían solo si cambiaron; enviar `{operations: []}` o `[]` limpia el conjunto.
-  const financials = financialsSection(values.financials);
-  if (JSON.stringify(financials ?? null) !== JSON.stringify(financialsSection(initial.financials) ?? null)) {
+  const financials = financialsSection(values.financials, values.charges);
+  if (JSON.stringify(financials ?? null)
+    !== JSON.stringify(financialsSection(initial.financials, initial.charges) ?? null)) {
     input.financials = financials ?? { operations: [] };
   }
   const specs = buildSpecs(values);
@@ -427,6 +444,22 @@ export function validateForm(
     if (seenOperations.has(id)) errors[`fin${index}-type`] = 'Ya hay una operación igual: solo una por tipo y periodo.';
     seenOperations.add(id);
   });
+  values.charges.forEach((charge, index) => {
+    const amount = charge.amount.trim() === '' ? Number.NaN : Number(charge.amount);
+    if (Number.isNaN(amount) || amount < 0 || amount > 1_000_000_000) {
+      errors[`charge${index}-amount`] = 'Captura el monto como número (0 a 1 000 000 000).';
+    }
+    if (!/^[A-Za-z]{3}$/.test(charge.currency.trim())) {
+      errors[`charge${index}-currency`] = 'La moneda debe ser de 3 letras, p. ej. MXN.';
+    }
+  });
+  // Único por tipo y operación atada ('' = cualquier oferta), la misma regla del contrato.
+  const seenCharges = new Set<string>();
+  values.charges.forEach((charge, index) => {
+    const id = `${charge.kind}/${charge.operation || 'any'}`;
+    if (seenCharges.has(id)) errors[`charge${index}-kind`] = 'Ya hay un cargo igual: solo uno por tipo y operación.';
+    seenCharges.add(id);
+  });
   return errors;
 }
 
@@ -446,6 +479,9 @@ const ISSUE_MESSAGES: Record<string, string> = {
   date: 'La fecha debe tener formato AAAA-MM-DD.',
   date_precision: 'La precisión de fecha requiere una fecha.',
   finish: 'El acabado no es válido.',
+  kind: 'Elige el tipo de cargo.',
+  amount: 'Captura el monto como número (0 a 1 000 000 000).',
+  period: 'Elige el periodo del cargo.',
 };
 
 /** Issues del schema zod → mensajes de campo en español. */
@@ -465,6 +501,7 @@ export function saveErrorMessage(error: unknown): string {
     if (error.reason === 'invalid_project_member') return 'Este tipo de propiedad no puede pertenecer a un proyecto.';
     if (error.reason === 'project_not_found') return 'El proyecto elegido ya no existe. Elige otro.';
     if (error.reason === 'kind_is_immutable') return 'El tipo de propiedad no se puede cambiar.';
+    if (error.reason === 'charge_operation_missing') return 'Un cargo atado a venta o renta necesita esa operación en la propiedad.';
     if (error.code === 'not_found') return 'Esta propiedad ya no existe.';
   }
   return friendlyError(error, 'No pudimos guardar la propiedad. Inténtalo de nuevo.');

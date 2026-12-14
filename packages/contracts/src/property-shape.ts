@@ -83,9 +83,6 @@ export const SPEC_CATALOG = {
   energy_consumption: { type: 'measure', scopes: ['unit'], unit: 'kWh/m2/year' },
   emissions: { type: 'measure', scopes: ['unit'], unit: 'kgCO2/m2/year' },
 
-  maintenance_fee: { type: 'money', scopes: ['unit'] },
-  property_tax: { type: 'money', scopes: ['unit'] },
-
   usage_weeks_per_year: { type: 'weeks', scopes: ['unit'], unit: 'weeks' },
 
   terrace: { type: 'bool', scopes: ['unit'] },
@@ -121,18 +118,12 @@ export const SPEC_CATALOG = {
 export type SpecKey = keyof typeof SPEC_CATALOG;
 export const SpecKey = z.enum(Object.keys(SPEC_CATALOG) as unknown as [SpecKey, ...SpecKey[]]);
 
-const MONEY_UNIT = /^[A-Z]{3}\/(month|year)$/;
 /** Largest value `property_specs.value_number` numeric(14,4) holds; a bigger insert fails with a 500. */
 const MEASURE_MAX = 9_999_999_999.9999;
 
-function moneyUnitNormalized(unit: string): string {
-  return unit.slice(0, 3).toUpperCase() + unit.slice(3);
-}
-
-/** The unit a parsed spec carries: fixed unit for area/measure/weeks, normalized for money. */
+/** The unit a parsed spec carries: the key's fixed unit for area/measure/weeks. */
 function canonicalSpecUnit(key: SpecKey, unit: string | undefined): string | undefined {
   const entry = SPEC_CATALOG[key];
-  if (entry.type === 'money') return unit === undefined ? undefined : moneyUnitNormalized(unit);
   if (entry.type === 'area' || entry.type === 'measure' || entry.type === 'weeks') return entry.unit;
   return undefined;
 }
@@ -179,11 +170,6 @@ export const CanonicalSpecInput = z.object({
         ctx.addIssue({ code: 'custom', message: 'measure expects a number >= 0 and <= 9999999999.9999', path: ['value'] });
       }
       break;
-    case 'money':
-      if (typeof value !== 'number' || value < 0 || value > 1_000_000_000) {
-        ctx.addIssue({ code: 'custom', message: 'money expects a number >= 0 and <= 1000000000', path: ['value'] });
-      }
-      break;
     case 'weeks':
       if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 52) {
         ctx.addIssue({ code: 'custom', message: 'weeks expects an integer 1..52', path: ['value'] });
@@ -193,12 +179,6 @@ export const CanonicalSpecInput = z.object({
   if (entry.type === 'area' || entry.type === 'measure' || entry.type === 'weeks') {
     if (input.unit !== undefined && input.unit !== entry.unit) {
       ctx.addIssue({ code: 'custom', message: `unit must be ${entry.unit}`, path: ['unit'] });
-    }
-  } else if (entry.type === 'money') {
-    if (input.unit === undefined) {
-      ctx.addIssue({ code: 'custom', message: 'money requires a unit like MXN/month', path: ['unit'] });
-    } else if (!MONEY_UNIT.test(moneyUnitNormalized(input.unit))) {
-      ctx.addIssue({ code: 'custom', message: 'unit must match <ISO4217>/(month|year)', path: ['unit'] });
     }
   } else if (input.unit !== undefined) {
     ctx.addIssue({ code: 'custom', message: `key ${input.key} takes no unit`, path: ['unit'] });
@@ -314,9 +294,28 @@ export const CanonicalOperation = z.object({
 );
 export type CanonicalOperation = z.infer<typeof CanonicalOperation>;
 
+export const CHARGE_KINDS = ['maintenance_fee', 'property_tax', 'deposit', 'agency_fee'] as const;
+export const CHARGE_PERIODS = ['once', 'month', 'quarter', 'year'] as const;
+
+export const CanonicalCharge = z.object({
+  kind: z.enum(CHARGE_KINDS),
+  amount: z.number().min(0).max(1_000_000_000),
+  currency: z.string().trim().length(3).toUpperCase(),
+  period: z.enum(CHARGE_PERIODS),
+  // absent = applies to any offer
+  operation: OperationType.optional(),
+});
+export type CanonicalCharge = z.infer<typeof CanonicalCharge>;
+
 export const PropertyFinancials = z.object({
   operations: z.array(CanonicalOperation).max(4),
+  charges: z.array(CanonicalCharge).max(10).optional(),
 }).refine(
+  (financials) => new Set(
+    (financials.charges ?? []).map((charge) => `${charge.kind}/${charge.operation ?? 'any'}`),
+  ).size === (financials.charges ?? []).length,
+  { message: 'charges must be unique by kind and operation', path: ['charges'] },
+).refine(
   (financials) => new Set(financials.operations.map(
     (operation) => operation.type === 'rental' ? `rental/${operation.rental_period ?? 'month'}` : operation.type,
   )).size === financials.operations.length,

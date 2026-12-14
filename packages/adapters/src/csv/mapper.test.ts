@@ -174,6 +174,52 @@ describe('csvSourceMapper', () => {
     });
   });
 
+  it('maps a mantenimiento column to a monthly maintenance_fee charge with the row currency', () => {
+    const mapped = csvSourceMapper({
+      row_index: 5,
+      target: 'property',
+      values: {
+        name: 'Depa Cargo',
+        kind: 'unit',
+        financials: {
+          rental: { price: 32000, currency: 'MXN' },
+          maintenance_fee: { amount: 2500 },
+        },
+      },
+    }) as { property: { financials?: { operations: unknown[]; charges?: Array<Record<string, unknown>> } } };
+    expect(mapped.property.financials?.charges).toEqual([
+      { kind: 'maintenance_fee', amount: 2500, currency: 'MXN', period: 'month' },
+    ]);
+
+    // A fee currency of its own wins; with no currency anywhere the charge is skipped.
+    const own = csvSourceMapper({
+      row_index: 6,
+      target: 'property',
+      values: {
+        name: 'Depa Cargo USD',
+        kind: 'unit',
+        financials: {
+          rental: { price: 800, currency: 'USD' },
+          maintenance_fee: { amount: 120, currency: 'usd' },
+        },
+      },
+    }) as { property: { financials?: { charges?: Array<Record<string, unknown>> } } };
+    expect(own.property.financials?.charges).toEqual([
+      { kind: 'maintenance_fee', amount: 120, currency: 'USD', period: 'month' },
+    ]);
+
+    const noCurrency = csvSourceMapper({
+      row_index: 7,
+      target: 'property',
+      values: {
+        name: 'Depa Sin Moneda',
+        kind: 'unit',
+        financials: { maintenance_fee: { amount: 2500 } },
+      },
+    }) as { property: { financials?: { charges?: unknown[] } } };
+    expect(noCurrency.property.financials).toBeUndefined();
+  });
+
   it('resolves kind words the vocabulary knows, including departamento → unit', () => {
     const kindOf = (kind: string) => (csvSourceMapper({
       row_index: 1,

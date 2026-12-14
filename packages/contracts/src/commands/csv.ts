@@ -247,6 +247,8 @@ export const CSV_TARGET_FIELDS: Record<CsvTarget, CsvTargetField[]> = {
     { path: 'financials.sale.currency', label: 'Moneda venta', type: 'string' },
     { path: 'financials.rental.price', label: 'Precio renta', type: 'number' },
     { path: 'financials.rental.currency', label: 'Moneda renta', type: 'string' },
+    { path: 'financials.maintenance_fee.amount', label: 'Cuota de mantenimiento', type: 'number' },
+    { path: 'financials.maintenance_fee.currency', label: 'Moneda mantenimiento', type: 'string' },
     { path: 'specs.bedrooms', label: 'Recámaras', type: 'number' },
     { path: 'specs.bathrooms', label: 'Baños', type: 'number' },
     { path: 'specs.half_bathrooms', label: 'Medios baños', type: 'number' },

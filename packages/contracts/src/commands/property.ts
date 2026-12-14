@@ -62,6 +62,7 @@ export const propertyUpsert = {
     created: z.boolean(),
     updated: z.boolean(),
     operations_written: z.number().int().min(0),
+    charges_written: z.number().int().min(0),
     specs_written: z.number().int().min(0),
   }),
 } as const;

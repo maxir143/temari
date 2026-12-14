@@ -1246,6 +1246,33 @@ describe('runAssistant', () => {
     expect(property.delivery).toMatchObject({ date: '2027-01-01', date_precision: 'year', date_label: '2027' });
   });
 
+  // La fecha se construye con Date.UTC: sin timeZone UTC el host fuera de UTC la recorre un día.
+  it('property_get labels a day delivery date with the stored day', async () => {
+    const id = await seedProperty(seedData, { deliveryDate: '2027-03-15', deliveryDatePrecision: 'day' });
+    const output = await toolOutput(seedData, {
+      name: 'property_get', input: { property_id: id },
+    });
+    const property = output?.property as { delivery?: { date_label?: string; date_precision?: string } };
+    expect(property.delivery).toMatchObject({ date: '2027-03-15', date_precision: 'day', date_label: '15 de marzo de 2027' });
+  });
+
+  it('property_get carries the charges with labels', async () => {
+    const id = await seedProperty(seedData, {
+      charges: [
+        { kind: 'maintenance_fee', amount: '2500', currency: 'MXN', period: 'month', operationType: null },
+        { kind: 'deposit', amount: '25000', currency: 'MXN', period: 'once', operationType: 'rental' },
+      ],
+    });
+    const output = await toolOutput(seedData, {
+      name: 'property_get', input: { property_id: id },
+    });
+    const property = output?.property as { financials?: { charges?: Array<Record<string, unknown>> } };
+    expect(property.financials?.charges).toEqual([
+      { kind: 'deposit', kind_label: 'depósito', amount: 25000, currency: 'MXN', period: 'once', period_label: 'pago único', operation: 'rental' },
+      { kind: 'maintenance_fee', kind_label: 'cuota de mantenimiento', amount: 2500, currency: 'MXN', period: 'month', period_label: 'mensual', operation: null },
+    ]);
+  });
+
   it('property_get reads active listings only', async () => {
     const closedId = await seedProperty(seedData, { active: false });
     const output = await toolOutput(seedData, {
@@ -1816,7 +1843,10 @@ function toolResultFromPrompt(prompt: unknown, toolName: string): Record<string,
 
 async function seedProperty(
   seedData: Seed,
-  options: { private?: boolean; active?: boolean; deliveryDate?: string; deliveryDatePrecision?: string } = {},
+  options: {
+    private?: boolean; active?: boolean; deliveryDate?: string; deliveryDatePrecision?: string;
+    charges?: Array<{ kind: string; amount: string; currency: string; period: string; operationType: string | null }>;
+  } = {},
 ) {
   const propertyId = newId();
   await seedData.db.insert(schema.properties).values({
@@ -1832,6 +1862,11 @@ async function seedProperty(
     id: newId(), accountId: ACCOUNT, propertyId, type: 'rental', price: '25000', currency: 'MXN',
     rentalPeriod: 'month', includes: ['water'],
   });
+  for (const charge of options.charges ?? []) {
+    await seedData.db.insert(schema.propertyCharges).values({
+      id: newId(), accountId: ACCOUNT, propertyId, ...charge,
+    });
+  }
   await seedData.db.insert(schema.propertySpecs).values({
     id: newId(), accountId: ACCOUNT, propertyId, scope: 'unit', key: 'bedrooms', valueNumber: '2',
   });
