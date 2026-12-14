@@ -217,9 +217,13 @@ export function FinancialsEditor({ operations, charges, currency, label, errors,
         )}
       </div>
 
-      <h3 className="text-sm font-semibold">Cargos</h3>
+      <h3 className="text-sm font-medium">Cargos</h3>
+      {charges.length === 0 && (
+        <p className="text-xs text-muted-foreground">Sin cargos. Agrega cuota de mantenimiento, predial, depósito o comisión.</p>
+      )}
       {charges.map((charge, index) => (
-        <div key={index} className="grid gap-3 border border-border p-3 sm:grid-cols-5">
+        <div key={index} className="space-y-3 border border-border p-3">
+          <div className="grid gap-3 sm:grid-cols-2">
           <RowField label="Tipo" htmlFor={`pf-charge-${index}-kind`} error={errors[`charge${index}-kind`]}>
             <Select
               value={charge.kind}
@@ -280,6 +284,7 @@ export function FinancialsEditor({ operations, charges, currency, label, errors,
               </SelectContent>
             </Select>
           </RowField>
+          </div>
           <Button
             type="button"
             variant="outline"

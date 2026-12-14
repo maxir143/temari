@@ -438,7 +438,7 @@ export function PropertyForm({ mode, propertyId, prefill }: {
             label="Dirección"
             htmlFor="pf-address"
             error={fieldErrors.address}
-            hint="Incluye torre, piso o interior si aplica. Escribe solo lo que quieras compartir."
+            hint="Incluye torre, piso o interior si aplica. Si la marcas pública, el asistente la comparte tal cual."
           >
             <Textarea
               id="pf-address"
@@ -488,7 +488,7 @@ export function PropertyForm({ mode, propertyId, prefill }: {
                 </Select>
               </Field>
               <Field
-                label="Precisión de entrega"
+                label="Precisión de la fecha"
                 htmlFor="pf-delivery-date-precision"
                 error={fieldErrors.delivery_date_precision}
               >
@@ -548,6 +548,9 @@ export function PropertyForm({ mode, propertyId, prefill }: {
                     <Input
                       id="pf-delivery-year"
                       type="number"
+                      min={2000}
+                      max={2100}
+                      inputMode="numeric"
                       value={values.delivery_year}
                       disabled={deliveryInherited}
                       onChange={(event) => update({
@@ -584,6 +587,9 @@ export function PropertyForm({ mode, propertyId, prefill }: {
                   <Input
                     id="pf-delivery-year"
                     type="number"
+                    min={2000}
+                    max={2100}
+                    inputMode="numeric"
                     value={values.delivery_year}
                     disabled={deliveryInherited}
                     onChange={(event) => update({
