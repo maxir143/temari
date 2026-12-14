@@ -103,6 +103,7 @@ export function FinancialsEditor({ operations, charges, currency, label, errors,
                 step="any"
                 min={0}
                 value={operation.price}
+                disabled={operation.price_on_request}
                 onChange={(event) => updateRow(index, { price: event.target.value })}
               />
             </RowField>
@@ -128,6 +129,18 @@ export function FinancialsEditor({ operations, charges, currency, label, errors,
               </Select>
             </RowField>
           </div>
+          <label className="flex items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={operation.price_on_request}
+              onChange={(event) => updateRow(index, {
+                price_on_request: event.target.checked,
+                // "a consultar": el precio se limpia; la bandera viaja sola.
+                ...(event.target.checked ? { price: '' } : {}),
+              })}
+            />
+            Precio a consultar
+          </label>
           {operation.type === 'rental' && (
             <fieldset className="space-y-1">
               <legend className="text-xs text-muted-foreground">Incluye</legend>
@@ -188,6 +201,7 @@ export function FinancialsEditor({ operations, charges, currency, label, errors,
           onClick={() => onChange([...operations, {
             type: 'sale',
             price: '',
+            price_on_request: false,
             currency,
             price_basis: 'total',
             rental_period: 'month',

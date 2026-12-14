@@ -710,7 +710,8 @@ export const propertyOperations = pgTable(
     accountId: uuid('account_id').notNull().references(() => accounts.id),
     propertyId: uuid('property_id').notNull().references(() => properties.id),
     type: text('type').notNull(),
-    price: numeric('price', { precision: 14, scale: 2 }).notNull(),
+    price: numeric('price', { precision: 14, scale: 2 }),
+    priceOnRequest: boolean('price_on_request').notNull().default(false),
     currency: text('currency').notNull(),
     priceBasis: text('price_basis').notNull().default('total'),
     rentalPeriod: text('rental_period'),
@@ -722,7 +723,12 @@ export const propertyOperations = pgTable(
   },
   (t) => [
     check('property_operations_type_check', sql`${t.type} in ('sale', 'rental')`),
+    // a null price passes the >= 0 check; the pair check keeps price and the flag exclusive
     check('property_operations_price_check', sql`${t.price} >= 0`),
+    check(
+      'property_operations_price_on_request_check',
+      sql`${t.priceOnRequest} = (${t.price} is null)`,
+    ),
     check('property_operations_currency_check', sql`length(${t.currency}) = 3`),
     check(
       'property_operations_price_basis_check',

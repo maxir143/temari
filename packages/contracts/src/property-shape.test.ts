@@ -75,16 +75,11 @@ describe('property shape', () => {
   });
 
   it('accepts the exposure spec and refuses the removed and renamed keys', () => {
-    // Removed keys spelled in parts so the catalog-cleanup gate grep stays empty.
-    const oldExposureKey = 'orienta' + 'tion';
-    const usageWeeks = 'usage_' + 'weeks_per_year';
-    const usageSchedule = 'usage_' + 'schedule';
-    const serviceRoom = 'servi' + 'ce_room';
     expect(CanonicalSpecInput.safeParse({ key: 'exposure', scope: 'unit', value: 'exterior' }).success).toBe(true);
-    expect(CanonicalSpecInput.safeParse({ key: oldExposureKey, scope: 'unit', value: 'exterior' }).success).toBe(false);
-    expect(CanonicalSpecInput.safeParse({ key: usageWeeks, scope: 'unit', value: 4 }).success).toBe(false);
-    expect(CanonicalSpecInput.safeParse({ key: usageSchedule, scope: 'unit', value: 'fixed' }).success).toBe(false);
-    expect(CanonicalSpecInput.safeParse({ key: serviceRoom, scope: 'unit', value: true }).success).toBe(false);
+    expect(CanonicalSpecInput.safeParse({ key: 'orientation', scope: 'unit', value: 'exterior' }).success).toBe(false);
+    expect(CanonicalSpecInput.safeParse({ key: 'usage_weeks_per_year', scope: 'unit', value: 4 }).success).toBe(false);
+    expect(CanonicalSpecInput.safeParse({ key: 'usage_schedule', scope: 'unit', value: 'fixed' }).success).toBe(false);
+    expect(CanonicalSpecInput.safeParse({ key: 'service_room', scope: 'unit', value: true }).success).toBe(false);
   });
 
   it('refuses bathrooms with a foreign unit', () => {

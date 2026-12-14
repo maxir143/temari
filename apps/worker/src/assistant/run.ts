@@ -351,7 +351,7 @@ export async function runAssistant(
       subtype: string | null;
       use: string | null;
       delivery_stage: string | null;
-      operations: ReadonlyArray<{ type: string; rental_period: string | null }>;
+      operations: ReadonlyArray<{ type: string; rental_period: string | null; price: number | null; price_on_request: boolean }>;
     }) {
       return {
         kind_label: label(`kind.${card.kind}`),
@@ -362,6 +362,9 @@ export async function runAssistant(
           : undefined,
         operations: card.operations.map((operation) => ({
           ...operation,
+          ...(operation.price_on_request
+            ? { price: null, price_label: label('operation.price_on_request') }
+            : {}),
           type_label: label(`operation.${operation.type}`),
           rental_period_label: operation.rental_period
             ? label(`rental_period.${operation.rental_period}`)
@@ -397,7 +400,11 @@ export async function runAssistant(
           operations: found.financials.operations.map((operation) => ({
             type: operation.type,
             type_label: label(`operation.${operation.type}`),
-            price: operation.price,
+            price: operation.price_on_request ? null : operation.price,
+            price_on_request: operation.price_on_request,
+            ...(operation.price_on_request
+              ? { price_label: label('operation.price_on_request') }
+              : {}),
             currency: operation.currency,
             price_basis: operation.price_basis,
             rental_period: operation.rental_period,

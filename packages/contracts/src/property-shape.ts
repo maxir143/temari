@@ -260,7 +260,9 @@ export const SALE_FINANCING = ['cash', 'bank_loan', 'infonavit', 'fovissste', 'd
 
 export const CanonicalOperation = z.object({
   type: OperationType,
-  price: z.number().min(0).max(1_000_000_000),
+  // absent when price_on_request: the price is a number or a request, never both
+  price: z.number().min(0).max(1_000_000_000).optional(),
+  price_on_request: z.boolean().default(false),
   currency: z.string().trim().length(3).toUpperCase(),
   price_basis: z.enum(PRICE_BASES).default('total'),
   rental_period: z.enum(RENTAL_PERIODS).optional(),
@@ -268,6 +270,12 @@ export const CanonicalOperation = z.object({
   financing: z.array(z.enum(SALE_FINANCING)).max(SALE_FINANCING.length).optional(),
   terms: z.string().trim().max(200).optional(),
 }).refine(
+  (operation) => operation.price_on_request || operation.price !== undefined,
+  { message: 'price is required unless price_on_request', path: ['price'] },
+).refine(
+  (operation) => !operation.price_on_request || operation.price === undefined,
+  { message: 'price_on_request excludes price', path: ['price_on_request'] },
+).refine(
   (operation) => operation.type === 'rental' || operation.rental_period === undefined,
   { message: 'rental_period is only allowed on a rental', path: ['rental_period'] },
 ).refine(

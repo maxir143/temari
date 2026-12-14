@@ -34,7 +34,7 @@ export const ES_MX_VOCABULARY: Record<VocabularyKey, VocabularyEntry> = {
   'subtype.unit.office': { label: 'oficina' },
   'subtype.unit.retail': { label: 'local comercial' },
   'subtype.unit.parking': { label: 'cajón de estacionamiento', aliases: ['estacionamiento', 'cajón', 'garaje', 'parking'] },
-  'subtype.unit.storage': { label: 'bodega', aliases: ['trastero', 'storage'] },
+  'subtype.unit.storage': { label: 'bodega individual', aliases: ['trastero', 'storage'] },
   'subtype.unit.room': { label: 'cuarto', aliases: ['habitación', 'room'] },
 
   'scope.unit': { label: 'característica' },
@@ -134,6 +134,7 @@ export const ES_MX_VOCABULARY: Record<VocabularyKey, VocabularyEntry> = {
 
   'operation.sale': { label: 'venta' },
   'operation.rental': { label: 'renta', aliases: ['arrendamiento'] },
+  'operation.price_on_request': { label: 'precio a consultar' },
   'price_basis.total': { label: 'total' },
   'price_basis.per_m2': { label: 'por m²' },
   'rental_period.month': { label: 'mensual' },

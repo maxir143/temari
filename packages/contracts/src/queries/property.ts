@@ -42,7 +42,8 @@ export const PropertyCard = z.object({
   delivery_stage: z.enum(DELIVERY_STAGES).nullable(),
   operations: z.array(z.object({
     type: OperationType,
-    price: z.number(),
+    price: z.number().nullable(),
+    price_on_request: z.boolean(),
     currency: z.string(),
     price_basis: z.enum(PRICE_BASES),
     rental_period: z.enum(RENTAL_PERIODS).nullable(),
@@ -93,7 +94,8 @@ export const propertyGet = {
     financials: z.object({
       operations: z.array(z.object({
         type: OperationType,
-        price: z.number(),
+        price: z.number().nullable(),
+        price_on_request: z.boolean(),
         currency: z.string(),
         price_basis: z.enum(PRICE_BASES),
         rental_period: z.enum(RENTAL_PERIODS).nullable(),

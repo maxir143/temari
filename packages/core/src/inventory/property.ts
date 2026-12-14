@@ -190,7 +190,9 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   let operationsWritten = 0;
   if (!lifecycleScope && input.financials) {
     const next = input.financials.operations.map((op) => ({
-      type: op.type, price: String(op.price), currency: op.currency,
+      type: op.type, price: op.price !== undefined ? String(op.price) : null,
+      price_on_request: op.price_on_request,
+      currency: op.currency,
       price_basis: op.price_basis,
       rental_period: op.type === 'rental' ? op.rental_period ?? 'month' : null,
       includes: op.includes ?? [], financing: op.financing ?? [],
@@ -198,6 +200,7 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     })).sort((a, b) => canonicalHash(a).localeCompare(canonicalHash(b)));
     const current = (await tx.select({
       type: propertyOperations.type, price: propertyOperations.price,
+      priceOnRequest: propertyOperations.priceOnRequest,
       currency: propertyOperations.currency, priceBasis: propertyOperations.priceBasis,
       rentalPeriod: propertyOperations.rentalPeriod,
       includes: propertyOperations.includes, financing: propertyOperations.financing,
@@ -206,7 +209,9 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
       eq(propertyOperations.propertyId, propertyId), eq(propertyOperations.accountId, accountId),
     )).orderBy(asc(propertyOperations.type), asc(propertyOperations.rentalPeriod)))
       .map((row) => ({
-        type: row.type, price: String(Number(row.price)), currency: row.currency,
+        type: row.type, price: row.price !== null ? String(Number(row.price)) : null,
+        price_on_request: row.priceOnRequest,
+        currency: row.currency,
         price_basis: row.priceBasis, rental_period: row.rentalPeriod,
         includes: row.includes, financing: row.financing, terms: row.terms,
       }))
@@ -218,8 +223,8 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
       if (next.length > 0) {
         await tx.insert(propertyOperations).values(next.map((op) => ({
           id: newId(), accountId, propertyId,
-          type: op.type, price: op.price, currency: op.currency,
-          priceBasis: op.price_basis, rentalPeriod: op.rental_period,
+          type: op.type, price: op.price, priceOnRequest: op.price_on_request,
+          currency: op.currency, priceBasis: op.price_basis, rentalPeriod: op.rental_period,
           includes: op.includes, financing: op.financing, terms: op.terms,
         })));
       }
@@ -406,7 +411,9 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
 
   if (input.financials?.operations.length) {
     await tx.insert(propertyOperations).values(input.financials.operations.map((op) => ({
-      id: newId(), accountId, propertyId, type: op.type, price: String(op.price),
+      id: newId(), accountId, propertyId, type: op.type,
+      price: op.price !== undefined ? String(op.price) : null,
+      priceOnRequest: op.price_on_request,
       currency: op.currency, priceBasis: op.price_basis,
       rentalPeriod: op.type === 'rental' ? op.rental_period ?? 'month' : null,
       includes: op.includes ?? [], financing: op.financing ?? [],
@@ -536,7 +543,7 @@ export async function mergeProperties(
         .where(eq(propertyOperations.id, op.id));
     } else if (op.updatedAt > conflict.updatedAt) {
       await tx.update(propertyOperations).set({
-        price: op.price, currency: op.currency, priceBasis: op.priceBasis,
+        price: op.price, priceOnRequest: op.priceOnRequest, currency: op.currency, priceBasis: op.priceBasis,
         includes: op.includes, financing: op.financing, terms: op.terms, updatedAt: new Date(),
       }).where(eq(propertyOperations.id, conflict.id));
       await tx.delete(propertyOperations).where(eq(propertyOperations.id, op.id));
@@ -699,7 +706,9 @@ export async function loadProperty(tx: Tx, accountId: string, propertyId: string
   return {
     row,
     operations: ops.map((op) => ({
-      type: op.type, price: Number(op.price), currency: op.currency,
+      type: op.type, price: op.price !== null ? Number(op.price) : null,
+      price_on_request: op.priceOnRequest,
+      currency: op.currency,
       price_basis: op.priceBasis, rental_period: op.rentalPeriod,
       includes: op.includes, financing: op.financing, terms: op.terms,
     })),

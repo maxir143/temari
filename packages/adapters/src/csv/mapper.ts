@@ -115,6 +115,9 @@ const ACTIVE_WORDS = new Set([
   'active', 'activo', 'activa', 'available', 'disponible', 'true', 'si', 'sí', '1', 'yes',
 ]);
 
+/** A price cell saying the price is on request maps to the flag, never an invented number. */
+const PRICE_ON_REQUEST = /^(a consultar|consultar|precio a consultar|on request|poa)$/i;
+
 /** An explicit private word makes the address private, an explicit public word publishes it;
   * anything else omits the flag so a feed never changes the panel-managed choice. */
 const PRIVATE_TRUE = new Set(['true', 'si', 'sí', '1', 'yes', 'privada', 'private']);
@@ -183,11 +186,16 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
   const operations: NonNullable<PropertyInput['financials']>['operations'] = [];
   for (const type of ['sale', 'rental'] as const) {
     const operation = record(financials?.[type]);
+    const priceText = textValue(operation?.price);
     const price = numberValue(operation?.price);
-    if (price === undefined) continue;
+    if (price === undefined && !(priceText && PRICE_ON_REQUEST.test(priceText))) continue;
     const currency = textValue(operation?.currency)?.toUpperCase();
     if (!currency || currency.length !== 3) throw new Error(`${type} needs a 3-letter currency`);
-    operations.push({ type, price, currency, price_basis: 'total' });
+    operations.push(
+      price !== undefined
+        ? { type, price, currency, price_basis: 'total' as const }
+        : { type, price_on_request: true, currency, price_basis: 'total' as const },
+    );
   }
 
   // The fee maps to a monthly maintenance_fee charge; without its own currency it

@@ -13,6 +13,7 @@ import type { InventoryNode, InventoryProperty } from './useInventory';
 export type OperationForm = {
   type: 'sale' | 'rental';
   price: string;
+  price_on_request: boolean;
   currency: string;
   price_basis: string;
   rental_period: string;
@@ -174,7 +175,8 @@ export function stateFromProperty(property: PropertyGet, fallbackCurrency: strin
     delivery_finish: ownDelivery && delivery ? delivery.finish ?? '' : '',
     financials: property.financials.operations.map((operation) => ({
       type: operation.type,
-      price: String(operation.price),
+      price: operation.price_on_request ? '' : String(operation.price),
+      price_on_request: operation.price_on_request,
       currency: operation.currency,
       price_basis: operation.price_basis,
       rental_period: operation.rental_period ?? 'month',
@@ -272,7 +274,10 @@ type SpecInput = NonNullable<PropertyUpsertInput['specs']>[number];
 function buildOperations(operations: OperationForm[]): FinancialsSection['operations'] {
   return operations.map((operation) => ({
     type: operation.type,
-    price: Number(operation.price),
+    // "a consultar": la bandera viaja sola, sin precio.
+    ...(operation.price_on_request
+      ? { price_on_request: true as const }
+      : { price: Number(operation.price) }),
     currency: operation.currency.trim().toUpperCase(),
     price_basis: operation.price_basis === 'per_m2' ? ('per_m2' as const) : ('total' as const),
     ...(operation.type === 'rental'
@@ -430,9 +435,11 @@ export function validateForm(
     }
   }
   values.financials.forEach((operation, index) => {
-    const price = operation.price.trim() === '' ? Number.NaN : Number(operation.price);
-    if (Number.isNaN(price) || price < 0) {
-      errors[`fin${index}-price`] = 'Captura el precio como número (0 a 1 000 000 000).';
+    if (!operation.price_on_request) {
+      const price = operation.price.trim() === '' ? Number.NaN : Number(operation.price);
+      if (Number.isNaN(price) || price < 0) {
+        errors[`fin${index}-price`] = 'Captura el precio como número (0 a 1 000 000 000).';
+      }
     }
     if (!/^[A-Za-z]{3}$/.test(operation.currency.trim())) {
       errors[`fin${index}-currency`] = 'La moneda debe ser de 3 letras, p. ej. MXN.';

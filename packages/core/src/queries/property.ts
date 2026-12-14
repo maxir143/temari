@@ -31,6 +31,7 @@ export async function rollupFor(
     type: propertyOperations.type,
     rentalPeriod: propertyOperations.rentalPeriod,
     price: propertyOperations.price,
+    priceOnRequest: propertyOperations.priceOnRequest,
     currency: propertyOperations.currency,
     priceBasis: propertyOperations.priceBasis,
   }).from(properties).leftJoin(propertyOperations,
@@ -56,6 +57,8 @@ export async function rollupFor(
     acc.ids.add(row.childId);
     if (row.active) acc.availableIds.add(row.childId);
     if (!row.active || row.type === null || row.currency === null) continue;
+    // an on-request operation never feeds a from-price (docs/domains/properties.md)
+    if (row.priceOnRequest) continue;
     const key = `${row.type}|${row.rentalPeriod}|${row.currency}|${row.priceBasis}`;
     const price = Number(row.price);
     const current = acc.prices.get(key);
@@ -203,6 +206,9 @@ function operationMatch(
   const conds: SQL[] = [sql`o.property_id = ${propRef}`];
   if (parsed.operation) conds.push(sql`o.type = ${parsed.operation}`);
   if (parsed.rental_period) conds.push(sql`o.rental_period = ${parsed.rental_period}`);
+  if (parsed.price_min !== undefined || parsed.price_max !== undefined) {
+    conds.push(sql`o.price is not null`);
+  }
   if (parsed.price_min !== undefined) conds.push(sql`o.price >= ${parsed.price_min}`);
   if (parsed.price_max !== undefined) conds.push(sql`o.price <= ${parsed.price_max}`);
   if (parsed.currency) conds.push(sql`o.currency = ${parsed.currency}`);
@@ -272,12 +278,15 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
     rollupFor(tx, accountId, containerIds),
   ]);
   const opsById = new Map<string, Array<{
-    type: string; price: number; currency: string; price_basis: string; rental_period: string | null;
+    type: string; price: number | null; price_on_request: boolean; currency: string;
+    price_basis: string; rental_period: string | null;
   }>>();
   for (const op of ops) {
     const list = opsById.get(op.propertyId) ?? [];
     list.push({
-      type: op.type, price: Number(op.price), currency: op.currency,
+      type: op.type, price: op.price !== null ? Number(op.price) : null,
+      price_on_request: op.priceOnRequest,
+      currency: op.currency,
       price_basis: op.priceBasis, rental_period: op.rentalPeriod,
     });
     opsById.set(op.propertyId, list);

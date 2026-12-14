@@ -15,6 +15,9 @@ subtype match (so `terreno`, `casa`, `edificio`, `desarrollo` and
 `departamento`/`piso` all load); unknown kind wording still refuses the row.
 `subtype` and `use` resolve in `subtype.<kind>` / `use`; wording the vocabulary
 does not know is never a refusal — it is appended to the description.
+A price cell whose text is a price-on-request word (`a consultar`, `consultar`,
+`precio a consultar`, `on request`, `poa` — case-insensitive) maps to
+`price_on_request: true` with no price, so a feed never invents a number.
 Spec numbers become `{ key, scope: 'unit', value }` specs (the unit is implied
 by the catalog), operation prices move under `financials.operations`, the
 maintenance fee becomes a monthly `maintenance_fee` charge (with its own

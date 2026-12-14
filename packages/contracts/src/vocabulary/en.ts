@@ -134,6 +134,7 @@ export const EN_VOCABULARY: Record<VocabularyKey, VocabularyEntry> = {
 
   'operation.sale': { label: 'sale' },
   'operation.rental': { label: 'rent' },
+  'operation.price_on_request': { label: 'price on request' },
   'price_basis.total': { label: 'total' },
   'price_basis.per_m2': { label: 'per m²' },
   'rental_period.month': { label: 'monthly' },

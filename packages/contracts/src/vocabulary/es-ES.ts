@@ -16,6 +16,8 @@ export const ES_ES_VOCABULARY: Partial<Record<VocabularyKey, VocabularyEntry>> =
   'spec.bedrooms': { label: 'dormitorios', aliases: ['habitaciones'] },
   'spec.half_bathrooms': { label: 'aseos' },
   'spec.parking_spaces': { label: 'plazas de garaje', aliases: ['aparcamiento', 'garaje'] },
+  'spec.service_rooms': { label: 'habitaciones de servicio' },
+  'spec.storage_room': { label: 'trastero' },
   'spec.elevator': { label: 'ascensor' },
   'spec.storage_area': { label: 'superficie de trastero' },
   'spec.pool': { label: 'piscina' },
@@ -36,6 +38,7 @@ export const ES_ES_VOCABULARY: Partial<Record<VocabularyKey, VocabularyEntry>> =
   'charge_period.year': { label: 'anual' },
 
   'operation.rental': { label: 'alquiler' },
+  'operation.price_on_request': { label: 'precio a consultar' },
 
   'financing.cash': { label: 'al contado' },
   'financing.bank_loan': { label: 'financiación bancaria' },

@@ -112,6 +112,28 @@ describe('property.get rollup', () => {
     ]));
   });
 
+  it('an on-request child never feeds from_prices but still counts as available', async () => {
+    const dev = await executeCommand(db, 'property.upsert', {
+      external: { source: 'csv', external_id: 'dev-poa' },
+      kind: 'development',
+      use: 'residential',
+      name: 'Dev a consultar',
+      active: true,
+    }, context(accountA)) as { property_id: string };
+
+    await executeCommand(db, 'property.upsert', unit('poa-unit', {
+      external: { source: 'csv', external_id: 'poa-unit' },
+      parent_id: dev.property_id,
+      financials: { operations: [{ type: 'sale', price_on_request: true, currency: 'mxn' }] },
+    }), context(accountA));
+
+    const result = await executeQuery(db, 'property.get',
+      { property_id: dev.property_id }, context(accountA)) as {
+      rollup: { units_total: number; units_available: number; from_prices: unknown[] } | null;
+    };
+    expect(result.rollup).toEqual({ units_total: 1, units_available: 1, from_prices: [] });
+  });
+
   it('a non-container and a childless container still read', async () => {
     const house = await executeCommand(db, 'property.upsert', {
       external: { source: 'csv', external_id: 'house' },
@@ -231,6 +253,25 @@ describe('property.search', () => {
       units_available: 2,
       from_prices: [{ type: 'sale', rental_period: null, price: 2_000_000, currency: 'MXN', price_basis: 'total' }],
     });
+  });
+
+  it('a price-filtered search skips an on-request-only property; an unfiltered one returns it', async () => {
+    await executeCommand(db, 'property.upsert', unit('poa-flat', {
+      external: { source: 'csv', external_id: 'poa-flat' },
+      financials: { operations: [{ type: 'sale', price_on_request: true, currency: 'mxn' }] },
+    }), context(accountA));
+
+    const filtered = await executeQuery(db, 'property.search',
+      { price_max: 5_000_000 }, context(accountA)) as { items: Array<{ name: string }> };
+    expect(filtered.items.map((item) => item.name)).not.toContain('poa-flat');
+
+    const unfiltered = await executeQuery(db, 'property.search', {}, context(accountA)) as {
+      items: Array<{ name: string; operations: Array<{ price: number | null; price_on_request: boolean }> }>;
+    };
+    const poa = unfiltered.items.find((item) => item.name === 'poa-flat');
+    expect(poa?.operations).toEqual([
+      { type: 'sale', price: null, price_on_request: true, currency: 'MXN', price_basis: 'total', rental_period: null },
+    ]);
   });
 
   it('never returns an inactive property, even with matching operations', async () => {

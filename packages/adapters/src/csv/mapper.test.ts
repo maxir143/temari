@@ -232,9 +232,36 @@ describe('csvSourceMapper', () => {
     expect(kindOf('edificio')).toBe('building');
     expect(kindOf('desarrollo')).toBe('development');
     expect(kindOf('Departamento')).toBe('unit');
-    expect(() => kindOf('bodega')).toThrow('ambiguous property kind');
+    // MX feeds list "Bodega" as a warehouse: the bare word resolves to building/warehouse only.
+    expect(kindOf('bodega')).toBe('building');
     expect(() => csvSourceMapper({ row_index: 1, target: 'property', values: { name: 'X', kind: 'zeppelin' } }))
       .toThrow('unknown property kind');
+  });
+
+  it('resolves Bodega to building/warehouse and Bodega individual to unit/storage', () => {
+    const subtypeOf = (kind: string, subtype: string) => (csvSourceMapper({
+      row_index: 1,
+      target: 'property',
+      values: { name: 'X', kind, subtype },
+    }) as { property: { kind: string; subtype?: string } }).property;
+
+    expect(subtypeOf('edificio', 'Bodega')).toMatchObject({ kind: 'building', subtype: 'warehouse' });
+    expect(subtypeOf('unidad', 'Bodega individual')).toMatchObject({ kind: 'unit', subtype: 'storage' });
+  });
+
+  it('maps a price-on-request cell to the flag with no price', () => {
+    const mapped = csvSourceMapper({
+      row_index: 9,
+      target: 'property',
+      values: {
+        name: 'Depa Consulta',
+        kind: 'unit',
+        financials: { sale: { price: 'Precio a consultar', currency: 'mxn' } },
+      },
+    }) as { property: { financials?: { operations?: Array<Record<string, unknown>> } } };
+    expect(mapped.property.financials?.operations).toEqual([
+      { type: 'sale', price_on_request: true, currency: 'MXN', price_basis: 'total' },
+    ]);
   });
 
   it('sends unknown subtype and use wording to the description instead of refusing the row', () => {

@@ -40,7 +40,7 @@ type SpecValueKeys = {
 }[EnumSpecKey & string];
 type ChargeKindKeys = `charge.${(typeof CHARGE_KINDS)[number]}`;
 type ChargePeriodKeys = `charge_period.${(typeof CHARGE_PERIODS)[number]}`;
-type OperationKeys = `operation.${(typeof OperationType.options)[number]}`;
+type OperationKeys = `operation.${(typeof OperationType.options)[number]}` | 'operation.price_on_request';
 type PriceBasisKeys = `price_basis.${(typeof PRICE_BASES)[number]}`;
 type RentalPeriodKeys = `rental_period.${(typeof RENTAL_PERIODS)[number]}`;
 type IncludesKeys = `includes.${(typeof RENTAL_INCLUDES)[number]}`;
@@ -83,6 +83,7 @@ const ALL_KEYS = [
   ...CHARGE_KINDS.map((kind) => `charge.${kind}`),
   ...CHARGE_PERIODS.map((period) => `charge_period.${period}`),
   ...OperationType.options.map((operation) => `operation.${operation}`),
+  'operation.price_on_request',
   ...PRICE_BASES.map((basis) => `price_basis.${basis}`),
   ...RENTAL_PERIODS.map((period) => `rental_period.${period}`),
   ...RENTAL_INCLUDES.map((include) => `includes.${include}`),

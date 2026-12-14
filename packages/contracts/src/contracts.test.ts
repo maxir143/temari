@@ -238,6 +238,16 @@ describe('contracts', () => {
     expect(vocabularySet.input.safeParse({ locale: 'es-MX', key: 'spec.pool', label: 'Alberca' }).success).toBe(true);
   });
 
+  it('accepts price_on_request without a price, refuses it with one, and refuses no price without the flag', () => {
+    const operation = (extra: Record<string, unknown>) => propertyUpsert.input.safeParse({
+      ...propertyBase,
+      financials: { operations: [{ type: 'sale', currency: 'MXN', ...extra }] },
+    }).success;
+    expect(operation({ price_on_request: true })).toBe(true);
+    expect(operation({ price_on_request: true, price: 100 })).toBe(false);
+    expect(operation({})).toBe(false);
+  });
+
   it('refuses a blank project name on project.upsert', () => {
     expect(projectUpsert.input.safeParse({ name: '   ' }).success).toBe(false);
     expect(projectUpsert.input.safeParse({ name: 'Torres del Sol' }).success).toBe(true);
