@@ -169,6 +169,13 @@
       "when": 1797220517354,
       "tag": "0023_charges_from_specs",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "7",
+      "when": 1797222487202,
+      "tag": "0024_catalog_cleanup",
+      "breakpoints": true
     }
   ]
 }

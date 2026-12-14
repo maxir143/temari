@@ -232,7 +232,7 @@ describe('csvSourceMapper', () => {
     expect(kindOf('edificio')).toBe('building');
     expect(kindOf('desarrollo')).toBe('development');
     expect(kindOf('Departamento')).toBe('unit');
-    expect(() => kindOf('residencial')).toThrow('ambiguous property kind');
+    expect(() => kindOf('bodega')).toThrow('ambiguous property kind');
     expect(() => csvSourceMapper({ row_index: 1, target: 'property', values: { name: 'X', kind: 'zeppelin' } }))
       .toThrow('unknown property kind');
   });

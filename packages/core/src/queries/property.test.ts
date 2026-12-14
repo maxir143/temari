@@ -31,7 +31,6 @@ async function seedDevelopment(db: Db, accountId: string): Promise<string> {
     external: { source: 'csv', external_id: 'dev' },
     kind: 'development',
     use: 'residential',
-    subtype: 'residential',
     name: 'Fraccionamiento',
     active: true,
   }, context(accountId)) as { property_id: string };
@@ -79,7 +78,6 @@ describe('property.get rollup', () => {
       external: { source: 'csv', external_id: 'dev2' },
       kind: 'development',
       use: 'residential',
-      subtype: 'residential',
       name: 'Dev dos ofertas',
       active: true,
     }, context(accountA)) as { property_id: string };
@@ -125,7 +123,6 @@ describe('property.get rollup', () => {
     const building = await executeCommand(db, 'property.upsert', {
       external: { source: 'csv', external_id: 'building' },
       kind: 'building',
-      subtype: 'residential',
       name: 'Edificio',
       active: true,
     }, context(accountA)) as { property_id: string };

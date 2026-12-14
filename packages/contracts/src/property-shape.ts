@@ -30,11 +30,11 @@ export const PropertyUse = z.enum(PROPERTY_USES);
 export type PropertyUse = z.infer<typeof PropertyUse>;
 
 export const PROPERTY_SUBTYPES = {
-  terrain: ['urban_lot', 'rustic', 'agricultural'],
+  terrain: ['urban_lot', 'rustic'],
   house: ['detached', 'semi_detached', 'townhouse', 'villa', 'bungalow'],
-  building: ['residential', 'office', 'mixed', 'hotel', 'warehouse'],
-  unit: ['apartment', 'penthouse', 'studio', 'loft', 'duplex', 'ground_floor', 'office', 'retail', 'fraction'],
-  development: ['residential', 'commercial', 'mixed', 'tourist'],
+  building: ['office_building', 'hotel', 'warehouse'],
+  unit: ['apartment', 'penthouse', 'studio', 'loft', 'duplex', 'ground_floor', 'office', 'retail', 'parking', 'storage', 'room'],
+  development: [],
 } as const;
 
 export function subtypeAllowed(kind: PropertyKind, subtype: string): boolean {
@@ -68,7 +68,7 @@ export const SPEC_CATALOG = {
 
   condition: { type: 'enum', scopes: ['unit'], values: ['new', 'used', 'renovated', 'needs_renovation'] },
   furnishing: { type: 'enum', scopes: ['unit'], values: ['furnished', 'semi_furnished', 'unfurnished'] },
-  orientation: { type: 'enum', scopes: ['unit'], values: ['exterior', 'interior'] },
+  exposure: { type: 'enum', scopes: ['unit'], values: ['exterior', 'interior'] },
   energy_rating: {
     type: 'enum', scopes: ['unit'],
     values: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'in_process', 'exempt'],
@@ -78,12 +78,9 @@ export const SPEC_CATALOG = {
     values: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'in_process', 'exempt'],
   },
   land_tenure: { type: 'enum', scopes: ['unit'], values: ['private', 'ejido', 'communal'] },
-  usage_schedule: { type: 'enum', scopes: ['unit'], values: ['fixed', 'rotating', 'floating'] },
 
   energy_consumption: { type: 'measure', scopes: ['unit'], unit: 'kWh/m2/year' },
   emissions: { type: 'measure', scopes: ['unit'], unit: 'kgCO2/m2/year' },
-
-  usage_weeks_per_year: { type: 'weeks', scopes: ['unit'], unit: 'weeks' },
 
   terrace: { type: 'bool', scopes: ['unit'] },
   balcony: { type: 'bool', scopes: ['unit'] },
@@ -92,7 +89,6 @@ export const SPEC_CATALOG = {
   fireplace: { type: 'bool', scopes: ['unit'] },
   walk_in_closet: { type: 'bool', scopes: ['unit'] },
   appliances: { type: 'bool', scopes: ['unit'] },
-  service_room: { type: 'bool', scopes: ['unit'] },
   pet_friendly: { type: 'bool', scopes: ['unit'] },
   storage_room: { type: 'bool', scopes: ['unit'] },
 
@@ -121,10 +117,10 @@ export const SpecKey = z.enum(Object.keys(SPEC_CATALOG) as unknown as [SpecKey, 
 /** Largest value `property_specs.value_number` numeric(14,4) holds; a bigger insert fails with a 500. */
 const MEASURE_MAX = 9_999_999_999.9999;
 
-/** The unit a parsed spec carries: the key's fixed unit for area/measure/weeks. */
+/** The unit a parsed spec carries: the key's fixed unit for area/measure. */
 function canonicalSpecUnit(key: SpecKey, unit: string | undefined): string | undefined {
   const entry = SPEC_CATALOG[key];
-  if (entry.type === 'area' || entry.type === 'measure' || entry.type === 'weeks') return entry.unit;
+  if (entry.type === 'area' || entry.type === 'measure') return entry.unit;
   return undefined;
 }
 
@@ -170,13 +166,8 @@ export const CanonicalSpecInput = z.object({
         ctx.addIssue({ code: 'custom', message: 'measure expects a number >= 0 and <= 9999999999.9999', path: ['value'] });
       }
       break;
-    case 'weeks':
-      if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 52) {
-        ctx.addIssue({ code: 'custom', message: 'weeks expects an integer 1..52', path: ['value'] });
-      }
-      break;
   }
-  if (entry.type === 'area' || entry.type === 'measure' || entry.type === 'weeks') {
+  if (entry.type === 'area' || entry.type === 'measure') {
     if (input.unit !== undefined && input.unit !== entry.unit) {
       ctx.addIssue({ code: 'custom', message: `unit must be ${entry.unit}`, path: ['unit'] });
     }

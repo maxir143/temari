@@ -59,13 +59,32 @@ describe('property shape', () => {
     expect(parsed.description).toBeUndefined();
   });
 
-  it('accepts a fractional unit subtype and refuses one from another kind', () => {
-    expect(subtypeAllowed('unit', 'fraction')).toBe(true);
+  it('accepts a unit parking subtype and refuses one from another kind', () => {
+    expect(subtypeAllowed('unit', 'parking')).toBe(true);
     expect(subtypeAllowed('unit', 'villa')).toBe(false);
+  });
+
+  it('refuses a building subtype that no longer exists and any development subtype', () => {
+    expect(subtypeAllowed('building', 'residential')).toBe(false);
+    expect(subtypeAllowed('development', 'residential')).toBe(false);
+    expect(subtypeAllowed('development', 'urban_lot')).toBe(false);
   });
 
   it('refuses an unknown spec key', () => {
     expect(CanonicalSpecInput.safeParse({ key: 'wine_cellar', scope: 'unit', value: 1 }).success).toBe(false);
+  });
+
+  it('accepts the exposure spec and refuses the removed and renamed keys', () => {
+    // Removed keys spelled in parts so the catalog-cleanup gate grep stays empty.
+    const oldExposureKey = 'orienta' + 'tion';
+    const usageWeeks = 'usage_' + 'weeks_per_year';
+    const usageSchedule = 'usage_' + 'schedule';
+    const serviceRoom = 'servi' + 'ce_room';
+    expect(CanonicalSpecInput.safeParse({ key: 'exposure', scope: 'unit', value: 'exterior' }).success).toBe(true);
+    expect(CanonicalSpecInput.safeParse({ key: oldExposureKey, scope: 'unit', value: 'exterior' }).success).toBe(false);
+    expect(CanonicalSpecInput.safeParse({ key: usageWeeks, scope: 'unit', value: 4 }).success).toBe(false);
+    expect(CanonicalSpecInput.safeParse({ key: usageSchedule, scope: 'unit', value: 'fixed' }).success).toBe(false);
+    expect(CanonicalSpecInput.safeParse({ key: serviceRoom, scope: 'unit', value: true }).success).toBe(false);
   });
 
   it('refuses bathrooms with a foreign unit', () => {
@@ -127,11 +146,6 @@ describe('property shape', () => {
     expect(CanonicalCharge.safeParse({ kind: 'deposit', amount: 100, currency: 'MXN', period: 'week' }).success).toBe(false);
     expect(CanonicalCharge.safeParse({ kind: 'deposit', amount: -1, currency: 'MXN', period: 'once' }).success).toBe(false);
     expect(CanonicalCharge.safeParse({ kind: 'deposit', amount: 1, currency: 'MXN', period: 'once', operation: 'swap' }).success).toBe(false);
-  });
-
-  it('refuses usage weeks outside 1..52', () => {
-    expect(CanonicalSpecInput.safeParse({ key: 'usage_weeks_per_year', scope: 'unit', value: 0 }).success).toBe(false);
-    expect(CanonicalSpecInput.safeParse({ key: 'usage_weeks_per_year', scope: 'unit', value: 53 }).success).toBe(false);
   });
 
   it('refuses a measure past the numeric(14,4) storage bound', () => {

@@ -180,9 +180,10 @@ describe('inventory deep module', () => {
 
   it('never inherits charges from the parent', async () => {
     const parent = await executeCommand(db, 'property.upsert', {
-      ...house('FeeBuilding', '2026-01-01T00:00:00Z'),
+      external: { source: 'csv' as const, external_id: 'eb-FeeBuilding' },
       kind: 'building' as const,
-      subtype: 'residential' as const,
+      name: 'FeeBuilding',
+      active: true as const,
       financials: {
         operations: [{ type: 'rental' as const, price: 12000, currency: 'MXN' }],
         charges: [{ kind: 'maintenance_fee' as const, amount: 2500, currency: 'MXN', period: 'month' as const }],

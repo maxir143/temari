@@ -369,22 +369,24 @@ export function PropertyForm({ mode, propertyId, prefill }: {
                 </SelectContent>
               </Select>
             </Field>
-            <Field label="Subtipo" htmlFor="pf-subtype" error={fieldErrors.subtype}>
-              <Select
-                value={values.subtype || NONE}
-                onValueChange={(value) => update({ subtype: value === NONE ? '' : value })}
-              >
-                <SelectTrigger id="pf-subtype"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NONE}>Sin subtipo</SelectItem>
-                  {PROPERTY_SUBTYPES[values.kind].map((subtype) => (
-                    <SelectItem key={subtype} value={subtype}>
-                      {label(`subtype.${values.kind}.${subtype}`)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
+            {PROPERTY_SUBTYPES[values.kind].length > 0 && (
+              <Field label="Subtipo" htmlFor="pf-subtype" error={fieldErrors.subtype}>
+                <Select
+                  value={values.subtype || NONE}
+                  onValueChange={(value) => update({ subtype: value === NONE ? '' : value })}
+                >
+                  <SelectTrigger id="pf-subtype"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NONE}>Sin subtipo</SelectItem>
+                    {PROPERTY_SUBTYPES[values.kind].map((subtype) => (
+                      <SelectItem key={subtype} value={subtype}>
+                        {label(`subtype.${values.kind}.${subtype}`)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
           </div>
           <Field label="Descripción" htmlFor="pf-description" error={fieldErrors.description}>
             <Textarea
