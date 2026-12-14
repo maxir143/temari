@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   CANONICAL_PROPERTY_KINDS,
   CanonicalSpecInput,
+  deliveryPeriodEnd,
   PropertyKind,
   ProjectFields,
   PropertyDelivery,
@@ -142,6 +143,35 @@ describe('property shape', () => {
 
   it('refuses date_precision without a date', () => {
     expect(PropertyDelivery.safeParse({ stage: 'presale', date_precision: 'quarter' }).success).toBe(false);
+  });
+
+  it('refuses a month date that is not day 01 and accepts one that is', () => {
+    expect(PropertyDelivery.safeParse({ stage: 'presale', date: '2027-03-15', date_precision: 'month' }).success).toBe(false);
+    expect(PropertyDelivery.safeParse({ stage: 'presale', date: '2027-03-01', date_precision: 'month' }).success).toBe(true);
+  });
+
+  it('accepts a quarter start and refuses any other day of the quarter', () => {
+    expect(PropertyDelivery.safeParse({ stage: 'presale', date: '2027-07-01', date_precision: 'quarter' }).success).toBe(true);
+    expect(PropertyDelivery.safeParse({ stage: 'presale', date: '2027-08-01', date_precision: 'quarter' }).success).toBe(false);
+  });
+
+  it('accepts Jan 01 for a year precision and refuses anything else', () => {
+    expect(PropertyDelivery.safeParse({ stage: 'presale', date: '2028-01-01', date_precision: 'year' }).success).toBe(true);
+    expect(PropertyDelivery.safeParse({ stage: 'presale', date: '2028-02-01', date_precision: 'year' }).success).toBe(false);
+  });
+
+  it('defaults a date without precision to day', () => {
+    const parsed = PropertyDelivery.parse({ stage: 'presale', date: '2027-03-15' });
+    expect(parsed.date_precision).toBe('day');
+  });
+
+  it('computes the period end for each precision', () => {
+    expect(deliveryPeriodEnd('2027-03-15', 'day')).toBe('2027-03-15');
+    expect(deliveryPeriodEnd('2027-02-01', 'month')).toBe('2027-02-28');
+    expect(deliveryPeriodEnd('2028-02-01', 'month')).toBe('2028-02-29');
+    expect(deliveryPeriodEnd('2027-07-01', 'quarter')).toBe('2027-09-30');
+    expect(deliveryPeriodEnd('2027-10-01', 'quarter')).toBe('2027-12-31');
+    expect(deliveryPeriodEnd('2027-01-01', 'year')).toBe('2027-12-31');
   });
 
   it('refuses rental fields on a sale and vice versa', () => {

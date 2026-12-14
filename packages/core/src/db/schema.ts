@@ -679,7 +679,11 @@ export const properties = pgTable(
     ),
     check(
       'properties_delivery_date_precision_check',
-      sql`${t.deliveryDatePrecision} is null or ${t.deliveryDatePrecision} in ('day', 'quarter')`,
+      sql`${t.deliveryDatePrecision} is null or ${t.deliveryDatePrecision} in ('day', 'month', 'quarter', 'year')`,
+    ),
+    check(
+      'properties_delivery_date_precision_needs_date_check',
+      sql`${t.deliveryDatePrecision} is null or ${t.deliveryDate} is not null`,
     ),
     check(
       'properties_delivery_finish_check',

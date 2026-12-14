@@ -59,6 +59,28 @@ type PropertyCard = z.infer<typeof propertySearch.output>['items'][number];
 type PropertyGetOutput = z.infer<typeof propertyGet.output>;
 type VocabEntry = { key: string; label: string };
 
+/** Palabras ordinales de trimestre en español: 1er, 2do, 3er, 4to. */
+const ES_QUARTER_ORDINALS = ['1er', '2do', '3er', '4to'];
+
+/** Etiqueta lista para el modelo según precisión ("15 de marzo de 2027",
+  * "marzo de 2027", "3er trimestre de 2027", "2027"; en: "March 2027",
+  * "Q3 2027"). Una sola función hasta que ITER-7 la mueva a core. */
+function deliveryDateLabel(date: string | null, precision: string | null, locale: string): string | undefined {
+  if (!date) return undefined;
+  const [year, month, day] = date.split('-').map(Number);
+  if (precision === 'year') return String(year);
+  if (precision === 'quarter') {
+    const quarter = Math.ceil(month / 3);
+    return locale.startsWith('es')
+      ? `${ES_QUARTER_ORDINALS[quarter - 1]} trimestre de ${year}`
+      : `Q${quarter} ${year}`;
+  }
+  return new Intl.DateTimeFormat(locale, precision === 'month'
+    ? { month: 'long', year: 'numeric' }
+    : { day: 'numeric', month: 'long', year: 'numeric' },
+  ).format(new Date(Date.UTC(year, month - 1, day)));
+}
+
 export type AssistantRunDeps = {
   db: Db;
   model: LanguageModel;
@@ -367,6 +389,7 @@ export async function runAssistant(
           delivery_stage_label: label(`delivery_stage.${found.delivery.stage}`),
           date: found.delivery.date,
           date_precision: found.delivery.date_precision,
+          date_label: deliveryDateLabel(found.delivery.date, found.delivery.date_precision, renderLocale),
           finish: found.delivery.finish,
           finish_label: found.delivery.finish ? label(`finish.${found.delivery.finish}`) : undefined,
         },

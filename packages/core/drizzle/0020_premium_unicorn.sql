@@ -1,0 +1,3 @@
+ALTER TABLE "properties" DROP CONSTRAINT "properties_delivery_date_precision_check";--> statement-breakpoint
+ALTER TABLE "properties" ADD CONSTRAINT "properties_delivery_date_precision_needs_date_check" CHECK ("properties"."delivery_date_precision" is null or "properties"."delivery_date" is not null);--> statement-breakpoint
+ALTER TABLE "properties" ADD CONSTRAINT "properties_delivery_date_precision_check" CHECK ("properties"."delivery_date_precision" is null or "properties"."delivery_date_precision" in ('day', 'month', 'quarter', 'year'));

@@ -39,6 +39,10 @@ export type PropertyFormValues = {
   delivery_stage: string;
   delivery_date: string;
   delivery_date_precision: string;
+  /** Año tecleado para las precisiones trimestre y año: sobrevive sin fecha completa. */
+  delivery_year: string;
+  /** Trimestre elegido en captura ('T1'..'T4', '' sin elegir). */
+  delivery_quarter: string;
   delivery_finish: string;
   financials: OperationForm[];
   specs: Record<string, string>;
@@ -77,10 +81,20 @@ export type PropertyUpsertInput = z.input<(typeof propertyUpsert)['input']>;
 export type PropertyGet = z.output<(typeof propertyGet)['output']>;
 
 // Sin llave de vocabulario: el vocabulario solo cubre catálogos de propiedad.
-export const deliveryDatePrecisionLabels: Record<'day' | 'quarter', string> = {
-  day: 'Día',
-  quarter: 'Trimestre',
-};
+const QUARTER_MONTH = { T1: '01', T2: '04', T3: '07', T4: '10' } as const;
+
+/** Fecha almacenada → trimestre de captura ('T1'..'T4', '' sin mes). */
+function deliveryQuarterOf(date: string): string {
+  const month = Number(date.slice(5, 7));
+  return month >= 1 && month <= 12 ? `T${Math.ceil(month / 3)}` : '';
+}
+
+/** Año y trimestre de captura → fecha almacenada del primer día del periodo ('' si falta dato). */
+export function deliveryDateFromParts(year: string, quarter: string): string {
+  if (!/^\d{4}$/.test(year.trim())) return '';
+  const month = QUARTER_MONTH[quarter as keyof typeof QUARTER_MONTH];
+  return month ? `${year.trim()}-${month}-01` : '';
+}
 
 export function flattenProperties(nodes: InventoryNode[]): InventoryProperty[] {
   const out: InventoryProperty[] = [];
@@ -111,6 +125,8 @@ export function emptyFormState(): PropertyFormValues {
     delivery_stage: '',
     delivery_date: '',
     delivery_date_precision: '',
+    delivery_year: '',
+    delivery_quarter: '',
     delivery_finish: '',
     financials: [],
     specs: {},
@@ -144,7 +160,11 @@ export function stateFromProperty(property: PropertyGet, fallbackCurrency: strin
     no_delivery: !ownDelivery,
     delivery_stage: ownDelivery && delivery ? delivery.stage : '',
     delivery_date: ownDelivery && delivery ? delivery.date ?? '' : '',
-    delivery_date_precision: ownDelivery && delivery ? delivery.date_precision ?? '' : '',
+    // Una fecha guardada sin precisión (anterior a la migración) se muestra como día.
+    delivery_date_precision: ownDelivery && delivery
+      ? delivery.date_precision ?? (delivery.date ? 'day' : '') : '',
+    delivery_year: ownDelivery && delivery ? delivery.date?.slice(0, 4) ?? '' : '',
+    delivery_quarter: ownDelivery && delivery ? deliveryQuarterOf(delivery.date ?? '') : '',
     delivery_finish: ownDelivery && delivery ? delivery.finish ?? '' : '',
     financials: property.financials.operations.map((operation) => ({
       type: operation.type,

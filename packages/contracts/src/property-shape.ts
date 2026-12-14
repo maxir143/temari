@@ -226,18 +226,50 @@ export const PropertyLocation = z.object({
 export type PropertyLocation = z.infer<typeof PropertyLocation>;
 
 export const DELIVERY_STAGES = ['ready', 'under_construction', 'presale'] as const;
-export const DELIVERY_DATE_PRECISIONS = ['day', 'quarter'] as const;
+export const DELIVERY_DATE_PRECISIONS = ['day', 'month', 'quarter', 'year'] as const;
+export type DeliveryDatePrecision = (typeof DELIVERY_DATE_PRECISIONS)[number];
 export const DELIVERY_FINISHES = ['shell', 'grey_shell', 'white_shell', 'finished'] as const;
+
+/** ISO date of the last day of the date's period; `day` returns the date itself. */
+export function deliveryPeriodEnd(date: string, precision: DeliveryDatePrecision): string {
+  if (precision === 'day') return date;
+  const [year, month] = date.split('-').map(Number);
+  const endMonth = precision === 'year' ? 12 : precision === 'quarter' ? Math.ceil(month / 3) * 3 : month;
+  const lastDay = new Date(Date.UTC(year, endMonth, 0)).getUTCDate();
+  return `${date.slice(0, 4)}-${String(endMonth).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+}
+
+/** The stored date is the first day of its period: month day 01, quarter Jan/Apr/Jul/Oct 01, year Jan 01. */
+function isPeriodStart(date: string, precision: DeliveryDatePrecision): boolean {
+  const month = Number(date.slice(5, 7));
+  const day = Number(date.slice(8, 10));
+  if (precision === 'month') return day === 1;
+  if (precision === 'quarter') return day === 1 && month % 3 === 1;
+  return month === 1 && day === 1;
+}
 
 export const PropertyDelivery = z.object({
   stage: z.enum(DELIVERY_STAGES),
   date: z.iso.date().optional(),
   date_precision: z.enum(DELIVERY_DATE_PRECISIONS).optional(),
   finish: z.enum(DELIVERY_FINISHES).optional(),
-}).refine(
-  (delivery) => delivery.date_precision === undefined || delivery.date !== undefined,
-  { message: 'date_precision requires a date', path: ['date_precision'] },
-);
+}).superRefine((delivery, ctx) => {
+  if (delivery.date_precision !== undefined && delivery.date === undefined) {
+    ctx.addIssue({ code: 'custom', message: 'date_precision requires a date', path: ['date_precision'] });
+  }
+  if (delivery.date !== undefined && delivery.date_precision !== undefined
+    && delivery.date_precision !== 'day' && !isPeriodStart(delivery.date, delivery.date_precision)) {
+    ctx.addIssue({
+      code: 'custom',
+      message: `date must be the first day of its ${delivery.date_precision}`,
+      path: ['date'],
+    });
+  }
+}).transform((delivery) => ({
+  ...delivery,
+  // A date without an explicit precision is a day-level promise.
+  date_precision: delivery.date !== undefined ? delivery.date_precision ?? 'day' : delivery.date_precision,
+}));
 export type PropertyDelivery = z.infer<typeof PropertyDelivery>;
 
 export const PropertyDescription = z.string().trim().max(10_000);

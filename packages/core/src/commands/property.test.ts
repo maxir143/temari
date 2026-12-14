@@ -595,6 +595,22 @@ describe('inventory deep module', () => {
     expect(row.delivery).toBeNull();
   });
 
+  it('stores day precision for a date delivered without one', async () => {
+    const created = await executeCommand(db, 'property.upsert', {
+      external: { source: 'csv', external_id: 'del-day' },
+      kind: 'house',
+      name: 'Casa',
+      active: true,
+      delivery: { stage: 'presale' as const, date: '2027-03-15' },
+    }, context(accountA)) as { property_id: string };
+
+    const row = await executeQuery(db, 'property.get',
+      { property_id: created.property_id }, context(accountA)) as {
+      delivery: { date: string | null; date_precision: string | null } | null;
+    };
+    expect(row.delivery).toMatchObject({ date: '2027-03-15', date_precision: 'day' });
+  });
+
   it('isolates inventory by account and filters the list by source', async () => {
     const created = await executeCommand(db, 'property.upsert', house('Mine'), context(accountA)) as {
       property_id: string;

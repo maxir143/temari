@@ -159,7 +159,7 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
       const next = input.delivery === null ? null : {
         stage: input.delivery.stage,
         date: input.delivery.date ?? null,
-        date_precision: input.delivery.date_precision ?? null,
+        date_precision: input.delivery.date_precision ?? (input.delivery.date != null ? 'day' : null),
         finish: input.delivery.finish ?? null,
       };
       const current = {
@@ -348,7 +348,7 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     addressIsPrivate: location?.address_private ?? true,
     deliveryStage: input.delivery?.stage ?? null,
     deliveryDate: input.delivery?.date ?? null,
-    deliveryDatePrecision: input.delivery?.date_precision ?? null,
+    deliveryDatePrecision: input.delivery?.date_precision ?? (input.delivery?.date != null ? 'day' : null),
     deliveryFinish: input.delivery?.finish ?? null,
     metadata: clocks, lastSourceUpdateAt: lifecycleScope ? null : observed,
   });

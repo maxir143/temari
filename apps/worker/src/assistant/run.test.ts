@@ -1237,6 +1237,15 @@ describe('runAssistant', () => {
     expect(property.location).not.toHaveProperty('latitude');
   });
 
+  it('property_get labels a year delivery date for the run locale', async () => {
+    const id = await seedProperty(seedData, { deliveryDate: '2027-01-01', deliveryDatePrecision: 'year' });
+    const output = await toolOutput(seedData, {
+      name: 'property_get', input: { property_id: id },
+    });
+    const property = output?.property as { delivery?: { date_label?: string; date_precision?: string } };
+    expect(property.delivery).toMatchObject({ date: '2027-01-01', date_precision: 'year', date_label: '2027' });
+  });
+
   it('property_get reads active listings only', async () => {
     const closedId = await seedProperty(seedData, { active: false });
     const output = await toolOutput(seedData, {
@@ -1805,7 +1814,10 @@ function toolResultFromPrompt(prompt: unknown, toolName: string): Record<string,
   return undefined;
 }
 
-async function seedProperty(seedData: Seed, options: { private?: boolean; active?: boolean } = {}) {
+async function seedProperty(
+  seedData: Seed,
+  options: { private?: boolean; active?: boolean; deliveryDate?: string; deliveryDatePrecision?: string } = {},
+) {
   const propertyId = newId();
   await seedData.db.insert(schema.properties).values({
     id: propertyId, accountId: ACCOUNT, kind: 'unit', use: 'residential', subtype: 'apartment',
@@ -1813,6 +1825,8 @@ async function seedProperty(seedData: Seed, options: { private?: boolean; active
     address: 'Av. Polanco 123, depto 4',
     addressIsPrivate: options.private ?? true,
     deliveryStage: 'ready',
+    deliveryDate: options.deliveryDate ?? null,
+    deliveryDatePrecision: options.deliveryDatePrecision ?? null,
   });
   await seedData.db.insert(schema.propertyOperations).values({
     id: newId(), accountId: ACCOUNT, propertyId, type: 'rental', price: '25000', currency: 'MXN',

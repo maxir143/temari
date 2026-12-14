@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { OperationType, SpecScope } from '../common.ts';
 import {
   CANONICAL_PROPERTY_KINDS,
+  DELIVERY_DATE_PRECISIONS,
   DELIVERY_FINISHES,
   DELIVERY_STAGES,
   PRICE_BASES,
@@ -41,6 +42,7 @@ type RentalPeriodKeys = `rental_period.${(typeof RENTAL_PERIODS)[number]}`;
 type IncludesKeys = `includes.${(typeof RENTAL_INCLUDES)[number]}`;
 type FinancingKeys = `financing.${(typeof SALE_FINANCING)[number]}`;
 type DeliveryStageKeys = `delivery_stage.${(typeof DELIVERY_STAGES)[number]}`;
+type DeliveryDatePrecisionKeys = `date_precision.${(typeof DELIVERY_DATE_PRECISIONS)[number]}`;
 type FinishKeys = `finish.${(typeof DELIVERY_FINISHES)[number]}`;
 type EntityKeys = 'entity.project';
 
@@ -57,6 +59,7 @@ export type VocabularyKey =
   | IncludesKeys
   | FinancingKeys
   | DeliveryStageKeys
+  | DeliveryDatePrecisionKeys
   | FinishKeys
   | EntityKeys;
 
@@ -77,6 +80,7 @@ const ALL_KEYS = [
   ...RENTAL_INCLUDES.map((include) => `includes.${include}`),
   ...SALE_FINANCING.map((financing) => `financing.${financing}`),
   ...DELIVERY_STAGES.map((stage) => `delivery_stage.${stage}`),
+  ...DELIVERY_DATE_PRECISIONS.map((precision) => `date_precision.${precision}`),
   ...DELIVERY_FINISHES.map((finish) => `finish.${finish}`),
   'entity.project',
 ] as VocabularyKey[];

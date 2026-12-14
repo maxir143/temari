@@ -37,7 +37,7 @@ import {
   CREATE_META,
   buildCreateInput,
   buildEditInput,
-  deliveryDatePrecisionLabels,
+  deliveryDateFromParts,
   emptyFormState,
   flattenProperties,
   issueMessages,
@@ -56,6 +56,9 @@ import { useVocabulary } from './useVocabulary';
 
 // Radix no acepta SelectItem con value ''; los vacíos usan este centinela.
 const NONE = 'none';
+
+/** El vocabulario da minúsculas; los títulos de campo van en mayúscula inicial. */
+const cap = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -482,43 +485,111 @@ export function PropertyForm({ mode, propertyId, prefill }: {
                   </SelectContent>
                 </Select>
               </Field>
-              <div className="grid gap-4 sm:grid-cols-2">
+              <Field
+                label="Precisión de entrega"
+                htmlFor="pf-delivery-date-precision"
+                error={fieldErrors.delivery_date_precision}
+              >
+                <Select
+                  value={values.delivery_date_precision || NONE}
+                  disabled={deliveryInherited}
+                  onValueChange={(value) => update({
+                    delivery_date_precision: value === NONE ? '' : value,
+                    // Cambiar la precisión invalida la fecha capturada.
+                    delivery_date: '',
+                    delivery_quarter: '',
+                  })}
+                >
+                  <SelectTrigger id="pf-delivery-date-precision"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NONE}>Elegir precisión</SelectItem>
+                    {DELIVERY_DATE_PRECISIONS.map((precision) => (
+                      <SelectItem key={precision} value={precision}>
+                        {cap(label(`date_precision.${precision}`))}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              {values.delivery_date_precision === 'day' && (
                 <Field label="Fecha de entrega" htmlFor="pf-delivery-date" error={fieldErrors.delivery_date}>
                   <Input
                     id="pf-delivery-date"
                     type="date"
                     value={values.delivery_date}
                     disabled={deliveryInherited}
+                    onChange={(event) => update({ delivery_date: event.target.value })}
+                    aria-invalid={Boolean(fieldErrors.delivery_date)}
+                    aria-describedby={fieldErrors.delivery_date ? 'pf-delivery-date-error' : undefined}
+                  />
+                </Field>
+              )}
+              {values.delivery_date_precision === 'month' && (
+                <Field label="Fecha de entrega" htmlFor="pf-delivery-date" error={fieldErrors.delivery_date}>
+                  <Input
+                    id="pf-delivery-date"
+                    type="month"
+                    value={values.delivery_date.slice(0, 7)}
+                    disabled={deliveryInherited}
                     onChange={(event) => update({
-                      delivery_date: event.target.value,
-                      delivery_date_precision: event.target.value ? values.delivery_date_precision : '',
+                      delivery_date: event.target.value ? `${event.target.value}-01` : '',
                     })}
                     aria-invalid={Boolean(fieldErrors.delivery_date)}
                     aria-describedby={fieldErrors.delivery_date ? 'pf-delivery-date-error' : undefined}
                   />
                 </Field>
-                <Field
-                  label="Precisión de la fecha"
-                  htmlFor="pf-delivery-date-precision"
-                  error={fieldErrors.delivery_date_precision}
-                >
-                  <Select
-                    value={values.delivery_date_precision || NONE}
-                    disabled={deliveryInherited || !values.delivery_date}
-                    onValueChange={(value) => update({ delivery_date_precision: value === NONE ? '' : value })}
-                  >
-                    <SelectTrigger id="pf-delivery-date-precision"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={NONE}>Sin precisión</SelectItem>
-                      {DELIVERY_DATE_PRECISIONS.map((precision) => (
-                        <SelectItem key={precision} value={precision}>
-                          {deliveryDatePrecisionLabels[precision]}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+              )}
+              {values.delivery_date_precision === 'quarter' && (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="Año de entrega" htmlFor="pf-delivery-year" error={fieldErrors.delivery_date}>
+                    <Input
+                      id="pf-delivery-year"
+                      type="number"
+                      value={values.delivery_year}
+                      disabled={deliveryInherited}
+                      onChange={(event) => update({
+                        delivery_year: event.target.value,
+                        delivery_date: deliveryDateFromParts(event.target.value, values.delivery_quarter),
+                      })}
+                    />
+                  </Field>
+                  <Field label="Trimestre" htmlFor="pf-delivery-quarter">
+                    <Select
+                      value={values.delivery_quarter || NONE}
+                      disabled={deliveryInherited}
+                      onValueChange={(value) => {
+                        const quarter = value === NONE ? '' : value;
+                        update({
+                          delivery_quarter: quarter,
+                          delivery_date: deliveryDateFromParts(values.delivery_year, quarter),
+                        });
+                      }}
+                    >
+                      <SelectTrigger id="pf-delivery-quarter"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={NONE}>Elegir trimestre</SelectItem>
+                        {['T1', 'T2', 'T3', 'T4'].map((quarter) => (
+                          <SelectItem key={quarter} value={quarter}>{quarter}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                </div>
+              )}
+              {values.delivery_date_precision === 'year' && (
+                <Field label="Año de entrega" htmlFor="pf-delivery-year" error={fieldErrors.delivery_date}>
+                  <Input
+                    id="pf-delivery-year"
+                    type="number"
+                    value={values.delivery_year}
+                    disabled={deliveryInherited}
+                    onChange={(event) => update({
+                      delivery_year: event.target.value,
+                      delivery_date: /^\d{4}$/.test(event.target.value) ? `${event.target.value}-01-01` : '',
+                    })}
+                  />
                 </Field>
-              </div>
+              )}
               <Field label="Acabado" htmlFor="pf-delivery-finish" error={fieldErrors.delivery_finish}>
                 <Select
                   value={values.delivery_finish || NONE}
