@@ -205,7 +205,7 @@ export const DELIVERY_FINISHES = ['shell', 'grey_shell', 'white_shell', 'finishe
 /** ISO date of the last day of the date's period; `day` returns the date itself. */
 export function deliveryPeriodEnd(date: string, precision: DeliveryDatePrecision): string {
   if (precision === 'day') return date;
-  const [year, month] = date.split('-').map(Number);
+  const [year, month] = date.split('-').map(Number) as [number, number];
   const endMonth = precision === 'year' ? 12 : precision === 'quarter' ? Math.ceil(month / 3) * 3 : month;
   const lastDay = new Date(Date.UTC(year, endMonth, 0)).getUTCDate();
   return `${date.slice(0, 4)}-${String(endMonth).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
@@ -219,7 +219,7 @@ const ES_QUARTER_ORDINALS = ['1er', '2do', '3er', '4to'];
   * "Q3 2027"). La fecha se construye con Date.UTC para que el host fuera de UTC
   * no la recorra un día. */
 export function deliveryDateLabel(date: string, precision: DeliveryDatePrecision, locale: VocabularyLocale): string {
-  const [year, month, day] = date.split('-').map(Number);
+  const [year, month, day] = date.split('-').map(Number) as [number, number, number];
   if (precision === 'year') return String(year);
   if (precision === 'quarter') {
     const quarter = Math.ceil(month / 3);

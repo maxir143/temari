@@ -158,8 +158,8 @@ describe('csvSourceMapper', () => {
       location: { latitude: 19.42, longitude: -99.16, address: 'Av. Reforma 120' },
       financials: {
         operations: [
-          { type: 'sale', price: 8950000, currency: 'MXN', price_basis: 'total' },
-          { type: 'rental', price: 32000, currency: 'MXN', price_basis: 'total' },
+          { type: 'sale', price: 8950000, price_on_request: false, currency: 'MXN', price_basis: 'total' },
+          { type: 'rental', price: 32000, price_on_request: false, currency: 'MXN', price_basis: 'total' },
         ],
       },
       specs: [

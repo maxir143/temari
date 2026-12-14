@@ -105,7 +105,7 @@ export function SpecsEditor({ kind, specs, inherited, currency, label, error, on
           <Input
             id={`pf-spec-${key}`}
             type="number"
-            step={entry.type === 'count' || entry.type === 'year' || entry.type === 'weeks' ? 1 : 'any'}
+            step={entry.type === 'count' || entry.type === 'year' ? 1 : 'any'}
             value={raw}
             onChange={(event) => setSpec(key, event.target.value)}
           />

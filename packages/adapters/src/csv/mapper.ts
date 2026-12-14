@@ -193,7 +193,7 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
     if (!currency || currency.length !== 3) throw new Error(`${type} needs a 3-letter currency`);
     operations.push(
       price !== undefined
-        ? { type, price, currency, price_basis: 'total' as const }
+        ? { type, price, price_on_request: false, currency, price_basis: 'total' as const }
         : { type, price_on_request: true, currency, price_basis: 'total' as const },
     );
   }

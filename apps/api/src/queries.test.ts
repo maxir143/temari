@@ -79,6 +79,8 @@ describe('query routes', () => {
         'lead.messages': { lead_id: leadId },
         'secret.get': { secret_id: leadId },
         'property.get': { property_id: leadId },
+        'property.brief': { property_id: leadId },
+        'property.search': {},
         'project.get': { project_id: leadId },
         'vocabulary.get': { locale: 'es-MX' },
         'vocabulary.search': { text: 'baño' },

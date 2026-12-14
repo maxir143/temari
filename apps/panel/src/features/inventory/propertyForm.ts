@@ -173,6 +173,7 @@ export function stateFromProperty(property: PropertyGet, fallbackCurrency: strin
     delivery_year: ownDelivery && delivery ? delivery.date?.slice(0, 4) ?? '' : '',
     delivery_quarter: ownDelivery && delivery ? deliveryQuarterOf(delivery.date ?? '') : '',
     delivery_finish: ownDelivery && delivery ? delivery.finish ?? '' : '',
+    charges: [],
     financials: property.financials.operations.map((operation) => ({
       type: operation.type,
       price: operation.price_on_request ? '' : String(operation.price),

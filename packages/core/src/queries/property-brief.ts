@@ -1,6 +1,7 @@
 import {
   deliveryDateLabel, localeForCountry, propertyBrief,
 } from '@temari/contracts';
+import type { DeliveryDatePrecision, VocabularyLocale } from '@temari/contracts';
 import { eq } from 'drizzle-orm';
 import { accounts } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
@@ -18,7 +19,7 @@ import type { QueryHandler } from './pipeline.ts';
  */
 export async function loadLabels(
   tx: Tx, accountId: string,
-): Promise<{ label: (key: string, fallback?: string) => string; locale: string }> {
+): Promise<{ label: (key: string, fallback?: string) => string; locale: VocabularyLocale }> {
   const [account] = await tx.select({ country: accounts.country })
     .from(accounts).where(eq(accounts.id, accountId)).limit(1);
   const locale = localeForCountry(account?.country ?? 'MX');
@@ -41,7 +42,7 @@ export const propertyBriefHandler: QueryHandler = async (tx, input, ctx) => {
     date: found.delivery.date,
     date_precision: found.delivery.date_precision,
     date_label: found.delivery.date && found.delivery.date_precision
-      ? deliveryDateLabel(found.delivery.date, found.delivery.date_precision, locale)
+      ? deliveryDateLabel(found.delivery.date, found.delivery.date_precision as DeliveryDatePrecision, locale)
       : null,
     finish: found.delivery.finish,
     finish_label: found.delivery.finish ? label(`finish.${found.delivery.finish}`) : null,
