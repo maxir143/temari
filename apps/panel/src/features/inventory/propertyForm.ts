@@ -264,7 +264,13 @@ function locationPatch(values: PropertyFormValues, initial: PropertyFormValues, 
   }
   const address = values.address.trim();
   if (address !== initial.address.trim()) patch.address = address || null;
-  if (values.address_private !== initial.address_private) patch.address_private = values.address_private;
+  if (values.address_private !== initial.address_private) {
+    patch.address_private = values.address_private;
+  } else if (meta.locationInherited) {
+    // la primera ubicación propia lleva la bandera mostrada aunque coincida con la
+    // heredada: core conserva la bandera guardada (podría ser pública) si el parche la omite
+    patch.address_private = values.address_private;
+  }
   return Object.keys(patch).length > 0 ? (patch as LocationPatch) : undefined;
 }
 

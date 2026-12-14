@@ -222,23 +222,29 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
   const latitude = numberValue(locationValues?.latitude);
   const longitude = numberValue(locationValues?.longitude);
   const address = textValue(locationValues?.address);
-  const privateText = textValue(locationValues?.address_private)?.toLowerCase();
+  // parse_bool produces a real boolean; it must reach the flag without going through textValue
+  const privateRaw = locationValues?.address_private;
+  const privateText = typeof privateRaw === 'boolean' ? undefined : textValue(privateRaw)?.toLowerCase();
   // shortcut: a lone coordinate is dropped instead of stored; upgrade when a source pairs coords loosely
   const location: PropertyInput['location'] = {
     ...(latitude !== undefined && longitude !== undefined
       ? { latitude, longitude }
       : {}),
     ...(address ? { address } : {}),
-    ...(privateText !== undefined && PRIVATE_TRUE.has(privateText)
-      ? { address_private: true }
-      : privateText !== undefined && PRIVATE_FALSE.has(privateText)
-        ? { address_private: false }
-        : {}),
+    ...(typeof privateRaw === 'boolean'
+      ? { address_private: privateRaw }
+      : privateText !== undefined && PRIVATE_TRUE.has(privateText)
+        ? { address_private: true }
+        : privateText !== undefined && PRIVATE_FALSE.has(privateText)
+          ? { address_private: false }
+          : {}),
   };
 
   const externalValues = record(values.external);
   const externalId = textValue(externalValues?.external_id) ?? `csv:${row_index}`;
-  const activeText = textValue(values.active);
+  // parse_bool produces a real boolean; it must reach the flag without going through textValue
+  const activeRaw = values.active;
+  const activeText = typeof activeRaw === 'boolean' ? undefined : textValue(activeRaw);
 
   return {
     external: {
@@ -252,10 +258,19 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
     name,
     ...(fullDescription ? { description: fullDescription } : {}),
     // Empty/missing omits the flag: an update keeps the stored one, a creation defaults to inactive.
-    ...(activeText !== undefined ? { active: ACTIVE_WORDS.has(activeText.toLowerCase()) } : {}),
+    ...(typeof activeRaw === 'boolean'
+      ? { active: activeRaw }
+      : activeText !== undefined ? { active: ACTIVE_WORDS.has(activeText.toLowerCase()) } : {}),
     ...(Object.keys(location).length > 0 ? { location } : {}),
+    // without offer columns the operations key is omitted: an absent offer list must not
+    // reach core as an explicit [] and clear the stored offers on a charge-only import
     ...(operations.length > 0 || charges.length > 0
-      ? { financials: { operations, ...(charges.length > 0 ? { charges } : {}) } }
+      ? {
+        financials: {
+          ...(operations.length > 0 ? { operations } : {}),
+          ...(charges.length > 0 ? { charges } : {}),
+        },
+      }
       : {}),
     ...(specs.length > 0 ? { specs } : {}),
   };

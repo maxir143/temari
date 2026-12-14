@@ -227,10 +227,13 @@ export function deliveryDateLabel(date: string, precision: DeliveryDatePrecision
       ? `${ES_QUARTER_ORDINALS[quarter - 1]} trimestre de ${year}`
       : `Q${quarter} ${year}`;
   }
+  // setUTCFullYear: Date.UTC remaps years 0-99 to 1900-1999
+  const moment = new Date(0);
+  moment.setUTCFullYear(year, month - 1, day);
   return new Intl.DateTimeFormat(locale, precision === 'month'
     ? { month: 'long', year: 'numeric', timeZone: 'UTC' }
     : { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' },
-  ).format(new Date(Date.UTC(year, month - 1, day)));
+  ).format(moment);
 }
 
 /** The stored date is the first day of its period: month day 01, quarter Jan/Apr/Jul/Oct 01, year Jan 01. */
@@ -331,7 +334,8 @@ export const CanonicalCharge = z.object({
 export type CanonicalCharge = z.infer<typeof CanonicalCharge>;
 
 export const PropertyFinancials = z.object({
-  operations: z.array(CanonicalOperation).max(4),
+  // omitted = keep the stored operations; an explicit [] clears them
+  operations: z.array(CanonicalOperation).max(4).optional(),
   charges: z.array(CanonicalCharge).max(10).optional(),
 }).refine(
   (financials) => new Set(
@@ -339,9 +343,9 @@ export const PropertyFinancials = z.object({
   ).size === (financials.charges ?? []).length,
   { message: 'charges must be unique by kind and operation', path: ['charges'] },
 ).refine(
-  (financials) => new Set(financials.operations.map(
+  (financials) => new Set((financials.operations ?? []).map(
     (operation) => operation.type === 'rental' ? `rental/${operation.rental_period ?? 'month'}` : operation.type,
-  )).size === financials.operations.length,
+  )).size === (financials.operations ?? []).length,
   { message: 'operations must be unique by type and rental period', path: ['operations'] },
 );
 export type PropertyFinancials = z.infer<typeof PropertyFinancials>;

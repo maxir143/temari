@@ -1,3 +1,4 @@
+import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../db/client.ts';
 import { accountA, accountB, freshDb } from '../conversations/test-support.ts';
@@ -307,6 +308,174 @@ describe('inventory deep module', () => {
     expect(row.financials.charges).toEqual([
       { kind: 'maintenance_fee', amount: 2000, currency: 'MXN', period: 'month', operation: null },
     ]);
+  });
+
+  it('refuses a merge whose union exceeds the charge limit and moves nothing', async () => {
+    const sixCharges = [
+      { kind: 'maintenance_fee' as const, amount: 1, currency: 'MXN', period: 'month' as const },
+      { kind: 'maintenance_fee' as const, amount: 2, currency: 'MXN', period: 'month' as const, operation: 'sale' as const },
+      { kind: 'maintenance_fee' as const, amount: 3, currency: 'MXN', period: 'month' as const, operation: 'rental' as const },
+      { kind: 'property_tax' as const, amount: 4, currency: 'MXN', period: 'year' as const },
+      { kind: 'property_tax' as const, amount: 5, currency: 'MXN', period: 'year' as const, operation: 'sale' as const },
+      { kind: 'property_tax' as const, amount: 6, currency: 'MXN', period: 'year' as const, operation: 'rental' as const },
+    ];
+    const target = await executeCommand(db, 'property.upsert', {
+      ...house('LimitTarget'),
+      financials: {
+        operations: [
+          { type: 'sale' as const, price: 1, currency: 'MXN' },
+          { type: 'rental' as const, price: 1, currency: 'MXN' },
+        ],
+        charges: sixCharges,
+      },
+    }, context(accountA)) as { property_id: string };
+    const source = await executeCommand(db, 'property.upsert', {
+      ...house('LimitSource', '2026-01-02T00:00:00Z'),
+      financials: {
+        operations: [
+          { type: 'sale' as const, price: 9, currency: 'MXN' },
+          { type: 'rental' as const, price: 9, currency: 'MXN' },
+        ],
+        charges: [
+          { kind: 'deposit' as const, amount: 1, currency: 'MXN', period: 'once' as const },
+          { kind: 'deposit' as const, amount: 2, currency: 'MXN', period: 'once' as const, operation: 'sale' as const },
+          { kind: 'deposit' as const, amount: 3, currency: 'MXN', period: 'once' as const, operation: 'rental' as const },
+          { kind: 'agency_fee' as const, amount: 4, currency: 'MXN', period: 'once' as const },
+          { kind: 'agency_fee' as const, amount: 5, currency: 'MXN', period: 'once' as const, operation: 'sale' as const },
+        ],
+      },
+    }, context(accountA)) as { property_id: string };
+
+    await expect(executeCommand(db, 'property.merge', {
+      property_id: target.property_id, source_property_id: source.property_id,
+    }, context(accountA))).rejects.toMatchObject({ code: 'invalid_input', message: 'property_charges_limit' });
+
+    // nothing moved: the source keeps all five charges and stays active
+    const kept = await executeQuery(db, 'property.get', { property_id: source.property_id }, context(accountA)) as {
+      active: boolean; financials: { charges: unknown[] };
+    };
+    expect(kept.active).toBe(true);
+    expect(kept.financials.charges).toHaveLength(5);
+  });
+
+  it('accepts a merge whose conflicting rows collapse into the target at the limits', async () => {
+    // four operations and ten charges on the target, and every source row conflicts
+    // by key: the union stays within the limits, so the merge must not be refused
+    const operations = [
+      { type: 'sale' as const, price: 1, currency: 'MXN' },
+      { type: 'rental' as const, price: 1, currency: 'MXN' },
+      { type: 'rental' as const, price: 2, currency: 'MXN', rental_period: 'week' as const },
+      { type: 'rental' as const, price: 3, currency: 'MXN', rental_period: 'night' as const },
+    ];
+    const tenCharges = [
+      { kind: 'maintenance_fee' as const, amount: 1, currency: 'MXN', period: 'month' as const },
+      { kind: 'maintenance_fee' as const, amount: 2, currency: 'MXN', period: 'month' as const, operation: 'sale' as const },
+      { kind: 'maintenance_fee' as const, amount: 3, currency: 'MXN', period: 'month' as const, operation: 'rental' as const },
+      { kind: 'property_tax' as const, amount: 4, currency: 'MXN', period: 'year' as const },
+      { kind: 'property_tax' as const, amount: 5, currency: 'MXN', period: 'year' as const, operation: 'sale' as const },
+      { kind: 'property_tax' as const, amount: 6, currency: 'MXN', period: 'year' as const, operation: 'rental' as const },
+      { kind: 'deposit' as const, amount: 7, currency: 'MXN', period: 'once' as const },
+      { kind: 'deposit' as const, amount: 8, currency: 'MXN', period: 'once' as const, operation: 'sale' as const },
+      { kind: 'deposit' as const, amount: 9, currency: 'MXN', period: 'once' as const, operation: 'rental' as const },
+      { kind: 'agency_fee' as const, amount: 10, currency: 'MXN', period: 'once' as const },
+    ];
+    const target = await executeCommand(db, 'property.upsert', {
+      ...house('CollapseTarget'), financials: { operations, charges: tenCharges },
+    }, context(accountA)) as { property_id: string };
+    const source = await executeCommand(db, 'property.upsert', {
+      ...house('CollapseSource', '2026-01-02T00:00:00Z'),
+      financials: {
+        operations: [
+          { type: 'sale' as const, price: 9, currency: 'MXN' },
+          { type: 'rental' as const, price: 9, currency: 'MXN' },
+          { type: 'rental' as const, price: 9, currency: 'MXN', rental_period: 'week' as const },
+          { type: 'rental' as const, price: 9, currency: 'MXN', rental_period: 'night' as const },
+        ],
+        charges: tenCharges.map((charge, index) => ({ ...charge, amount: 100 + index })),
+      },
+    }, context(accountA)) as { property_id: string };
+
+    await executeCommand(db, 'property.merge', {
+      property_id: target.property_id, source_property_id: source.property_id,
+    }, context(accountA)) as { moved_refs: number };
+  });
+
+  it('ranks merge conflicts by value edit, not by when a row was moved', async () => {
+    // Target A is untied and edited last (t2). B is rental-tied and edited earlier
+    // (t1): the first merge moves it without conflict and must keep its edit stamp,
+    // so the later conflict ranks D (t3, newest edit) above B.
+    const target = await executeCommand(db, 'property.upsert', {
+      ...house('StampTarget'),
+      financials: {
+        operations: [
+          { type: 'sale' as const, price: 1, currency: 'MXN' },
+          { type: 'rental' as const, price: 1, currency: 'MXN' },
+        ],
+        charges: [{ kind: 'maintenance_fee' as const, amount: 1000, currency: 'MXN', period: 'month' as const }],
+      },
+    }, context(accountA)) as { property_id: string };
+    const moved = await executeCommand(db, 'property.upsert', {
+      ...house('StampMoved', '2026-01-02T00:00:00Z'),
+      financials: {
+        operations: [{ type: 'rental' as const, price: 2, currency: 'MXN' }],
+        charges: [
+          { kind: 'maintenance_fee' as const, amount: 2000, currency: 'MXN', period: 'month' as const, operation: 'rental' as const },
+          { kind: 'deposit' as const, amount: 500, currency: 'MXN', period: 'once' as const },
+        ],
+      },
+    }, context(accountA)) as { property_id: string };
+    const later = await executeCommand(db, 'property.upsert', {
+      ...house('StampLater', '2026-01-03T00:00:00Z'),
+      financials: {
+        operations: [{ type: 'rental' as const, price: 3, currency: 'MXN' }],
+        charges: [{ kind: 'maintenance_fee' as const, amount: 3000, currency: 'MXN', period: 'month' as const, operation: 'rental' as const }],
+      },
+    }, context(accountA)) as { property_id: string };
+
+    // rewrite the edit stamps directly: creation order is not the edit order
+    await db.update(propertyCharges).set({ updatedAt: new Date('2026-02-02T00:00:00Z') }).where(and(
+      eq(propertyCharges.propertyId, target.property_id), eq(propertyCharges.kind, 'maintenance_fee'),
+    ));
+    await db.update(propertyCharges).set({ updatedAt: new Date('2026-02-01T00:00:00Z') }).where(and(
+      eq(propertyCharges.propertyId, moved.property_id), eq(propertyCharges.kind, 'maintenance_fee'),
+    ));
+    await db.update(propertyCharges).set({ updatedAt: new Date('2026-02-03T00:00:00Z') }).where(and(
+      eq(propertyCharges.propertyId, later.property_id), eq(propertyCharges.kind, 'maintenance_fee'),
+    ));
+
+    await executeCommand(db, 'property.merge', {
+      property_id: target.property_id, source_property_id: moved.property_id,
+    }, context(accountA)) as { moved_refs: number };
+    await executeCommand(db, 'property.merge', {
+      property_id: target.property_id, source_property_id: later.property_id,
+    }, context(accountA)) as { moved_refs: number };
+
+    const row = await executeQuery(db, 'property.get', { property_id: target.property_id }, context(accountA)) as {
+      financials: { charges: Array<{ kind: string; operation: string | null; amount: number }> };
+    };
+    const rentalFee = row.financials.charges.find((charge) =>
+      charge.kind === 'maintenance_fee' && charge.operation === 'rental');
+    // the newest value edit wins, not the row that was moved most recently
+    expect(rentalFee?.amount).toBe(3000);
+  });
+
+  it('keeps the stored operations when financials sends only charges', async () => {
+    const first = await executeCommand(db, 'property.upsert', house('ChargesOnly'), context(accountA)) as {
+      property_id: string;
+    };
+    await executeCommand(db, 'property.upsert', {
+      ...house('ChargesOnly', '2026-01-02T00:00:00Z'),
+      property_id: first.property_id,
+      financials: {
+        charges: [{ kind: 'maintenance_fee' as const, amount: 2500, currency: 'MXN', period: 'month' as const }],
+      },
+    }, context(accountA));
+
+    const row = await executeQuery(db, 'property.get', { property_id: first.property_id }, context(accountA)) as {
+      financials: { operations: unknown[]; charges: unknown[] };
+    };
+    expect(row.financials.operations).toHaveLength(1);
+    expect(row.financials.charges).toHaveLength(1);
   });
 
   it('ignores a stale replay from a second external ref', async () => {

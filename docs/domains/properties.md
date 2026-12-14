@@ -80,7 +80,7 @@ Give every other module one narrow way to store and find inventory. Domain rules
 
 ### Problem: external sources are the primary dedupe signal
 
-- **Choice:** dedupe on account + source + external id. A user merge moves refs and children onto one property; newest child wins on key conflict.
+- **Choice:** dedupe on account + source + external id. A user merge moves refs and children onto one property; newest child wins on key conflict — newest means the child whose value was edited last; a merge that moves or copies a row keeps its edit timestamp, so ranking never depends on when a merge happened.
 - **Keep aligned:** connectors never dedupe themselves; they map a raw record to the public upsert input and let inventory decide.
 
 ### Problem: grouping developments under one commercial umbrella

@@ -183,6 +183,13 @@
       "when": 1797222801758,
       "tag": "0025_smart_doctor_octopus",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797300000000,
+      "tag": "0026_charges_rls",
+      "breakpoints": true
     }
   ]
 }

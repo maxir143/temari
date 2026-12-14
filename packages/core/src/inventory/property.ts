@@ -79,10 +79,12 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   }
   if (!propertyId) throw new CommandError('invalid_input', 'property_id or external is required');
 
+  // Locked before every read below: two concurrent writes must serialize so a
+  // tied charge cannot survive the removal of its operation (docs rule).
   const [existing] = await tx.select().from(properties).where(and(
     eq(properties.id, propertyId),
     eq(properties.accountId, accountId),
-  )).limit(1);
+  )).limit(1).for('update');
   if (!existing) throw new CommandError('not_found', 'property_not_found');
 
   const clocks = isRecord(existing.metadata) ? existing.metadata : {};
@@ -188,7 +190,7 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   }
 
   let operationsWritten = 0;
-  if (!lifecycleScope && input.financials) {
+  if (!lifecycleScope && input.financials?.operations) {
     const next = input.financials.operations.map((op) => ({
       type: op.type, price: op.price !== undefined ? String(op.price) : null,
       price_on_request: op.price_on_request,
@@ -409,7 +411,7 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     metadata: clocks, lastSourceUpdateAt: lifecycleScope ? null : observed,
   });
 
-  if (input.financials?.operations.length) {
+  if (input.financials?.operations?.length) {
     await tx.insert(propertyOperations).values(input.financials.operations.map((op) => ({
       id: newId(), accountId, propertyId, type: op.type,
       price: op.price !== undefined ? String(op.price) : null,
@@ -421,7 +423,7 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     })));
   }
   if (input.financials?.charges?.length) {
-    const offered = new Set(input.financials.operations.map((op) => op.type));
+    const offered = new Set((input.financials.operations ?? []).map((op) => op.type));
     for (const charge of input.financials.charges) {
       if (charge.operation && !offered.has(charge.operation)) {
         throw new CommandError('invalid_input', 'charge_operation_missing');
@@ -452,7 +454,7 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   return {
     output: {
       property_id: propertyId, created: true, updated: false,
-      operations_written: input.financials?.operations.length ?? 0,
+      operations_written: input.financials?.operations?.length ?? 0,
       charges_written: input.financials?.charges?.length ?? 0,
       specs_written: input.specs?.length ?? 0,
     },
@@ -501,6 +503,27 @@ export async function mergeProperties(
   )).limit(1);
   if (child) throw new CommandError('invalid_input', 'property_has_children');
 
+  // The charge limit is checked before anything moves: two valid properties can
+  // otherwise merge into a target the panel can no longer edit (max 10 charges;
+  // operations need no check — only 4 distinct keys exist). The union counts
+  // distinct keys: a source row conflicting with a target row collapses into it.
+  const targetChargeKeys = (await tx.select({
+    kind: propertyCharges.kind, operationType: propertyCharges.operationType,
+  }).from(propertyCharges).where(and(
+    eq(propertyCharges.accountId, accountId), eq(propertyCharges.propertyId, targetId),
+  ))).map((charge) => `${charge.kind}/${charge.operationType ?? ''}`);
+  const sourceCharges = await tx.select().from(propertyCharges)
+    .where(and(eq(propertyCharges.accountId, accountId), eq(propertyCharges.propertyId, sourceId)));
+  const chargeKeys = new Set([
+    ...targetChargeKeys,
+    ...sourceCharges.map((charge) => `${charge.kind}/${charge.operationType ?? ''}`),
+  ]);
+  if (chargeKeys.size > 10) {
+    throw new CommandError('invalid_input', 'property_charges_limit');
+  }
+  const sourceOps = await tx.select().from(propertyOperations)
+    .where(and(eq(propertyOperations.accountId, accountId), eq(propertyOperations.propertyId, sourceId)));
+
   const sourceRefs = await tx.select().from(propertyExternalRefs)
     .where(and(eq(propertyExternalRefs.accountId, accountId), eq(propertyExternalRefs.propertyId, sourceId)));
   let movedRefs = 0;
@@ -520,8 +543,6 @@ export async function mergeProperties(
     }
   }
 
-  const sourceOps = await tx.select().from(propertyOperations)
-    .where(and(eq(propertyOperations.accountId, accountId), eq(propertyOperations.propertyId, sourceId)));
   for (const op of sourceOps) {
     // one operation per type and rental period; the period decides which row conflicts
     const conflictFilter = op.rentalPeriod === null
@@ -538,13 +559,15 @@ export async function mergeProperties(
         eq(propertyOperations.rentalPeriod, op.rentalPeriod),
       );
     const [conflict] = await tx.select().from(propertyOperations).where(conflictFilter).limit(1);
+    // Moving or copying keeps the row's edit timestamp: "newest child wins" ranks
+    // by value edit, never by the moment a merge happened to move the row.
     if (!conflict) {
-      await tx.update(propertyOperations).set({ propertyId: targetId, updatedAt: new Date() })
+      await tx.update(propertyOperations).set({ propertyId: targetId })
         .where(eq(propertyOperations.id, op.id));
     } else if (op.updatedAt > conflict.updatedAt) {
       await tx.update(propertyOperations).set({
         price: op.price, priceOnRequest: op.priceOnRequest, currency: op.currency, priceBasis: op.priceBasis,
-        includes: op.includes, financing: op.financing, terms: op.terms, updatedAt: new Date(),
+        includes: op.includes, financing: op.financing, terms: op.terms, updatedAt: op.updatedAt,
       }).where(eq(propertyOperations.id, conflict.id));
       await tx.delete(propertyOperations).where(eq(propertyOperations.id, op.id));
     } else {
@@ -552,8 +575,6 @@ export async function mergeProperties(
     }
   }
 
-  const sourceCharges = await tx.select().from(propertyCharges)
-    .where(and(eq(propertyCharges.accountId, accountId), eq(propertyCharges.propertyId, sourceId)));
   for (const charge of sourceCharges) {
     // one charge per kind and tied operation; an untied charge conflicts only with an untied one
     const conflictFilter = charge.operationType === null
@@ -571,12 +592,12 @@ export async function mergeProperties(
       );
     const [conflict] = await tx.select().from(propertyCharges).where(conflictFilter).limit(1);
     if (!conflict) {
-      await tx.update(propertyCharges).set({ propertyId: targetId, updatedAt: new Date() })
+      await tx.update(propertyCharges).set({ propertyId: targetId })
         .where(eq(propertyCharges.id, charge.id));
     } else if (charge.updatedAt > conflict.updatedAt) {
       await tx.update(propertyCharges).set({
         amount: charge.amount, currency: charge.currency, period: charge.period,
-        updatedAt: new Date(),
+        updatedAt: charge.updatedAt,
       }).where(eq(propertyCharges.id, conflict.id));
       await tx.delete(propertyCharges).where(eq(propertyCharges.id, charge.id));
     } else {

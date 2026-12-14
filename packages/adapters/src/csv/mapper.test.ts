@@ -106,7 +106,7 @@ describe('csvSourceMapper', () => {
   });
 
   it('maps vendido to inactive, Disponible to active and an empty cell to no flag', () => {
-    const statusOf = (active: string | undefined) => (csvSourceMapper({
+    const statusOf = (active: string | boolean | undefined) => (csvSourceMapper({
       row_index: 1,
       target: 'property',
       values: { name: 'X', kind: 'casa', ...(active !== undefined ? { active } : {}) },
@@ -116,6 +116,36 @@ describe('csvSourceMapper', () => {
     expect(statusOf('Disponible').active).toBe(true);
     expect(statusOf('')).not.toHaveProperty('active');
     expect(statusOf(undefined)).not.toHaveProperty('active');
+    // parse_bool produces a real boolean; it must reach the flag untouched
+    expect(statusOf(true).active).toBe(true);
+    expect(statusOf(false).active).toBe(false);
+  });
+
+  it('keeps a boolean address_private from parse_bool on a mapped address', () => {
+    const mapped = csvSourceMapper({
+      row_index: 1,
+      target: 'property',
+      values: {
+        name: 'X', kind: 'casa',
+        location: { address: 'Av. Reforma 120', address_private: true },
+      },
+    }) as { property: { location: Record<string, unknown> } };
+    expect(mapped.property.location).toMatchObject({ address: 'Av. Reforma 120', address_private: true });
+  });
+
+  it('omits operations when a row maps only a maintenance fee', () => {
+    const mapped = csvSourceMapper({
+      row_index: 1,
+      target: 'property',
+      values: {
+        name: 'X', kind: 'casa',
+        financials: { maintenance_fee: { amount: 2500, currency: 'MXN' } },
+      },
+    }) as { property: { financials: Record<string, unknown> } };
+    // absent offer input is not an explicit empty offer list: core keeps the stored offers
+    expect(mapped.property.financials).toEqual({
+      charges: [{ kind: 'maintenance_fee', amount: 2500, currency: 'MXN', period: 'month' }],
+    });
   });
 
   it('maps the new property targets into location, financials and specs', () => {

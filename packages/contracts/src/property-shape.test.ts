@@ -255,6 +255,13 @@ describe('deliveryDateLabel', () => {
     expect(deliveryDateLabel('2027-03-01', 'month', 'en')).toBe('March 2027');
   });
 
+  it('does not remap years below 100 into the 1900s', () => {
+    // Date.UTC maps year 99 to 1999; the label must keep the stored year
+    const label = deliveryDateLabel('0099-02-01', 'month', 'es-MX');
+    expect(label).not.toContain('1999');
+    expect(label).toContain('99');
+  });
+
   it('labels a quarter precision with the ordinal in Spanish and Q-notation in English', () => {
     expect(deliveryDateLabel('2027-07-01', 'quarter', 'es-MX')).toBe('3er trimestre de 2027');
     expect(deliveryDateLabel('2027-07-01', 'quarter', 'es-ES')).toBe('3er trimestre de 2027');
