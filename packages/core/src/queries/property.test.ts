@@ -274,6 +274,31 @@ describe('property.search', () => {
     ]);
   });
 
+  it('a price-filtered search skips a container matched only through an on-request child', async () => {
+    const dev = await executeCommand(db, 'property.upsert', {
+      external: { source: 'csv', external_id: 'dev-poa-search' },
+      kind: 'development',
+      use: 'residential',
+      name: 'Dev poa search',
+      active: true,
+    }, context(accountA)) as { property_id: string };
+    await executeCommand(db, 'property.upsert', unit('poa-child', {
+      external: { source: 'csv', external_id: 'poa-child' },
+      parent_id: dev.property_id,
+      financials: { operations: [{ type: 'sale', price_on_request: true, currency: 'mxn' }] },
+    }), context(accountA));
+
+    const filtered = await executeQuery(db, 'property.search',
+      { price_max: 5_000_000 }, context(accountA)) as { items: Array<{ name: string }> };
+    expect(filtered.items.map((item) => item.name)).not.toContain('Dev poa search');
+
+    const unfiltered = await executeQuery(db, 'property.search', {}, context(accountA)) as {
+      items: Array<{ name: string; rollup: { from_prices: unknown[] } | null }>;
+    };
+    const found = unfiltered.items.find((item) => item.name === 'Dev poa search');
+    expect(found?.rollup).toEqual({ units_total: 1, units_available: 1, from_prices: [] });
+  });
+
   it('never returns an inactive property, even with matching operations', async () => {
     const result = await executeQuery(db, 'property.search', {}, context(accountA)) as {
       items: Array<{ name: string }>;
