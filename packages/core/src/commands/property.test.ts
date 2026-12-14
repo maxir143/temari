@@ -201,6 +201,112 @@ describe('inventory deep module', () => {
     expect(stored.financials.charges).toEqual([]);
   });
 
+  it('refuses when an update drops the rental but a stored rental deposit stays', async () => {
+    const first = await executeCommand(db, 'property.upsert', {
+      ...house('DropRental', '2026-01-01T00:00:00Z'),
+      financials: {
+        operations: [{ type: 'rental' as const, price: 12000, currency: 'MXN' }],
+        charges: [{ kind: 'deposit' as const, amount: 12000, currency: 'MXN', period: 'once' as const, operation: 'rental' as const }],
+      },
+    }, context(accountA)) as { property_id: string };
+
+    // charges omitted ⇒ the stored deposit stays and must refuse the rental's removal
+    await expect(executeCommand(db, 'property.upsert', {
+      ...house('DropRental', '2026-01-02T00:00:00Z'),
+      property_id: first.property_id,
+      financials: { operations: [{ type: 'sale' as const, price: 2500000, currency: 'MXN' }] },
+    }, context(accountA))).rejects.toMatchObject({ code: 'invalid_input', message: 'charge_operation_missing' });
+
+    const stored = await executeQuery(db, 'property.get', {
+      property_id: first.property_id,
+    }, context(accountA)) as { financials: { operations: Array<{ type: string }>; charges: unknown[] } };
+    // the whole command rolled back: the rental is still offered
+    expect(stored.financials.operations.map((operation) => operation.type)).toEqual(['rental']);
+    expect(stored.financials.charges).toHaveLength(1);
+  });
+
+  it('validates tied charges against the operations stored after the write', async () => {
+    const first = await executeCommand(db, 'property.upsert', {
+      ...house('TiedAfterWrite', '2026-01-01T00:00:00Z'),
+      financials: { operations: [{ type: 'rental' as const, price: 12000, currency: 'MXN' }] },
+    }, context(accountA)) as { property_id: string };
+
+    // the same command drops the rental and sends a charge tied to it
+    await expect(executeCommand(db, 'property.upsert', {
+      ...house('TiedAfterWrite', '2026-01-02T00:00:00Z'),
+      property_id: first.property_id,
+      financials: {
+        operations: [{ type: 'sale' as const, price: 2500000, currency: 'MXN' }],
+        charges: [{ kind: 'deposit' as const, amount: 12000, currency: 'MXN', period: 'once' as const, operation: 'rental' as const }],
+      },
+    }, context(accountA))).rejects.toMatchObject({ code: 'invalid_input', message: 'charge_operation_missing' });
+  });
+
+  it('never touches charges on a lifecycle-scope write', async () => {
+    const first = await executeCommand(db, 'property.upsert', {
+      ...house('LifecycleCharges', '2026-01-02T00:00:00Z'),
+      financials: {
+        operations: [{ type: 'sale' as const, price: 2500000, currency: 'MXN' }],
+        charges: [{ kind: 'property_tax' as const, amount: 8000, currency: 'MXN', period: 'year' as const }],
+      },
+    }, context(accountA)) as { property_id: string };
+
+    const lifecycle = {
+      ...house('LifecycleCharges'),
+      property_id: first.property_id,
+      active: false as const,
+      external: {
+        source: 'csv' as const,
+        external_id: 'eb-LifecycleCharges',
+        observed_at: '2026-01-03T00:00:00Z',
+        metadata: { scope: 'lifecycle' },
+      },
+      financials: { operations: [] },
+    };
+    const changed = await executeCommand(db, 'property.upsert', lifecycle, context(accountA)) as {
+      updated: boolean;
+    };
+    const stored = await executeQuery(db, 'property.get', {
+      property_id: first.property_id,
+    }, context(accountA)) as {
+      active: boolean; financials: { operations: unknown[]; charges: Array<{ kind: string }> };
+    };
+
+    expect(changed.updated).toBe(true);
+    expect(stored.active).toBe(false);
+    expect(stored.financials.operations).toHaveLength(1);
+    expect(stored.financials.charges.map((charge) => charge.kind)).toEqual(['property_tax']);
+  });
+
+  it('merge keeps the newest charge on a kind and operation conflict', async () => {
+    const target = await executeCommand(db, 'property.upsert', {
+      ...house('MergeFeeTarget', '2026-01-01T00:00:00Z'),
+      financials: {
+        operations: [{ type: 'rental' as const, price: 12000, currency: 'MXN' }],
+        charges: [{ kind: 'maintenance_fee' as const, amount: 1000, currency: 'MXN', period: 'month' as const }],
+      },
+    }, context(accountA)) as { property_id: string };
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const source = await executeCommand(db, 'property.upsert', {
+      ...house('MergeFeeSource', '2026-01-02T00:00:00Z'),
+      financials: {
+        operations: [{ type: 'rental' as const, price: 15000, currency: 'MXN' }],
+        charges: [{ kind: 'maintenance_fee' as const, amount: 2000, currency: 'MXN', period: 'month' as const }],
+      },
+    }, context(accountA)) as { property_id: string };
+
+    await executeCommand(db, 'property.merge', {
+      property_id: target.property_id, source_property_id: source.property_id,
+    }, context(accountA)) as { moved_refs: number };
+
+    const row = await executeQuery(db, 'property.get', {
+      property_id: target.property_id,
+    }, context(accountA)) as { financials: { charges: Array<Record<string, unknown>> } };
+    expect(row.financials.charges).toEqual([
+      { kind: 'maintenance_fee', amount: 2000, currency: 'MXN', period: 'month', operation: null },
+    ]);
+  });
+
   it('ignores a stale replay from a second external ref', async () => {
     const first = await executeCommand(db, 'property.upsert',
       house('Multi', '2026-01-03T00:00:00Z'), context(accountA)) as { property_id: string };
