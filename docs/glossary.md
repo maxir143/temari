@@ -24,23 +24,23 @@ Structure (relations, state machines) lives in model.md.
 - **Availability** — an agent's weekly open slots (weekday, local start/end, IANA timezone) that appointments must fit inside.
 - **Availability slot** — one weekly open window in an agent's availability; appointments must fit inside it.
 - **Owner** — the person or company that owns a property (propietario). An owner is not a user. (planned, phase 1)
-- **Property** — one inventory row with kind `terrain | house | building | unit | development`, a nullable parent (see [domains/properties.md](domains/properties.md) for the parent rules) and status `draft | available | reserved | closed`.
+- **Property** — one inventory row with kind `terrain | house | building | unit | development`, a nullable parent (see [domains/properties.md](domains/properties.md) for the parent rules) and an active flag: an inactive property never reaches search, rollups or the assistant.
 - **Development** — a container for a horizontal or mixed project; parent of houses, terrains, units or buildings; never has a parent; may belong to a [project](#project).
 - **Project** — the top grouping above developments: a named commercial umbrella with a description and developer name over root properties (developments, buildings, houses, terrains). Never holds units directly.
 - **Use** — the closed use of a property: `residential | commercial | industrial | mixed | agricultural | tourist`.
-- **Subtype** — a closed list per kind; `fraction` is a unit subtype.
+- **Subtype** — the closed form of a property within its kind; it never repeats a use value. A development has none.
 - **Spec** — a characteristic of the property itself (unit scope).
 - **Amenity** — a characteristic shared through the parent (group scope).
 - **Spec catalog** — the closed list of spec keys with type and canonical unit.
-- **Placement** — floor and tower of a unit.
-- **Delivery** — stage (`ready | under_construction | presale`), date and finish of a unit.
-- **Financials** — the operations a property is offered under.
-- **Property operation** — one `sale` (ownership transfer) or `rental` (use allowance) row under a property's financials; a rental carries a rental period and rental includes, a sale carries sale financing. One property can hold both.
-- **Fraction** — a unit of subtype fraction: one sellable share of usage in a development.
+- **Delivery** — stage (`ready | under_construction | presale`), date with its precision (`day | month | quarter | year`) and finish of a unit.
+- **Financials** — the operations a property is offered under and its charges.
+- **Property operation** — one `sale` (ownership transfer) or `rental` (use allowance) row under a property's financials; a rental carries a rental period and rental includes, a sale carries sale financing. One property can hold both. Its price may be on request instead of a number.
+- **Charge** — a cost under a property's financials: kind (`maintenance_fee | property_tax | deposit | agency_fee`), amount, currency and period (`once | month | quarter | year`), optionally tied to the sale or the rental.
 - **Rollup** — the read-time summary of a container's units: totals, availability and from-price.
-- **Property card** — the compact property summary the assistant reads.
+- **Property card** — the compact, labeled property summary a search returns to the assistant.
+- **Property brief** — the full, labeled property detail the assistant reads; core builds it with privacy applied.
 - **External ref** — the external-source identity of a property, unique per account and source. Several refs can point to one property after a user merge.
-- **Location** — a property's coordinates (canonical, public) with a precision, plus free-text public and private addresses; place names derive from the coordinates.
+- **Location** — a property's coordinates (search key, never sent to the assistant) plus one free-text address with a private flag; place names derive from the coordinates.
 - **Place** — a named area or point in the places database (country, state, municipality, neighborhood, point of interest) with a boundary when it has one; shared by all accounts.
 
 ## Messaging

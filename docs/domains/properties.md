@@ -4,7 +4,7 @@ Terms are defined in [glossary](../glossary.md).
 
 ## Terms
 
-- Property, development, project, use, subtype, spec, amenity, spec catalog, placement, delivery, financials, property operation, location, place, external ref.
+- Property, development, project, use, subtype, spec, amenity, spec catalog, delivery, financials, property operation, charge, location, place, external ref, property card, property brief.
 
 ## Purpose
 
@@ -21,26 +21,34 @@ Give every other module one narrow way to store and find inventory. Domain rules
 - **A property's kind cannot change after creation** — downstream matching assumes a stable construction type.
 - **Use is one of residential, commercial, industrial, mixed, agricultural, tourist** — matching filters on use before anything else.
 - **Subtype is a closed list per kind; a subtype outside its kind's list is refused** — fast exact queries and 1:1 feed mapping. Wording no list covers goes in the description.
+- **Subtype names the form, use names the purpose; a subtype never repeats a use value, and a development has no subtype** — two fields saying the same thing drift apart.
+- **A unit may be a parking space, a storage room or a room** — feeds list them as their own inventory and must not drop or mislabel them.
+- **A property is active or inactive; a new property starts inactive** — nothing reaches a lead before the broker or the feed says so.
+- **An inactive property never reaches search, rollups or the assistant; only the panel list and panel detail show it** — a sold, reserved or paused listing must never be offered.
 - **Description is one free text in any language** — the assistant reads any language, so no per-locale copies drift.
-- **Coordinates are the canonical location and public data; distance and boundary search resolve from them** — buyers ask by place and proximity, not by address fields.
+- **Coordinates are the search key for distance and boundary search and never reach the assistant** — buyers ask by place and proximity; a point can reveal what a private address hides.
 - **A property stores no place names; country, state, municipality, neighborhood and postal code derive from its coordinates through the places database** — one source of geography, no stale labels.
-- **An address is free text the user seeds: a public address anyone may read and a private address (street, number, interior) shared only when the user opts in to reveal it** — Temari hosts no structured private address data.
-- **Revealing the private address requires one** — an opt-in with nothing behind it is a broken promise to the lead.
-- **A reveal opt-in is written only against the private address it was checked with** — a concurrent replacement rejects the update instead of revealing a different address than the one approved.
-- **A CSV import never writes the reveal opt-in: it is not a CSV target** — an unrelated import must not revoke a panel-managed privacy choice; a property created by import keeps the false default.
-- **Precision (exact, street level, neighborhood level, approximate) is stated only with coordinates** — it qualifies the point, nothing else.
-- **A unit owns its placement: floor and tower** — they locate the unit, not the building, so they never inherit. Coordinates and addresses come from the parent when the unit has none.
+- **An address is one free text; tower, floor and interior number are part of it** — the user sets how precise it is by how much they type; Temari hosts no structured address data.
+- **An address is private by default; a private address never reaches the assistant** — a street and number shared by mistake cannot be taken back.
+- **An omitted private flag on an update keeps the stored flag** — an unrelated import must not publish a panel-managed privacy choice.
+- **Coordinates and the address come from the parent when the unit has none; the address inherits together with its private flag** — a private building address must stay private through its units.
 - **Delivery (ready, under construction, presale; date; finish) belongs to the unit and falls back to the parent when absent** — a presale unit can still be offered for sale or rent.
+- **A delivery date carries its precision: day, month, quarter or year; a month, quarter or year date is the first day of that period** — developers promise "Q3 2027", and a faked day reads as a commitment.
+- **"Delivered by X" compares against the end of the date's period** — a "2027" promise is not late until 2028.
 - **Every spec key comes from the spec catalog, with one type and one canonical unit; unknown keys are refused** — free units drift (`bathrooms` stored as rooms, baños, bathrooms).
 - **A spec is a characteristic of the property itself (unit scope); an amenity is a characteristic shared through the parent (group scope)** — one key may be both: a house's own pool vs a building's shared pool.
 - **Only amenities come from the parent; specs never inherit** — a unit's rooms and areas are its own.
 - **A value derivable from other values is never stored** — total area, price per m², fraction counts are computed at read; typed copies drift.
 - **A container (building, development) reports units total, units available and the lowest available price per operation, computed at read** — rollups are derived, never stored.
-- **Recurring costs (maintenance fee, property tax) are specs with a currency per month or year** — they describe the asset, whatever the offer.
+- **Costs are charges under financials, never specs: kind, amount, currency and period (once, month, quarter, year)** — a cost has money semantics specs cannot carry.
+- **A charge kind is maintenance fee, property tax, deposit or agency fee** — a closed list keeps feeds and the assistant on one word per cost.
+- **A charge may be tied to the sale or the rental; an untied charge applies to any offer; a tied charge needs that operation on the property** — a rental deposit must never be quoted to a buyer.
+- **One charge per kind and tied operation; charges never inherit** — a building's fee per unit differs by unit.
+- **An operation's price may be on request instead of a number; a price filter skips it and a from-price ignores it** — a feed must never invent a price, and a fake one corrupts search.
 - **Sale and rental are operations under financials; rental period, rental includes and sale financing belong to their operation** — they describe the offer, not the asset.
 - **One operation per type and rental period** — a property can be rented monthly and nightly at once, never twice monthly.
-- **Fractional ownership is not a core feature; it is composed: a development with units of subtype fraction, each with its own sale operation and usage-weeks specs** — a niche business must fit the building blocks, not widen them.
-- **A property has at most 4 operations and 100 specs, and a price of at most 1e9** — why: TODO(owner).
+- **Fractional ownership is not a core feature and has no keys: it is a unit with a sale operation, the share in its terms and the usage in its description** — a niche business must fit the building blocks, not widen them.
+- **A property has at most 4 operations, 10 charges and 100 specs, and a price or amount of at most 1e9** — why: TODO(owner).
 - **An external ref is unique per account and source** — two feeds can reuse the same id for different things.
 - **Several refs can point to one property only after a user merge** — cross-source identity is an explicit human decision.
 - **A property id and a ref that point at different properties are refused** — a feed row must never silently rewrite another property.
@@ -51,8 +59,10 @@ Give every other module one narrow way to store and find inventory. Domain rules
 - **Only inventory handlers write inventory tables** — one write path (D1).
 - **Side effects are outbox events** — fan-out must not run inside a request (D2).
 - **Vendor code stays in adapters** — deleting an adapter must not need a data migration (D3).
-- **A vendor status maps to a core status before upsert** — imported inventory never stores vendor status names or invents a new core status.
-- **An omitted status on an update keeps the stored status** — a detail-only feed row must not silently unpublish a property.
+- **A vendor status maps to active or inactive before upsert: only an offerable status is active** — imported inventory never stores vendor status names.
+- **An omitted active flag on an update keeps the stored flag** — a detail-only feed row must not silently unpublish a property.
+- **Property and ref metadata hold vendor trace and freshness clocks only; no search, matching or assistant output reads them** — vendor shape must not leak past the mapper.
+- **The assistant reads inventory only through the property card and the property brief, built in core with labels and privacy applied** — one module owns what a lead may hear.
 - **Lifecycle updates have their own freshness clock** — an older status replay must not be discarded by a newer detail observation.
 - **An import carries the vendor observation time** — a replay older than the observed row is ignored instead of rolling inventory back.
 
@@ -65,8 +75,8 @@ Give every other module one narrow way to store and find inventory. Domain rules
 
 ### Problem: niche businesses (fractional ownership) pressure the core shape
 
-- **Choice:** compose from development + unit subtype fraction + operation + specs.
-- **Keep aligned:** add a spec key, never a fractional column or counter.
+- **Choice:** compose from unit + sale operation + terms + description.
+- **Keep aligned:** never add a fractional subtype, spec key, column or counter.
 
 ### Problem: external sources are the primary dedupe signal
 
@@ -80,8 +90,8 @@ Give every other module one narrow way to store and find inventory. Domain rules
 
 ### Problem: location must serve place and proximity queries without hosting private addresses
 
-- **Choice:** coordinates canonical, place names from our own places database (boundaries are a self-maintained product dataset), free-text public and private addresses with reveal opt-in, geocoding by an external provider behind an adapter.
-- **Keep aligned:** never store a provider's polygons or labels as our places; a new place field goes to the places database, not the property.
+- **Choice:** coordinates as search key, place names from our own places database (boundaries are a self-maintained product dataset), one free-text address with a private flag, geocoding by an external provider behind an adapter.
+- **Keep aligned:** never store a provider's polygons or labels as our places; a new place field goes to the places database, not the property; never add precision, floor or tower columns.
 
 ### Problem: add-ons must not widen the common interface
 
