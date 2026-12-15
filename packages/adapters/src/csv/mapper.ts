@@ -110,20 +110,18 @@ export function csvLeadMapper(payload: unknown): LeadInput {
   };
 }
 
-const PROPERTY_STATUS: Record<string, NonNullable<PropertyInput['status']>> = {
-  available: 'available',
-  disponible: 'available',
-  active: 'available',
-  activo: 'available',
-  reserved: 'reserved',
-  reservado: 'reserved',
-  closed: 'closed',
-  cerrado: 'closed',
-  sold: 'closed',
-  vendido: 'closed',
-  draft: 'draft',
-  borrador: 'draft',
-};
+/** An offerable vendor status word makes the property active; any other non-empty value deactivates it. */
+const ACTIVE_WORDS = new Set([
+  'active', 'activo', 'activa', 'available', 'disponible', 'true', 'si', 'sí', '1', 'yes',
+]);
+
+/** A price cell saying the price is on request maps to the flag, never an invented number. */
+const PRICE_ON_REQUEST = /^(a consultar|consultar|precio a consultar|on request|poa)$/i;
+
+/** An explicit private word makes the address private, an explicit public word publishes it;
+  * anything else omits the flag so a feed never changes the panel-managed choice. */
+const PRIVATE_TRUE = new Set(['true', 'si', 'sí', '1', 'yes', 'privada', 'private']);
+const PRIVATE_FALSE = new Set(['false', 'no', '0', 'publica', 'pública', 'public']);
 
 const SPEC_PATHS = [
   'bedrooms', 'bathrooms', 'half_bathrooms', 'parking_spaces',
@@ -158,7 +156,7 @@ function numberValue(value: unknown): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-/** Property neutral shape: vendor status and kind become core enums before upsert. */
+/** Property neutral shape: vendor status becomes the active flag and kind a core enum before upsert. */
 export function csvPropertyMapper(payload: unknown): PropertyInput {
   const { values, row_index } = valuesPayloadSchema.parse(payload);
 
@@ -188,11 +186,29 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
   const operations: NonNullable<PropertyInput['financials']>['operations'] = [];
   for (const type of ['sale', 'rental'] as const) {
     const operation = record(financials?.[type]);
+    const priceText = textValue(operation?.price);
     const price = numberValue(operation?.price);
-    if (price === undefined) continue;
+    if (price === undefined && !(priceText && PRICE_ON_REQUEST.test(priceText))) continue;
     const currency = textValue(operation?.currency)?.toUpperCase();
     if (!currency || currency.length !== 3) throw new Error(`${type} needs a 3-letter currency`);
-    operations.push({ type, price, currency, price_basis: 'total' });
+    operations.push(
+      price !== undefined
+        ? { type, price, price_on_request: false, currency, price_basis: 'total' as const }
+        : { type, price_on_request: true, currency, price_basis: 'total' as const },
+    );
+  }
+
+  // The fee maps to a monthly maintenance_fee charge; without its own currency it
+  // borrows the sale (or rental) currency of the same row, and with neither it is skipped.
+  const charges: NonNullable<PropertyInput['financials']>['charges'] = [];
+  const fee = record(financials?.maintenance_fee);
+  const feeAmount = numberValue(fee?.amount);
+  if (feeAmount !== undefined) {
+    const ownCurrency = textValue(fee?.currency)?.toUpperCase();
+    const currency = ownCurrency && ownCurrency.length === 3 ? ownCurrency : operations[0]?.currency;
+    if (currency) {
+      charges.push({ kind: 'maintenance_fee', amount: feeAmount, currency, period: 'month' });
+    }
   }
 
   const specValues = record(values.specs);
@@ -205,20 +221,30 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
   const locationValues = record(values.location);
   const latitude = numberValue(locationValues?.latitude);
   const longitude = numberValue(locationValues?.longitude);
-  const addressPublic = textValue(locationValues?.address_public);
+  const address = textValue(locationValues?.address);
+  // parse_bool produces a real boolean; it must reach the flag without going through textValue
+  const privateRaw = locationValues?.address_private;
+  const privateText = typeof privateRaw === 'boolean' ? undefined : textValue(privateRaw)?.toLowerCase();
   // shortcut: a lone coordinate is dropped instead of stored; upgrade when a source pairs coords loosely
-  // No reveal target exists in the CSV field list: the flag stays absent so an import never
-  // revokes the panel-managed opt-in; creation falls back to false in core.
   const location: PropertyInput['location'] = {
     ...(latitude !== undefined && longitude !== undefined
       ? { latitude, longitude }
       : {}),
-    ...(addressPublic ? { address_public: addressPublic } : {}),
+    ...(address ? { address } : {}),
+    ...(typeof privateRaw === 'boolean'
+      ? { address_private: privateRaw }
+      : privateText !== undefined && PRIVATE_TRUE.has(privateText)
+        ? { address_private: true }
+        : privateText !== undefined && PRIVATE_FALSE.has(privateText)
+          ? { address_private: false }
+          : {}),
   };
 
   const externalValues = record(values.external);
   const externalId = textValue(externalValues?.external_id) ?? `csv:${row_index}`;
-  const status = textValue(values.status);
+  // parse_bool produces a real boolean; it must reach the flag without going through textValue
+  const activeRaw = values.active;
+  const activeText = typeof activeRaw === 'boolean' ? undefined : textValue(activeRaw);
 
   return {
     external: {
@@ -231,9 +257,21 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
     ...(use ? { use } : {}),
     name,
     ...(fullDescription ? { description: fullDescription } : {}),
-    status: status ? (PROPERTY_STATUS[status.toLowerCase()] ?? 'draft') : 'draft',
+    // Empty/missing omits the flag: an update keeps the stored one, a creation defaults to inactive.
+    ...(typeof activeRaw === 'boolean'
+      ? { active: activeRaw }
+      : activeText !== undefined ? { active: ACTIVE_WORDS.has(activeText.toLowerCase()) } : {}),
     ...(Object.keys(location).length > 0 ? { location } : {}),
-    ...(operations.length > 0 ? { financials: { operations } } : {}),
+    // without offer columns the operations key is omitted: an absent offer list must not
+    // reach core as an explicit [] and clear the stored offers on a charge-only import
+    ...(operations.length > 0 || charges.length > 0
+      ? {
+        financials: {
+          ...(operations.length > 0 ? { operations } : {}),
+          ...(charges.length > 0 ? { charges } : {}),
+        },
+      }
+      : {}),
     ...(specs.length > 0 ? { specs } : {}),
   };
 }

@@ -10,6 +10,7 @@ import { loadProperty, propertyFilters } from '../inventory/property.ts';
 import type { Tx } from '../pipeline.ts';
 import { encodeCursor, requireCursor } from './cursor.ts';
 import type { QueryHandler } from './pipeline.ts';
+import { loadLabels } from './property-brief.ts';
 
 const CONTAINER_KINDS = ['building', 'development'] as const;
 type Rollup = z.infer<typeof Rollup>;
@@ -17,7 +18,7 @@ const CARD_SPEC_KEYS = ['bedrooms', 'bathrooms', 'built_area', 'lot_area'] as co
 
 /**
  * Read-time rollup over the direct children of buildings/developments, one query for all ids.
- * A child only offers when its status is available; prices are the minimum per offer.
+ * A child only offers when it is active; prices are the minimum per offer.
  */
 export async function rollupFor(
   tx: Tx, accountId: string, ids: readonly string[],
@@ -27,10 +28,11 @@ export async function rollupFor(
   const rows = await tx.select({
     childId: properties.id,
     parentId: properties.parentId,
-    status: properties.status,
+    active: properties.active,
     type: propertyOperations.type,
     rentalPeriod: propertyOperations.rentalPeriod,
     price: propertyOperations.price,
+    priceOnRequest: propertyOperations.priceOnRequest,
     currency: propertyOperations.currency,
     priceBasis: propertyOperations.priceBasis,
   }).from(properties).leftJoin(propertyOperations,
@@ -54,8 +56,10 @@ export async function rollupFor(
     };
     accs.set(parent, acc);
     acc.ids.add(row.childId);
-    if (row.status === 'available') acc.availableIds.add(row.childId);
-    if (row.status !== 'available' || row.type === null || row.currency === null) continue;
+    if (row.active) acc.availableIds.add(row.childId);
+    if (!row.active || row.type === null || row.currency === null) continue;
+    // an on-request operation never feeds a from-price (docs/domains/properties.md)
+    if (row.priceOnRequest) continue;
     const key = `${row.type}|${row.rentalPeriod}|${row.currency}|${row.priceBasis}`;
     const price = Number(row.price);
     const current = acc.prices.get(key);
@@ -84,14 +88,22 @@ export async function rollupFor(
 
 const Cursor = z.object({ updated_at: z.iso.datetime(), id: z.uuid() });
 
+/** Rollup for a container kind, else null: the one rule both get and brief share. */
+export async function containerRollup(
+  tx: Tx, accountId: string, row: { id: string; kind: string },
+): Promise<Rollup | null> {
+  return (CONTAINER_KINDS as readonly string[]).includes(row.kind)
+    ? (await rollupFor(tx, accountId, [row.id])).get(row.id)
+      ?? { units_total: 0, units_available: 0, from_prices: [] }
+    : null;
+}
+
 export const propertyGetHandler: QueryHandler = async (tx, input, ctx) => {
   const parsed = propertyGet.input.parse(input);
   const found = await loadProperty(tx, ctx.accountId!, parsed.property_id);
   if (!found) throw new CommandError('not_found', 'property_not_found');
   const { row } = found;
-  const rollup = (CONTAINER_KINDS as readonly string[]).includes(row.kind)
-    ? (await rollupFor(tx, ctx.accountId, [row.id])).get(row.id) ?? { units_total: 0, units_available: 0, from_prices: [] }
-    : null;
+  const rollup = await containerRollup(tx, ctx.accountId, row);
   return {
     rollup,
     id: row.id,
@@ -102,20 +114,14 @@ export const propertyGetHandler: QueryHandler = async (tx, input, ctx) => {
     subtype: row.subtype,
     name: row.name,
     description: row.description,
-    status: row.status,
+    active: row.active,
     location: {
       latitude: found.location.latitude,
       longitude: found.location.longitude,
-      precision: found.location.precision,
-      address_public: found.location.address_public,
+      address: found.location.address,
       address_private: found.location.address_private,
-      reveal_private_address: found.location.reveal_private_address,
     },
     location_inherited: found.location.inherited,
-    placement: {
-      floor: row.floor,
-      tower: row.tower,
-    },
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
     delivery: found.delivery.stage === null ? null : {
@@ -125,7 +131,7 @@ export const propertyGetHandler: QueryHandler = async (tx, input, ctx) => {
       finish: found.delivery.finish,
       inherited: found.delivery.inherited,
     },
-    financials: { operations: found.operations },
+    financials: { operations: found.operations, charges: found.charges },
     specs: found.specs,
     external_refs: found.external_refs,
   };
@@ -150,15 +156,11 @@ export const propertyListHandler: QueryHandler = async (tx, input, ctx) => {
     subtype: properties.subtype,
     name: properties.name,
     description: properties.description,
-    status: properties.status,
+    active: properties.active,
     latitude: properties.latitude,
     longitude: properties.longitude,
-    locationPrecision: properties.locationPrecision,
-    addressPublic: properties.addressPublic,
-    addressPrivate: properties.addressPrivate,
-    revealPrivateAddress: properties.revealPrivateAddress,
-    floor: properties.floor,
-    tower: properties.tower,
+    address: properties.address,
+    addressIsPrivate: properties.addressIsPrivate,
     createdAt: properties.createdAt,
     updatedAt: properties.updatedAt,
     cursorUpdatedAt: sql<string>`to_char(${properties.updatedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
@@ -189,18 +191,12 @@ export const propertyListHandler: QueryHandler = async (tx, input, ctx) => {
       subtype: row.subtype,
       name: row.name,
       description: row.description,
-      status: row.status,
+      active: row.active,
       location: {
         latitude: row.latitude,
         longitude: row.longitude,
-        precision: row.locationPrecision,
-        address_public: row.addressPublic,
-        address_private: row.addressPrivate,
-        reveal_private_address: row.revealPrivateAddress,
-      },
-      placement: {
-        floor: row.floor,
-        tower: row.tower,
+        address: row.address,
+        address_private: row.addressIsPrivate,
       },
       created_at: row.createdAt.toISOString(),
       updated_at: row.updatedAt.toISOString(),
@@ -219,6 +215,9 @@ function operationMatch(
   const conds: SQL[] = [sql`o.property_id = ${propRef}`];
   if (parsed.operation) conds.push(sql`o.type = ${parsed.operation}`);
   if (parsed.rental_period) conds.push(sql`o.rental_period = ${parsed.rental_period}`);
+  if (parsed.price_min !== undefined || parsed.price_max !== undefined) {
+    conds.push(sql`o.price is not null`);
+  }
   if (parsed.price_min !== undefined) conds.push(sql`o.price >= ${parsed.price_min}`);
   if (parsed.price_max !== undefined) conds.push(sql`o.price <= ${parsed.price_max}`);
   if (parsed.currency) conds.push(sql`o.currency = ${parsed.currency}`);
@@ -230,9 +229,10 @@ const EMPTY_ROLLUP: Rollup = { units_total: 0, units_available: 0, from_prices: 
 export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
   const parsed = propertySearch.input.parse(input);
   const accountId = ctx.accountId;
+  const { label } = await loadLabels(tx, accountId);
   const where: SQL[] = [
     eq(properties.accountId, accountId),
-    eq(properties.status, 'available'),
+    eq(properties.active, true),
   ];
   if (parsed.kind) where.push(eq(properties.kind, parsed.kind));
   if (parsed.subtype) where.push(eq(properties.subtype, parsed.subtype));
@@ -254,7 +254,7 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
       ${properties.kind} in ('building', 'development') and exists (
         select 1 from properties child
         where child.parent_id = ${properties.id} and child.account_id = ${accountId}
-          and child.status = 'available'
+          and child.active = true
           and ${operationMatch(sql`child.id`, parsed)})))`);
   }
 
@@ -264,7 +264,8 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
     kind: properties.kind,
     subtype: properties.subtype,
     use: properties.use,
-    addressPublic: properties.addressPublic,
+    address: properties.address,
+    addressIsPrivate: properties.addressIsPrivate,
     deliveryStage: properties.deliveryStage,
   }).from(properties).where(and(...where))
     .orderBy(desc(properties.updatedAt), desc(properties.id))
@@ -287,12 +288,15 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
     rollupFor(tx, accountId, containerIds),
   ]);
   const opsById = new Map<string, Array<{
-    type: string; price: number; currency: string; price_basis: string; rental_period: string | null;
+    type: string; price: number | null; price_on_request: boolean; currency: string;
+    price_basis: string; rental_period: string | null;
   }>>();
   for (const op of ops) {
     const list = opsById.get(op.propertyId) ?? [];
     list.push({
-      type: op.type, price: Number(op.price), currency: op.currency,
+      type: op.type, price: op.price !== null ? Number(op.price) : null,
+      price_on_request: op.priceOnRequest,
+      currency: op.currency,
       price_basis: op.priceBasis, rental_period: op.rentalPeriod,
     });
     opsById.set(op.propertyId, list);
@@ -313,11 +317,24 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
       id: row.id,
       name: row.name,
       kind: row.kind,
+      kind_label: label(`kind.${row.kind}`),
       subtype: row.subtype,
+      subtype_label: row.subtype ? label(`subtype.${row.kind}.${row.subtype}`) : null,
       use: row.use,
-      address_public: row.addressPublic,
+      use_label: row.use ? label(`use.${row.use}`) : null,
+      address: row.addressIsPrivate ? null : row.address,
       delivery_stage: row.deliveryStage,
-      operations: opsById.get(row.id) ?? [],
+      delivery_stage_label: row.deliveryStage
+        ? label(`delivery_stage.${row.deliveryStage}`)
+        : null,
+      operations: (opsById.get(row.id) ?? []).map((operation) => ({
+        ...operation,
+        type_label: label(`operation.${operation.type}`),
+        price_label: operation.price_on_request ? label('operation.price_on_request') : null,
+        rental_period_label: operation.rental_period
+          ? label(`rental_period.${operation.rental_period}`)
+          : null,
+      })),
       specs: specsById.get(row.id) ?? { bedrooms: null, bathrooms: null, built_area: null, lot_area: null },
       rollup: (CONTAINER_KINDS as readonly string[]).includes(row.kind)
         ? rollups.get(row.id) ?? EMPTY_ROLLUP

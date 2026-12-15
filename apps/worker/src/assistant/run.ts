@@ -4,7 +4,7 @@ import {
   leadOptOut,
   localeForCountry,
   PACE_PRESETS,
-  propertyGet,
+  propertyBrief,
   propertySearch,
   qualificationFields,
   SCHEDULING_PRESETS,
@@ -55,8 +55,6 @@ import { listMessages, listMessagesInput, searchMessages, searchMessagesInput } 
 /** Same shape as core `OpenSlot`; the type itself stays private to core. */
 type OpenSlot = { userId: string; startsAt: Date; endsAt: Date };
 
-type PropertyCard = z.infer<typeof propertySearch.output>['items'][number];
-type PropertyGetOutput = z.infer<typeof propertyGet.output>;
 type VocabEntry = { key: string; label: string };
 
 export type AssistantRunDeps = {
@@ -182,8 +180,6 @@ export async function runAssistant(
     const renderLocale = localeForCountry(me.account.country);
     const vocabulary = await executeQuery(deps.db, 'vocabulary.get', { locale: renderLocale }, readCtx) as
       { entries: VocabEntry[] };
-    const labels = new Map(vocabulary.entries.map((entry) => [entry.key, entry.label]));
-    const label = (key: string): string | undefined => labels.get(key);
     const timeZone = me.account.timezone;
 
     const noticeStart = () =>
@@ -312,7 +308,7 @@ export async function runAssistant(
     }
 
     async function runQuery(
-      name: 'property.search' | 'property.get' | 'vocabulary.search',
+      name: 'property.search' | 'property.brief' | 'vocabulary.search',
       input: unknown,
     ): Promise<CommandResult> {
       try {
@@ -321,91 +317,6 @@ export async function runAssistant(
         if (error instanceof CommandError) return { ok: false, error: error.code };
         throw error;
       }
-    }
-
-    /** Card fields the model speaks, labelled with the account's vocabulary. */
-    function cardLabels(card: {
-      kind: string;
-      subtype: string | null;
-      use: string | null;
-      delivery_stage: string | null;
-      operations: ReadonlyArray<{ type: string; rental_period: string | null }>;
-    }) {
-      return {
-        kind_label: label(`kind.${card.kind}`),
-        subtype_label: card.subtype ? label(`subtype.${card.kind}.${card.subtype}`) : undefined,
-        use_label: card.use ? label(`use.${card.use}`) : undefined,
-        delivery_stage_label: card.delivery_stage
-          ? label(`delivery_stage.${card.delivery_stage}`)
-          : undefined,
-        operations: card.operations.map((operation) => ({
-          ...operation,
-          type_label: label(`operation.${operation.type}`),
-          rental_period_label: operation.rental_period
-            ? label(`rental_period.${operation.rental_period}`)
-            : undefined,
-        })),
-      };
-    }
-
-    /** Full property detail for the model; the private address never leaves this
-      * function unless the property reveals it (docs/domains/assistant.md). */
-    function propertyForModel(found: PropertyGetOutput) {
-      return {
-        id: found.id,
-        name: found.name,
-        kind_label: label(`kind.${found.kind}`),
-        subtype_label: found.subtype ? label(`subtype.${found.kind}.${found.subtype}`) : undefined,
-        use_label: found.use ? label(`use.${found.use}`) : undefined,
-        description: found.description,
-        location: {
-          latitude: found.location.latitude,
-          longitude: found.location.longitude,
-          precision: found.location.precision,
-          precision_label: found.location.precision
-            ? label(`location_precision.${found.location.precision}`)
-            : undefined,
-          address_public: found.location.address_public,
-          // Code guard: the private address only travels when the property reveals it.
-          ...(found.location.reveal_private_address
-            ? { address_private: found.location.address_private }
-            : {}),
-        },
-        placement: found.placement,
-        delivery: found.delivery === null ? null : {
-          stage: found.delivery.stage,
-          delivery_stage_label: label(`delivery_stage.${found.delivery.stage}`),
-          date: found.delivery.date,
-          date_precision: found.delivery.date_precision,
-          finish: found.delivery.finish,
-          finish_label: found.delivery.finish ? label(`finish.${found.delivery.finish}`) : undefined,
-        },
-        financials: {
-          operations: found.financials.operations.map((operation) => ({
-            type: operation.type,
-            type_label: label(`operation.${operation.type}`),
-            price: operation.price,
-            currency: operation.currency,
-            price_basis: operation.price_basis,
-            rental_period: operation.rental_period,
-            rental_period_label: operation.rental_period
-              ? label(`rental_period.${operation.rental_period}`)
-              : undefined,
-            includes: operation.includes.map((item) => label(`includes.${item}`) ?? item),
-            financing: operation.financing.map((item) => label(`financing.${item}`) ?? item),
-            terms: operation.terms,
-          })),
-        },
-        specs: found.specs.map((spec) => ({
-          key: spec.key,
-          label: label(`spec.${spec.key}`) ?? spec.key,
-          value: typeof spec.value === 'string'
-            ? label(`spec.${spec.key}.${spec.value}`) ?? spec.value
-            : spec.value,
-          unit: spec.unit,
-        })),
-        rollup: found.rollup,
-      };
     }
 
     /** The SDK turns a throwing execute into a tool-error part instead of throwing. */
@@ -468,23 +379,22 @@ export async function runAssistant(
           'Busca inmuebles disponibles del corredor. Los resultados traen etiquetas (labels) del vocabulario del corredor.',
         inputSchema: propertySearch.input,
         execute: guarded(async (input) => {
+          // Core builds the labels; the worker forwards the output unchanged.
           const result = await runQuery('property.search', input);
           if (!result.ok) return result;
-          const items = (result.output as { items: PropertyCard[] }).items;
-          return { ok: true, items: items.map((card) => ({ ...card, ...cardLabels(card) })) };
+          const items = (result.output as { items: unknown[] }).items;
+          return { ok: true, items };
         }),
       }),
       property_get: tool({
         description:
           'Devuelve el detalle de un inmueble disponible por id, con etiquetas del vocabulario del corredor.',
-        inputSchema: propertyGet.input,
+        inputSchema: propertyBrief.input,
         execute: guarded(async ({ property_id }) => {
-          const result = await runQuery('property.get', { property_id });
+          // Core builds the labeled brief with privacy and active-only applied.
+          const result = await runQuery('property.brief', { property_id });
           if (!result.ok) return result;
-          const found = result.output as PropertyGetOutput;
-          // The lead-facing assistant reads available inventory only, like property.search.
-          if (found.status !== 'available') return { ok: false, error: 'not_found' };
-          return { ok: true, property: propertyForModel(found) };
+          return { ok: true, property: result.output };
         }),
       }),
       vocabulary_search: tool({

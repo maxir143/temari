@@ -79,6 +79,8 @@ describe('query routes', () => {
         'lead.messages': { lead_id: leadId },
         'secret.get': { secret_id: leadId },
         'property.get': { property_id: leadId },
+        'property.brief': { property_id: leadId },
+        'property.search': {},
         'project.get': { project_id: leadId },
         'vocabulary.get': { locale: 'es-MX' },
         'vocabulary.search': { text: 'baño' },
@@ -130,8 +132,8 @@ describe('query routes', () => {
       subtype: 'apartment',
       use: 'residential',
       name: 'Depa Roma',
-      status: 'available',
-      location: { latitude: 19.42, longitude: -99.16, address_public: 'Av. Reforma 120' },
+      active: true,
+      location: { latitude: 19.42, longitude: -99.16, address: 'Av. Reforma 120' },
       financials: { operations: [{ type: 'sale', price: 8950000, currency: 'MXN' }] },
       specs: [{ key: 'bedrooms', scope: 'unit', value: 2 }],
     }, key);
@@ -144,7 +146,7 @@ describe('query routes', () => {
       id: propertyId,
       kind: 'unit',
       subtype: 'apartment',
-      location: { latitude: 19.42, longitude: -99.16, address_public: 'Av. Reforma 120' },
+      location: { latitude: 19.42, longitude: -99.16, address: 'Av. Reforma 120' },
       financials: { operations: [{ type: 'sale', price: 8950000, currency: 'MXN' }] },
       specs: [{ key: 'bedrooms', scope: 'unit', value: 2 }],
     });

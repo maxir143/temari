@@ -34,7 +34,7 @@ describe('inbound property load', () => {
         },
         kind: 'unit',
         name: 'Departamento',
-        status: 'available',
+        active: true,
       },
     }, ctx, handlers);
     const loaded = await executeCommand(db, 'inbound.load', {

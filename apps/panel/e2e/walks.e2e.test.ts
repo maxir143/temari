@@ -1047,8 +1047,10 @@ test('walk 7: árbol de inventario, unidad con operaciones, dirección privada, 
       await clickEnabled(view, 'combobox', 'Tipo');
       await clickEnabled(view, 'option', 'desarrollo');
       await fill(view, 'Nombre', 'Torre Norte');
-      await clickEnabled(view, 'combobox', 'Estado');
-      await clickEnabled(view, 'option', 'Disponible');
+      // El formulario ya no trae "Estado": la propiedad es ofertable con "Activa".
+      await clickEnabled(view, 'switch', 'Activa');
+      const activa = await switchState(view, await byRole(view, 'switch', 'Activa'));
+      check(notes, 'Activa ends checked (Torre Norte)', activa.checked, JSON.stringify(activa));
       await clickEnabled(view, 'button', 'Crear propiedad');
       const url = await waitForUrlMatch(view, /\/inventario\/[0-9a-f-]{36}$/);
       check(notes, 'create lands on /inventario/<uuid>', true, url);
@@ -1077,8 +1079,9 @@ test('walk 7: árbol de inventario, unidad con operaciones, dirección privada, 
       await clickEnabled(view, 'combobox', 'Subtipo');
       await clickEnabled(view, 'option', 'departamento');
       await fill(view, 'Nombre', 'Depto 101');
-      await clickEnabled(view, 'combobox', 'Estado');
-      await clickEnabled(view, 'option', 'Disponible');
+      await clickEnabled(view, 'switch', 'Activa');
+      const activa = await switchState(view, await byRole(view, 'switch', 'Activa'));
+      check(notes, 'Activa ends checked (Depto 101)', activa.checked, JSON.stringify(activa));
       await clickEnabled(view, 'button', 'Agregar operación');
       await fillNumber(view, 'Precio', '3500000');
       const moneda = await inputValue(view, await byRole(view, 'textbox', 'Moneda'));
@@ -1106,9 +1109,9 @@ test('walk 7: árbol de inventario, unidad con operaciones, dirección privada, 
 
     await step(view, 'walk7-db-unidad', async () => {
       const row = await dbScalar(
-        `select kind || '|' || coalesce(subtype, '') || '|' || status from properties where name = 'Depto 101'`,
+        `select kind || '|' || coalesce(subtype, '') || '|' || active::text from properties where name = 'Depto 101'`,
       );
-      check(notes, 'db: unit/apartment/available', row === 'unit|apartment|available', row);
+      check(notes, 'db: unit/apartment/active', row === 'unit|apartment|true', row);
       const parent = await dbScalar(
         `select count(*) from properties child join properties parent on child.parent_id = parent.id
          where child.name = 'Depto 101' and parent.name = 'Torre Norte'`,
@@ -1126,62 +1129,64 @@ test('walk 7: árbol de inventario, unidad con operaciones, dirección privada, 
       check(notes, 'db: 2 recámaras', beds === '1', beds);
     });
 
-    // W7e — dirección privada y permiso de compartirla
-    const REVEAL = 'Compartir la dirección privada con el asistente';
+    // W7e — dirección privada: el switch "Dirección privada (el asistente no la
+    // comparte)" viene encendido de fábrica y la dirección se escribe en "Dirección".
     await step(view, 'walk7-direccion-privada', async () => {
       // El nombre accesible del renglón es el texto completo del enlace.
       await clickEnabled(view, 'link', 'Depto 101', { exact: false });
       await byRole(view, 'heading', 'Editar propiedad', {}, 10_000);
       await a11y('formulario editar unidad');
-      const revealSel = await byRole(view, 'switch', REVEAL);
-      const state = await switchState(view, revealSel);
-      check(notes, 'reveal disabled while private address empty', state.disabled && !state.checked, JSON.stringify(state));
-      const addrSel = await byRole(view, 'textbox', 'Dirección privada');
+      const privSel = await byRole(view, 'switch', 'Dirección privada (el asistente no la comparte)');
+      const priv = await switchState(view, privSel);
+      check(notes, 'Dirección privada checked by default', priv.checked, JSON.stringify(priv));
+      const addrSel = await byRole(view, 'textbox', 'Dirección');
       await scrollTo(view, addrSel);
-      await fill(view, 'Dirección privada', 'Av. Reforma 123, Int. 401');
-      const deadline = Date.now() + 10_000;
-      let now = state;
-      while (now.disabled && Date.now() < deadline) {
-        await Bun.sleep(200);
-        now = await switchState(view, revealSel);
-      }
-      check(notes, 'reveal enabled after typing the private address', !now.disabled, JSON.stringify(now));
-      await view.evaluate(
-        `document.querySelector(${JSON.stringify(revealSel)})?.scrollIntoView({ block: 'center' })`,
-      );
-      await view.click(revealSel);
-      now = await switchState(view, revealSel);
-      check(notes, 'reveal checks on', now.checked, JSON.stringify(now));
+      await fill(view, 'Dirección', 'Torre B, piso 4, Av. Reforma 123, Int. 401');
+      await saveScreenshot(view, 'walk7-unidad-direccion');
       await clickEnabled(view, 'button', 'Guardar cambios');
       const saved = await waitForText(view, 'Cambios guardados.', 10_000);
       check(notes, 'first save succeeds', saved.includes('Cambios guardados.'));
-      // Vaciar la dirección revoca el permiso en el mismo parche.
-      await scrollTo(view, await byRole(view, 'textbox', 'Dirección privada'));
-      await fill(view, 'Dirección privada', '');
-      now = await switchState(view, revealSel);
-      check(notes, 'emptying the address unchecks and disables reveal', !now.checked && now.disabled, JSON.stringify(now));
-      await clickEnabled(view, 'button', 'Guardar cambios');
-      const savedAgain = await waitForText(view, 'Cambios guardados.', 10_000);
-      check(notes, 'second save succeeds', savedAgain.includes('Cambios guardados.'));
-      await saveScreenshot(view, 'walk7-direccion');
+      const row = await dbScalar(
+        `select coalesce(address, 'null') || '|' || address_is_private::text from properties where name = 'Depto 101'`,
+      );
+      check(notes, 'db: address text and private true', row === 'Torre B, piso 4, Av. Reforma 123, Int. 401|true', row);
     });
 
     await step(view, 'walk7-direccion-reload', async () => {
       await view.navigate(unidadUrl);
       await trapErrors(view);
       await byRole(view, 'heading', 'Editar propiedad', {}, 15_000);
-      const addr = await inputValue(view, await byRole(view, 'textbox', 'Dirección privada'));
-      check(notes, 'reload: private address empty', addr === '', addr);
-      const state = await switchState(view, await byRole(view, 'switch', REVEAL));
-      check(notes, 'reload: reveal unchecked', !state.checked, JSON.stringify(state));
+      const privSel = await byRole(view, 'switch', 'Dirección privada (el asistente no la comparte)');
+      const priv = await switchState(view, privSel);
+      check(notes, 'reload: Dirección privada still checked', priv.checked, JSON.stringify(priv));
+      await view.evaluate(
+        `document.querySelector(${JSON.stringify(privSel)})?.scrollIntoView({ block: 'center' })`,
+      );
+      await Bun.sleep(80);
+      await view.click(privSel);
+      const off = await switchState(view, privSel);
+      check(notes, 'unchecking Dirección privada works', !off.checked, JSON.stringify(off));
+      await clickEnabled(view, 'button', 'Guardar cambios');
+      const saved = await waitForText(view, 'Cambios guardados.', 10_000);
+      check(notes, 'second save succeeds', saved.includes('Cambios guardados.'));
+      const row = await dbScalar(
+        `select address_is_private::text from properties where name = 'Depto 101'`,
+      );
+      check(notes, 'db: address_is_private false', row === 'false', row);
       await saveScreenshot(view, 'walk7-direccion-reload');
     });
 
-    await step(view, 'walk7-db-direccion', async () => {
+    await step(view, 'walk7-direccion-limpia', async () => {
+      await scrollTo(view, await byRole(view, 'textbox', 'Dirección'));
+      await fill(view, 'Dirección', '');
+      await clickEnabled(view, 'button', 'Guardar cambios');
+      const saved = await waitForText(view, 'Cambios guardados.', 10_000);
+      check(notes, 'third save succeeds', saved.includes('Cambios guardados.'));
       const row = await dbScalar(
-        `select coalesce(address_private, 'null') || '|' || reveal_private_address::text from properties where name = 'Depto 101'`,
+        `select coalesce(address, 'null') || '|' || address_is_private::text from properties where name = 'Depto 101'`,
       );
-      check(notes, 'db: address_private null and reveal false', row === 'null|false', row);
+      check(notes, 'db: address null and private false', row === 'null|false', row);
+      await saveScreenshot(view, 'walk7-direccion-limpia');
     });
 
     // W7f — proyectos
@@ -1209,8 +1214,9 @@ test('walk 7: árbol de inventario, unidad con operaciones, dirección privada, 
       await clickEnabled(view, 'combobox', 'Tipo');
       await clickEnabled(view, 'option', 'terreno');
       await fill(view, 'Nombre', 'Lote 7');
-      await clickEnabled(view, 'combobox', 'Estado');
-      await clickEnabled(view, 'option', 'Disponible');
+      await clickEnabled(view, 'switch', 'Activa');
+      const activa = await switchState(view, await byRole(view, 'switch', 'Activa'));
+      check(notes, 'Activa ends checked (Lote 7)', activa.checked, JSON.stringify(activa));
       const projSel = await byRole(view, 'combobox', 'Proyecto');
       const projText = (await view.evaluate(
         `document.querySelector(${JSON.stringify(projSel)})?.textContent ?? ''`,

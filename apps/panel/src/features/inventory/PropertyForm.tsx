@@ -7,7 +7,6 @@ import {
   DELIVERY_DATE_PRECISIONS,
   DELIVERY_FINISHES,
   DELIVERY_STAGES,
-  LOCATION_PRECISIONS,
   PROPERTY_PARENT_KINDS,
   PROPERTY_SUBTYPES,
   PROPERTY_USES,
@@ -38,13 +37,12 @@ import {
   CREATE_META,
   buildCreateInput,
   buildEditInput,
-  deliveryDatePrecisionLabels,
+  deliveryDateFromParts,
   emptyFormState,
   flattenProperties,
   issueMessages,
   FINANCIALS_SECTION_ERROR,
   SPECS_SECTION_ERROR,
-  propertyStatusLabels,
   saveErrorMessage,
   stateFromProperty,
   validateForm,
@@ -58,6 +56,9 @@ import { useVocabulary } from './useVocabulary';
 
 // Radix no acepta SelectItem con value ''; los vacíos usan este centinela.
 const NONE = 'none';
+
+/** El vocabulario da minúsculas; los títulos de campo van en mayúscula inicial. */
+const cap = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
@@ -179,24 +180,17 @@ export function PropertyForm({ mode, propertyId, prefill }: {
   };
 
   const onKindChange = (kind: PropertyKind): void => {
-    // subtype, parent y placement dependen del kind: se reinician al cambiarlo.
+    // subtype y parent dependen del kind: se reinician al cambiarlo.
     update({
       kind,
       subtype: '',
       parent_id: '',
       project_id: projectMemberAllowed(kind, false) ? values.project_id : '',
-      floor: '',
-      tower: '',
     });
   };
 
   const onCoordChange = (which: 'latitude' | 'longitude', text: string): void => {
-    const other = which === 'latitude' ? values.longitude : values.latitude;
-    update({
-      [which]: text,
-      // la precisión califica el punto: sin coordenadas completas no aplica
-      precision: other.trim() === '' || text.trim() === '' ? '' : values.precision,
-    } as Partial<PropertyFormValues>);
+    update({ [which]: text } as Partial<PropertyFormValues>);
   };
 
   function submit(event: FormEvent): void {
@@ -257,7 +251,6 @@ export function PropertyForm({ mode, propertyId, prefill }: {
     (PROPERTY_PARENT_KINDS[values.kind] as readonly string[]).includes(item.kind));
   const showParent = values.kind !== 'development';
   const showProject = !values.parent_id && projectMemberAllowed(values.kind, false);
-  const coords = values.latitude.trim() !== '' && values.longitude.trim() !== '';
   const locationInherited = mode === 'edit' && meta.locationInherited;
   const deliveryInherited = mode === 'edit' && meta.deliveryInherited;
   const parent = values.parent_id ? catalogById.get(values.parent_id) : undefined;
@@ -304,18 +297,16 @@ export function PropertyForm({ mode, propertyId, prefill }: {
                 </SelectContent>
               </Select>
             </Field>
-            <Field label="Estado" htmlFor="pf-status" error={fieldErrors.status}>
-              <Select
-                value={values.status}
-                onValueChange={(value) => update({ status: value as PropertyFormValues['status'] })}
-              >
-                <SelectTrigger id="pf-status"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {(Object.keys(propertyStatusLabels) as PropertyFormValues['status'][]).map((status) => (
-                    <SelectItem key={status} value={status}>{propertyStatusLabels[status]}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+            <Field
+              label="Activa"
+              htmlFor="pf-active"
+              hint="Solo las propiedades activas llegan al asistente y a la búsqueda."
+            >
+              <Switch
+                id="pf-active"
+                checked={values.active}
+                onCheckedChange={(checked) => update({ active: checked })}
+              />
             </Field>
           </div>
           {showParent && (
@@ -378,22 +369,24 @@ export function PropertyForm({ mode, propertyId, prefill }: {
                 </SelectContent>
               </Select>
             </Field>
-            <Field label="Subtipo" htmlFor="pf-subtype" error={fieldErrors.subtype}>
-              <Select
-                value={values.subtype || NONE}
-                onValueChange={(value) => update({ subtype: value === NONE ? '' : value })}
-              >
-                <SelectTrigger id="pf-subtype"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NONE}>Sin subtipo</SelectItem>
-                  {PROPERTY_SUBTYPES[values.kind].map((subtype) => (
-                    <SelectItem key={subtype} value={subtype}>
-                      {label(`subtype.${values.kind}.${subtype}`)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
+            {PROPERTY_SUBTYPES[values.kind].length > 0 && (
+              <Field label="Subtipo" htmlFor="pf-subtype" error={fieldErrors.subtype}>
+                <Select
+                  value={values.subtype || NONE}
+                  onValueChange={(value) => update({ subtype: value === NONE ? '' : value })}
+                >
+                  <SelectTrigger id="pf-subtype"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NONE}>Sin subtipo</SelectItem>
+                    {PROPERTY_SUBTYPES[values.kind].map((subtype) => (
+                      <SelectItem key={subtype} value={subtype}>
+                        {label(`subtype.${values.kind}.${subtype}`)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            )}
           </div>
           <Field label="Descripción" htmlFor="pf-description" error={fieldErrors.description}>
             <Textarea
@@ -441,93 +434,30 @@ export function PropertyForm({ mode, propertyId, prefill }: {
               />
             </Field>
           </div>
-          <Field label="Precisión" htmlFor="pf-precision" error={fieldErrors.precision}>
-            <Select
-              value={values.precision || NONE}
-              disabled={!coords}
-              onValueChange={(value) => update({ precision: value === NONE ? '' : value })}
-            >
-              <SelectTrigger id="pf-precision"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value={NONE}>Sin precisión</SelectItem>
-                {LOCATION_PRECISIONS.map((precision) => (
-                  <SelectItem key={precision} value={precision}>{label(`location_precision.${precision}`)}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-          <Field label="Dirección pública" htmlFor="pf-address-public" error={fieldErrors.address_public}>
-            <Input
-              id="pf-address-public"
-              value={values.address_public}
-              maxLength={500}
-              onChange={(event) => update({ address_public: event.target.value })}
-              aria-invalid={Boolean(fieldErrors.address_public)}
-              aria-describedby={fieldErrors.address_public ? 'pf-address-public-error' : undefined}
-            />
-          </Field>
           <Field
-            label="Dirección privada"
-            htmlFor="pf-address-private"
-            error={fieldErrors.address_private}
-            hint="Calle, número e interior. Solo se comparte si lo autorizas abajo."
+            label="Dirección"
+            htmlFor="pf-address"
+            error={fieldErrors.address}
+            hint="Incluye torre, piso o interior si aplica. Si la marcas pública, el asistente la comparte tal cual."
           >
-            <Input
-              id="pf-address-private"
-              value={values.address_private}
+            <Textarea
+              id="pf-address"
+              value={values.address}
               maxLength={500}
-              onChange={(event) => update({
-                address_private: event.target.value,
-                // Vaciarla revoca el permiso: se desmarca y va en el mismo parche.
-                ...(event.target.value.trim() === '' && values.reveal_private_address
-                  ? { reveal_private_address: false }
-                  : {}),
-              })}
-              aria-invalid={Boolean(fieldErrors.address_private)}
-              aria-describedby={fieldErrors.address_private ? 'pf-address-private-error' : undefined}
+              onChange={(event) => update({ address: event.target.value })}
+              aria-invalid={Boolean(fieldErrors.address)}
+              aria-describedby={fieldErrors.address ? 'pf-address-error' : undefined}
             />
           </Field>
           <div className="flex items-center gap-2">
             <Switch
-              id="pf-reveal"
-              checked={values.reveal_private_address}
-              disabled={values.address_private.trim() === ''}
-              onCheckedChange={(checked) => update({ reveal_private_address: checked })}
+              id="pf-address-private"
+              checked={values.address_private}
+              onCheckedChange={(checked) => update({ address_private: checked })}
             />
-            <Label htmlFor="pf-reveal">Compartir la dirección privada con el asistente</Label>
+            <Label htmlFor="pf-address-private">Dirección privada (el asistente no la comparte)</Label>
           </div>
-          <FieldError id="pf-reveal-error" message={fieldErrors.reveal_private_address} />
         </Section>
-
-        {values.kind === 'unit' && (
-          <Section title="Ubicación en el edificio">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Piso" htmlFor="pf-floor" error={fieldErrors.floor}>
-                <Input
-                  id="pf-floor"
-                  type="number"
-                  step={1}
-                  min={-10}
-                  max={300}
-                  value={values.floor}
-                  onChange={(event) => update({ floor: event.target.value })}
-                  aria-invalid={Boolean(fieldErrors.floor)}
-                  aria-describedby={fieldErrors.floor ? 'pf-floor-error' : undefined}
-                />
-              </Field>
-              <Field label="Torre" htmlFor="pf-tower" error={fieldErrors.tower}>
-                <Input
-                  id="pf-tower"
-                  value={values.tower}
-                  maxLength={60}
-                  onChange={(event) => update({ tower: event.target.value })}
-                  aria-invalid={Boolean(fieldErrors.tower)}
-                  aria-describedby={fieldErrors.tower ? 'pf-tower-error' : undefined}
-                />
-              </Field>
-            </div>
-          </Section>
-        )}
 
         <Section title="Entrega">
           {deliveryInherited && <p className="text-xs text-muted-foreground">{inheritedNote('entrega')}</p>}
@@ -557,43 +487,118 @@ export function PropertyForm({ mode, propertyId, prefill }: {
                   </SelectContent>
                 </Select>
               </Field>
-              <div className="grid gap-4 sm:grid-cols-2">
+              <Field
+                label="Precisión de la fecha"
+                htmlFor="pf-delivery-date-precision"
+                error={fieldErrors.delivery_date_precision}
+              >
+                <Select
+                  value={values.delivery_date_precision || NONE}
+                  disabled={deliveryInherited}
+                  onValueChange={(value) => update({
+                    delivery_date_precision: value === NONE ? '' : value,
+                    // Cambiar la precisión invalida la fecha y sus partes capturadas.
+                    delivery_date: '',
+                    delivery_year: '',
+                    delivery_quarter: '',
+                  })}
+                >
+                  <SelectTrigger id="pf-delivery-date-precision"><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NONE}>Elegir precisión</SelectItem>
+                    {DELIVERY_DATE_PRECISIONS.map((precision) => (
+                      <SelectItem key={precision} value={precision}>
+                        {cap(label(`date_precision.${precision}`))}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+              {values.delivery_date_precision === 'day' && (
                 <Field label="Fecha de entrega" htmlFor="pf-delivery-date" error={fieldErrors.delivery_date}>
                   <Input
                     id="pf-delivery-date"
                     type="date"
                     value={values.delivery_date}
                     disabled={deliveryInherited}
+                    onChange={(event) => update({ delivery_date: event.target.value })}
+                    aria-invalid={Boolean(fieldErrors.delivery_date)}
+                    aria-describedby={fieldErrors.delivery_date ? 'pf-delivery-date-error' : undefined}
+                  />
+                </Field>
+              )}
+              {values.delivery_date_precision === 'month' && (
+                <Field label="Fecha de entrega" htmlFor="pf-delivery-date" error={fieldErrors.delivery_date}>
+                  <Input
+                    id="pf-delivery-date"
+                    type="month"
+                    value={values.delivery_date.slice(0, 7)}
+                    disabled={deliveryInherited}
                     onChange={(event) => update({
-                      delivery_date: event.target.value,
-                      delivery_date_precision: event.target.value ? values.delivery_date_precision : '',
+                      delivery_date: event.target.value ? `${event.target.value}-01` : '',
                     })}
                     aria-invalid={Boolean(fieldErrors.delivery_date)}
                     aria-describedby={fieldErrors.delivery_date ? 'pf-delivery-date-error' : undefined}
                   />
                 </Field>
-                <Field
-                  label="Precisión de la fecha"
-                  htmlFor="pf-delivery-date-precision"
-                  error={fieldErrors.delivery_date_precision}
-                >
-                  <Select
-                    value={values.delivery_date_precision || NONE}
-                    disabled={deliveryInherited || !values.delivery_date}
-                    onValueChange={(value) => update({ delivery_date_precision: value === NONE ? '' : value })}
-                  >
-                    <SelectTrigger id="pf-delivery-date-precision"><SelectValue /></SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={NONE}>Sin precisión</SelectItem>
-                      {DELIVERY_DATE_PRECISIONS.map((precision) => (
-                        <SelectItem key={precision} value={precision}>
-                          {deliveryDatePrecisionLabels[precision]}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+              )}
+              {values.delivery_date_precision === 'quarter' && (
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <Field label="Año de entrega" htmlFor="pf-delivery-year" error={fieldErrors.delivery_date}>
+                    <Input
+                      id="pf-delivery-year"
+                      type="number"
+                      min={2000}
+                      max={2100}
+                      inputMode="numeric"
+                      value={values.delivery_year}
+                      disabled={deliveryInherited}
+                      onChange={(event) => update({
+                        delivery_year: event.target.value,
+                        delivery_date: deliveryDateFromParts(event.target.value, values.delivery_quarter),
+                      })}
+                    />
+                  </Field>
+                  <Field label="Trimestre" htmlFor="pf-delivery-quarter">
+                    <Select
+                      value={values.delivery_quarter || NONE}
+                      disabled={deliveryInherited}
+                      onValueChange={(value) => {
+                        const quarter = value === NONE ? '' : value;
+                        update({
+                          delivery_quarter: quarter,
+                          delivery_date: deliveryDateFromParts(values.delivery_year, quarter),
+                        });
+                      }}
+                    >
+                      <SelectTrigger id="pf-delivery-quarter"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value={NONE}>Elegir trimestre</SelectItem>
+                        {['T1', 'T2', 'T3', 'T4'].map((quarter) => (
+                          <SelectItem key={quarter} value={quarter}>{quarter}</SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </Field>
+                </div>
+              )}
+              {values.delivery_date_precision === 'year' && (
+                <Field label="Año de entrega" htmlFor="pf-delivery-year" error={fieldErrors.delivery_date}>
+                  <Input
+                    id="pf-delivery-year"
+                    type="number"
+                    min={2000}
+                    max={2100}
+                    inputMode="numeric"
+                    value={values.delivery_year}
+                    disabled={deliveryInherited}
+                    onChange={(event) => update({
+                      delivery_year: event.target.value,
+                      delivery_date: /^\d{4}$/.test(event.target.value) ? `${event.target.value}-01-01` : '',
+                    })}
+                  />
                 </Field>
-              </div>
+              )}
               <Field label="Acabado" htmlFor="pf-delivery-finish" error={fieldErrors.delivery_finish}>
                 <Select
                   value={values.delivery_finish || NONE}
@@ -615,23 +620,22 @@ export function PropertyForm({ mode, propertyId, prefill }: {
 
         <FinancialsEditor
           operations={values.financials}
+          charges={values.charges}
           currency={values.specCurrency}
           label={label}
           errors={fieldErrors}
           error={fieldErrors.financials}
           onChange={(financials) => update({ financials })}
+          onChargesChange={(charges) => update({ charges })}
         />
         <SpecsEditor
           kind={values.kind}
           specs={values.specs}
-          specPeriods={values.specPeriods}
-          specCurrencies={values.specCurrencies}
           inherited={meta.inheritedSpecs}
           currency={values.specCurrency}
           label={label}
           error={fieldErrors.specs}
           onSpecChange={(specs) => update({ specs })}
-          onPeriodChange={(specPeriods) => update({ specPeriods })}
         />
 
         {(mutation.isError || saved) && (

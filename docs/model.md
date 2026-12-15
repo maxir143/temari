@@ -62,6 +62,7 @@ erDiagram
   ACCOUNT ||--o{ ACCOUNT_VOCABULARY : overrides
   PROPERTY ||--o{ PROPERTY : parents
   PROPERTY ||--o{ PROPERTY_OPERATION : offers
+  PROPERTY ||--o{ CHARGE : costs
   PROPERTY ||--o{ PROPERTY_SPEC : describes
   PROPERTY ||--o{ EXTERNAL_REF : identified_by
   ACCOUNT ||--o{ WEBHOOK_SUBSCRIPTION : registers
@@ -191,7 +192,6 @@ stateDiagram-v2
 | Raw inbound is stored before mapping | A mapper bug must never lose the payload | [inbound-accept.ts](../packages/core/src/commands/inbound-accept.ts), [ingestion.md](domains/ingestion.md) |
 | A paused lane loses nothing — rows wait unclaimed | A vendor outage must not burn attempts or hide work | [outbox.ts](../packages/core/src/outbox.ts), [lanes.ts](../apps/worker/src/lanes.ts), [architecture.md](architecture.md) |
 | Quarantine is the only row without `account_id` | The account is unknown until the body parses; an operator must still see unparseable leads | [ingestion.md](domains/ingestion.md) |
-
 ## 5. Planned (not built)
 - Phase 1 — [Deal](glossary.md): no deal table; [Deal stage](glossary.md): target machine in §3.8, no transition config; [Owner](glossary.md): no owner table or property FK. Lead assignment: no assignee field or command on a lead; Activity on a [Deal](glossary.md): activities are lead-only (`lead_id NOT NULL`); Activity `done`/complete: CHECK allows `done`, no command sets it. Activity `call` and `notification` kinds: CHECK allows them, only `appointment` is written.
 - Phase 1 — per-account declarative mapping (JSONata): adapters map in code today; MCP server: no surface; every conversation transport beyond the owned channel: only `internal` ships, `channel` and `meta` are the adaptation points ([Channel](glossary.md)).

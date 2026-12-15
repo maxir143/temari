@@ -95,6 +95,7 @@ export const QUERY_ACCESS: Record<QueryName, Scope> = {
   'secret.get': 'connections:write',
   'secret.list': 'connections:write',
   'model_slot.list': 'connections:write',
+  'property.brief': 'properties:read',
   'property.get': 'properties:read',
   'property.list': 'properties:read',
   'property.search': 'properties:read',

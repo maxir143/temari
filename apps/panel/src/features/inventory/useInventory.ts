@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import type { z } from 'zod';
-import type { PropertyKind, PropertyStatus } from '@temari/contracts';
+import type { PropertyKind } from '@temari/contracts';
 import { propertyList, projectList } from '@temari/contracts';
 import { query } from '../../lib/api';
 import { inventoryKeys } from './keys';
@@ -11,7 +11,7 @@ const PAGE_SIZE = 100;
 /** 'none' filtra raíces sin proyecto; una uuid filtra por proyecto. */
 export type InventoryFilters = {
   kind?: PropertyKind;
-  status?: PropertyStatus;
+  active?: boolean;
   project_id?: string;
 };
 
@@ -68,7 +68,7 @@ export function useInventory(filters: InventoryFilters) {
   // nodo que coincide conserva todo su subárbol.
   const matches = (node: InventoryProperty): boolean => {
     if (filters.kind && node.kind !== filters.kind) return false;
-    if (filters.status && node.status !== filters.status) return false;
+    if (filters.active !== undefined && node.active !== filters.active) return false;
     if (filters.project_id === 'none') return node.project_id === null;
     if (filters.project_id && node.project_id !== filters.project_id) return false;
     return true;

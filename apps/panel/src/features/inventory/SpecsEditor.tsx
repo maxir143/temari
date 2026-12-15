@@ -24,11 +24,6 @@ const SPEC_GROUP_LABELS: Record<SpecScope, string> = {
   group: 'Amenidades',
 };
 
-const SPEC_PERIOD_LABELS: Record<'month' | 'year', string> = {
-  month: 'Por mes',
-  year: 'Por año',
-};
-
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-4 border border-border bg-card p-4">
@@ -56,25 +51,20 @@ function InheritedRow({ spec, label }: { spec: InheritedSpec; label: (key: strin
   );
 }
 
-export function SpecsEditor({ kind, specs, specPeriods, specCurrencies, inherited, currency, label, error, onSpecChange, onPeriodChange }: {
+export function SpecsEditor({ kind, specs, inherited, currency, label, error, onSpecChange }: {
   kind: 'terrain' | 'house' | 'building' | 'unit' | 'development';
   specs: Record<string, string>;
-  specPeriods: Record<string, string>;
-  /** Moneda propia de cada característica; `currency` es solo el valor por defecto. */
-  specCurrencies: Record<string, string>;
   inherited: InheritedSpec[];
   currency: string;
   label: (key: string) => string;
   error?: string;
   onSpecChange: (specs: Record<string, string>) => void;
-  onPeriodChange: (specPeriods: Record<string, string>) => void;
 }) {
   // Amenidades de contenedor (grupo) o características de la propiedad (unidad).
   const scope: SpecScope = kind === 'building' || kind === 'development' ? 'group' : 'unit';
   const keys = (Object.keys(SPEC_CATALOG) as SpecKey[])
     .filter((key) => (SPEC_CATALOG[key].scopes as readonly string[]).includes(scope));
   const setSpec = (key: SpecKey, raw: string): void => onSpecChange({ ...specs, [key]: raw });
-  const setPeriod = (key: SpecKey, period: string): void => onPeriodChange({ ...specPeriods, [key]: period });
 
   const renderKey = (key: SpecKey): ReactNode => {
     const entry = SPEC_CATALOG[key];
@@ -108,39 +98,6 @@ export function SpecsEditor({ kind, specs, specPeriods, specCurrencies, inherite
         </div>
       );
     }
-    if (entry.type === 'money') {
-      const period = specPeriods[key] === 'year' ? 'year' : 'month';
-      // Misma moneda que se guarda en buildSpecs: la propia o la compartida.
-      const money = specCurrencies[key] || currency;
-      return (
-        <div key={key} className="space-y-1">
-          <Label htmlFor={`pf-spec-${key}`}>{fieldLabel}</Label>
-          <div className="flex gap-2">
-            <Input
-              id={`pf-spec-${key}`}
-              type="number"
-              step="any"
-              min={0}
-              value={raw}
-              onChange={(event) => setSpec(key, event.target.value)}
-            />
-            {raw !== '' && (
-              <Select value={period} onValueChange={(value) => setPeriod(key, value)}>
-                <SelectTrigger aria-label={`Unidad de ${fieldLabel}`}>
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {(['month', 'year'] as const).map((option) => (
-                    <SelectItem key={option} value={option}>{SPEC_PERIOD_LABELS[option]}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            )}
-          </div>
-          <p className="text-xs text-muted-foreground">Unidad: {money}/month o {money}/year</p>
-        </div>
-      );
-    }
     return (
       <div key={key} className="space-y-1">
         <Label htmlFor={`pf-spec-${key}`}>{fieldLabel}</Label>
@@ -148,7 +105,7 @@ export function SpecsEditor({ kind, specs, specPeriods, specCurrencies, inherite
           <Input
             id={`pf-spec-${key}`}
             type="number"
-            step={entry.type === 'count' || entry.type === 'year' || entry.type === 'weeks' ? 1 : 'any'}
+            step={entry.type === 'count' || entry.type === 'year' ? 1 : 'any'}
             value={raw}
             onChange={(event) => setSpec(key, event.target.value)}
           />

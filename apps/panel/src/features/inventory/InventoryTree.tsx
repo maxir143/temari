@@ -1,7 +1,8 @@
-import type { PropertyKind, PropertyStatus } from '@temari/contracts';
+import type { PropertyKind } from '@temari/contracts';
 import { CANONICAL_PROPERTY_KINDS } from '@temari/contracts';
 import { Plus } from 'lucide-react';
 import { Link } from 'react-router';
+import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import {
   Select,
@@ -15,16 +16,13 @@ import type { InventoryFilters, InventoryNode } from './useInventory';
 import { useInventory } from './useInventory';
 import { useVocabulary } from './useVocabulary';
 
-// Etiquetas de estado en duro, como las de etapa en inbox/labels.ts: el
-// vocabulario solo cubre llaves de propiedad, no el ciclo de vida del CRM.
-const statusLabels: Record<PropertyStatus, string> = {
-  draft: 'Borrador',
-  available: 'Disponible',
-  reserved: 'Reservada',
-  closed: 'Cerrada',
-};
-
-const statuses = Object.keys(statusLabels) as PropertyStatus[];
+// Filtro de activación en duro: el vocabulario solo cubre llaves de propiedad,
+// no el ciclo de vida del CRM.
+const activeFilters = [
+  { value: 'all', label: 'Todas' },
+  { value: 'true', label: 'Activas' },
+  { value: 'false', label: 'Inactivas' },
+] as const;
 
 function formatRollupPrice(price: { price: number; currency: string }, locale: string): string {
   try {
@@ -61,7 +59,7 @@ function InventoryRow({ node, depth, locale, label }: {
           {label(`kind.${node.kind}`)}
           {node.subtype ? ` · ${label(`subtype.${node.kind}.${node.subtype}`)}` : ''}
         </span>
-        <span className="text-xs text-muted-foreground">{statusLabels[node.status]}</span>
+        {!node.active && <Badge variant="secondary">Inactiva</Badge>}
         {rollup && <span className="text-xs text-muted-foreground">{rollup}</span>}
       </Link>
       {node.children.length > 0 && (
@@ -113,16 +111,15 @@ export function InventoryTree({
             </SelectContent>
           </Select>
           <Select
-            value={filters.status ?? 'all'}
-            onValueChange={(value) => onPatch({ status: value === 'all' ? undefined : value as PropertyStatus })}
+            value={filters.active === undefined ? 'all' : String(filters.active)}
+            onValueChange={(value) => onPatch({ active: value === 'all' ? undefined : value === 'true' })}
           >
             <SelectTrigger aria-label="Estado" className="w-36">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">Todos los estados</SelectItem>
-              {statuses.map((status) => (
-                <SelectItem key={status} value={status}>{statusLabels[status]}</SelectItem>
+              {activeFilters.map((filter) => (
+                <SelectItem key={filter.value} value={filter.value}>{filter.label}</SelectItem>
               ))}
             </SelectContent>
           </Select>

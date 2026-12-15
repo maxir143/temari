@@ -2,9 +2,11 @@ import { z } from 'zod';
 import { OperationType, SpecScope } from '../common.ts';
 import {
   CANONICAL_PROPERTY_KINDS,
+  CHARGE_KINDS,
+  CHARGE_PERIODS,
+  DELIVERY_DATE_PRECISIONS,
   DELIVERY_FINISHES,
   DELIVERY_STAGES,
-  LOCATION_PRECISIONS,
   PRICE_BASES,
   PROPERTY_SUBTYPES,
   PROPERTY_USES,
@@ -36,14 +38,16 @@ type SpecKeys = `spec.${SpecKey}`;
 type SpecValueKeys = {
   [K in EnumSpecKey & string]: `spec.${K}.${(typeof SPEC_CATALOG)[K]['values'][number] & string}`;
 }[EnumSpecKey & string];
-type OperationKeys = `operation.${(typeof OperationType.options)[number]}`;
+type ChargeKindKeys = `charge.${(typeof CHARGE_KINDS)[number]}`;
+type ChargePeriodKeys = `charge_period.${(typeof CHARGE_PERIODS)[number]}`;
+type OperationKeys = `operation.${(typeof OperationType.options)[number]}` | 'operation.price_on_request';
 type PriceBasisKeys = `price_basis.${(typeof PRICE_BASES)[number]}`;
 type RentalPeriodKeys = `rental_period.${(typeof RENTAL_PERIODS)[number]}`;
 type IncludesKeys = `includes.${(typeof RENTAL_INCLUDES)[number]}`;
 type FinancingKeys = `financing.${(typeof SALE_FINANCING)[number]}`;
 type DeliveryStageKeys = `delivery_stage.${(typeof DELIVERY_STAGES)[number]}`;
+type DeliveryDatePrecisionKeys = `date_precision.${(typeof DELIVERY_DATE_PRECISIONS)[number]}`;
 type FinishKeys = `finish.${(typeof DELIVERY_FINISHES)[number]}`;
-type LocationPrecisionKeys = `location_precision.${(typeof LOCATION_PRECISIONS)[number]}`;
 type EntityKeys = 'entity.project';
 
 export type VocabularyKey =
@@ -53,14 +57,16 @@ export type VocabularyKey =
   | ScopeKeys
   | SpecKeys
   | SpecValueKeys
+  | ChargeKindKeys
+  | ChargePeriodKeys
   | OperationKeys
   | PriceBasisKeys
   | RentalPeriodKeys
   | IncludesKeys
   | FinancingKeys
   | DeliveryStageKeys
+  | DeliveryDatePrecisionKeys
   | FinishKeys
-  | LocationPrecisionKeys
   | EntityKeys;
 
 const ALL_KEYS = [
@@ -74,14 +80,17 @@ const ALL_KEYS = [
   ...(Object.entries(SPEC_CATALOG) as [SpecKey, { type: string; values?: readonly string[] }][]).flatMap(
     ([key, entry]) =>
       (entry.type === 'enum' ? (entry.values ?? []).map((value) => `spec.${key}.${value}` as VocabularyKey) : [])),
+  ...CHARGE_KINDS.map((kind) => `charge.${kind}`),
+  ...CHARGE_PERIODS.map((period) => `charge_period.${period}`),
   ...OperationType.options.map((operation) => `operation.${operation}`),
+  'operation.price_on_request',
   ...PRICE_BASES.map((basis) => `price_basis.${basis}`),
   ...RENTAL_PERIODS.map((period) => `rental_period.${period}`),
   ...RENTAL_INCLUDES.map((include) => `includes.${include}`),
   ...SALE_FINANCING.map((financing) => `financing.${financing}`),
   ...DELIVERY_STAGES.map((stage) => `delivery_stage.${stage}`),
+  ...DELIVERY_DATE_PRECISIONS.map((precision) => `date_precision.${precision}`),
   ...DELIVERY_FINISHES.map((finish) => `finish.${finish}`),
-  ...LOCATION_PRECISIONS.map((precision) => `location_precision.${precision}`),
   'entity.project',
 ] as VocabularyKey[];
 

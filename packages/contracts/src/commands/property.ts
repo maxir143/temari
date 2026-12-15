@@ -1,7 +1,6 @@
 import { z } from 'zod';
 import {
   PropertySource,
-  PropertyStatus,
   PropertyMetadata,
 } from '../common.ts';
 import {
@@ -11,7 +10,6 @@ import {
   PropertyFinancials,
   PropertyKind,
   PropertyLocation,
-  PropertyPlacement,
   PropertyUse,
   subtypeAllowed,
 } from '../property-shape.ts';
@@ -36,10 +34,9 @@ export const propertyUpsert = {
     subtype: z.string().trim().max(60).nullable().optional(),
     name: z.string().trim().min(1).max(200),
     description: PropertyDescription.nullable().optional(),
-    // Absent means "keep the stored status"; creation still defaults to draft.
-    status: PropertyStatus.optional(),
+    // Omitted keeps the stored flag; a new property starts inactive.
+    active: z.boolean().optional(),
     location: PropertyLocation.optional(),
-    placement: PropertyPlacement.optional(),
     delivery: PropertyDelivery.nullable().optional(),
     financials: PropertyFinancials.optional(),
     specs: z.array(CanonicalSpecInput).max(100).optional(),
@@ -65,6 +62,7 @@ export const propertyUpsert = {
     created: z.boolean(),
     updated: z.boolean(),
     operations_written: z.number().int().min(0),
+    charges_written: z.number().int().min(0),
     specs_written: z.number().int().min(0),
   }),
 } as const;

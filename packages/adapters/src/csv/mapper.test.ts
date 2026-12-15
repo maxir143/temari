@@ -55,7 +55,7 @@ describe('csvSourceMapper', () => {
   const values = {
     row: { Nombre: 'Casa Roma' },
     row_index: 7,
-    values: { name: 'Casa Roma', kind: 'casa', status: 'vendido' },
+    values: { name: 'Casa Roma', kind: 'casa', active: 'vendido' },
   };
 
   it('maps pre-mapped values to a lead neutral shape', () => {
@@ -100,9 +100,52 @@ describe('csvSourceMapper', () => {
       external: { source: 'csv', external_id: 'csv:7' },
       kind: 'house',
       name: 'Casa Roma',
-      status: 'closed',
+      active: false,
     });
     expect(mapped.property).not.toHaveProperty('metadata');
+  });
+
+  it('maps vendido to inactive, Disponible to active and an empty cell to no flag', () => {
+    const statusOf = (active: string | boolean | undefined) => (csvSourceMapper({
+      row_index: 1,
+      target: 'property',
+      values: { name: 'X', kind: 'casa', ...(active !== undefined ? { active } : {}) },
+    }) as { property: Record<string, unknown> }).property;
+
+    expect(statusOf('vendido').active).toBe(false);
+    expect(statusOf('Disponible').active).toBe(true);
+    expect(statusOf('')).not.toHaveProperty('active');
+    expect(statusOf(undefined)).not.toHaveProperty('active');
+    // parse_bool produces a real boolean; it must reach the flag untouched
+    expect(statusOf(true).active).toBe(true);
+    expect(statusOf(false).active).toBe(false);
+  });
+
+  it('keeps a boolean address_private from parse_bool on a mapped address', () => {
+    const mapped = csvSourceMapper({
+      row_index: 1,
+      target: 'property',
+      values: {
+        name: 'X', kind: 'casa',
+        location: { address: 'Av. Reforma 120', address_private: true },
+      },
+    }) as { property: { location: Record<string, unknown> } };
+    expect(mapped.property.location).toMatchObject({ address: 'Av. Reforma 120', address_private: true });
+  });
+
+  it('omits operations when a row maps only a maintenance fee', () => {
+    const mapped = csvSourceMapper({
+      row_index: 1,
+      target: 'property',
+      values: {
+        name: 'X', kind: 'casa',
+        financials: { maintenance_fee: { amount: 2500, currency: 'MXN' } },
+      },
+    }) as { property: { financials: Record<string, unknown> } };
+    // absent offer input is not an explicit empty offer list: core keeps the stored offers
+    expect(mapped.property.financials).toEqual({
+      charges: [{ kind: 'maintenance_fee', amount: 2500, currency: 'MXN', period: 'month' }],
+    });
   });
 
   it('maps the new property targets into location, financials and specs', () => {
@@ -115,8 +158,8 @@ describe('csvSourceMapper', () => {
         subtype: 'Departamento',
         use: 'Residencial',
         description: 'Luminoso',
-        status: 'disponible',
-        location: { latitude: 19.42, longitude: -99.16, address_public: 'Av. Reforma 120' },
+        active: 'disponible',
+        location: { latitude: 19.42, longitude: -99.16, address: 'Av. Reforma 120' },
         financials: {
           sale: { price: 8950000, currency: 'MXN' },
           rental: { price: 32000, currency: 'MXN' },
@@ -140,13 +183,13 @@ describe('csvSourceMapper', () => {
       use: 'residential',
       name: 'Depa Roma',
       description: 'Luminoso',
-      status: 'available',
-      // The reveal opt-in is panel-managed: a CSV row never patches it.
-      location: { latitude: 19.42, longitude: -99.16, address_public: 'Av. Reforma 120' },
+      active: true,
+      // An implicit private flag never moves: a CSV row without the word omits it.
+      location: { latitude: 19.42, longitude: -99.16, address: 'Av. Reforma 120' },
       financials: {
         operations: [
-          { type: 'sale', price: 8950000, currency: 'MXN', price_basis: 'total' },
-          { type: 'rental', price: 32000, currency: 'MXN', price_basis: 'total' },
+          { type: 'sale', price: 8950000, price_on_request: false, currency: 'MXN', price_basis: 'total' },
+          { type: 'rental', price: 32000, price_on_request: false, currency: 'MXN', price_basis: 'total' },
         ],
       },
       specs: [
@@ -161,6 +204,52 @@ describe('csvSourceMapper', () => {
     });
   });
 
+  it('maps a mantenimiento column to a monthly maintenance_fee charge with the row currency', () => {
+    const mapped = csvSourceMapper({
+      row_index: 5,
+      target: 'property',
+      values: {
+        name: 'Depa Cargo',
+        kind: 'unit',
+        financials: {
+          rental: { price: 32000, currency: 'MXN' },
+          maintenance_fee: { amount: 2500 },
+        },
+      },
+    }) as { property: { financials?: { operations: unknown[]; charges?: Array<Record<string, unknown>> } } };
+    expect(mapped.property.financials?.charges).toEqual([
+      { kind: 'maintenance_fee', amount: 2500, currency: 'MXN', period: 'month' },
+    ]);
+
+    // A fee currency of its own wins; with no currency anywhere the charge is skipped.
+    const own = csvSourceMapper({
+      row_index: 6,
+      target: 'property',
+      values: {
+        name: 'Depa Cargo USD',
+        kind: 'unit',
+        financials: {
+          rental: { price: 800, currency: 'USD' },
+          maintenance_fee: { amount: 120, currency: 'usd' },
+        },
+      },
+    }) as { property: { financials?: { charges?: Array<Record<string, unknown>> } } };
+    expect(own.property.financials?.charges).toEqual([
+      { kind: 'maintenance_fee', amount: 120, currency: 'USD', period: 'month' },
+    ]);
+
+    const noCurrency = csvSourceMapper({
+      row_index: 7,
+      target: 'property',
+      values: {
+        name: 'Depa Sin Moneda',
+        kind: 'unit',
+        financials: { maintenance_fee: { amount: 2500 } },
+      },
+    }) as { property: { financials?: { charges?: unknown[] } } };
+    expect(noCurrency.property.financials).toBeUndefined();
+  });
+
   it('resolves kind words the vocabulary knows, including departamento → unit', () => {
     const kindOf = (kind: string) => (csvSourceMapper({
       row_index: 1,
@@ -173,9 +262,36 @@ describe('csvSourceMapper', () => {
     expect(kindOf('edificio')).toBe('building');
     expect(kindOf('desarrollo')).toBe('development');
     expect(kindOf('Departamento')).toBe('unit');
-    expect(() => kindOf('residencial')).toThrow('ambiguous property kind');
+    // MX feeds list "Bodega" as a warehouse: the bare word resolves to building/warehouse only.
+    expect(kindOf('bodega')).toBe('building');
     expect(() => csvSourceMapper({ row_index: 1, target: 'property', values: { name: 'X', kind: 'zeppelin' } }))
       .toThrow('unknown property kind');
+  });
+
+  it('resolves Bodega to building/warehouse and Bodega individual to unit/storage', () => {
+    const subtypeOf = (kind: string, subtype: string) => (csvSourceMapper({
+      row_index: 1,
+      target: 'property',
+      values: { name: 'X', kind, subtype },
+    }) as { property: { kind: string; subtype?: string } }).property;
+
+    expect(subtypeOf('edificio', 'Bodega')).toMatchObject({ kind: 'building', subtype: 'warehouse' });
+    expect(subtypeOf('unidad', 'Bodega individual')).toMatchObject({ kind: 'unit', subtype: 'storage' });
+  });
+
+  it('maps a price-on-request cell to the flag with no price', () => {
+    const mapped = csvSourceMapper({
+      row_index: 9,
+      target: 'property',
+      values: {
+        name: 'Depa Consulta',
+        kind: 'unit',
+        financials: { sale: { price: 'Precio a consultar', currency: 'mxn' } },
+      },
+    }) as { property: { financials?: { operations?: Array<Record<string, unknown>> } } };
+    expect(mapped.property.financials?.operations).toEqual([
+      { type: 'sale', price_on_request: true, currency: 'MXN', price_basis: 'total' },
+    ]);
   });
 
   it('sends unknown subtype and use wording to the description instead of refusing the row', () => {
@@ -194,11 +310,31 @@ describe('csvSourceMapper', () => {
     const mapped = csvSourceMapper({
       row_index: 2,
       target: 'property',
-      values: { name: 'Casa Sur', kind: 'house', location: { latitude: 19.4, address_public: 'Sur 10' } },
+      values: { name: 'Casa Sur', kind: 'house', location: { latitude: 19.4, address: 'Sur 10' } },
     }) as { property: { location: Record<string, unknown> } };
 
-    expect(mapped.property.location).toEqual({ address_public: 'Sur 10' });
-    expect(mapped.property.location).not.toHaveProperty('reveal_private_address');
+    expect(mapped.property.location).toEqual({ address: 'Sur 10' });
+  });
+
+  it('maps explicit address_private words and omits anything else', () => {
+    const flagOf = (value: string | undefined) => {
+      const mapped = csvSourceMapper({
+        row_index: 1,
+        target: 'property',
+        values: {
+          name: 'X', kind: 'casa',
+          ...(value !== undefined ? { location: { address: 'Sur 10', address_private: value } } : {}),
+        },
+      }) as { property: { location?: Record<string, unknown> } };
+      return mapped.property.location?.address_private;
+    };
+
+    expect(flagOf('privada')).toBe(true);
+    expect(flagOf('Sí')).toBe(true);
+    expect(flagOf('publica')).toBe(false);
+    expect(flagOf('No')).toBe(false);
+    expect(flagOf('quizá')).toBeUndefined();
+    expect(flagOf(undefined)).toBeUndefined();
   });
 
   it('keeps the legacy row and mapping payload working', () => {

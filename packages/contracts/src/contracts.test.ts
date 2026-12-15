@@ -198,7 +198,7 @@ describe('contracts', () => {
         { target: 'kind', columns: ['Tipo de propiedad'], mode: 'single' },
         { target: 'use', columns: ['Uso'], mode: 'single' },
         { target: 'name', columns: ['Nombre'], mode: 'single' },
-        { target: 'location.address_public', columns: ['Dirección'], mode: 'single' },
+        { target: 'location.address', columns: ['Dirección'], mode: 'single' },
         { target: 'specs.bedrooms', columns: ['Recámaras'], mode: 'single' },
         { target: 'specs.built_area', columns: ['M² construidos'], mode: 'single' },
         { target: 'specs.year_built', columns: ['Año de construcción'], mode: 'single' },
@@ -236,6 +236,16 @@ describe('contracts', () => {
   it('refuses an unknown vocabulary key on vocabulary.set', () => {
     expect(vocabularySet.input.safeParse({ locale: 'es-MX', key: 'spec.not_a_spec', label: 'X' }).success).toBe(false);
     expect(vocabularySet.input.safeParse({ locale: 'es-MX', key: 'spec.pool', label: 'Alberca' }).success).toBe(true);
+  });
+
+  it('accepts price_on_request without a price, refuses it with one, and refuses no price without the flag', () => {
+    const operation = (extra: Record<string, unknown>) => propertyUpsert.input.safeParse({
+      ...propertyBase,
+      financials: { operations: [{ type: 'sale', currency: 'MXN', ...extra }] },
+    }).success;
+    expect(operation({ price_on_request: true })).toBe(true);
+    expect(operation({ price_on_request: true, price: 100 })).toBe(false);
+    expect(operation({})).toBe(false);
   });
 
   it('refuses a blank project name on project.upsert', () => {

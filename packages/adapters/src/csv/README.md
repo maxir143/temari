@@ -5,7 +5,7 @@ row; the worker maps them to `lead.ingest` / `property.upsert` with
 `csvSourceMapper`, which reads the already-mapped `values` of the payload. The
 mapping targets are `CSV_TARGET_FIELDS` (contracts): for a property row that is
 `external.external_id`, `kind`, `subtype`, `use`, `name`, `description`,
-`status`, `location.latitude` / `longitude` / `address_public`,
+`active`, `location.latitude` / `longitude` / `address` / `address_private`,
 `financials.sale.*` / `financials.rental.*` and `specs.*` (bedrooms,
 bathrooms, half_bathrooms, parking_spaces, built_area, lot_area, year_built).
 
@@ -15,10 +15,23 @@ subtype match (so `terreno`, `casa`, `edificio`, `desarrollo` and
 `departamento`/`piso` all load); unknown kind wording still refuses the row.
 `subtype` and `use` resolve in `subtype.<kind>` / `use`; wording the vocabulary
 does not know is never a refusal — it is appended to the description.
+A price cell whose text is a price-on-request word (`a consultar`, `consultar`,
+`precio a consultar`, `on request`, `poa` — case-insensitive) maps to
+`price_on_request: true` with no price, so a feed never invents a number.
 Spec numbers become `{ key, scope: 'unit', value }` specs (the unit is implied
-by the catalog), operation prices move under `financials.operations`, and
+by the catalog), operation prices move under `financials.operations`, the
+maintenance fee becomes a monthly `maintenance_fee` charge (with its own
+currency, else the sale or rental currency of the same row; with neither the
+charge is skipped because a charge cannot carry a currency the row does not
+state), and
 coordinates land under `location` (a lone coordinate is dropped; both or
-none).
+none). The `active` target maps the vendor status to the flag: active words
+(`disponible`, `activo`, `available`, …) set it true, any other non-empty value
+false, and an empty cell omits it so an update keeps the stored flag. The
+`location.address_private` target only moves on an explicit word: private words
+(`privada`, `true`, `sí`, …) set it true, public words (`pública`, `false`, `no`, …)
+false, and anything else omits it so a feed never publishes or hides an address
+the panel chose.
 
 `csvSourceMapper` still accepts the stored `{ row, mapping }` payload of the
 removed `lead.import_csv` command and maps it with `csvMapper`, so inbound

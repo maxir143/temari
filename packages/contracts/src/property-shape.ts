@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { OperationType, SpecScope } from './common.ts';
+import type { VocabularyLocale } from './vocabulary/keys.ts';
 
 export const CANONICAL_PROPERTY_KINDS = ['terrain', 'house', 'building', 'unit', 'development'] as const;
 export const PropertyKind = z.enum(CANONICAL_PROPERTY_KINDS);
@@ -30,11 +31,11 @@ export const PropertyUse = z.enum(PROPERTY_USES);
 export type PropertyUse = z.infer<typeof PropertyUse>;
 
 export const PROPERTY_SUBTYPES = {
-  terrain: ['urban_lot', 'rustic', 'agricultural'],
+  terrain: ['urban_lot', 'rustic'],
   house: ['detached', 'semi_detached', 'townhouse', 'villa', 'bungalow'],
-  building: ['residential', 'office', 'mixed', 'hotel', 'warehouse'],
-  unit: ['apartment', 'penthouse', 'studio', 'loft', 'duplex', 'ground_floor', 'office', 'retail', 'fraction'],
-  development: ['residential', 'commercial', 'mixed', 'tourist'],
+  building: ['office_building', 'hotel', 'warehouse'],
+  unit: ['apartment', 'penthouse', 'studio', 'loft', 'duplex', 'ground_floor', 'office', 'retail', 'parking', 'storage', 'room'],
+  development: [],
 } as const;
 
 export function subtypeAllowed(kind: PropertyKind, subtype: string): boolean {
@@ -68,7 +69,7 @@ export const SPEC_CATALOG = {
 
   condition: { type: 'enum', scopes: ['unit'], values: ['new', 'used', 'renovated', 'needs_renovation'] },
   furnishing: { type: 'enum', scopes: ['unit'], values: ['furnished', 'semi_furnished', 'unfurnished'] },
-  orientation: { type: 'enum', scopes: ['unit'], values: ['exterior', 'interior'] },
+  exposure: { type: 'enum', scopes: ['unit'], values: ['exterior', 'interior'] },
   energy_rating: {
     type: 'enum', scopes: ['unit'],
     values: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'in_process', 'exempt'],
@@ -78,15 +79,9 @@ export const SPEC_CATALOG = {
     values: ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'in_process', 'exempt'],
   },
   land_tenure: { type: 'enum', scopes: ['unit'], values: ['private', 'ejido', 'communal'] },
-  usage_schedule: { type: 'enum', scopes: ['unit'], values: ['fixed', 'rotating', 'floating'] },
 
   energy_consumption: { type: 'measure', scopes: ['unit'], unit: 'kWh/m2/year' },
   emissions: { type: 'measure', scopes: ['unit'], unit: 'kgCO2/m2/year' },
-
-  maintenance_fee: { type: 'money', scopes: ['unit'] },
-  property_tax: { type: 'money', scopes: ['unit'] },
-
-  usage_weeks_per_year: { type: 'weeks', scopes: ['unit'], unit: 'weeks' },
 
   terrace: { type: 'bool', scopes: ['unit'] },
   balcony: { type: 'bool', scopes: ['unit'] },
@@ -95,7 +90,6 @@ export const SPEC_CATALOG = {
   fireplace: { type: 'bool', scopes: ['unit'] },
   walk_in_closet: { type: 'bool', scopes: ['unit'] },
   appliances: { type: 'bool', scopes: ['unit'] },
-  service_room: { type: 'bool', scopes: ['unit'] },
   pet_friendly: { type: 'bool', scopes: ['unit'] },
   storage_room: { type: 'bool', scopes: ['unit'] },
 
@@ -121,19 +115,13 @@ export const SPEC_CATALOG = {
 export type SpecKey = keyof typeof SPEC_CATALOG;
 export const SpecKey = z.enum(Object.keys(SPEC_CATALOG) as unknown as [SpecKey, ...SpecKey[]]);
 
-const MONEY_UNIT = /^[A-Z]{3}\/(month|year)$/;
 /** Largest value `property_specs.value_number` numeric(14,4) holds; a bigger insert fails with a 500. */
 const MEASURE_MAX = 9_999_999_999.9999;
 
-function moneyUnitNormalized(unit: string): string {
-  return unit.slice(0, 3).toUpperCase() + unit.slice(3);
-}
-
-/** The unit a parsed spec carries: fixed unit for area/measure/weeks, normalized for money. */
+/** The unit a parsed spec carries: the key's fixed unit for area/measure. */
 function canonicalSpecUnit(key: SpecKey, unit: string | undefined): string | undefined {
   const entry = SPEC_CATALOG[key];
-  if (entry.type === 'money') return unit === undefined ? undefined : moneyUnitNormalized(unit);
-  if (entry.type === 'area' || entry.type === 'measure' || entry.type === 'weeks') return entry.unit;
+  if (entry.type === 'area' || entry.type === 'measure') return entry.unit;
   return undefined;
 }
 
@@ -179,26 +167,10 @@ export const CanonicalSpecInput = z.object({
         ctx.addIssue({ code: 'custom', message: 'measure expects a number >= 0 and <= 9999999999.9999', path: ['value'] });
       }
       break;
-    case 'money':
-      if (typeof value !== 'number' || value < 0 || value > 1_000_000_000) {
-        ctx.addIssue({ code: 'custom', message: 'money expects a number >= 0 and <= 1000000000', path: ['value'] });
-      }
-      break;
-    case 'weeks':
-      if (typeof value !== 'number' || !Number.isInteger(value) || value < 1 || value > 52) {
-        ctx.addIssue({ code: 'custom', message: 'weeks expects an integer 1..52', path: ['value'] });
-      }
-      break;
   }
-  if (entry.type === 'area' || entry.type === 'measure' || entry.type === 'weeks') {
+  if (entry.type === 'area' || entry.type === 'measure') {
     if (input.unit !== undefined && input.unit !== entry.unit) {
       ctx.addIssue({ code: 'custom', message: `unit must be ${entry.unit}`, path: ['unit'] });
-    }
-  } else if (entry.type === 'money') {
-    if (input.unit === undefined) {
-      ctx.addIssue({ code: 'custom', message: 'money requires a unit like MXN/month', path: ['unit'] });
-    } else if (!MONEY_UNIT.test(moneyUnitNormalized(input.unit))) {
-      ctx.addIssue({ code: 'custom', message: 'unit must match <ISO4217>/(month|year)', path: ['unit'] });
     }
   } else if (input.unit !== undefined) {
     ctx.addIssue({ code: 'custom', message: `key ${input.key} takes no unit`, path: ['unit'] });
@@ -206,57 +178,95 @@ export const CanonicalSpecInput = z.object({
 }).transform((input) => ({ ...input, unit: canonicalSpecUnit(input.key, input.unit) }));
 export type CanonicalSpecInput = z.output<typeof CanonicalSpecInput>;
 
-export const LOCATION_PRECISIONS = ['exact', 'street', 'neighborhood', 'approximate'] as const;
-export const LocationPrecision = z.enum(LOCATION_PRECISIONS);
-export type LocationPrecision = z.infer<typeof LocationPrecision>;
-
 /**
  * Coordinates are the canonical location: place names (country, state, municipality,
  * neighborhood, postal code) derive from them through the places database at read.
- * Addresses are free text the user seeds; the agent shares `address_private` only
- * when `reveal_private_address` is set. A null address clears the stored one;
- * an omitted key keeps it.
+ * The address is one free text (tower, floor and interior go inside it) and is
+ * private by default: a private address never reaches the assistant. A null
+ * address clears the stored one; an omitted key keeps it.
  */
 export const PropertyLocation = z.object({
   latitude: z.number().min(-90).max(90).nullable().optional(),
   longitude: z.number().min(-180).max(180).nullable().optional(),
-  precision: z.enum(LOCATION_PRECISIONS).optional(),
-  address_public: z.string().trim().min(1).max(500).nullable().optional(),
-  address_private: z.string().trim().min(1).max(500).nullable().optional(),
-  reveal_private_address: z.boolean().optional(),
+  address: z.string().trim().min(1).max(500).nullable().optional(),
+  address_private: z.boolean().optional(),
 }).superRefine((location, ctx) => {
   if ((location.latitude == null) !== (location.longitude == null)) {
     ctx.addIssue({ code: 'custom', message: 'latitude and longitude must both be present or both absent', path: ['latitude'] });
   }
-  if (location.precision !== undefined && location.latitude == null) {
-    ctx.addIssue({ code: 'custom', message: 'precision requires coordinates', path: ['precision'] });
-  }
-  // reveal_private_address requires a stored address_private; the core command handler
-  // enforces that against stored values so a patch can opt in without re-sending it.
 });
 export type PropertyLocation = z.infer<typeof PropertyLocation>;
 
-// interior_number lives in `address_private`; placement keeps only floor and tower.
-export const PropertyPlacement = z.object({
-  // null clears the stored value; omitted keeps it
-  floor: z.number().int().min(-10).max(300).nullable().optional(),
-  tower: z.string().trim().max(60).nullable().optional(),
-});
-export type PropertyPlacement = z.infer<typeof PropertyPlacement>;
-
 export const DELIVERY_STAGES = ['ready', 'under_construction', 'presale'] as const;
-export const DELIVERY_DATE_PRECISIONS = ['day', 'quarter'] as const;
+export const DELIVERY_DATE_PRECISIONS = ['day', 'month', 'quarter', 'year'] as const;
+export type DeliveryDatePrecision = (typeof DELIVERY_DATE_PRECISIONS)[number];
 export const DELIVERY_FINISHES = ['shell', 'grey_shell', 'white_shell', 'finished'] as const;
+
+/** ISO date of the last day of the date's period; `day` returns the date itself. */
+export function deliveryPeriodEnd(date: string, precision: DeliveryDatePrecision): string {
+  if (precision === 'day') return date;
+  const [year, month] = date.split('-').map(Number) as [number, number];
+  const endMonth = precision === 'year' ? 12 : precision === 'quarter' ? Math.ceil(month / 3) * 3 : month;
+  const lastDay = new Date(Date.UTC(year, endMonth, 0)).getUTCDate();
+  return `${date.slice(0, 4)}-${String(endMonth).padStart(2, '0')}-${String(lastDay).padStart(2, '0')}`;
+}
+
+/** Palabras ordinales de trimestre en español: 1er, 2do, 3er, 4to. */
+const ES_QUARTER_ORDINALS = ['1er', '2do', '3er', '4to'];
+
+/** Etiqueta lista para el modelo según precisión ("15 de marzo de 2027",
+  * "marzo de 2027", "3er trimestre de 2027", "2027"; en: "March 2027",
+  * "Q3 2027"). La fecha se construye con Date.UTC para que el host fuera de UTC
+  * no la recorra un día. */
+export function deliveryDateLabel(date: string, precision: DeliveryDatePrecision, locale: VocabularyLocale): string {
+  const [year, month, day] = date.split('-').map(Number) as [number, number, number];
+  if (precision === 'year') return String(year);
+  if (precision === 'quarter') {
+    const quarter = Math.ceil(month / 3);
+    return locale.startsWith('es')
+      ? `${ES_QUARTER_ORDINALS[quarter - 1]} trimestre de ${year}`
+      : `Q${quarter} ${year}`;
+  }
+  // setUTCFullYear: Date.UTC remaps years 0-99 to 1900-1999
+  const moment = new Date(0);
+  moment.setUTCFullYear(year, month - 1, day);
+  return new Intl.DateTimeFormat(locale, precision === 'month'
+    ? { month: 'long', year: 'numeric', timeZone: 'UTC' }
+    : { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' },
+  ).format(moment);
+}
+
+/** The stored date is the first day of its period: month day 01, quarter Jan/Apr/Jul/Oct 01, year Jan 01. */
+function isPeriodStart(date: string, precision: DeliveryDatePrecision): boolean {
+  const month = Number(date.slice(5, 7));
+  const day = Number(date.slice(8, 10));
+  if (precision === 'month') return day === 1;
+  if (precision === 'quarter') return day === 1 && month % 3 === 1;
+  return month === 1 && day === 1;
+}
 
 export const PropertyDelivery = z.object({
   stage: z.enum(DELIVERY_STAGES),
   date: z.iso.date().optional(),
   date_precision: z.enum(DELIVERY_DATE_PRECISIONS).optional(),
   finish: z.enum(DELIVERY_FINISHES).optional(),
-}).refine(
-  (delivery) => delivery.date_precision === undefined || delivery.date !== undefined,
-  { message: 'date_precision requires a date', path: ['date_precision'] },
-);
+}).superRefine((delivery, ctx) => {
+  if (delivery.date_precision !== undefined && delivery.date === undefined) {
+    ctx.addIssue({ code: 'custom', message: 'date_precision requires a date', path: ['date_precision'] });
+  }
+  if (delivery.date !== undefined && delivery.date_precision !== undefined
+    && delivery.date_precision !== 'day' && !isPeriodStart(delivery.date, delivery.date_precision)) {
+    ctx.addIssue({
+      code: 'custom',
+      message: `date must be the first day of its ${delivery.date_precision}`,
+      path: ['date'],
+    });
+  }
+}).transform((delivery) => ({
+  ...delivery,
+  // A date without an explicit precision is a day-level promise.
+  date_precision: delivery.date !== undefined ? delivery.date_precision ?? 'day' : delivery.date_precision,
+}));
 export type PropertyDelivery = z.infer<typeof PropertyDelivery>;
 
 export const PropertyDescription = z.string().trim().max(10_000);
@@ -276,7 +286,9 @@ export const SALE_FINANCING = ['cash', 'bank_loan', 'infonavit', 'fovissste', 'd
 
 export const CanonicalOperation = z.object({
   type: OperationType,
-  price: z.number().min(0).max(1_000_000_000),
+  // absent when price_on_request: the price is a number or a request, never both
+  price: z.number().min(0).max(1_000_000_000).optional(),
+  price_on_request: z.boolean().default(false),
   currency: z.string().trim().length(3).toUpperCase(),
   price_basis: z.enum(PRICE_BASES).default('total'),
   rental_period: z.enum(RENTAL_PERIODS).optional(),
@@ -284,6 +296,12 @@ export const CanonicalOperation = z.object({
   financing: z.array(z.enum(SALE_FINANCING)).max(SALE_FINANCING.length).optional(),
   terms: z.string().trim().max(200).optional(),
 }).refine(
+  (operation) => operation.price_on_request || operation.price !== undefined,
+  { message: 'price is required unless price_on_request', path: ['price'] },
+).refine(
+  (operation) => !operation.price_on_request || operation.price === undefined,
+  { message: 'price_on_request excludes price', path: ['price_on_request'] },
+).refine(
   (operation) => operation.type === 'rental' || operation.rental_period === undefined,
   { message: 'rental_period is only allowed on a rental', path: ['rental_period'] },
 ).refine(
@@ -301,12 +319,33 @@ export const CanonicalOperation = z.object({
 );
 export type CanonicalOperation = z.infer<typeof CanonicalOperation>;
 
+export const CHARGE_KINDS = ['maintenance_fee', 'property_tax', 'deposit', 'agency_fee'] as const;
+export const CHARGE_PERIODS = ['once', 'month', 'quarter', 'year'] as const;
+
+export const CanonicalCharge = z.object({
+  kind: z.enum(CHARGE_KINDS),
+  // 2 decimals: a replay must match the stored numeric(14,2)
+  amount: z.number().min(0).max(1_000_000_000).transform((v) => Math.round(v * 100) / 100),
+  currency: z.string().trim().length(3).toUpperCase(),
+  period: z.enum(CHARGE_PERIODS),
+  // absent = applies to any offer
+  operation: OperationType.optional(),
+});
+export type CanonicalCharge = z.infer<typeof CanonicalCharge>;
+
 export const PropertyFinancials = z.object({
-  operations: z.array(CanonicalOperation).max(4),
+  // omitted = keep the stored operations; an explicit [] clears them
+  operations: z.array(CanonicalOperation).max(4).optional(),
+  charges: z.array(CanonicalCharge).max(10).optional(),
 }).refine(
-  (financials) => new Set(financials.operations.map(
+  (financials) => new Set(
+    (financials.charges ?? []).map((charge) => `${charge.kind}/${charge.operation ?? 'any'}`),
+  ).size === (financials.charges ?? []).length,
+  { message: 'charges must be unique by kind and operation', path: ['charges'] },
+).refine(
+  (financials) => new Set((financials.operations ?? []).map(
     (operation) => operation.type === 'rental' ? `rental/${operation.rental_period ?? 'month'}` : operation.type,
-  )).size === financials.operations.length,
+  )).size === (financials.operations ?? []).length,
   { message: 'operations must be unique by type and rental period', path: ['operations'] },
 );
 export type PropertyFinancials = z.infer<typeof PropertyFinancials>;

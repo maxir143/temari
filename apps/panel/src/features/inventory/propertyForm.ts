@@ -3,7 +3,6 @@ import {
   RENTAL_INCLUDES,
   SALE_FINANCING,
   SPEC_CATALOG,
-  type PropertyStatus,
 } from '@temari/contracts';
 import { propertyGet, propertyUpsert } from '@temari/contracts';
 import { ApiError } from '../../lib/api';
@@ -14,6 +13,7 @@ import type { InventoryNode, InventoryProperty } from './useInventory';
 export type OperationForm = {
   type: 'sale' | 'rental';
   price: string;
+  price_on_request: boolean;
   currency: string;
   price_basis: string;
   rental_period: string;
@@ -21,6 +21,15 @@ export type OperationForm = {
   financing: (typeof SALE_FINANCING)[number][];
   /** Sin editor en el panel: se conserva para no borrarlo al reenviar la sección completa. */
   terms: string;
+};
+
+/** Fila del editor de cargos: `operation` '' = aplica a cualquier oferta. */
+export type ChargeForm = {
+  kind: string;
+  amount: string;
+  currency: string;
+  period: string;
+  operation: string;
 };
 
 export type PropertyFormValues = {
@@ -31,25 +40,23 @@ export type PropertyFormValues = {
   subtype: string;
   name: string;
   description: string;
-  status: PropertyStatus;
+  active: boolean;
   latitude: string;
   longitude: string;
-  precision: string;
-  address_public: string;
-  address_private: string;
-  reveal_private_address: boolean;
-  floor: string;
-  tower: string;
+  address: string;
+  address_private: boolean;
   no_delivery: boolean;
   delivery_stage: string;
   delivery_date: string;
   delivery_date_precision: string;
+  /** Año tecleado para las precisiones trimestre y año: sobrevive sin fecha completa. */
+  delivery_year: string;
+  /** Trimestre elegido en captura ('T1'..'T4', '' sin elegir). */
+  delivery_quarter: string;
   delivery_finish: string;
   financials: OperationForm[];
+  charges: ChargeForm[];
   specs: Record<string, string>;
-  specPeriods: Record<string, string>;
-  /** Moneda propia de cada característica de dinero; `specCurrency` es solo el valor por defecto. */
-  specCurrencies: Record<string, string>;
   specCurrency: string;
 };
 
@@ -74,27 +81,28 @@ export const CREATE_META: PropertyFormMeta = {
 
 /** Mensajes de sección para los safeParse de contratos antes de enviar. */
 export const FINANCIALS_SECTION_ERROR
-  = 'Revisa las operaciones: precio entre 0 y 1 000 000 000, moneda de 3 letras y sin repetir tipo y periodo.';
+  = 'Revisa las operaciones y cargos: montos entre 0 y 1 000 000 000, moneda de 3 letras y sin repetir tipo y operación.';
 export const SPECS_SECTION_ERROR
   = 'Revisa las características: hay valores vacíos, incompletos o fuera de rango.';
 
 export type PropertyUpsertInput = z.input<(typeof propertyUpsert)['input']>;
 export type PropertyGet = z.output<(typeof propertyGet)['output']>;
 
-// Etiquetas de estado en duro, como en InventoryTree: el vocabulario cubre las
-// llaves de propiedad, no el ciclo de vida del CRM.
-export const propertyStatusLabels: Record<PropertyStatus, string> = {
-  draft: 'Borrador',
-  available: 'Disponible',
-  reserved: 'Reservada',
-  closed: 'Cerrada',
-};
-
 // Sin llave de vocabulario: el vocabulario solo cubre catálogos de propiedad.
-export const deliveryDatePrecisionLabels: Record<'day' | 'quarter', string> = {
-  day: 'Día',
-  quarter: 'Trimestre',
-};
+const QUARTER_MONTH = { T1: '01', T2: '04', T3: '07', T4: '10' } as const;
+
+/** Fecha almacenada → trimestre de captura ('T1'..'T4', '' sin mes). */
+function deliveryQuarterOf(date: string): string {
+  const month = Number(date.slice(5, 7));
+  return month >= 1 && month <= 12 ? `T${Math.ceil(month / 3)}` : '';
+}
+
+/** Año y trimestre de captura → fecha almacenada del primer día del periodo ('' si falta dato). */
+export function deliveryDateFromParts(year: string, quarter: string): string {
+  if (!/^\d{4}$/.test(year.trim())) return '';
+  const month = QUARTER_MONTH[quarter as keyof typeof QUARTER_MONTH];
+  return month ? `${year.trim()}-${month}-01` : '';
+}
 
 export function flattenProperties(nodes: InventoryNode[]): InventoryProperty[] {
   const out: InventoryProperty[] = [];
@@ -115,24 +123,22 @@ export function emptyFormState(): PropertyFormValues {
     subtype: '',
     name: '',
     description: '',
-    status: 'draft',
+    active: false,
     latitude: '',
     longitude: '',
-    precision: '',
-    address_public: '',
-    address_private: '',
-    reveal_private_address: false,
-    floor: '',
-    tower: '',
+    address: '',
+    // Privada por defecto: una calle compartida por error no se puede retractar.
+    address_private: true,
     no_delivery: true,
     delivery_stage: '',
     delivery_date: '',
     delivery_date_precision: '',
+    delivery_year: '',
+    delivery_quarter: '',
     delivery_finish: '',
     financials: [],
+    charges: [],
     specs: {},
-    specPeriods: {},
-    specCurrencies: {},
     specCurrency: '',
   };
 }
@@ -149,26 +155,29 @@ export function stateFromProperty(property: PropertyGet, fallbackCurrency: strin
     subtype: property.subtype ?? '',
     name: property.name,
     description: property.description ?? '',
-    status: property.status,
+    active: property.active,
     // location heredada: los campos propios quedan vacíos para capturar los suyos.
     latitude: !property.location_inherited && property.location.latitude !== null
       ? String(property.location.latitude) : '',
     longitude: !property.location_inherited && property.location.longitude !== null
       ? String(property.location.longitude) : '',
-    precision: property.location_inherited ? '' : property.location.precision ?? '',
-    address_public: property.location_inherited ? '' : property.location.address_public ?? '',
-    address_private: property.location_inherited ? '' : property.location.address_private ?? '',
-    reveal_private_address: property.location_inherited ? false : property.location.reveal_private_address,
-    floor: property.placement.floor === null ? '' : String(property.placement.floor),
-    tower: property.placement.tower ?? '',
+    // location heredada: los campos propios quedan vacíos para capturar los suyos.
+    address: property.location_inherited ? '' : property.location.address ?? '',
+    address_private: property.location.address_private,
     no_delivery: !ownDelivery,
     delivery_stage: ownDelivery && delivery ? delivery.stage : '',
     delivery_date: ownDelivery && delivery ? delivery.date ?? '' : '',
-    delivery_date_precision: ownDelivery && delivery ? delivery.date_precision ?? '' : '',
+    // Una fecha guardada sin precisión (anterior a la migración) se muestra como día.
+    delivery_date_precision: ownDelivery && delivery
+      ? delivery.date_precision ?? (delivery.date ? 'day' : '') : '',
+    delivery_year: ownDelivery && delivery ? delivery.date?.slice(0, 4) ?? '' : '',
+    delivery_quarter: ownDelivery && delivery ? deliveryQuarterOf(delivery.date ?? '') : '',
     delivery_finish: ownDelivery && delivery ? delivery.finish ?? '' : '',
+    charges: [],
     financials: property.financials.operations.map((operation) => ({
       type: operation.type,
-      price: String(operation.price),
+      price: operation.price_on_request ? '' : String(operation.price),
+      price_on_request: operation.price_on_request,
       currency: operation.currency,
       price_basis: operation.price_basis,
       rental_period: operation.rental_period ?? 'month',
@@ -177,10 +186,15 @@ export function stateFromProperty(property: PropertyGet, fallbackCurrency: strin
       terms: operation.terms ?? '',
     })),
     specs: {},
-    specPeriods: {},
-    specCurrencies: {},
     specCurrency: '',
   };
+  values.charges = property.financials.charges.map((charge) => ({
+    kind: charge.kind,
+    amount: String(charge.amount),
+    currency: charge.currency,
+    period: charge.period,
+    operation: charge.operation ?? '',
+  }));
   let specCurrency = fallbackCurrency;
   for (const spec of property.specs) {
     if (spec.inherited) continue;
@@ -190,11 +204,6 @@ export function stateFromProperty(property: PropertyGet, fallbackCurrency: strin
       if (spec.value === true) values.specs[spec.key] = 'true';
     } else {
       values.specs[spec.key] = String(spec.value);
-      if (entry.type === 'money' && spec.unit && /^[A-Za-z]{3}\//.test(spec.unit)) {
-        specCurrency = spec.unit.slice(0, 3).toUpperCase();
-        values.specCurrencies[spec.key] = specCurrency;
-        values.specPeriods[spec.key] = spec.unit.endsWith('/year') ? 'year' : 'month';
-      }
     }
   }
   values.specCurrency = specCurrency;
@@ -202,7 +211,7 @@ export function stateFromProperty(property: PropertyGet, fallbackCurrency: strin
     ? [
       property.location.latitude !== null && property.location.longitude !== null
         ? `${property.location.latitude}, ${property.location.longitude}` : null,
-      property.location.address_public,
+      property.location.address,
     ].filter(Boolean).join(' · ') || null
     : null;
   return {
@@ -226,24 +235,17 @@ function coordNumber(text: string): number | null {
 }
 
 type LocationPatch = NonNullable<PropertyUpsertInput['location']>;
-type PlacementPatch = NonNullable<PropertyUpsertInput['placement']>;
 type DeliveryPatch = PropertyUpsertInput['delivery'];
 
 function createLocation(values: PropertyFormValues): LocationPatch | undefined {
   const latitude = coordNumber(values.latitude);
   const longitude = coordNumber(values.longitude);
-  const addressPublic = values.address_public.trim();
-  const addressPrivate = values.address_private.trim();
-  if (latitude === null && longitude === null && !values.precision && !addressPublic && !addressPrivate
-    && !values.reveal_private_address) {
-    return undefined;
-  }
+  const address = values.address.trim();
+  if (latitude === null && longitude === null && !address) return undefined;
   return {
     ...(latitude !== null || longitude !== null ? { latitude: latitude ?? undefined, longitude: longitude ?? undefined } : {}),
-    ...(values.precision ? { precision: values.precision } : {}),
-    ...(addressPublic ? { address_public: addressPublic } : {}),
-    ...(addressPrivate ? { address_private: addressPrivate } : {}),
-    ...(values.reveal_private_address ? { reveal_private_address: true } : {}),
+    ...(address ? { address } : {}),
+    address_private: values.address_private,
   } as LocationPatch;
 }
 
@@ -260,50 +262,29 @@ function locationPatch(values: PropertyFormValues, initial: PropertyFormValues, 
     patch.latitude = latitude ?? null;
     patch.longitude = longitude ?? null;
   }
-  // Vaciar la precisión sin borrar coordenadas no es posible por contrato; la
-  // validación lo bloquea. Con coordenadas borradas el núcleo la limpia solo.
-  if (values.precision !== (initial.precision || '') && values.precision) patch.precision = values.precision;
-  const addressPublic = values.address_public.trim();
-  if (addressPublic !== initial.address_public.trim()) patch.address_public = addressPublic || null;
-  const addressPrivate = values.address_private.trim();
-  if (addressPrivate !== initial.address_private.trim()) patch.address_private = addressPrivate || null;
-  if (values.reveal_private_address !== initial.reveal_private_address) {
-    patch.reveal_private_address = values.reveal_private_address;
+  const address = values.address.trim();
+  if (address !== initial.address.trim()) patch.address = address || null;
+  if (values.address_private !== initial.address_private) {
+    patch.address_private = values.address_private;
+  } else if (meta.locationInherited) {
+    // la primera ubicación propia lleva la bandera mostrada aunque coincida con la
+    // heredada: core conserva la bandera guardada (podría ser pública) si el parche la omite
+    patch.address_private = values.address_private;
   }
   return Object.keys(patch).length > 0 ? (patch as LocationPatch) : undefined;
 }
 
-function createPlacement(values: PropertyFormValues): PlacementPatch | undefined {
-  if (values.kind !== 'unit') return undefined;
-  const floor = values.floor.trim() === '' ? undefined : Number(values.floor);
-  const tower = values.tower.trim();
-  if (floor === undefined && tower === '') return undefined;
-  return {
-    ...(floor !== undefined ? { floor } : {}),
-    ...(tower ? { tower } : {}),
-  } as PlacementPatch;
-}
-
-function placementPatch(values: PropertyFormValues, initial: PropertyFormValues): PlacementPatch | undefined {
-  if (values.kind !== 'unit') return undefined;
-  const patch: Record<string, unknown> = {};
-  const floor = values.floor.trim() === '' ? null : Number(values.floor);
-  const floor0 = initial.floor.trim() === '' ? null : Number(initial.floor);
-  if (floor !== floor0 && !(Number.isNaN(floor) && Number.isNaN(floor0))) {
-    patch.floor = floor; // null borra el piso capturado
-  }
-  const tower = values.tower.trim();
-  if (tower !== initial.tower.trim()) patch.tower = tower || null;
-  return Object.keys(patch).length > 0 ? (patch as PlacementPatch) : undefined;
-}
-
 type FinancialsSection = NonNullable<PropertyUpsertInput['financials']>;
+type ChargeInput = NonNullable<FinancialsSection['charges']>[number];
 type SpecInput = NonNullable<PropertyUpsertInput['specs']>[number];
 
 function buildOperations(operations: OperationForm[]): FinancialsSection['operations'] {
   return operations.map((operation) => ({
     type: operation.type,
-    price: Number(operation.price),
+    // "a consultar": la bandera viaja sola, sin precio.
+    ...(operation.price_on_request
+      ? { price_on_request: true as const }
+      : { price: Number(operation.price) }),
     currency: operation.currency.trim().toUpperCase(),
     price_basis: operation.price_basis === 'per_m2' ? ('per_m2' as const) : ('total' as const),
     ...(operation.type === 'rental'
@@ -315,10 +296,24 @@ function buildOperations(operations: OperationForm[]): FinancialsSection['operat
   }));
 }
 
-/** La sección completa se reemplaza en el núcleo; sin filas no se envía. */
-function financialsSection(operations: OperationForm[]): FinancialsSection | undefined {
-  if (operations.length === 0) return undefined;
-  return { operations: buildOperations(operations) };
+function buildCharges(charges: ChargeForm[]): ChargeInput[] {
+  return charges.map((charge) => ({
+    kind: charge.kind as ChargeInput['kind'],
+    amount: Number(charge.amount),
+    currency: charge.currency.trim().toUpperCase(),
+    period: charge.period as ChargeInput['period'],
+    ...(charge.operation ? { operation: charge.operation as 'sale' | 'rental' } : {}),
+  }));
+}
+
+/** La sección completa se reemplaza en el núcleo; sin filas no se envía. Los cargos
+ *  siempre viajan con la sección: borrar todos en edición debe enviar `charges: []`. */
+function financialsSection(operations: OperationForm[], charges: ChargeForm[]): FinancialsSection | undefined {
+  if (operations.length === 0 && charges.length === 0) return undefined;
+  return {
+    operations: buildOperations(operations),
+    charges: buildCharges(charges),
+  };
 }
 
 function buildSpecs(values: PropertyFormValues): SpecInput[] {
@@ -330,11 +325,7 @@ function buildSpecs(values: PropertyFormValues): SpecInput[] {
     const base = { key: key as keyof typeof SPEC_CATALOG, scope };
     if (entry.type === 'bool') out.push({ ...base, value: true });
     else if (entry.type === 'enum') out.push({ ...base, value: raw });
-    else if (entry.type === 'money') {
-      const period = values.specPeriods[key] === 'year' ? 'year' : 'month';
-      const currency = values.specCurrencies[key] || values.specCurrency;
-      out.push({ ...base, value: Number(raw), unit: `${currency}/${period}` });
-    } else out.push({ ...base, value: Number(raw) });
+    else out.push({ ...base, value: Number(raw) });
   }
   return out;
 }
@@ -381,14 +372,12 @@ export function buildCreateInput(values: PropertyFormValues): PropertyUpsertInpu
     subtype: values.subtype || null,
     name: values.name.trim(),
     description: values.description.trim() || null,
-    status: values.status,
+    active: values.active,
   };
   const location = createLocation(values);
   if (location) input.location = location;
-  const placement = createPlacement(values);
-  if (placement) input.placement = placement;
   if (!values.no_delivery) input.delivery = createDelivery(values);
-  const financials = financialsSection(values.financials);
+  const financials = financialsSection(values.financials, values.charges);
   if (financials) input.financials = financials;
   const specs = buildSpecs(values);
   if (specs.length > 0) input.specs = specs;
@@ -412,18 +401,17 @@ export function buildEditInput(
   if (values.description.trim() !== initial.description.trim()) {
     input.description = values.description.trim() || null;
   }
-  if (values.status !== initial.status) input.status = values.status;
+  if (values.active !== initial.active) input.active = values.active;
   if (values.project_id !== initial.project_id) input.project_id = values.project_id || null;
   const location = locationPatch(values, initial, meta);
   if (location) input.location = location;
-  const placement = placementPatch(values, initial);
-  if (placement) input.placement = placement;
   const delivery = deliveryPatch(values, initial, meta);
   if (delivery !== undefined) input.delivery = delivery; // null limpia la entrega
   // Secciones completas: se envían solo si cambiaron; enviar `{operations: []}` o `[]` limpia el conjunto.
-  const financials = financialsSection(values.financials);
-  if (JSON.stringify(financials ?? null) !== JSON.stringify(financialsSection(initial.financials) ?? null)) {
-    input.financials = financials ?? { operations: [] };
+  const financials = financialsSection(values.financials, values.charges);
+  if (JSON.stringify(financials ?? null)
+    !== JSON.stringify(financialsSection(initial.financials, initial.charges) ?? null)) {
+    input.financials = financials ?? { operations: [], charges: [] };
   }
   const specs = buildSpecs(values);
   if (JSON.stringify(specs) !== JSON.stringify(buildSpecs(initial))) input.specs = specs;
@@ -447,20 +435,6 @@ export function validateForm(
     errors.latitude = 'Captura latitud y longitud juntas, en grados decimales.';
     errors.longitude = errors.latitude;
   }
-  const coords = latitude !== null && longitude !== null && !Number.isNaN(latitude) && !Number.isNaN(longitude);
-  if (!coords && values.precision) errors.precision = 'La precisión requiere coordenadas.';
-  if (coords && !values.precision && (initial.precision || '') && !meta.locationInherited) {
-    errors.precision = 'Para quitar la precisión, borra las coordenadas.';
-  }
-  if (values.reveal_private_address && !values.address_private.trim()) {
-    errors.reveal_private_address = 'Escribe primero la dirección privada para poder compartirla.';
-  }
-  if (values.kind === 'unit' && values.floor.trim() !== '') {
-    const floor = Number(values.floor);
-    if (!Number.isInteger(floor) || floor < -10 || floor > 300) {
-      errors.floor = 'El piso debe ser un número entero entre −10 y 300.';
-    }
-  }
   if (!values.no_delivery && !meta.deliveryInherited) {
     if (!values.delivery_stage) errors.delivery_stage = 'Elige la etapa de entrega.';
     if (!values.delivery_date && values.delivery_date_precision) {
@@ -468,9 +442,11 @@ export function validateForm(
     }
   }
   values.financials.forEach((operation, index) => {
-    const price = operation.price.trim() === '' ? Number.NaN : Number(operation.price);
-    if (Number.isNaN(price) || price < 0) {
-      errors[`fin${index}-price`] = 'Captura el precio como número (0 a 1 000 000 000).';
+    if (!operation.price_on_request) {
+      const price = operation.price.trim() === '' ? Number.NaN : Number(operation.price);
+      if (Number.isNaN(price) || price < 0 || price > 1_000_000_000) {
+        errors[`fin${index}-price`] = 'Captura el precio como número (0 a 1 000 000 000).';
+      }
     }
     if (!/^[A-Za-z]{3}$/.test(operation.currency.trim())) {
       errors[`fin${index}-currency`] = 'La moneda debe ser de 3 letras, p. ej. MXN.';
@@ -483,6 +459,22 @@ export function validateForm(
     if (seenOperations.has(id)) errors[`fin${index}-type`] = 'Ya hay una operación igual: solo una por tipo y periodo.';
     seenOperations.add(id);
   });
+  values.charges.forEach((charge, index) => {
+    const amount = charge.amount.trim() === '' ? Number.NaN : Number(charge.amount);
+    if (Number.isNaN(amount) || amount < 0 || amount > 1_000_000_000) {
+      errors[`charge${index}-amount`] = 'Captura el monto como número (0 a 1 000 000 000).';
+    }
+    if (!/^[A-Za-z]{3}$/.test(charge.currency.trim())) {
+      errors[`charge${index}-currency`] = 'La moneda debe ser de 3 letras, p. ej. MXN.';
+    }
+  });
+  // Único por tipo y operación atada ('' = cualquier oferta), la misma regla del contrato.
+  const seenCharges = new Set<string>();
+  values.charges.forEach((charge, index) => {
+    const id = `${charge.kind}/${charge.operation || 'any'}`;
+    if (seenCharges.has(id)) errors[`charge${index}-kind`] = 'Ya hay un cargo igual: solo uno por tipo y operación.';
+    seenCharges.add(id);
+  });
   return errors;
 }
 
@@ -491,21 +483,20 @@ const ISSUE_MESSAGES: Record<string, string> = {
   description: 'La descripción no puede pasar de 10 000 caracteres.',
   subtype: 'El subtipo no es válido para este tipo.',
   use: 'El uso no es válido.',
-  status: 'El estado no es válido.',
+  active: 'La opción Activa no es válida.',
   parent_id: 'La propiedad padre no es válida para este tipo.',
   project_id: 'El proyecto no es válido.',
   latitude: 'Captura latitud y longitud juntas, en grados decimales.',
   longitude: 'Captura latitud y longitud juntas, en grados decimales.',
-  precision: 'La precisión requiere coordenadas.',
-  address_public: 'Máximo 500 caracteres.',
-  address_private: 'Máximo 500 caracteres.',
-  reveal_private_address: 'Para compartirla, escribe primero la dirección privada.',
-  floor: 'El piso debe ser un número entero entre −10 y 300.',
-  tower: 'La torre no puede pasar de 60 caracteres.',
+  address: 'Máximo 500 caracteres.',
+  address_private: 'La opción Dirección privada no es válida.',
   stage: 'Elige la etapa de entrega.',
   date: 'La fecha debe tener formato AAAA-MM-DD.',
   date_precision: 'La precisión de fecha requiere una fecha.',
   finish: 'El acabado no es válido.',
+  kind: 'Elige el tipo de cargo.',
+  amount: 'Captura el monto como número (0 a 1 000 000 000).',
+  period: 'Elige el periodo del cargo.',
 };
 
 /** Issues del schema zod → mensajes de campo en español. */
@@ -521,13 +512,11 @@ export function issueMessages(error: z.ZodError): Record<string, string> {
 /** Mensajes específicos para los códigos del núcleo; el resto cae a friendlyError. */
 export function saveErrorMessage(error: unknown): string {
   if (error instanceof ApiError) {
-    if (error.reason === 'reveal_requires_private_address') {
-      return 'Para compartir la dirección privada, primero escríbela.';
-    }
     if (error.reason === 'invalid_parent') return 'La propiedad padre no es válida para este tipo.';
     if (error.reason === 'invalid_project_member') return 'Este tipo de propiedad no puede pertenecer a un proyecto.';
     if (error.reason === 'project_not_found') return 'El proyecto elegido ya no existe. Elige otro.';
     if (error.reason === 'kind_is_immutable') return 'El tipo de propiedad no se puede cambiar.';
+    if (error.reason === 'charge_operation_missing') return 'Un cargo atado a venta o renta necesita esa operación en la propiedad.';
     if (error.code === 'not_found') return 'Esta propiedad ya no existe.';
   }
   return friendlyError(error, 'No pudimos guardar la propiedad. Inténtalo de nuevo.');

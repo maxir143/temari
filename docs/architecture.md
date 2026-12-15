@@ -33,7 +33,7 @@ Inbound a transport payload resolves the lead from the address and calls `messag
 | leads | `lead.ingest`, `lead.trash`, `lead.reopen`, `lead.handoff`, `lead.opt_out`, `lead.opt_in` | dedup, guarded stage, assignment, assistant trigger |
 | deals (planned) | `deal.open`, `deal.advance`, `deal.lose` | stage rules, loss reason, activity creation |
 | activities | `appointment.book`, `appointment.cancel`, `availability.set`; `activity.schedule`, `activity.log`, `activity.complete` (planned) | reminders, calendar sync, notifications |
-| inventory | `property.upsert`, `property.merge`, `property.get`, `property.list`, `project.upsert`, `project.get`, `project.list` | external-ref dedupe, parent and project rules, financials, catalog-checked specs, inheritance, media/document/party side effects |
+| inventory | `property.upsert`, `property.merge`, `property.get`, `property.list`, `property.brief`, `property.search`, `project.upsert`, `project.get`, `project.list` | external-ref dedupe, parent and project rules, financials, catalog-checked specs, inheritance, labeled agent payloads with privacy applied, media/document/party side effects |
 | vocabulary | `vocabulary.set`, `vocabulary.reset`, `vocabulary.get` | base dictionaries, account overrides, lookup |
 | conversations | `message.receive`, `message.reply`, `message.delivery`, `conversation.remember` | one session per lead, channel per message, opt-out gate, delivery state machine, session memory; a transport adds a sender |
 | assistant | `assistant.run(lead)`, `assistant.ask(prompt, scope)` (planned) | prompts, model routing, tools, guardrails, evals |

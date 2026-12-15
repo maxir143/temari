@@ -646,15 +646,11 @@ export const properties = pgTable(
     subtype: text('subtype'),
     name: text('name').notNull(),
     description: text('description'),
-    status: text('status').notNull().default('draft'),
+    active: boolean('active').notNull().default(false),
     latitude: doublePrecision('latitude'),
     longitude: doublePrecision('longitude'),
-    locationPrecision: text('location_precision'),
-    addressPublic: text('address_public'),
-    addressPrivate: text('address_private'),
-    revealPrivateAddress: boolean('reveal_private_address').notNull().default(false),
-    floor: integer('floor'),
-    tower: text('tower'),
+    address: text('address'),
+    addressIsPrivate: boolean('address_is_private').notNull().default(true),
     deliveryStage: text('delivery_stage'),
     deliveryDate: date('delivery_date'),
     deliveryDatePrecision: text('delivery_date_precision'),
@@ -669,7 +665,6 @@ export const properties = pgTable(
       'properties_kind_check',
       sql`${t.kind} in ('terrain', 'house', 'building', 'unit', 'development')`,
     ),
-    check('properties_status_check', sql`${t.status} in ('draft', 'available', 'reserved', 'closed')`),
     check(
       'properties_use_check',
       sql`${t.use} is null or ${t.use} in ('residential', 'commercial', 'industrial', 'mixed', 'agricultural', 'tourist')`,
@@ -679,24 +674,16 @@ export const properties = pgTable(
       sql`(${t.latitude} is null) = (${t.longitude} is null)`,
     ),
     check(
-      'properties_location_precision_check',
-      sql`${t.locationPrecision} is null or ${t.locationPrecision} in ('exact', 'street', 'neighborhood', 'approximate')`,
-    ),
-    check(
-      'properties_location_precision_needs_coords_check',
-      sql`${t.locationPrecision} is null or ${t.latitude} is not null`,
-    ),
-    check(
-      'properties_reveal_address_check',
-      sql`not ${t.revealPrivateAddress} or ${t.addressPrivate} is not null`,
-    ),
-    check(
       'properties_delivery_stage_check',
       sql`${t.deliveryStage} is null or ${t.deliveryStage} in ('ready', 'under_construction', 'presale')`,
     ),
     check(
       'properties_delivery_date_precision_check',
-      sql`${t.deliveryDatePrecision} is null or ${t.deliveryDatePrecision} in ('day', 'quarter')`,
+      sql`${t.deliveryDatePrecision} is null or ${t.deliveryDatePrecision} in ('day', 'month', 'quarter', 'year')`,
+    ),
+    check(
+      'properties_delivery_date_precision_needs_date_check',
+      sql`${t.deliveryDatePrecision} is null or ${t.deliveryDate} is not null`,
     ),
     check(
       'properties_delivery_finish_check',
@@ -710,7 +697,7 @@ export const properties = pgTable(
       'properties_project_member_check',
       sql`${t.projectId} is null or (${t.parentId} is null and ${t.kind} <> 'unit')`,
     ),
-    index('properties_account_status_idx').on(t.accountId, t.status),
+    index('properties_account_active_idx').on(t.accountId, t.active),
     index('properties_parent_id_idx').on(t.parentId),
     index('properties_project_id_idx').on(t.projectId),
   ],
@@ -723,7 +710,8 @@ export const propertyOperations = pgTable(
     accountId: uuid('account_id').notNull().references(() => accounts.id),
     propertyId: uuid('property_id').notNull().references(() => properties.id),
     type: text('type').notNull(),
-    price: numeric('price', { precision: 14, scale: 2 }).notNull(),
+    price: numeric('price', { precision: 14, scale: 2 }),
+    priceOnRequest: boolean('price_on_request').notNull().default(false),
     currency: text('currency').notNull(),
     priceBasis: text('price_basis').notNull().default('total'),
     rentalPeriod: text('rental_period'),
@@ -735,7 +723,12 @@ export const propertyOperations = pgTable(
   },
   (t) => [
     check('property_operations_type_check', sql`${t.type} in ('sale', 'rental')`),
+    // a null price passes the >= 0 check; the pair check keeps price and the flag exclusive
     check('property_operations_price_check', sql`${t.price} >= 0`),
+    check(
+      'property_operations_price_on_request_check',
+      sql`${t.priceOnRequest} = (${t.price} is null)`,
+    ),
     check('property_operations_currency_check', sql`length(${t.currency}) = 3`),
     check(
       'property_operations_price_basis_check',
@@ -777,6 +770,32 @@ export const propertySpecs = pgTable(
       sql`(${t.valueText} is not null)::int + (${t.valueNumber} is not null)::int + (${t.valueBoolean} is not null)::int = 1`,
     ),
     unique('property_specs_property_scope_key_key').on(t.propertyId, t.scope, t.key),
+  ],
+);
+
+export const propertyCharges = pgTable(
+  'property_charges',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id').notNull().references(() => accounts.id),
+    propertyId: uuid('property_id').notNull().references(() => properties.id),
+    kind: text('kind').notNull(),
+    amount: numeric('amount', { precision: 14, scale: 2 }).notNull(),
+    currency: text('currency').notNull(),
+    period: text('period').notNull(),
+    operationType: text('operation_type'),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    check('property_charges_kind_check', sql`${t.kind} in ('maintenance_fee', 'property_tax', 'deposit', 'agency_fee')`),
+    check('property_charges_period_check', sql`${t.period} in ('once', 'month', 'quarter', 'year')`),
+    check('property_charges_operation_type_check', sql`${t.operationType} is null or ${t.operationType} in ('sale', 'rental')`),
+    check('property_charges_amount_check', sql`${t.amount} >= 0`),
+    check('property_charges_currency_check', sql`length(${t.currency}) = 3`),
+    unique('property_charges_property_kind_operation_key')
+      .on(t.propertyId, t.kind, t.operationType)
+      .nullsNotDistinct(),
   ],
 );
 
