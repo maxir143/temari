@@ -1,1 +1,0 @@
-ALTER TABLE "properties" ADD COLUMN "active" boolean DEFAULT false NOT NULL;

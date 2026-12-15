@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --testTimeout 20000 --hookTimeout 60000",
     "db:generate": "drizzle-kit generate",
+    "db:squash": "rm -rf drizzle && drizzle-kit generate --name baseline",
     "db:migrate": "node --experimental-strip-types src/db/migrate-cli.ts"
   },
   "dependencies": {

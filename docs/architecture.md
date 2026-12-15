@@ -98,7 +98,7 @@ The envelope follows CloudEvents 1.0 field names, so consumers can use standard 
 ## Data
 
 - Postgres is the only stateful dependency in phase 0–1. The queue is the outbox table, not a broker. PostGIS waits until map search exists.
-- Every tenant row has `account_id`. Access goes through one scoped transaction helper that sets `app.account_id`; RLS policies are the backstop. Tested: a query without scope fails ([RLS test](../../packages/core/src/conversations/rls.test.ts)).
+- Every tenant row has `account_id`. Access goes through one scoped transaction helper that sets `app.account_id`; RLS policies are the backstop: declared with `pgPolicy` in `schema.ts`, with `FORCE ROW LEVEL SECURITY`, grants and the role applied by `src/db/security*.sql` around every migrate. Tested: a query without scope fails ([RLS test](../../packages/core/src/conversations/rls.test.ts)).
 - IDs: UUIDv7 in the DB; prefixed IDs (`lead_…`) only at the API edge if wanted. `text + CHECK` for editable taxonomies, enums for machine states, jsonb + zod for flexible attributes (property features).
 - Soft delete on commercial rows (planned). Migrations are forward-only and expand/contract. Schema changes must be backward compatible with the running build.
 

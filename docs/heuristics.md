@@ -23,6 +23,7 @@ These rules are for problems that kept recurring in nolab-marketplace, nolab-lam
 - **A per-lead lease before the assistant replies** — two inbound messages within seconds caused double answers (axia `ai_processing_lock`).
 - **Fail loudly: a partial failure is a failure** — lambdas token rotation returned 200 after failed writes in some regions.
 - **No secrets, URLs or JWTs in migrations or code** — axia embedded a project URL and an anon JWT in a cron migration.
+- **RLS policies live in `schema.ts`; what drizzle cannot express lives in `src/db/security-pre.sql` / `security.sql`, applied around every migrate** — a squash must never drop tenant isolation.
 - **SSRF check on every caller-supplied URL, at save time and at fetch time** — webhooks, imports and media fetches are all attacker-controlled.
 
 ## Assistant

@@ -1,1 +1,0 @@
-ALTER TABLE "csv_files" ADD COLUMN "duplicate_count" integer DEFAULT 0 NOT NULL;

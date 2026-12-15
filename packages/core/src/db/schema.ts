@@ -5,6 +5,8 @@ import type {
 import { sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import {
+  pgPolicy,
+  pgRole,
   boolean,
   check,
   date,
@@ -21,6 +23,15 @@ import {
   unique,
   uuid,
 } from 'drizzle-orm/pg-core';
+
+// Role is created by docker/postgres-init and security.sql; drizzle only references it.
+const appRole = pgRole('temari_app').existing();
+
+/** Tenant backstop: rows visible and writable only for the account in `app.account_id`. */
+const tenantIsolation = () => {
+  const own = sql`account_id = nullif(current_setting('app.account_id', true), '')::uuid`;
+  return pgPolicy('tenant_isolation', { for: 'all', to: appRole, using: own, withCheck: own });
+};
 
 export const accounts = pgTable('accounts', {
   id: uuid('id').primaryKey(),
@@ -51,6 +62,7 @@ export const assistantConfigs = pgTable('assistant_configs', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  tenantIsolation(),
   check(
     'assistant_configs_goal_check',
     sql`${t.goal} in ('book_visit', 'qualify_only', 'qualify_then_handoff')`,
@@ -95,6 +107,7 @@ export const projects = pgTable('projects', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  tenantIsolation(),
   index('projects_account_id_idx').on(t.accountId),
 ]);
 
@@ -110,6 +123,7 @@ export const accountVocabulary = pgTable('account_vocabulary', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  tenantIsolation(),
   check(
     'account_vocabulary_locale_check',
     sql`${t.locale} in ('en', 'en-GB', 'es-MX', 'es-ES')`,
@@ -161,6 +175,7 @@ export const agentAvailability = pgTable('agent_availability', {
   timezone: text('timezone').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  tenantIsolation(),
   check('agent_availability_weekday_check', sql`${t.weekday} between 0 and 6`),
   check('agent_availability_start_minute_check', sql`${t.startMinute} between 0 and 1440`),
   check('agent_availability_end_minute_check', sql`${t.endMinute} between 0 and 1440`),
@@ -199,7 +214,7 @@ export const setupState = pgTable('setup_state', {
   exchangedAt: timestamp('exchanged_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-});
+}, () => [tenantIsolation()]);
 
 export const otpCodes = pgTable(
   'otp_codes',
@@ -232,7 +247,7 @@ export const idempotencyKeys = pgTable(
     result: jsonb('result').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [primaryKey({ columns: [t.accountId, t.key] })],
+  (t) => [tenantIsolation(), primaryKey({ columns: [t.accountId, t.key] })],
 );
 
 export const leads = pgTable('leads', {
@@ -250,12 +265,14 @@ export const leads = pgTable('leads', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  tenantIsolation(),
   check('leads_stage_check', sql`${t.stage} in ('new', 'contacted', 'appointment', 'trash')`),
   check(
     'leads_assistant_state_check',
     sql`${t.assistantState} in ('active', 'paused', 'handoff', 'opted_out')`,
   ),
   index('leads_account_updated_id_idx').on(t.accountId, t.updatedAt, t.id),
+  index('leads_name_trgm_idx').using('gin', sql`${t.name} gin_trgm_ops`),
 ]);
 
 export const activities = pgTable('activities', {
@@ -276,6 +293,7 @@ export const activities = pgTable('activities', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  tenantIsolation(),
   check('activities_kind_check', sql`${t.kind} in ('call', 'appointment', 'notification')`),
   check('activities_status_check', sql`${t.status} in ('scheduled', 'done', 'cancelled')`),
   check('activities_ends_at_check', sql`${t.endsAt} is null or ${t.endsAt} > ${t.startsAt}`),
@@ -301,6 +319,7 @@ export const modelCalls = pgTable('model_calls', {
   error: text('error'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  tenantIsolation(),
   check('model_calls_slot_check', sql`${t.slot} in ('chat', 'images', 'audio', 'transcripts')`),
   check('model_calls_provider_check', sql`${t.provider} in ('openai', 'anthropic', 'openai_compatible')`),
   check('model_calls_outcome_check', sql`${t.outcome} in ('ok', 'error')`),
@@ -325,6 +344,7 @@ export const accountSecrets = pgTable('account_secrets', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   rotatedAt: timestamp('rotated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  tenantIsolation(),
   unique('account_secrets_account_provider_label_key').on(t.accountId, t.provider, t.label),
   check('account_secrets_provider_check', sql`${t.provider} in ('openai', 'anthropic', 'openai_compatible')`),
   check('account_secrets_last4_check', sql`length(${t.last4}) = 4`),
@@ -339,6 +359,7 @@ export const modelSlots = pgTable('model_slots', {
   modelId: text('model_id').notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  tenantIsolation(),
   primaryKey({ columns: [t.accountId, t.slot] }),
   check('model_slots_slot_check', sql`${t.slot} in ('chat', 'images', 'audio', 'transcripts')`),
   check('model_slots_model_id_check', sql`length(${t.modelId}) between 1 and 200`),
@@ -361,8 +382,10 @@ export const leadContacts = pgTable(
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+  tenantIsolation(),
     check('lead_contacts_kind_check', sql`${t.kind} in ('phone', 'email')`),
     unique('lead_contacts_account_kind_value_key').on(t.accountId, t.kind, t.value),
+    index('lead_contacts_value_trgm_idx').using('gin', sql`${t.value} gin_trgm_ops`),
   ],
 );
 
@@ -383,7 +406,7 @@ export const leadInquiries = pgTable(
     conflictLeadIds: uuid('conflict_lead_ids').array().notNull().default([]),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
-  (t) => [index('lead_inquiries_lead_id_created_at_idx').on(t.leadId, t.createdAt)],
+  (t) => [tenantIsolation(), index('lead_inquiries_lead_id_created_at_idx').on(t.leadId, t.createdAt)],
 );
 
 export const connections = pgTable(
@@ -437,6 +460,7 @@ export const conversations = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+  tenantIsolation(),
     check(
       'conversations_channel_check',
       sql`${t.channel} in ('internal', 'whatsapp', 'sms', 'email')`,
@@ -462,6 +486,7 @@ export const conversationMemories = pgTable('conversation_memories', {
   text: text('text').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  tenantIsolation(),
   check('conversation_memories_text_check', sql`length(${t.text}) between 1 and 500`),
   index('conversation_memories_account_conversation_idx').on(t.accountId, t.conversationId),
 ]);
@@ -490,6 +515,7 @@ export const messages = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+  tenantIsolation(),
     check('messages_direction_check', sql`${t.direction} in ('inbound', 'outbound')`),
     check(
       'messages_channel_check',
@@ -537,6 +563,7 @@ export const csvFiles = pgTable('csv_files', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  tenantIsolation(),
   check('csv_files_category_check', sql`${t.category} in ('lead', 'property')`),
   check(
     'csv_files_status_check',
@@ -577,6 +604,7 @@ export const inboundRecords = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+  tenantIsolation(),
     check(
       'inbound_records_source_check',
       sql`${t.source} in ('csv', 'api', 'whatsapp', 'sms', 'email')`,
@@ -606,6 +634,7 @@ export const csvMappings = pgTable('csv_mappings', {
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
+  tenantIsolation(),
   check('csv_mappings_target_check', sql`${t.target} in ('lead', 'property')`),
   unique('csv_mappings_account_target_name_key').on(t.accountId, t.target, t.name),
   // Nullable: several hand-saved mappings may exist without a hash, one per hash at most.
@@ -661,6 +690,7 @@ export const properties = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+  tenantIsolation(),
     check(
       'properties_kind_check',
       sql`${t.kind} in ('terrain', 'house', 'building', 'unit', 'development')`,
@@ -722,6 +752,7 @@ export const propertyOperations = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+  tenantIsolation(),
     check('property_operations_type_check', sql`${t.type} in ('sale', 'rental')`),
     // a null price passes the >= 0 check; the pair check keeps price and the flag exclusive
     check('property_operations_price_check', sql`${t.price} >= 0`),
@@ -764,6 +795,7 @@ export const propertySpecs = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+  tenantIsolation(),
     check('property_specs_scope_check', sql`${t.scope} in ('unit', 'group')`),
     check(
       'property_specs_value_check',
@@ -788,6 +820,7 @@ export const propertyCharges = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+  tenantIsolation(),
     check('property_charges_kind_check', sql`${t.kind} in ('maintenance_fee', 'property_tax', 'deposit', 'agency_fee')`),
     check('property_charges_period_check', sql`${t.period} in ('once', 'month', 'quarter', 'year')`),
     check('property_charges_operation_type_check', sql`${t.operationType} is null or ${t.operationType} in ('sale', 'rental')`),
@@ -814,6 +847,7 @@ export const propertyExternalRefs = pgTable(
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+  tenantIsolation(),
     check(
       'property_external_refs_source_check',
       sql`${t.source} in ('manual', 'api', 'csv')`,
@@ -841,6 +875,7 @@ export const webhookSubscriptions = pgTable(
     deletedAt: timestamp('deleted_at', { withTimezone: true }),
   },
   (t) => [
+  tenantIsolation(),
     check('webhook_subscriptions_status_check', sql`${t.status} in ('active', 'disabled')`),
     index('webhook_subscriptions_account_id_idx').on(t.accountId).where(sql`${t.deletedAt} is null`),
   ],

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { drizzle } from 'drizzle-orm/postgres-js';
 import { migrate } from 'drizzle-orm/postgres-js/migrator';
@@ -13,8 +14,12 @@ if (!url) {
 const client = postgres(url);
 const db = drizzle(client, { schema });
 
+const sqlFile = (name: string) => readFileSync(new URL(name, import.meta.url), 'utf8');
+
 try {
+  await client.unsafe(sqlFile('./security-pre.sql'));
   await migrate(db, { migrationsFolder: fileURLToPath(new URL('../../drizzle', import.meta.url)) });
+  await client.unsafe(sqlFile('./security.sql'));
 } catch (error) {
   console.error(error);
   process.exitCode = 1;

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
@@ -12,12 +13,14 @@ import * as schema from './db/schema.ts';
 let template: Promise<File | Blob> | undefined;
 
 async function migratedTemplate(): Promise<File | Blob> {
-  // The lead search migration creates pg_trgm; PGlite ships it as a contrib
+  // security-pre.sql creates pg_trgm; PGlite ships it as a contrib
   // bundle that must be registered before migrate() runs.
   const client = new PGlite({ extensions: { pg_trgm } });
+  await client.exec(readFileSync(new URL('./db/security-pre.sql', import.meta.url), 'utf8'));
   await migrate(drizzle(client, { schema }), {
     migrationsFolder: fileURLToPath(new URL('../drizzle', import.meta.url)),
   });
+  await client.exec(readFileSync(new URL('./db/security.sql', import.meta.url), 'utf8'));
   const dump = await client.dumpDataDir('none');
   await client.close();
   return dump;

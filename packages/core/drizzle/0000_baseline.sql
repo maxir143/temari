@@ -11,16 +11,33 @@ CREATE TABLE "account_secrets" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"rotated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "account_secrets_account_provider_label_key" UNIQUE("account_id","provider","label"),
-	CONSTRAINT "account_secrets_provider_check" CHECK ("account_secrets"."provider" in ('openai')),
+	CONSTRAINT "account_secrets_provider_check" CHECK ("account_secrets"."provider" in ('openai', 'anthropic', 'openai_compatible')),
 	CONSTRAINT "account_secrets_last4_check" CHECK (length("account_secrets"."last4") = 4),
 	CONSTRAINT "account_secrets_version_check" CHECK ("account_secrets"."version" > 0)
 );
 --> statement-breakpoint
+ALTER TABLE "account_secrets" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "account_vocabulary" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"account_id" uuid NOT NULL,
+	"locale" text NOT NULL,
+	"key" text NOT NULL,
+	"label" text NOT NULL,
+	"plural" text,
+	"aliases" text[] DEFAULT '{}' NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "account_vocabulary_account_locale_key_key" UNIQUE("account_id","locale","key"),
+	CONSTRAINT "account_vocabulary_locale_check" CHECK ("account_vocabulary"."locale" in ('en', 'en-GB', 'es-MX', 'es-ES'))
+);
+--> statement-breakpoint
+ALTER TABLE "account_vocabulary" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "accounts" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"name" text NOT NULL,
 	"country" text NOT NULL,
 	"timezone" text NOT NULL,
+	"assistant_rr_cursor" integer DEFAULT 0 NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "accounts_country_check" CHECK ("accounts"."country" in ('MX', 'ES'))
@@ -44,6 +61,7 @@ CREATE TABLE "activities" (
 	CONSTRAINT "activities_ends_at_check" CHECK ("activities"."ends_at" is null or "activities"."ends_at" > "activities"."starts_at")
 );
 --> statement-breakpoint
+ALTER TABLE "activities" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "agent_availability" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"account_id" uuid NOT NULL,
@@ -60,6 +78,7 @@ CREATE TABLE "agent_availability" (
 	CONSTRAINT "agent_availability_range_check" CHECK ("agent_availability"."start_minute" < "agent_availability"."end_minute")
 );
 --> statement-breakpoint
+ALTER TABLE "agent_availability" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "api_keys" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"account_id" uuid NOT NULL,
@@ -68,13 +87,43 @@ CREATE TABLE "api_keys" (
 	"prefix" text NOT NULL,
 	"key_hash" text NOT NULL,
 	"scopes" text[] NOT NULL,
+	"kind" text DEFAULT 'permanent' NOT NULL,
 	"last_used_at" timestamp with time zone,
 	"revoked_at" timestamp with time zone,
 	"expires_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "api_keys_key_hash_unique" UNIQUE("key_hash")
+	CONSTRAINT "api_keys_key_hash_unique" UNIQUE("key_hash"),
+	CONSTRAINT "api_keys_kind_check" CHECK ("api_keys"."kind" in ('permanent', 'setup'))
 );
 --> statement-breakpoint
+CREATE TABLE "assistant_configs" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"account_id" uuid NOT NULL,
+	"version" integer NOT NULL,
+	"goal" text NOT NULL,
+	"tone" text,
+	"required_fields" text[] NOT NULL,
+	"handoff_on" text[] NOT NULL,
+	"pace" text NOT NULL,
+	"scheduling" text NOT NULL,
+	"offers" text NOT NULL,
+	"is_active" boolean DEFAULT false NOT NULL,
+	"created_by" jsonb NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "assistant_configs_account_version_key" UNIQUE("account_id","version"),
+	CONSTRAINT "assistant_configs_goal_check" CHECK ("assistant_configs"."goal" in ('book_visit', 'qualify_only', 'qualify_then_handoff')),
+	CONSTRAINT "assistant_configs_tone_check" CHECK ("assistant_configs"."tone" is null or "assistant_configs"."tone" in ('warm', 'neutral', 'formal')),
+	CONSTRAINT "assistant_configs_required_fields_check" CHECK ("assistant_configs"."required_fields" <@ array['budget','zone','timing','property_type','operation']::text[]),
+	CONSTRAINT "assistant_configs_handoff_on_check" CHECK ("assistant_configs"."handoff_on" <@ array['price_negotiation','financing']::text[]),
+	CONSTRAINT "assistant_configs_pace_check" CHECK ("assistant_configs"."pace" in ('compact', 'standard', 'extended')),
+	CONSTRAINT "assistant_configs_scheduling_check" CHECK ("assistant_configs"."scheduling" in ('same_day', 'next_day', 'planned')),
+	CONSTRAINT "assistant_configs_offers_check" CHECK ("assistant_configs"."offers" in ('one', 'three', 'five', 'full_day')),
+	CONSTRAINT "assistant_configs_version_check" CHECK ("assistant_configs"."version" >= 1),
+	CONSTRAINT "assistant_configs_required_fields_nonempty_check" CHECK (cardinality("assistant_configs"."required_fields") >= 1)
+);
+--> statement-breakpoint
+ALTER TABLE "assistant_configs" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "connections" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"account_id" uuid NOT NULL,
@@ -86,25 +135,80 @@ CREATE TABLE "connections" (
 	"status" text DEFAULT 'active' NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "connections_source_external_ref_key" UNIQUE("source","external_ref"),
-	CONSTRAINT "connections_source_check" CHECK ("connections"."source" in ('csv', 'api')),
+	CONSTRAINT "connections_source_check" CHECK ("connections"."source" in ('csv', 'api', 'whatsapp', 'sms', 'email')),
 	CONSTRAINT "connections_status_check" CHECK ("connections"."status" in ('active', 'disabled'))
 );
 --> statement-breakpoint
+CREATE TABLE "conversation_memories" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"account_id" uuid NOT NULL,
+	"conversation_id" uuid NOT NULL,
+	"text" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "conversation_memories_text_check" CHECK (length("conversation_memories"."text") between 1 and 500)
+);
+--> statement-breakpoint
+ALTER TABLE "conversation_memories" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "conversations" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"account_id" uuid NOT NULL,
 	"lead_id" uuid NOT NULL,
 	"channel" text NOT NULL,
-	"connection_id" uuid NOT NULL,
-	"lead_address" text NOT NULL,
+	"connection_id" uuid,
+	"lead_address" text,
+	"assistant_config_id" uuid,
+	"context_from" timestamp with time zone,
+	"meta" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"last_inbound_at" timestamp with time zone,
 	"opt_out_requested_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "conversations_account_channel_address_connection_key" UNIQUE("account_id","channel","lead_address","connection_id"),
-	CONSTRAINT "conversations_channel_check" CHECK ("conversations"."channel" in ('whatsapp', 'sms', 'email'))
+	CONSTRAINT "conversations_account_lead_key" UNIQUE("account_id","lead_id"),
+	CONSTRAINT "conversations_channel_check" CHECK ("conversations"."channel" in ('internal', 'whatsapp', 'sms', 'email'))
 );
 --> statement-breakpoint
+ALTER TABLE "conversations" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "csv_files" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"account_id" uuid NOT NULL,
+	"name" text NOT NULL,
+	"category" text NOT NULL,
+	"columns_hash" text NOT NULL,
+	"row_count" integer NOT NULL,
+	"duplicate_count" integer DEFAULT 0 NOT NULL,
+	"status" text DEFAULT 'pending_mapping' NOT NULL,
+	"duplicate_strategy" text DEFAULT 'merge' NOT NULL,
+	"mapping" jsonb,
+	"test_state" text DEFAULT 'untested' NOT NULL,
+	"test_summary" jsonb,
+	"test_run_at" timestamp with time zone,
+	"loaded_count" integer DEFAULT 0 NOT NULL,
+	"failed_count" integer DEFAULT 0 NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "csv_files_category_check" CHECK ("csv_files"."category" in ('lead', 'property')),
+	CONSTRAINT "csv_files_status_check" CHECK ("csv_files"."status" in ('pending_mapping', 'loading', 'loaded', 'partial', 'failed')),
+	CONSTRAINT "csv_files_test_state_check" CHECK ("csv_files"."test_state" in ('untested', 'passed', 'failed')),
+	CONSTRAINT "csv_files_duplicate_strategy_check" CHECK ("csv_files"."duplicate_strategy" in ('merge', 'fill_blanks', 'overwrite'))
+);
+--> statement-breakpoint
+ALTER TABLE "csv_files" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "csv_mappings" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"account_id" uuid NOT NULL,
+	"target" text NOT NULL,
+	"name" text NOT NULL,
+	"mapping" jsonb NOT NULL,
+	"columns_hash" text,
+	"proven" boolean DEFAULT false NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "csv_mappings_account_target_name_key" UNIQUE("account_id","target","name"),
+	CONSTRAINT "csv_mappings_account_target_columns_hash_key" UNIQUE("account_id","target","columns_hash"),
+	CONSTRAINT "csv_mappings_target_check" CHECK ("csv_mappings"."target" in ('lead', 'property'))
+);
+--> statement-breakpoint
+ALTER TABLE "csv_mappings" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "idempotency_keys" (
 	"account_id" uuid NOT NULL,
 	"key" text NOT NULL,
@@ -114,6 +218,7 @@ CREATE TABLE "idempotency_keys" (
 	CONSTRAINT "idempotency_keys_account_id_key_pk" PRIMARY KEY("account_id","key")
 );
 --> statement-breakpoint
+ALTER TABLE "idempotency_keys" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "inbound_quarantine" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"source" text NOT NULL,
@@ -133,6 +238,9 @@ CREATE TABLE "inbound_records" (
 	"account_id" uuid NOT NULL,
 	"connection_id" uuid NOT NULL,
 	"source" text NOT NULL,
+	"csv_file_id" uuid,
+	"load_state" text,
+	"load_errors" jsonb,
 	"dedup_key" text NOT NULL,
 	"payload" jsonb NOT NULL,
 	"status" text DEFAULT 'received' NOT NULL,
@@ -144,11 +252,13 @@ CREATE TABLE "inbound_records" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "inbound_records_connection_dedup_key_key" UNIQUE("connection_id","dedup_key"),
-	CONSTRAINT "inbound_records_source_check" CHECK ("inbound_records"."source" in ('csv', 'api')),
+	CONSTRAINT "inbound_records_source_check" CHECK ("inbound_records"."source" in ('csv', 'api', 'whatsapp', 'sms', 'email')),
 	CONSTRAINT "inbound_records_status_check" CHECK ("inbound_records"."status" in ('received', 'mapped', 'transformed', 'loaded', 'blocked')),
-	CONSTRAINT "inbound_records_blocked_phase_check" CHECK ("inbound_records"."blocked_phase" in ('transform', 'load'))
+	CONSTRAINT "inbound_records_blocked_phase_check" CHECK ("inbound_records"."blocked_phase" in ('transform', 'load')),
+	CONSTRAINT "inbound_records_load_state_check" CHECK ("inbound_records"."load_state" in ('pending', 'loaded', 'failed'))
 );
 --> statement-breakpoint
+ALTER TABLE "inbound_records" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "lead_contacts" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"account_id" uuid NOT NULL,
@@ -162,6 +272,7 @@ CREATE TABLE "lead_contacts" (
 	CONSTRAINT "lead_contacts_kind_check" CHECK ("lead_contacts"."kind" in ('phone', 'email'))
 );
 --> statement-breakpoint
+ALTER TABLE "lead_contacts" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "lead_inquiries" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"account_id" uuid NOT NULL,
@@ -174,6 +285,7 @@ CREATE TABLE "lead_inquiries" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
+ALTER TABLE "lead_inquiries" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "leads" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"account_id" uuid NOT NULL,
@@ -190,6 +302,7 @@ CREATE TABLE "leads" (
 	CONSTRAINT "leads_assistant_state_check" CHECK ("leads"."assistant_state" in ('active', 'paused', 'handoff', 'opted_out'))
 );
 --> statement-breakpoint
+ALTER TABLE "leads" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "memberships" (
 	"account_id" uuid NOT NULL,
 	"user_id" uuid NOT NULL,
@@ -204,20 +317,23 @@ CREATE TABLE "messages" (
 	"account_id" uuid NOT NULL,
 	"conversation_id" uuid NOT NULL,
 	"direction" text NOT NULL,
+	"channel" text DEFAULT 'internal' NOT NULL,
 	"body" text NOT NULL,
 	"template_key" text,
 	"meta" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"status" text NOT NULL,
-	"provider_message_id" text,
+	"transport_message_id" text,
 	"error" text,
 	"sent_by" jsonb NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "messages_conversation_provider_message_id_key" UNIQUE("conversation_id","provider_message_id"),
+	CONSTRAINT "messages_conversation_transport_message_id_key" UNIQUE("conversation_id","channel","transport_message_id"),
 	CONSTRAINT "messages_direction_check" CHECK ("messages"."direction" in ('inbound', 'outbound')),
+	CONSTRAINT "messages_channel_check" CHECK ("messages"."channel" in ('internal', 'whatsapp', 'sms', 'email')),
 	CONSTRAINT "messages_status_check" CHECK ("messages"."status" in ('queued', 'sending', 'sent', 'delivered', 'read', 'failed', 'received'))
 );
 --> statement-breakpoint
+ALTER TABLE "messages" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "model_calls" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"account_id" uuid NOT NULL,
@@ -234,11 +350,12 @@ CREATE TABLE "model_calls" (
 	"error" text,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "model_calls_slot_check" CHECK ("model_calls"."slot" in ('chat', 'images', 'audio', 'transcripts')),
-	CONSTRAINT "model_calls_provider_check" CHECK ("model_calls"."provider" in ('openai')),
+	CONSTRAINT "model_calls_provider_check" CHECK ("model_calls"."provider" in ('openai', 'anthropic', 'openai_compatible')),
 	CONSTRAINT "model_calls_outcome_check" CHECK ("model_calls"."outcome" in ('ok', 'error')),
 	CONSTRAINT "model_calls_error_check" CHECK ("model_calls"."error" is null or length("model_calls"."error") <= 500)
 );
 --> statement-breakpoint
+ALTER TABLE "model_calls" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "model_slots" (
 	"account_id" uuid NOT NULL,
 	"slot" text NOT NULL,
@@ -250,6 +367,7 @@ CREATE TABLE "model_slots" (
 	CONSTRAINT "model_slots_model_id_check" CHECK (length("model_slots"."model_id") between 1 and 200)
 );
 --> statement-breakpoint
+ALTER TABLE "model_slots" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "oauth_nonces" (
 	"nonce" text PRIMARY KEY NOT NULL,
 	"expires_at" timestamp with time zone NOT NULL,
@@ -299,26 +417,72 @@ CREATE TABLE "outbox_lanes" (
 	CONSTRAINT "outbox_lanes_state_check" CHECK ("outbox_lanes"."state" in ('closed', 'open', 'half_open'))
 );
 --> statement-breakpoint
+CREATE TABLE "projects" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"account_id" uuid NOT NULL,
+	"name" text NOT NULL,
+	"description" text,
+	"developer_name" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+ALTER TABLE "projects" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "properties" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"account_id" uuid NOT NULL,
 	"parent_id" uuid,
+	"project_id" uuid,
 	"kind" text NOT NULL,
+	"use" text,
 	"subtype" text,
 	"name" text NOT NULL,
-	"status" text DEFAULT 'draft' NOT NULL,
+	"description" text,
+	"active" boolean DEFAULT false NOT NULL,
 	"latitude" double precision,
 	"longitude" double precision,
-	"location_labels" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"address" text,
+	"address_is_private" boolean DEFAULT true NOT NULL,
+	"delivery_stage" text,
+	"delivery_date" date,
+	"delivery_date_precision" text,
+	"delivery_finish" text,
 	"metadata" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"last_source_update_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "properties_kind_check" CHECK ("properties"."kind" in ('terrain', 'house', 'building', 'unit')),
-	CONSTRAINT "properties_status_check" CHECK ("properties"."status" in ('draft', 'available', 'reserved', 'closed')),
-	CONSTRAINT "properties_coordinates_check" CHECK (("properties"."latitude" is null) = ("properties"."longitude" is null))
+	CONSTRAINT "properties_kind_check" CHECK ("properties"."kind" in ('terrain', 'house', 'building', 'unit', 'development')),
+	CONSTRAINT "properties_use_check" CHECK ("properties"."use" is null or "properties"."use" in ('residential', 'commercial', 'industrial', 'mixed', 'agricultural', 'tourist')),
+	CONSTRAINT "properties_coordinates_check" CHECK (("properties"."latitude" is null) = ("properties"."longitude" is null)),
+	CONSTRAINT "properties_delivery_stage_check" CHECK ("properties"."delivery_stage" is null or "properties"."delivery_stage" in ('ready', 'under_construction', 'presale')),
+	CONSTRAINT "properties_delivery_date_precision_check" CHECK ("properties"."delivery_date_precision" is null or "properties"."delivery_date_precision" in ('day', 'month', 'quarter', 'year')),
+	CONSTRAINT "properties_delivery_date_precision_needs_date_check" CHECK ("properties"."delivery_date_precision" is null or "properties"."delivery_date" is not null),
+	CONSTRAINT "properties_delivery_finish_check" CHECK ("properties"."delivery_finish" is null or "properties"."delivery_finish" in ('shell', 'grey_shell', 'white_shell', 'finished')),
+	CONSTRAINT "properties_delivery_group_check" CHECK ("properties"."delivery_stage" is not null or ("properties"."delivery_date" is null and "properties"."delivery_date_precision" is null and "properties"."delivery_finish" is null)),
+	CONSTRAINT "properties_project_member_check" CHECK ("properties"."project_id" is null or ("properties"."parent_id" is null and "properties"."kind" <> 'unit'))
 );
 --> statement-breakpoint
+ALTER TABLE "properties" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "property_charges" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"account_id" uuid NOT NULL,
+	"property_id" uuid NOT NULL,
+	"kind" text NOT NULL,
+	"amount" numeric(14, 2) NOT NULL,
+	"currency" text NOT NULL,
+	"period" text NOT NULL,
+	"operation_type" text,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "property_charges_property_kind_operation_key" UNIQUE NULLS NOT DISTINCT("property_id","kind","operation_type"),
+	CONSTRAINT "property_charges_kind_check" CHECK ("property_charges"."kind" in ('maintenance_fee', 'property_tax', 'deposit', 'agency_fee')),
+	CONSTRAINT "property_charges_period_check" CHECK ("property_charges"."period" in ('once', 'month', 'quarter', 'year')),
+	CONSTRAINT "property_charges_operation_type_check" CHECK ("property_charges"."operation_type" is null or "property_charges"."operation_type" in ('sale', 'rental')),
+	CONSTRAINT "property_charges_amount_check" CHECK ("property_charges"."amount" >= 0),
+	CONSTRAINT "property_charges_currency_check" CHECK (length("property_charges"."currency") = 3)
+);
+--> statement-breakpoint
+ALTER TABLE "property_charges" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "property_external_refs" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"account_id" uuid NOT NULL,
@@ -334,22 +498,33 @@ CREATE TABLE "property_external_refs" (
 	CONSTRAINT "property_external_refs_source_check" CHECK ("property_external_refs"."source" in ('manual', 'api', 'csv'))
 );
 --> statement-breakpoint
+ALTER TABLE "property_external_refs" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "property_operations" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"account_id" uuid NOT NULL,
 	"property_id" uuid NOT NULL,
 	"type" text NOT NULL,
-	"price" numeric(14, 2) NOT NULL,
+	"price" numeric(14, 2),
+	"price_on_request" boolean DEFAULT false NOT NULL,
 	"currency" text NOT NULL,
+	"price_basis" text DEFAULT 'total' NOT NULL,
+	"rental_period" text,
+	"includes" text[] DEFAULT '{}' NOT NULL,
+	"financing" text[] DEFAULT '{}' NOT NULL,
 	"terms" text,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "property_operations_property_type_key" UNIQUE("property_id","type"),
+	CONSTRAINT "property_operations_property_type_period_key" UNIQUE NULLS NOT DISTINCT("property_id","type","rental_period"),
 	CONSTRAINT "property_operations_type_check" CHECK ("property_operations"."type" in ('sale', 'rental')),
 	CONSTRAINT "property_operations_price_check" CHECK ("property_operations"."price" >= 0),
-	CONSTRAINT "property_operations_currency_check" CHECK (length("property_operations"."currency") = 3)
+	CONSTRAINT "property_operations_price_on_request_check" CHECK ("property_operations"."price_on_request" = ("property_operations"."price" is null)),
+	CONSTRAINT "property_operations_currency_check" CHECK (length("property_operations"."currency") = 3),
+	CONSTRAINT "property_operations_price_basis_check" CHECK ("property_operations"."price_basis" in ('total', 'per_m2')),
+	CONSTRAINT "property_operations_rental_period_check" CHECK ("property_operations"."rental_period" is null or "property_operations"."rental_period" in ('month', 'week', 'night')),
+	CONSTRAINT "property_operations_rental_period_type_check" CHECK (("property_operations"."type" = 'rental') = ("property_operations"."rental_period" is not null))
 );
 --> statement-breakpoint
+ALTER TABLE "property_operations" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "property_specs" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"account_id" uuid NOT NULL,
@@ -358,14 +533,25 @@ CREATE TABLE "property_specs" (
 	"key" text NOT NULL,
 	"value_text" text,
 	"value_number" numeric(14, 4),
+	"value_boolean" boolean,
 	"unit" text,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "property_specs_property_scope_key_key" UNIQUE("property_id","scope","key"),
 	CONSTRAINT "property_specs_scope_check" CHECK ("property_specs"."scope" in ('unit', 'group')),
-	CONSTRAINT "property_specs_value_check" CHECK (("property_specs"."value_text" is not null)::int + ("property_specs"."value_number" is not null)::int = 1)
+	CONSTRAINT "property_specs_value_check" CHECK (("property_specs"."value_text" is not null)::int + ("property_specs"."value_number" is not null)::int + ("property_specs"."value_boolean" is not null)::int = 1)
 );
 --> statement-breakpoint
+ALTER TABLE "property_specs" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "setup_state" (
+	"account_id" uuid PRIMARY KEY NOT NULL,
+	"guide_started_at" timestamp with time zone NOT NULL,
+	"exchanged_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+ALTER TABLE "setup_state" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "users" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"email" text NOT NULL,
@@ -393,7 +579,9 @@ CREATE TABLE "webhook_subscriptions" (
 	CONSTRAINT "webhook_subscriptions_status_check" CHECK ("webhook_subscriptions"."status" in ('active', 'disabled'))
 );
 --> statement-breakpoint
+ALTER TABLE "webhook_subscriptions" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 ALTER TABLE "account_secrets" ADD CONSTRAINT "account_secrets_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "account_vocabulary" ADD CONSTRAINT "account_vocabulary_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "activities" ADD CONSTRAINT "activities_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "activities" ADD CONSTRAINT "activities_lead_id_leads_id_fk" FOREIGN KEY ("lead_id") REFERENCES "public"."leads"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "activities" ADD CONSTRAINT "activities_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -401,13 +589,20 @@ ALTER TABLE "agent_availability" ADD CONSTRAINT "agent_availability_account_id_a
 ALTER TABLE "agent_availability" ADD CONSTRAINT "agent_availability_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "api_keys" ADD CONSTRAINT "api_keys_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "api_keys" ADD CONSTRAINT "api_keys_created_by_user_id_users_id_fk" FOREIGN KEY ("created_by_user_id") REFERENCES "public"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "assistant_configs" ADD CONSTRAINT "assistant_configs_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "connections" ADD CONSTRAINT "connections_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "conversation_memories" ADD CONSTRAINT "conversation_memories_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "conversation_memories" ADD CONSTRAINT "conversation_memories_conversation_id_conversations_id_fk" FOREIGN KEY ("conversation_id") REFERENCES "public"."conversations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conversations" ADD CONSTRAINT "conversations_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conversations" ADD CONSTRAINT "conversations_lead_id_leads_id_fk" FOREIGN KEY ("lead_id") REFERENCES "public"."leads"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conversations" ADD CONSTRAINT "conversations_connection_id_connections_id_fk" FOREIGN KEY ("connection_id") REFERENCES "public"."connections"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "conversations" ADD CONSTRAINT "conversations_assistant_config_id_assistant_configs_id_fk" FOREIGN KEY ("assistant_config_id") REFERENCES "public"."assistant_configs"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "csv_files" ADD CONSTRAINT "csv_files_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "csv_mappings" ADD CONSTRAINT "csv_mappings_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "idempotency_keys" ADD CONSTRAINT "idempotency_keys_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "inbound_records" ADD CONSTRAINT "inbound_records_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "inbound_records" ADD CONSTRAINT "inbound_records_connection_id_connections_id_fk" FOREIGN KEY ("connection_id") REFERENCES "public"."connections"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "inbound_records" ADD CONSTRAINT "inbound_records_csv_file_id_csv_files_id_fk" FOREIGN KEY ("csv_file_id") REFERENCES "public"."csv_files"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "inbound_records" ADD CONSTRAINT "inbound_records_lead_id_leads_id_fk" FOREIGN KEY ("lead_id") REFERENCES "public"."leads"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "lead_contacts" ADD CONSTRAINT "lead_contacts_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "lead_contacts" ADD CONSTRAINT "lead_contacts_lead_id_leads_id_fk" FOREIGN KEY ("lead_id") REFERENCES "public"."leads"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -424,179 +619,64 @@ ALTER TABLE "model_slots" ADD CONSTRAINT "model_slots_account_id_accounts_id_fk"
 ALTER TABLE "model_slots" ADD CONSTRAINT "model_slots_secret_id_account_secrets_id_fk" FOREIGN KEY ("secret_id") REFERENCES "public"."account_secrets"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "outbox" ADD CONSTRAINT "outbox_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "outbox_lanes" ADD CONSTRAINT "outbox_lanes_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "projects" ADD CONSTRAINT "projects_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "properties" ADD CONSTRAINT "properties_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "properties" ADD CONSTRAINT "properties_parent_id_properties_id_fk" FOREIGN KEY ("parent_id") REFERENCES "public"."properties"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "properties" ADD CONSTRAINT "properties_project_id_projects_id_fk" FOREIGN KEY ("project_id") REFERENCES "public"."projects"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "property_charges" ADD CONSTRAINT "property_charges_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "property_charges" ADD CONSTRAINT "property_charges_property_id_properties_id_fk" FOREIGN KEY ("property_id") REFERENCES "public"."properties"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "property_external_refs" ADD CONSTRAINT "property_external_refs_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "property_external_refs" ADD CONSTRAINT "property_external_refs_property_id_properties_id_fk" FOREIGN KEY ("property_id") REFERENCES "public"."properties"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "property_operations" ADD CONSTRAINT "property_operations_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "property_operations" ADD CONSTRAINT "property_operations_property_id_properties_id_fk" FOREIGN KEY ("property_id") REFERENCES "public"."properties"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "property_specs" ADD CONSTRAINT "property_specs_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "property_specs" ADD CONSTRAINT "property_specs_property_id_properties_id_fk" FOREIGN KEY ("property_id") REFERENCES "public"."properties"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "setup_state" ADD CONSTRAINT "setup_state_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "webhook_subscriptions" ADD CONSTRAINT "webhook_subscriptions_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "activities_account_user_starts_at_idx" ON "activities" USING btree ("account_id","user_id","starts_at");--> statement-breakpoint
+CREATE INDEX "assistant_configs_account_active_idx" ON "assistant_configs" USING btree ("account_id","is_active");--> statement-breakpoint
+CREATE INDEX "conversation_memories_account_conversation_idx" ON "conversation_memories" USING btree ("account_id","conversation_id");--> statement-breakpoint
 CREATE INDEX "conversations_account_lead_idx" ON "conversations" USING btree ("account_id","lead_id");--> statement-breakpoint
+CREATE INDEX "csv_files_account_updated_id_idx" ON "csv_files" USING btree ("account_id","updated_at","id");--> statement-breakpoint
+CREATE INDEX "inbound_records_csv_file_id_idx" ON "inbound_records" USING btree ("csv_file_id","id");--> statement-breakpoint
+CREATE INDEX "lead_contacts_value_trgm_idx" ON "lead_contacts" USING gin ("value" gin_trgm_ops);--> statement-breakpoint
 CREATE INDEX "lead_inquiries_lead_id_created_at_idx" ON "lead_inquiries" USING btree ("lead_id","created_at");--> statement-breakpoint
 CREATE INDEX "leads_account_updated_id_idx" ON "leads" USING btree ("account_id","updated_at","id");--> statement-breakpoint
+CREATE INDEX "leads_name_trgm_idx" ON "leads" USING gin ("name" gin_trgm_ops);--> statement-breakpoint
+CREATE INDEX "messages_conversation_created_idx" ON "messages" USING btree ("conversation_id","created_at");--> statement-breakpoint
+CREATE INDEX "messages_body_trgm_idx" ON "messages" USING gin ("body" gin_trgm_ops);--> statement-breakpoint
 CREATE INDEX "model_calls_account_id_created_at_idx" ON "model_calls" USING btree ("account_id","created_at");--> statement-breakpoint
 CREATE INDEX "otp_codes_email_created_at_idx" ON "otp_codes" USING btree ("email","created_at");--> statement-breakpoint
 CREATE INDEX "outbox_status_available_at_idx" ON "outbox" USING btree ("status","available_at");--> statement-breakpoint
 CREATE INDEX "outbox_lane_idx" ON "outbox" USING btree ("account_id","lane") WHERE "outbox"."lane" is not null;--> statement-breakpoint
-CREATE INDEX "properties_account_status_idx" ON "properties" USING btree ("account_id","status");--> statement-breakpoint
+CREATE INDEX "projects_account_id_idx" ON "projects" USING btree ("account_id");--> statement-breakpoint
+CREATE INDEX "properties_account_active_idx" ON "properties" USING btree ("account_id","active");--> statement-breakpoint
 CREATE INDEX "properties_parent_id_idx" ON "properties" USING btree ("parent_id");--> statement-breakpoint
+CREATE INDEX "properties_project_id_idx" ON "properties" USING btree ("project_id");--> statement-breakpoint
 CREATE INDEX "property_external_refs_property_id_idx" ON "property_external_refs" USING btree ("property_id");--> statement-breakpoint
-CREATE INDEX "webhook_subscriptions_account_id_idx" ON "webhook_subscriptions" USING btree ("account_id") WHERE "webhook_subscriptions"."deleted_at" is null;
---> statement-breakpoint
---
--- Hand-appended: drizzle-kit cannot express role grants, RLS policies or the
--- pg_trgm search indexes, so the baseline carries them verbatim from the
--- migrations the reset replaced. Keep this section when editing the schema.
---
---> statement-breakpoint
--- from 0002_app_role_rls.sql
-DO $$ BEGIN IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'temari_app') THEN CREATE ROLE temari_app NOLOGIN; END IF; END $$;
---> statement-breakpoint
-GRANT USAGE ON SCHEMA public TO temari_app;
---> statement-breakpoint
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO temari_app;
---> statement-breakpoint
-ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO temari_app;
---> statement-breakpoint
-ALTER TABLE "idempotency_keys" ENABLE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE "idempotency_keys" FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-CREATE POLICY "tenant_isolation" ON "idempotency_keys" FOR ALL TO "temari_app"
-  USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)
-  WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
--- from 0004_leads_rls.sql
-ALTER TABLE "leads" ENABLE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE "leads" FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-CREATE POLICY "tenant_isolation" ON "leads" FOR ALL TO "temari_app"
-  USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)
-  WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);
---> statement-breakpoint
-ALTER TABLE "lead_contacts" ENABLE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE "lead_contacts" FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-CREATE POLICY "tenant_isolation" ON "lead_contacts" FOR ALL TO "temari_app"
-  USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)
-  WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);
---> statement-breakpoint
-ALTER TABLE "lead_inquiries" ENABLE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE "lead_inquiries" FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-CREATE POLICY "tenant_isolation" ON "lead_inquiries" FOR ALL TO "temari_app"
-  USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)
-  WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
--- from 0006_inbound_records_rls.sql
-ALTER TABLE "inbound_records" ENABLE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE "inbound_records" FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-CREATE POLICY "tenant_isolation" ON "inbound_records" FOR ALL TO "temari_app"
-  USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)
-  WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
--- from 0009_conversations_rls.sql
-ALTER TABLE "conversations" ENABLE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE "conversations" FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-CREATE POLICY "tenant_isolation" ON "conversations" FOR ALL TO "temari_app"
-  USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)
-  WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);
---> statement-breakpoint
-ALTER TABLE "messages" ENABLE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE "messages" FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-CREATE POLICY "tenant_isolation" ON "messages" FOR ALL TO "temari_app"
-  USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)
-  WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
--- from 0016_activities_rls.sql
-ALTER TABLE "activities" ENABLE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE "activities" FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-CREATE POLICY "tenant_isolation" ON "activities" FOR ALL TO "temari_app"
-  USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)
-  WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);
---> statement-breakpoint
-ALTER TABLE "agent_availability" ENABLE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE "agent_availability" FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-CREATE POLICY "tenant_isolation" ON "agent_availability" FOR ALL TO "temari_app"
-  USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)
-  WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
--- from 0018_model_calls_rls.sql
-ALTER TABLE "model_calls" ENABLE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE "model_calls" FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-CREATE POLICY "tenant_isolation" ON "model_calls" FOR ALL TO "temari_app"
-  USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)
-  WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
--- from 0024_webhook_subscriptions_rls.sql
-ALTER TABLE "webhook_subscriptions" ENABLE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE "webhook_subscriptions" FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-CREATE POLICY "tenant_isolation" ON "webhook_subscriptions" FOR ALL TO "temari_app"
-  USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)
-  WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
--- from 0034_account_secrets_rls.sql
-ALTER TABLE "account_secrets" ENABLE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE "account_secrets" FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-CREATE POLICY "tenant_isolation" ON "account_secrets" FOR ALL TO "temari_app"
-  USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)
-  WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);
---> statement-breakpoint
-ALTER TABLE "model_slots" ENABLE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE "model_slots" FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-CREATE POLICY "tenant_isolation" ON "model_slots" FOR ALL TO "temari_app"
-  USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)
-  WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
--- from 0036_property_inventory_rls.sql
-ALTER TABLE "properties" ENABLE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE "properties" FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-CREATE POLICY "tenant_isolation" ON "properties" FOR ALL TO "temari_app"
-  USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)
-  WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);
---> statement-breakpoint
-ALTER TABLE "property_external_refs" ENABLE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE "property_external_refs" FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-CREATE POLICY "tenant_isolation" ON "property_external_refs" FOR ALL TO "temari_app"
-  USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)
-  WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);
---> statement-breakpoint
-ALTER TABLE "property_operations" ENABLE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE "property_operations" FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-CREATE POLICY "tenant_isolation" ON "property_operations" FOR ALL TO "temari_app"
-  USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)
-  WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);
---> statement-breakpoint
-ALTER TABLE "property_specs" ENABLE ROW LEVEL SECURITY;
---> statement-breakpoint
-ALTER TABLE "property_specs" FORCE ROW LEVEL SECURITY;
---> statement-breakpoint
-CREATE POLICY "tenant_isolation" ON "property_specs" FOR ALL TO "temari_app"
-  USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid)
-  WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
--- from 0025_lead_search_trgm.sql
-CREATE EXTENSION IF NOT EXISTS pg_trgm;--> statement-breakpoint
-CREATE INDEX IF NOT EXISTS leads_name_trgm_idx ON leads USING gin (name gin_trgm_ops);--> statement-breakpoint
-CREATE INDEX IF NOT EXISTS lead_contacts_value_trgm_idx ON lead_contacts USING gin (value gin_trgm_ops);
+CREATE INDEX "webhook_subscriptions_account_id_idx" ON "webhook_subscriptions" USING btree ("account_id") WHERE "webhook_subscriptions"."deleted_at" is null;--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "account_secrets" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "account_vocabulary" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "activities" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "agent_availability" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "assistant_configs" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "conversation_memories" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "conversations" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "csv_files" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "csv_mappings" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "idempotency_keys" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "inbound_records" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "lead_contacts" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "lead_inquiries" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "leads" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "messages" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "model_calls" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "model_slots" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "projects" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "properties" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "property_charges" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "property_external_refs" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "property_operations" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "property_specs" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "setup_state" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "webhook_subscriptions" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);
