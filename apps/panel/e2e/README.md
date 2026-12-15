@@ -19,29 +19,8 @@ It defaults to `http://localhost:3100` when unset. External stacks must set **bo
 `E2E_BASE_URL` (panel origin) and `E2E_API_URL` (API origin), since their ports are not
 fixed. The worker must run with `EMAIL_PROVIDER=console` in a compose project named
 `temari-e2e` (override with `E2E_COMPOSE_PROJECT`). The exit code of `pnpm e2e` is the
-exit code of `bun test`.
-
-## Walks
-
-A walk is a real-browser user path — login, history, wizard, load — committed as
-`walks.e2e.test.ts` (six CSV-import walks plus the inventory walk 7 today). `pnpm e2e` runs them with the rest of
-the suite; there is no separate command and no flag.
-
-They are deterministic because the stack is fresh: `pnpm e2e` boots its own compose
-project on an empty Postgres volume, and the walks log in as the fixed accounts
-`e2e-walk1..6@ejemplo.test`, allowlisted in `scripts/e2e.sh`. A walk that needs a
-run-stamped account in this mode is a fixture trap.
-
-Against a long-lived dev stack (files and learned templates persist) set
-`E2E_WALK_TAG=<tag>` to suffix the accounts, and `E2E_WORKER_LOG=<path>` so the OTP comes
-from the dev worker's log file instead of the compose `worker` log (`otpCode`).
-
-Driver and artifacts are the same as the flows above: `Bun.WebView`, `BUN_CHROME_PATH`,
-`apps/panel/e2e/artifacts/`.
-
-Report-only: each assertion prints `PASS`/`FAIL` and the walk always finishes, so the
-exit code proves nothing — read the log, all green is the gate. A `FAIL` is a finding:
-diagnose it, fix it in its own ITER, and never patch the walk to hide an app bug.
+exit code of `bun test`. The committed flow files (`*.e2e.test.ts`) assert for real
+with `test()`/`expect`, so that exit code is the gate — a nonzero exit fails the run.
 
 ## Selector rule
 
@@ -77,7 +56,7 @@ The incrementing suffix keeps repeated step names from clobbering each other.
 
 ## Gate (report-only)
 
-Zero edits to `src/`, no commit or push, no tests/build/lint/format while driving. The caller fixes and re-walks; cap at 3 rounds, then report what still fails.
+Zero edits to `src/`, no commit or push, no tests/build/lint/format while driving. The caller fixes and re-drives; cap at 3 rounds, then report what still fails.
 
 - Use the ports of record — `E2E_BASE_URL` and `E2E_API_URL` when set, otherwise the ports `scripts/e2e.sh` boots; never assume a literal `localhost:3100` (parallel stacks own their ports).
 - OTP comes from the worker log (`EMAIL_PROVIDER=console`), never from the DB or a bypass.
