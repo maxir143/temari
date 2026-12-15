@@ -99,6 +99,9 @@ start_dev() {
   export ASTRO_DEV_BACKGROUND=0
 
   # shellcheck disable=SC2086
+  # Crashed or interrupted dev run must not leave orphan watchers.
+  trap 'stop_watchers' EXIT INT TERM
+
   # Keep a log so e2e tests can read console OTP codes without a tty.
   pnpm -r --parallel \
     --filter @temari/api --filter @temari/worker \
