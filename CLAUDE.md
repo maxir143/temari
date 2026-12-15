@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Status
 
-Temari is a headless real-estate CRM for Mexico and Spain. Its core is an autonomous AI lead assistant. M0 skeleton is done; the working milestone lives in local, gitignored `plan/PLAN.md`.
+Temari is a headless real-estate CRM for Mexico and Spain. Its core is an autonomous AI lead assistant. **Pre-release, in active development.** There is no prod and no staging, and no data to preserve: breaking schema and API changes are fine, and a schema change resets the DB (`pnpm db:reset`) instead of shipping a backfill. The working milestone lives in local, gitignored `plan/PLAN.md`.
 
 ## Commands
 
@@ -15,12 +15,18 @@ pnpm 12 via corepack (`corepack enable`). Node 24.
 - `pnpm lint` — oxlint (correctness rules). CI owns it; agents never run it. `pnpm format` (oxfmt) is manual only.
 - `pnpm --filter @temari/core db:generate` — create a migration after changing `packages/core/src/db/schema.ts`. Never hand-edit the generated SQL.
 - `cp .env.example .env` once, set fresh database passwords and `SECRETS_KEY` (`openssl rand -base64 32`), then `pnpm dev` — dev mode: Postgres + migrations + hot reload on api `:3100` (`/openapi.json`), panel `:8080`, landing `:8081`, Postgres `:5432`. OTP codes print in the worker output.
-- `pnpm main` — promote current `main` to those same ports. Cron does this every minute from the commit on `main`, not from the checked-out branch.
-- `pnpm stack status` / `pnpm dev:stop` — see active mode, SHA and health, or stop dev and free the ports.
-- One `.env` serves both modes. URLs are identical; scripts own the one difference: dev uses an empty `SIGNUP_ALLOWLIST`, main uses `STAGING_SIGNUP_ALLOWLIST`. OTP mail is console-only. `scripts/dev.sh` derives `DATABASE_URL`; do not put it in `.env`.
+- `pnpm down` — stop everything (dev watchers, dev Postgres, e2e stack). Run it before `pnpm e2e` and before pushing.
+- `pnpm stack` — show whether dev is up and healthy.
+- OTP mail is console-only. `scripts/dev.sh` derives `DATABASE_URL`; do not put it in `.env`.
 - `CORS_ORIGINS` — comma-separated origins allowed to use the session cookie; panel and API must be same-site for `SameSite=Strict`.
 - `WEBHOOK_ALLOW_PRIVATE` — `1` only for local e2e: allows http and private webhook URLs at save and fetch time.
-- `pnpm e2e` — the single local E2E surface: real Postgres, API, worker and panel driven by Bun.WebView. Runs only locally; CI runs typecheck and unit tests. It owns ports `3100/8080/8081`, so stop dev or main first.
+- `pnpm e2e` — the single local E2E surface: real Postgres, API, worker and panel driven by Bun.WebView. Runs only locally; CI runs typecheck and unit tests. It owns ports `3100/8080/8081`, so run `pnpm down` first.
+
+## Git
+
+- Agents and humans commit and push straight to `main`. No PRs, no feature branches.
+- Before a push: `pnpm test` and `pnpm typecheck` green. CI runs on every push to `main`.
+- History is disposable until launch: it gets folded into one commit when Temari moves to prod.
 
 ## Layout
 
