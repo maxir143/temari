@@ -136,6 +136,12 @@ status() {
   fi
 }
 
+seed() {
+  load_env
+  export DATABASE_URL="postgres://temari_app:${APP_DB_PASSWORD}@localhost:5432/${POSTGRES_DB}"
+  pnpm --filter @temari/core seed "$@"
+}
+
 db_reset() {
   local was_up=0
   dev_up && was_up=1
@@ -143,6 +149,7 @@ db_reset() {
   if (( was_up )); then stop_watchers; fi
   docker compose -p "$DEV_PROJECT" down -v
   up_postgres_and_migrate
+  if (( $# > 0 )); then seed "$@"; fi
   if (( was_up )); then exec "$0" dev; fi
 }
 
@@ -150,9 +157,10 @@ case "${1:-status}" in
   dev) start_dev ;;
   down) down ;;
   status) status ;;
-  db:reset) db_reset ;;
+  db:reset) shift; db_reset "$@" ;;
+  seed) shift; seed "$@" ;;
   *)
-    printf 'usage: %s [dev|down|db:reset|status]\n' "$0" >&2
+    printf 'usage: %s [dev|down|db:reset [scenario]|seed [scenario]|status]\n' "$0" >&2
     exit 2
     ;;
 esac

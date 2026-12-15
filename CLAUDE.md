@@ -13,15 +13,22 @@ pnpm 12 via corepack (`corepack enable`). Node 24.
 - `pnpm install --frozen-lockfile` — install. pnpm blocks packages younger than its minimum release age: pin the previous version, never add `minimumReleaseAgeExclude`. Build scripts need an `allowBuilds` entry in `pnpm-workspace.yaml`.
 - `pnpm test` / `pnpm typecheck` — the only gates agents run, once at the end of a task (see Testing below). Packages test in parallel; CI runs one job per package, core and worker split in shards.
 - `pnpm lint` — oxlint (correctness rules). CI owns it; agents never run it. `pnpm format` (oxfmt) is manual only.
-- `pnpm --filter @temari/core db:generate` — create a migration after changing `packages/core/src/db/schema.ts`. Never hand-edit the generated SQL.
-- `cp .env.example .env` once, set fresh database passwords and `SECRETS_KEY` (`openssl rand -base64 32`), then `pnpm dev` — dev mode: Postgres + migrations + hot reload on api `:3100` (`/openapi.json`), panel `:8080`, landing `:8081`, Postgres `:5432`. OTP codes print in the worker output.
-- `pnpm down` — stop everything (dev watchers, dev Postgres, e2e stack). Run it before `pnpm e2e` and before pushing.
-- `pnpm stack` — show whether dev is up and healthy.
 - OTP mail is console-only. `scripts/dev.sh` derives `DATABASE_URL`; do not put it in `.env`.
 - `CORS_ORIGINS` — comma-separated origins allowed to use the session cookie; panel and API must be same-site for `SameSite=Strict`.
 - `WEBHOOK_ALLOW_PRIVATE` — `1` only for local e2e: allows http and private webhook URLs at save and fetch time.
-- `pnpm seed <scenario>` — seed deterministic data through commands into the `DATABASE_URL` db; no argument lists scenarios. Run after `pnpm db:reset`; see `docs/seeding.md`.
 - `pnpm e2e` — the single local E2E surface: real Postgres, API, worker and panel driven by Bun.WebView. Runs only locally; CI runs typecheck and unit tests. It owns ports `3100/8080/8081`, so run `pnpm down` first.
+
+## Dev environment
+
+Setup, reset and seed always run through these commands, in this order. Do not start Postgres, migrate or seed by any other path.
+
+1. First time: `corepack enable && pnpm install --frozen-lockfile`, `cp .env.example .env`, set fresh `POSTGRES_PASSWORD`, `APP_DB_PASSWORD` and `SECRETS_KEY` (`openssl rand -base64 32`). Never put `DATABASE_URL` in `.env`: the scripts derive it.
+2. On: `pnpm dev` — Postgres, migrations, hot reload on api `:3100` (`/openapi.json`), panel `:8080`, landing `:8081`, Postgres `:5432`. OTP codes print in the worker output. Off: `pnpm down` (watchers, dev Postgres, e2e stack). State: `pnpm stack`.
+3. Reset: `pnpm db:reset [scenario]` — wipe the dev DB, migrate, and seed the scenario if given. Run it after any change to `packages/core/drizzle/` (yours or pulled). The dev DB is disposable; never write a backfill.
+4. Seed: `pnpm seed` lists scenarios; `pnpm seed <scenario>` seeds the dev DB. Once per reset: a second run fails by design. Seeds write only through commands; rules in `docs/seeding.md`.
+5. Schema change: edit `packages/core/src/db/schema.ts`, then `pnpm --filter @temari/core db:squash` (one baseline migration until prod; never hand-edit generated SQL), then `pnpm db:reset <scenario>`. Tenant RLS lives in `schema.ts` (`pgPolicy`); what drizzle cannot express lives in `packages/core/src/db/security-pre.sql` and `security.sql`.
+6. A new creatable entity ships with its seed factory in the same change.
+7. Before `pnpm e2e` or a push: `pnpm down`. E2E owns ports `3100/8080/8081`.
 
 ## Git
 

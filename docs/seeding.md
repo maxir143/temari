@@ -28,8 +28,8 @@ Realistic, deterministic data for unit tests, local dev and e2e. Code: `packages
 ## Use
 
 - Unit / e2e: `const handle = await seedScenario(db, 'mx-broker')` — returns account, projects, properties, leads by stage and conversations.
-- Local dev: `pnpm db:reset`, then `pnpm seed <name>`; it prints the handle as JSON. `pnpm seed` lists the scenarios. An unknown name exits 1.
-- The CLI reads `DATABASE_URL` like `pnpm --filter @temari/core db:migrate`.
+- Local dev: `pnpm seed <name>` seeds the dev DB; it prints the handle as JSON. `pnpm seed` lists the scenarios. An unknown name exits 1. No `DATABASE_URL` needed: `scripts/stack.sh` derives it.
+- `pnpm db:reset <scenario>` = reset + seed in one step.
 
 ## Add a scenario
 
