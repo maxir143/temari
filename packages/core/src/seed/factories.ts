@@ -1,0 +1,176 @@
+import { Scope } from '@temari/contracts';
+import type { CommandName } from '@temari/contracts';
+import type { Faker } from '@faker-js/faker';
+import { sql } from 'drizzle-orm';
+import type { Db } from '../db/client.ts';
+import { outbox } from '../db/schema.ts';
+import { withSystem } from '../db/scope.ts';
+import { executeCommand } from '../pipeline.ts';
+
+export type Country = 'MX' | 'ES';
+
+/** What every factory needs. `accountId` and `userId` exist once `createAccount` has run. */
+export type SeedContext = {
+  db: Db;
+  faker: Faker;
+  country: Country;
+  accountId: string;
+  userId: string;
+  timezone: string;
+};
+
+const COUNTRY = {
+  MX: { currency: 'MXN', mobile: ['+5255', '+5233', '+5281'] },
+  ES: { currency: 'EUR', mobile: ['+346', '+347'] },
+} as const;
+
+const SCOPES = Scope.options;
+
+function run(ctx: SeedContext, name: CommandName, input: unknown): Promise<any> {
+  return executeCommand(ctx.db, name, input, {
+    accountId: ctx.accountId,
+    actor: { type: 'user', id: ctx.userId },
+    correlationId: 'seed',
+    scopes: [...SCOPES],
+  });
+}
+
+export type AccountHandle = { accountId: string; userId: string; name: string; email: string; country: Country; timezone: string };
+
+/** Signs up through the OTP commands, like a person on the panel; the code is read from the outbox. */
+export async function createAccount(
+  db: Db,
+  faker: Faker,
+  input: { email: string; country: Country; timezone: string },
+): Promise<AccountHandle> {
+  const system = { accountId: null, actor: { type: 'system', id: 'seed' }, correlationId: 'seed' } as const;
+  await executeCommand(db, 'auth.otp_request', { email: input.email }, system);
+  const [row] = await withSystem(db, (tx) => tx
+    .select({ envelope: outbox.envelope })
+    .from(outbox)
+    .where(sql`${outbox.type} = 'temari.auth.otp_requested.v1' and ${outbox.envelope}->'data'->>'email' = ${input.email}`)
+    .orderBy(sql`${outbox.id} desc`)
+    .limit(1));
+  const code = (row?.envelope as { data: { code: string } } | undefined)?.data.code;
+  if (!code) throw new Error(`no otp emitted for ${input.email}`);
+  const name = faker.company.name();
+  const verified = await executeCommand(db, 'auth.otp_verify', {
+    email: input.email,
+    code,
+    account: { name, country: input.country, timezone: input.timezone },
+  }, system) as { account_id: string; user_id: string };
+  return { accountId: verified.account_id, userId: verified.user_id, name, ...input };
+}
+
+export type ProjectHandle = { projectId: string; name: string };
+
+export async function createProject(ctx: SeedContext, overrides: { name?: string } = {}): Promise<ProjectHandle> {
+  const name = overrides.name ?? `Residencial ${ctx.faker.location.street()}`;
+  const out = await run(ctx, 'project.upsert', {
+    name,
+    developer_name: ctx.faker.company.name(),
+    description: ctx.faker.lorem.sentences(2),
+  });
+  return { projectId: out.project_id, name };
+}
+
+export type PropertyHandle = { propertyId: string; name: string; price: number; projectId: string | null };
+
+export async function createProperty(
+  ctx: SeedContext,
+  overrides: { name?: string; projectId?: string; price?: number } = {},
+): Promise<PropertyHandle> {
+  const { faker } = ctx;
+  const name = overrides.name ?? `Casa ${faker.location.street()}`;
+  const price = overrides.price ?? faker.number.int({ min: 800, max: 9000 }) * 1000;
+  const out = await run(ctx, 'property.upsert', {
+    external: { source: 'manual', external_id: faker.string.alphanumeric(12) },
+    kind: 'house',
+    subtype: 'detached',
+    name,
+    description: faker.lorem.sentences(2),
+    active: true,
+    project_id: overrides.projectId ?? null,
+    location: {
+      address: faker.location.streetAddress(),
+      latitude: faker.location.latitude({ min: 19.2, max: 19.6 }),
+      longitude: faker.location.longitude({ min: -99.3, max: -99.0 }),
+    },
+    financials: {
+      operations: [{ type: 'sale', price, currency: COUNTRY[ctx.country].currency }],
+    },
+    specs: [
+      { key: 'bedrooms', scope: 'unit', value: faker.number.int({ min: 1, max: 5 }) },
+      { key: 'bathrooms', scope: 'unit', value: faker.number.int({ min: 1, max: 4 }) },
+      { key: 'built_area', scope: 'unit', value: faker.number.int({ min: 60, max: 400 }) },
+    ],
+  });
+  return { propertyId: out.property_id, name, price, projectId: overrides.projectId ?? null };
+}
+
+export type LeadHandle = { leadId: string; name: string; phone: string; email: string };
+
+export async function createLead(ctx: SeedContext, overrides: { name?: string } = {}): Promise<LeadHandle> {
+  const { faker } = ctx;
+  const first = faker.person.firstName();
+  const last = faker.person.lastName();
+  const name = overrides.name ?? `${first} ${last}`;
+  const phone = faker.helpers.arrayElement(COUNTRY[ctx.country].mobile)
+    + faker.string.numeric({ length: 8, allowLeadingZeros: false });
+  const email = faker.internet.email({ firstName: first, lastName: last, provider: 'ejemplo.test' }).toLowerCase();
+  const out = await run(ctx, 'lead.ingest', {
+    name,
+    contacts: [{ kind: 'phone', value: phone }, { kind: 'email', value: email }],
+    source: 'manual',
+  });
+  return { leadId: out.lead_id, name, phone, email };
+}
+
+export type ConversationHandle = { leadId: string; conversationId: string; messageIds: string[] };
+
+/** One inbound message from the lead; with `reply`, an answer from the agent (new leads become contacted). */
+export async function createConversation(
+  ctx: SeedContext,
+  lead: LeadHandle,
+  options: { reply?: boolean } = {},
+): Promise<ConversationHandle> {
+  const { faker } = ctx;
+  const received = await run(ctx, 'message.receive', {
+    lead_id: lead.leadId,
+    body: `Hola, soy ${lead.name}. ${faker.helpers.arrayElement([
+      '¿Sigue disponible la propiedad?',
+      '¿Me puede compartir el precio final?',
+      'Quisiera agendar una visita.',
+    ])}`,
+  });
+  const messageIds = [received.message_id as string];
+  if (options.reply) {
+    const reply = await run(ctx, 'message.reply', {
+      lead_id: lead.leadId,
+      body: `Hola ${lead.name.split(' ')[0]}, con gusto te ayudo. ${faker.lorem.sentence()}`,
+    });
+    messageIds.push(reply.message_id);
+  }
+  return { leadId: lead.leadId, conversationId: received.conversation_id, messageIds };
+}
+
+/** Opens the agent's whole week, then books the lead three days out (appointment stage). */
+export async function bookAppointment(ctx: SeedContext, lead: LeadHandle, daysAhead = 3): Promise<{ activityId: string; startsAt: string }> {
+  await run(ctx, 'availability.set', {
+    user_id: ctx.userId,
+    timezone: ctx.timezone,
+    slots: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, start_minute: 0, end_minute: 1440 })),
+  });
+  const start = new Date(Date.now() + daysAhead * 24 * 3_600_000);
+  start.setUTCMinutes(0, 0, 0);
+  const out = await run(ctx, 'appointment.book', {
+    lead_id: lead.leadId,
+    user_id: ctx.userId,
+    starts_at: start.toISOString(),
+  });
+  return { activityId: out.activity_id, startsAt: out.starts_at };
+}
+
+export async function trashLead(ctx: SeedContext, lead: LeadHandle): Promise<void> {
+  await run(ctx, 'lead.trash', { lead_id: lead.leadId, reason: ctx.faker.lorem.sentence() });
+}

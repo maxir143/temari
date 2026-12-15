@@ -1,0 +1,42 @@
+# Seeding
+
+Realistic, deterministic data for unit tests, local dev and e2e. Code: `packages/core/src/seed/`, public API re-exported from `@temari/core/testing`.
+
+## Rules
+
+- Seed only through `executeCommand` (D1) — a raw insert skips validation, events and RLS, so the data would lie about what the product can produce.
+- Account sign-up goes through `auth.otp_request` + `auth.otp_verify`; the code is read from the outbox — it is the same path a person takes.
+- One factory per entity, returning a typed handle (ids plus the values a test asserts on) — tests assert on handles, never on re-queried guesses.
+- A factory takes `(ctx, overrides?)`, builds input with the scenario's faker, and calls one contract command — the contract is the only shape that stays valid.
+- A new entity that has a command gets a factory in the same change — otherwise scenarios silently omit it.
+- A scenario is named after what it lets you test (`mx-broker`, `es-empty`), not who wrote it — the name is how a test finds it.
+- Each scenario fixes its faker seed, locale and ref date (`setDefaultRefDate`) — same scenario, same names, phones and emails on every run.
+- Ids are time-based (`newId()`) and differ per run; never assert on them across runs — only faker values are stable.
+- Each scenario has the login `seed-<scenario>@ejemplo.test`; e2e and dev log in through OTP with it — a fixed email makes the account findable.
+- Pin `@faker-js/faker` to an exact version — an upgrade changes the output for the same seed.
+- `SEED=<n>` overrides the seed to explore other data; the scenario's own seed stays the default for tests.
+- Do not seed twice into one database — the scenario email would sign into the first account; reset first.
+- Appointments are booked relative to the real clock (the command refuses the past); they are the one non-faker time value.
+
+## Scenarios
+
+| Name | Locale | Contents |
+|------|--------|----------|
+| `mx-broker` | `es_MX`, MX, `America/Mexico_City` | 1 project, 6 properties (3 in the project), 12 leads (6 new, 2 contacted, 2 appointment, 2 trash), 3 conversations |
+| `es-empty` | `es`, ES, `Europe/Madrid` | account only |
+
+## Use
+
+- Unit / e2e: `const handle = await seedScenario(db, 'mx-broker')` — returns account, projects, properties, leads by stage and conversations.
+- Local dev: `pnpm db:reset`, then `pnpm seed <name>`; it prints the handle as JSON. `pnpm seed` lists the scenarios. An unknown name exits 1.
+- The CLI reads `DATABASE_URL` like `pnpm --filter @temari/core db:migrate`.
+
+## Add a scenario
+
+1. Add a `Scenario` to `scenarios.ts`: seed, ref date, locale, country, timezone, `run(ctx)` composed from factories.
+2. Register it in the `scenarios` map; the test and the CLI pick it up.
+3. Document it in the table above with what it lets you test.
+
+## Add a factory
+
+Add it to `factories.ts` next to the others; call one contract command; return a handle. Compose it in a scenario.

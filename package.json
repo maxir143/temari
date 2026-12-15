@@ -10,6 +10,7 @@
     "dev": "bash scripts/dev.sh",
     "down": "bash scripts/stack.sh down",
     "db:reset": "bash scripts/stack.sh db:reset",
+    "seed": "pnpm --filter @temari/core seed",
     "stack": "bash scripts/stack.sh",
     "typecheck": "pnpm -r --if-present typecheck",
     "test": "pnpm -r --no-sort --if-present test",

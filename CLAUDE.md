@@ -20,6 +20,7 @@ pnpm 12 via corepack (`corepack enable`). Node 24.
 - OTP mail is console-only. `scripts/dev.sh` derives `DATABASE_URL`; do not put it in `.env`.
 - `CORS_ORIGINS` — comma-separated origins allowed to use the session cookie; panel and API must be same-site for `SameSite=Strict`.
 - `WEBHOOK_ALLOW_PRIVATE` — `1` only for local e2e: allows http and private webhook URLs at save and fetch time.
+- `pnpm seed <scenario>` — seed deterministic data through commands into the `DATABASE_URL` db; no argument lists scenarios. Run after `pnpm db:reset`; see `docs/seeding.md`.
 - `pnpm e2e` — the single local E2E surface: real Postgres, API, worker and panel driven by Bun.WebView. Runs only locally; CI runs typecheck and unit tests. It owns ports `3100/8080/8081`, so run `pnpm down` first.
 
 ## Git
@@ -43,6 +44,7 @@ pnpm 12 via corepack (`corepack enable`). Node 24.
 
 - local, gitignored `plan/PLAN.md` — current milestone, assumptions, open decisions. This is task memory: update it as work moves; absent in a fresh clone.
 - `docs/testing.md` — mandatory unit-test and e2e rules.
+- `docs/seeding.md` — seeding factories, scenarios, determinism; add a factory with every new creatable entity.
 - `docs/vision.md` — product, market, phases, legal ground rules.
 - `docs/architecture.md` — system shape, module interfaces, command pipeline, event envelope, decisions D1–D6.
 - `docs/model.md` — concept map, state machines and cross-domain invariants; update it in the same change as a new entity, relation or transition.

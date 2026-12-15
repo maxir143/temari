@@ -56,3 +56,5 @@ Prefer deep modules: a narrow public interface hiding auth, retries, mapping and
 - Report sections: Scope tested / Passed / Bugs / Unlabeled / Deferred findings / Artifacts. `None` when empty; each bug carries severity, one-line repro, evidence and suspected `file:line` — the caller owns root cause.
 - Cap three rounds; then stop and report what still fails.
 
+
+Seed data for tests and e2e comes from named scenarios: see `docs/seeding.md`.
