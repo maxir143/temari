@@ -32,11 +32,16 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **`temari.message.received.v1` is the only inbound trigger** — the assistant is reachable at runtime again; there is no proactive first contact before the lead writes.
 - **When an opt-out intent is open, only `opt_out` and `handoff` are available** — a pending baja must not get a sales reply while it is unresolved.
 - **Handoff stops the assistant; only a human command resumes it** — a lead who gets a wrong answer is worse than one who waits for a person.
+- **Base handoff triggers, before any `handoff_on` extra: the lead asks for a person, complains, asks for legal or financial advice, or the assistant is not sure of an answer** — these are moments a wrong automated answer costs the lead.
 - **The assistant states only property facts a read tool returned in this run; a missing fact gets "an agent will confirm"** — inventory is the source of truth, and an invented price or feature breaks trust and may break consumer law.
 - **Code guard: tool results never carry a private address or coordinates; core builds them as property cards and briefs and the worker forwards them unchanged** — privacy cannot depend on a prompt or on worker code.
 - **`property_get` reads active listings only, like `property_search`** — the lead-facing assistant never speaks about a listing it could not show, even by a known id.
 - **A private-address property gives the assistant no location; it says an agent will share the address** — until the places database exists there is no safe coarse location to speak.
 - **Tool results carry stable keys with the account's labels** — the model reasons on keys and speaks the account's words.
+- **A reply never states an action the run did not execute: a visit booked, a handoff, a send or a baja without the matching successful tool is an [Unbacked claim](../glossary.md); code drops the reply and hands off with reason `unbacked claim: <action>`** — a lead told something false waits for a call or a visit that never comes, and model text cannot be trusted to match its tool calls.
+- **Action confirmations are written by code from the tool result: a booked visit appends its local day and time, an executed handoff appends that an agent will write** — the confirmation exists only when the action did, whatever the model wrote.
+- **There is no send tool, so a reply saying it sent photos, files or links is unbacked unless the reply itself carries the link** — the assistant can only share what it writes in the reply.
+- **"An agent will confirm" a missing fact or a private address is not a handoff claim** — it promises a later human answer, not an action of this run.
 - **Prompt instruction, not a code guard: `opt_out` runs only on a clear confirmation** — the code limits tools when an intent is open but cannot judge clarity; an ambiguous `BAJA` must hand off.
 - **No prompt, conversation history or reply text goes to logs or `model_calls`** — leads' words and model output are private; the log keeps the model, tokens, latency, prompt version and status only.
 - **The model id belongs to a [model slot](../glossary.md), never to code or env** — providers and models can be swapped per purpose without a release.
@@ -56,7 +61,7 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **`conversation.assistant_repin { conversation_id, config_id }` accepts any version of the account, active or not, and cuts over: it sets the pin and `context_from = now()` in one transaction** — a manual repin is the account owner's decision, and continuing with the new settings without a cutover would let the old history steer the new behavior by example.
 - **`assistant_config.overwrite` cuts over every conversation of the account pinned to that version (`context_from = now()` in the command's transaction)** — the version's knobs changed in place, so each pinned conversation restarts from its saved facts. Conversations with a null pin belong to no version and keep their history.
 - **The cutover keeps the stored history but the model reads only messages after `context_from`, plus the `memoria` fragments; the message tools (`list_messages`, `search_messages`) read from the same mark** — the session's facts (budget, zone, timing, type, stage, visit) survive, and compaction already runs every turn, so `memoria` is current at cutover. What is lost: anything said only in the chat, such as a property the lead liked — this is why overwrite is discouraged and its confirm dialog says so.
-- **The prompt composes one fragment per knob: `goal` picks the funnel end, `tone` the register, `required_fields` the qualification gate, `handoff_on` extra handoff triggers; the defaults reproduce reply.v4's exact sentences outside the scheduling fragment (notice, offers mode, requested_at booking)** — knobs are a choice among fragments we wrote and versioned, never free text, and a conversation without a pin must behave exactly like the version before this feature.
+- **The prompt composes one fragment per knob: `goal` picks the funnel end, `tone` the register, `required_fields` the qualification gate, `handoff_on` extra handoff triggers; the defaults reproduce reply.v4's exact sentences outside the scheduling fragment (notice, offers mode, requested_at booking) plus the unbacked-claim line** — knobs are a choice among fragments we wrote and versioned, never free text, and a conversation without a pin must behave exactly like the version before this feature.
 - **`goal: qualify_only` and `qualify_then_handoff` remove `find_slots` and `book_appointment` from the tool set in code, not only in the prompt** — a prompt rule the model can ignore is not a limit; the funnel's end state has to be a guard.
 
 - **Assistant config has only closed knobs; the preset values and their ceilings live in the contracts** — free-text settings turn the assistant into a prompt the user must debug, and presets bound cost, pace and booking style.
@@ -92,6 +97,13 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **Problem:** prompt churn and model drift turn quality into an untested deployment.
 - **Choice:** version prompts in the worker, log the version with every call, and assert the command trail with a mock model in CI; live evals are opt-in.
 - **Keep aligned:** [prompts](../../apps/worker/src/assistant/prompts.ts), [evals](../../apps/worker/src/assistant/evals/), [model call contract](../../packages/contracts/src/commands/assistant.ts).
+
+### Claims are checked against the tool trail
+
+- **Problem:** legacy assistants told leads "tu cita quedó registrada" or "un asesor te contactará" without calling the tool; the old guard caught hundreds of these after the fact with ad-hoc rewrites.
+- **Choice:** the run knows which commands succeeded; a pattern detector maps reply text to the action it claims, an unbacked claim drops the reply and hands off, and confirmations of real actions are appended by code. Evals apply the same detector to every reply.
+- **shortcut: phrase patterns, Spanish only; move to a structured reply (`text` + `claims[]`) checked by code when a model slot supports it reliably.**
+- **Keep aligned:** [claims](../../apps/worker/src/assistant/claims.ts), [run](../../apps/worker/src/assistant/run.ts), [evals](../../apps/worker/src/assistant/evals/).
 
 ### One secret registry, many providers and slots
 

@@ -49,6 +49,7 @@ import {
   type MergedRange,
   type Slot,
 } from './scheduling.ts';
+import { unbackedClaims } from './claims.ts';
 import { REPLY_PROMPT } from './prompts.ts';
 import { listMessages, listMessagesInput, searchMessages, searchMessagesInput } from './thread.ts';
 
@@ -293,6 +294,7 @@ export async function runAssistant(
     let handedOff = false;
     let optedOut = false;
     let booked = false;
+    let bookedSlot: Slot | null = null;
     let fatal: unknown = null;
 
     async function runCommand(
@@ -461,7 +463,10 @@ export async function runAssistant(
             starts_at: snapped.startsAt.toISOString(),
             duration_minutes: 60,
           });
-          if (result.ok) booked = true;
+          if (result.ok) {
+            booked = true;
+            bookedSlot = { ...snapped, endsAt: new Date(snapped.startsAt.getTime() + 3_600_000) };
+          }
           return result;
         }),
       }),
@@ -638,8 +643,28 @@ export async function runAssistant(
       return { status: 'opted_out' };
     }
 
+    // An unbacked claim never reaches the lead: the reply is dropped and a human takes over,
+    // because a lead told "agendé tu visita" without a booking waits for nothing.
+    const modelReply = completion.text.trim();
+    const unbacked = optOutPending ? [] : unbackedClaims(modelReply, { booked, handedOff, optedOut });
+    if (unbacked.length > 0) {
+      if (!handedOff) {
+        await executeCommand(deps.db, 'lead.handoff', {
+          lead_id: job.leadId,
+          reason: `unbacked claim: ${unbacked.join(', ')}`,
+        }, assistantCtx, deps.handlers);
+      }
+      await compact();
+      return { status: 'handed_off' };
+    }
+
+    // Confirmations of real actions are written by code from the tool result, never by the model.
+    const confirmations = [
+      booked && bookedSlot ? `Visita agendada: ${formatSlot(bookedSlot, renderLocale, timeZone)}.` : null,
+      handedOff ? 'Un agente te escribirá por aquí.' : null,
+    ].filter((line): line is string => line !== null);
     // The reply lands through message.reply: internal stores sent, a channel transport queues.
-    const reply = completion.text.trim();
+    const reply = modelReply === '' ? '' : [modelReply, ...confirmations].join('\n\n');
     const replied = reply !== '' && !optOutPending;
     if (replied) {
       await executeCommand(deps.db, 'message.reply', {
