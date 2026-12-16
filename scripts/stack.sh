@@ -49,19 +49,33 @@ find_slot() {
   done
 }
 
+# Lookup, stale cleanup and registration are one atomic step under this lock, so two
+# concurrent pnpm dev calls cannot double-register, tear down another's fresh slot, or race a mid-write record.
+lock_registry() {
+  mkdir -p "$SLOTS"
+  exec 9>"$SLOTS/.lock"
+  flock -x 9
+}
+
 claim_slot() {
   local existing n owner
+  lock_registry
   existing="$(find_slot)"
   if [[ -n "$existing" ]]; then
     printf '%s\n' "$existing"
     return 0
   fi
-  mkdir -p "$SLOTS"
   for n in $(seq 1 "$MAX_SLOTS"); do
     if [[ -d "$SLOTS/$n" ]]; then
       owner="$(cat "$SLOTS/$n/path" 2>/dev/null || true)"
-      if [[ -n "$owner" && ! -d "$owner" ]]; then
-        docker compose -p "temari-dev-$n" down -v >/dev/null 2>&1 || true
+      if [[ -z "$owner" ]]; then
+        # Holder died between creating the dir and writing path; under the lock nobody can be mid-publish, so reclaim.
+        rm -rf "$SLOTS/$n"
+      elif [[ ! -d "$owner" ]]; then
+        if ! docker compose -p "temari-dev-$n" down -v >/dev/null 2>&1; then
+          echo "stack: slot $n is stale but its teardown failed (docker down?); keeping its registration so the next dev retries" >&2
+          exit 1
+        fi
         rm -rf "$SLOTS/$n"
       else
         continue
@@ -96,9 +110,10 @@ slot_env() {
   VITE_API_URL="$PUBLIC_URL"
   CORS_ORIGINS="http://localhost:$PANEL_PORT"
   PUBLIC_PANEL_URL="http://localhost:$PANEL_PORT"
+  TMR_SESSION_COOKIE="tmr_session_${PORT}"
   VITE_LANDING_URL="http://localhost:$LANDING_PORT"
   export DEV_PROJECT PORT PANEL_PORT LANDING_PORT POSTGRES_PORT PUBLIC_URL PUBLIC_API_URL \
-    VITE_API_URL CORS_ORIGINS PUBLIC_PANEL_URL VITE_LANDING_URL
+    VITE_API_URL CORS_ORIGINS PUBLIC_PANEL_URL VITE_LANDING_URL TMR_SESSION_COOKIE
 }
 
 # Astro dev daemonizes itself, so pnpm cannot stop it with the watcher group.
@@ -246,6 +261,7 @@ db_reset() {
 
 release() {
   local slot
+  lock_registry
   slot="$(find_slot)"
   if [[ -z "$slot" ]]; then
     echo "stack: no slot to release"
