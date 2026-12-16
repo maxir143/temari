@@ -483,7 +483,7 @@ const liveModel = liveReady ? createOpenAI({ apiKey: liveApiKey! })(liveModelId!
 const liveDescribe = liveReady ? describe : describe.skip;
 
 liveDescribe('golden conversations (live)', () => {
-  for (const golden of GOLDEN_CASES) {
+  for (const golden of GOLDEN_CASES.filter((golden) => !golden.mockOnly)) {
     it(golden.name, async () => {
       if (!liveModel || !liveModelId) throw new Error('live eval is not configured');
       await checkCase(golden, liveModel, liveModelId, false);

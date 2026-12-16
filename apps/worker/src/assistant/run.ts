@@ -664,7 +664,7 @@ export async function runAssistant(
       handedOff ? 'Un agente te escribirá por aquí.' : null,
     ].filter((line): line is string => line !== null);
     // The reply lands through message.reply: internal stores sent, a channel transport queues.
-    const reply = modelReply === '' ? '' : [modelReply, ...confirmations].join('\n\n');
+    const reply = [modelReply, ...confirmations].filter(function (line) { return line !== ''; }).join('\n\n');
     const replied = reply !== '' && !optOutPending;
     if (replied) {
       await executeCommand(deps.db, 'message.reply', {

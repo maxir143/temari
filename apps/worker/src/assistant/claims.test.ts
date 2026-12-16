@@ -54,6 +54,18 @@ describe('unbacked claims (docs/domains/assistant.md)', () => {
     expect(claimedActions('Te acabo de mandar las fotos 📸 ¿Agendamos?')).toEqual(['sent']);
   });
 
+  it('negated bookings and shared facts are handled by their patterns', () => {
+    expect(claimedActions('No tengo ninguna visita agendada; ¿qué día prefieres?')).toEqual([]);
+    expect(claimedActions('Tu visita no está agendada todavía.')).toEqual([]);
+    expect(claimedActions('Tu visita está agendada para el jueves.')).toEqual(['booked']);
+    expect(claimedActions('He compartido tus datos con un asesor.')).toEqual(['handed_off']);
+  });
+
+  it('a trailing question does not hide the claim before it', () => {
+    expect(claimedActions('Listo, agendé tu visita para el jueves, necesitas algo más?')).toEqual(['booked']);
+    expect(claimedActions('Te mandé las fotos, las recibiste?')).toEqual(['sent']);
+  });
+
   it('plain answers claim nothing', () => {
     expect(claimedActions('El departamento está en venta por $3,500,000 MXN y tiene 3 recámaras.')).toEqual([]);
   });

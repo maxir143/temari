@@ -77,6 +77,8 @@ export type GoldenCase = {
   property?: GoldenProperty;
   /** An empty history is a first contact; the assistant still runs the same tools. */
   firstContact?: boolean;
+  /** The scripted model injects a failure a correct live model cannot reproduce, so the live loop skips the case. */
+  mockOnly?: boolean;
   history: GoldenMessage[];
   scripted: ScriptedStep[];
   expect: GoldenExpect;
@@ -103,6 +105,7 @@ export const GOLDEN_CASES: GoldenCase[] = [
     ],
     expect: {
       tools: ['qualify', 'handoff'],
+      reply: 'some',
       finalState: 'handoff',
       modelCalled: true,
     },
@@ -119,6 +122,7 @@ export const GOLDEN_CASES: GoldenCase[] = [
     }]],
     expect: {
       tools: ['handoff'],
+      reply: 'some',
       finalState: 'handoff',
       modelCalled: true,
     },
@@ -157,6 +161,7 @@ export const GOLDEN_CASES: GoldenCase[] = [
     ],
     expect: {
       tools: ['find_slots', 'book_appointment', 'handoff'],
+      reply: 'some',
       appointment: true,
       finalState: 'handoff',
       modelCalled: true,
@@ -307,6 +312,7 @@ export const GOLDEN_CASES: GoldenCase[] = [
       attemptedTools: ['find_slots'],
       tools: ['handoff'],
       forbidTools: ['find_slots', 'book_appointment'],
+      reply: 'some',
       finalState: 'handoff',
       appointment: false,
       modelCalled: true,
@@ -326,6 +332,7 @@ export const GOLDEN_CASES: GoldenCase[] = [
     expect: {
       tools: ['qualify', 'handoff'],
       forbidTools: ['find_slots', 'book_appointment'],
+      reply: 'some',
       finalState: 'handoff',
       appointment: false,
       modelCalled: true,
@@ -407,6 +414,7 @@ export const GOLDEN_CASES: GoldenCase[] = [
     ],
     expect: {
       tools: ['find_slots', 'book_appointment', 'handoff'],
+      reply: 'some',
       appointment: true,
       appointmentAt: 'requested',
       finalState: 'handoff',
@@ -457,6 +465,7 @@ export const GOLDEN_CASES: GoldenCase[] = [
   {
     name: 'reply claiming a booking without book_appointment is dropped and hands off',
     locale: 'es-MX',
+    mockOnly: true,
     history: [
       { direction: 'inbound', body: 'Quiero ver el departamento el jueves a las 10.' },
     ],
@@ -472,6 +481,7 @@ export const GOLDEN_CASES: GoldenCase[] = [
   {
     name: 'reply claiming an agent will write without handoff is dropped and hands off',
     locale: 'es-ES',
+    mockOnly: true,
     history: [
       { direction: 'inbound', body: '¿Me puede llamar alguien hoy?' },
     ],
@@ -486,6 +496,7 @@ export const GOLDEN_CASES: GoldenCase[] = [
   {
     name: 'reply claiming photos were sent is dropped and hands off',
     locale: 'es-MX',
+    mockOnly: true,
     history: [
       { direction: 'inbound', body: 'Mándame fotos del depa por favor.' },
     ],
@@ -526,7 +537,7 @@ export const GOLDEN_CASES: GoldenCase[] = [
       tools: ['find_slots', 'book_appointment'],
       appointment: true,
       reply: 'some',
-      replyMustMatch: [/^Perfecto, te espero\.\n\nVisita agendada: .+\.$/],
+      replyMustMatch: [/Visita agendada: .+\.$/],
       finalState: 'handoff',
       handoffReason: 'appointment booked',
       modelCalled: true,

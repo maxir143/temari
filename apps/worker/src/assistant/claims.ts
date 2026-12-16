@@ -51,14 +51,19 @@ const PATTERNS: Record<ClaimedAction, RegExp[]> = {
 };
 
 /** A handoff-shaped segment about confirming a fact or sharing an address is not a handoff claim. */
-const FACT_PROMISE = re(String.raw`confirm|direcci[oó]n|ubicaci[oó]n|\bdatos?\b`);
+const FACT_PROMISE = re(String.raw`confirm|direcci[oó]n|ubicaci[oó]n`);
 /** Conditions describe a future booking; they do not claim one. */
 const CONDITION = re(String.raw`\b(?:una vez que|cuando|hasta que|en cuanto|si (?:ya )?(?:tienes|hay|quieres|prefieres))\b`);
+/** A negated booking is not a claim either. */
+const NEGATED = re(String.raw`\b(?:no|ni|nunca|jam[aá]s|sin)\b[^.!\n]{0,25}\b(?:${VISIT}|agend|reserv|registr|confirm|apart|program)`);
 const URL = /https?:\/\/\S+/i;
 
 /** Sentences, with every question split off on its own: "¿...?" offers an action, never claims it. */
 function segments(text: string): string[] {
-  return text.split(/(?<=[.!?\n])\s+|(?=¿)/u).filter((segment) => !/^¿|\?\s*$/u.test(segment.trim()));
+  return text
+    .split(/(?<=[.!?\n;])\s+|(?=¿)/u)
+    .map((segment) => segment.replace(/(?:[,;:]|\s)+[^,;:?!]*\?\s*$/u, ''))
+    .filter((segment) => !/^¿|\?\s*$/u.test(segment.trim()));
 }
 
 /** Every action the text claims, once each, in a stable order. */
@@ -67,7 +72,7 @@ export function claimedActions(text: string): ClaimedAction[] {
   for (const segment of segments(text)) {
     for (const action of Object.keys(PATTERNS) as ClaimedAction[]) {
       if (action === 'handed_off' && FACT_PROMISE.test(segment)) continue;
-      if (action === 'booked' && CONDITION.test(segment)) continue;
+      if (action === 'booked' && (CONDITION.test(segment) || NEGATED.test(segment))) continue;
       if (PATTERNS[action].some((pattern) => pattern.test(segment))) found.add(action);
     }
   }

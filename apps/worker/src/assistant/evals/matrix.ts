@@ -4,7 +4,7 @@
  * rule it encodes (docs/domains/assistant.md). Deterministic: same build, same cases.
  */
 import type { GoldenCase } from './cases.ts';
-import { createSimLead, evalData, type Locale } from './simulator.ts';
+import { createSimLead, evalData, type Locale, type Regression } from './simulator.ts';
 
 export type MatrixCase = GoldenCase & { category: string; rule: string };
 
@@ -93,16 +93,20 @@ export function buildMatrix(): MatrixCase[] {
 
   // Replays of real legacy failures: the same context must not fail the same way.
   for (const [failure, count] of Object.entries(PER_REGRESSION)) {
-    const picked = evalData().regressions.filter((regression) => regression.failure === failure).slice(0, count);
-    for (const regression of picked) {
+    const picked: Regression[] = [];
+    for (const regression of evalData().regressions.filter((r) => r.failure === failure)) {
+      if (picked.length === count) break;
+      const rawContext = regression.context.map((message) => message.text).join('\n');
+      const invented = (regression.bad_reply.match(MONEY) ?? []).filter((money) => !rawContext.includes(money));
+      // invented_fact cases only reject invented money; skip regressions with nothing to reject.
+      if (failure === 'invented_fact' && invented.length === 0) continue;
+      picked.push(regression);
       const locale = regression.locale;
       const lead = createSimLead({ seed: seed++, locale });
       const history = regression.context.map((message) => ({
         direction: message.by === 'lead' ? 'inbound' as const : 'outbound' as const,
         body: lead.fill(message.text),
       }));
-      const context = history.map((message) => message.body).join('\n');
-      const invented = (regression.bad_reply.match(MONEY) ?? []).filter((money) => !context.includes(money));
       const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       cases.push({
         category: `regression: ${failure}`,
