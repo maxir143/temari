@@ -1,7 +1,8 @@
 import type { Context } from 'hono';
 import { getCookie, setCookie } from 'hono/cookie';
 
-export const SESSION_COOKIE = 'tmr_session';
+// Dev slots share localhost and cookies ignore ports (RFC 6265 8.5): stack.sh gives each slot its own name so two panels in one browser do not evict each other.
+export const SESSION_COOKIE = process.env.TMR_SESSION_COOKIE ?? 'tmr_session';
 // Panel only: the landing page has no session cookie and joins the waitlist uncredentialed.
 export const DEFAULT_ORIGINS = ['http://localhost:8080'];
 const SESSION_MAX_AGE = 12 * 60 * 60;

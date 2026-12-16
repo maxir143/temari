@@ -37,4 +37,4 @@ fi
 (cd "$DEST" && pnpm install --frozen-lockfile)
 
 echo "worktree: $DEST"
-echo "ports are shared: run pnpm down in the other worktree before pnpm dev here"
+echo "next: cd $DEST && pnpm dev (claims its own dev slot)"
