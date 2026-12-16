@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Create a ready-to-use linked worktree with the local untracked files.
+set -euo pipefail
+
+SRC="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(dirname "$(git -C "$SRC" rev-parse --path-format=absolute --git-common-dir)")"
+
+if (( $# != 1 )); then
+  echo "usage: pnpm worktree <name>" >&2
+  exit 1
+fi
+
+name="$1"
+DEST="$(dirname "$ROOT")/worktrees/temari/$name"
+
+if [[ -e "$DEST" ]]; then
+  echo "worktree: $DEST already exists" >&2
+  exit 1
+fi
+if git -C "$ROOT" show-ref --verify --quiet "refs/heads/$name"; then
+  echo "worktree: branch $name already exists" >&2
+  exit 1
+fi
+
+mkdir -p "$(dirname "$DEST")"
+git -C "$ROOT" worktree add -b "$name" "$DEST" main
+
+for item in .env .env.dev .claude .agents skills-lock.json apps/landing/.impeccable; do
+  if [[ -e "$SRC/$item" ]]; then
+    cp -a "$SRC/$item" "$DEST/$item"
+  fi
+done
+if [[ -d "$SRC/plan" ]]; then
+  ln -s "$SRC/plan" "$DEST/plan"
+fi
+
+(cd "$DEST" && pnpm install --frozen-lockfile)
+
+echo "worktree: $DEST"
+echo "next: cd $DEST && pnpm dev (claims its own dev slot)"
