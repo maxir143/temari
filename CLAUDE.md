@@ -29,6 +29,7 @@ Setup, reset and seed always run through these commands, in this order. Do not s
 5. Schema change: edit `packages/core/src/db/schema.ts`, then `pnpm --filter @temari/core db:squash` (one baseline migration until prod; never hand-edit generated SQL), then `pnpm db:reset <scenario>`. Tenant RLS lives in `schema.ts` (`pgPolicy`); what drizzle cannot express lives in `packages/core/src/db/security-pre.sql` and `security.sql`.
 6. A new creatable entity ships with its seed factory in the same change.
 7. Before `pnpm e2e` or a push: `pnpm down`. E2E owns ports `3100/8080/8081`.
+8. New worktree: `pnpm worktree <name>` — creates `../worktrees/temari/<name>` on branch `<name>` from `main`, copies the untracked files (`.env`, skills, `.impeccable`), links `plan/` to this checkout's and installs. Ports are shared: one `pnpm dev` at a time.
 
 ## Git
 
