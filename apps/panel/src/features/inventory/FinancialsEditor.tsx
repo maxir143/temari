@@ -18,7 +18,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../../components/ui/select';
-import type { ChargeForm, OperationForm } from './propertyForm';
+import type { ChargeForm, OperationForm } from './propertyFormModel';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
