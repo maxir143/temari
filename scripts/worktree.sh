@@ -2,8 +2,8 @@
 # Create a ready-to-use linked worktree with the local untracked files.
 set -euo pipefail
 
-ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-ROOT="$(dirname "$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir)")"
+SRC="$(cd "$(dirname "$0")/.." && pwd)"
+ROOT="$(dirname "$(git -C "$SRC" rev-parse --path-format=absolute --git-common-dir)")"
 
 if (( $# != 1 )); then
   echo "usage: pnpm worktree <name>" >&2
@@ -26,12 +26,12 @@ mkdir -p "$(dirname "$DEST")"
 git -C "$ROOT" worktree add -b "$name" "$DEST" main
 
 for item in .env .env.dev .claude .agents skills-lock.json apps/landing/.impeccable; do
-  if [[ -e "$ROOT/$item" ]]; then
-    cp -a "$ROOT/$item" "$DEST/$item"
+  if [[ -e "$SRC/$item" ]]; then
+    cp -a "$SRC/$item" "$DEST/$item"
   fi
 done
-if [[ -d "$ROOT/plan" ]]; then
-  ln -s "$ROOT/plan" "$DEST/plan"
+if [[ -d "$SRC/plan" ]]; then
+  ln -s "$SRC/plan" "$DEST/plan"
 fi
 
 (cd "$DEST" && pnpm install --frozen-lockfile)
