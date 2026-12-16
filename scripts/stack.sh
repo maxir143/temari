@@ -59,7 +59,12 @@ lock_registry() {
 
 claim_slot() {
   local existing n owner
-  lock_registry
+  # Called via command substitution by start_dev/db_reset, where errexit is
+  # disabled: an unchecked lock failure would let allocation run unlocked.
+  if ! lock_registry; then
+    echo "stack: cannot lock slot registry; refusing to allocate" >&2
+    exit 1
+  fi
   existing="$(find_slot)"
   if [[ -n "$existing" ]]; then
     printf '%s\n' "$existing"
