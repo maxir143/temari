@@ -23,7 +23,7 @@ import {
 } from './commands/assistant-config.ts';
 import { laneResume } from './commands/lane.ts';
 import { messageDelivery, messageReceive, messageReply } from './commands/message.ts';
-import { conversationRemember } from './commands/conversation.ts';
+import { conversationEnsure, conversationRemember } from './commands/conversation.ts';
 import { apikeyIssue, apikeyRevoke, apikeySetupIssue, apikeyExchange } from './commands/apikey.ts';
 import { authLogout, authOtpRequest, authOtpVerify } from './commands/auth.ts';
 import { connectionCreate, connectionDisable } from './commands/connection.ts';
@@ -125,6 +125,7 @@ export const commands = {
   [messageReceive.name]: messageReceive,
   [messageReply.name]: messageReply,
   [messageDelivery.name]: messageDelivery,
+  [conversationEnsure.name]: conversationEnsure,
   [conversationRemember.name]: conversationRemember,
   [leadAssistantClaim.name]: leadAssistantClaim,
   [leadAssistantRelease.name]: leadAssistantRelease,

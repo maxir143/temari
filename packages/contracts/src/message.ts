@@ -21,6 +21,9 @@ export const MessageMeta = z.strictObject({
   // Threading key for the assistant's reply dedupe.
   reply_to_message_id: z.uuid().optional(),
   template_vars: z.record(z.string(), z.string()).optional(),
+  // Host-app origin tags, stored now so explicit channel rules can apply later.
+  external_source: z.string().trim().min(1).max(60).optional(),
+  external_channel: z.enum(['whatsapp', 'sms', 'email']).optional(),
 });
 export type MessageMeta = z.infer<typeof MessageMeta>;
 

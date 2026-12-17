@@ -38,7 +38,7 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
   });
   // The reply leaves on the channel the lead last wrote on: one session per lead.
   const [lastInbound] = await tx
-    .select({ channel: messages.channel })
+    .select({ channel: messages.channel, meta: messages.meta })
     .from(messages)
     .where(and(
       eq(messages.accountId, accountId),
@@ -62,6 +62,17 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
   const messageId = newId();
   // The owned channel delivers on write; a transport queues and the worker delivers.
   const status = channel === 'internal' ? 'sent' : 'queued';
+  // Host tags ride the latest inbound of the owned channel; a transport brings its own.
+  const externalMeta = channel === 'internal'
+    ? {
+      ...(lastInbound?.meta.external_source !== undefined
+        ? { external_source: lastInbound.meta.external_source }
+        : {}),
+      ...(lastInbound?.meta.external_channel !== undefined
+        ? { external_channel: lastInbound.meta.external_channel }
+        : {}),
+    }
+    : {};
   await tx.insert(messages).values({
     id: messageId,
     accountId,
@@ -70,9 +81,12 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
     channel,
     body: parsed.body,
     status,
-    meta: parsed.reply_to_message_id
-      ? { reply_to_message_id: parsed.reply_to_message_id }
-      : {},
+    meta: {
+      ...(parsed.reply_to_message_id
+        ? { reply_to_message_id: parsed.reply_to_message_id }
+        : {}),
+      ...externalMeta,
+    },
     sentBy: ctx.actor,
     createdAt: now,
     updatedAt: now,
@@ -90,7 +104,22 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
     })
     : [];
 
-  if (channel !== 'internal') {
+  if (channel === 'internal') {
+    events.push({
+      type: 'temari.message.sent.v1',
+      accountId,
+      subject: `lead/${lead.id}`,
+      data: {
+        lead_id: lead.id,
+        conversation_id: session.id,
+        message_id: messageId,
+        channel,
+        status: 'sent',
+        body: parsed.body,
+        ...externalMeta,
+      },
+    });
+  } else {
     // The route is captured here, in the same transaction as the queued write: a later
     // inbound on another channel must not change where this reply goes.
     // Per field: a legacy string route stores only the thread ref, so the address and

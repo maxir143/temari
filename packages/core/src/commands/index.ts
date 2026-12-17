@@ -41,6 +41,7 @@ import { leadAssistantResumeHandler } from './lead-assistant-resume.ts';
 import { leadHandoffHandler } from './lead-handoff.ts';
 import { leadQualifyHandler } from './lead-qualify.ts';
 import { conversationAssistantRepinHandler } from './conversation-assistant-repin.ts';
+import { conversationEnsureHandler } from './conversation-ensure.ts';
 import { conversationRememberHandler } from './conversation-remember.ts';
 import { messageDeliveryHandler } from './message-delivery.ts';
 import { messageReceiveHandler } from './message-receive.ts';
@@ -116,6 +117,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'message.receive': messageReceiveHandler,
     'message.reply': messageReplyHandler,
     'message.delivery': messageDeliveryHandler,
+    'conversation.ensure': conversationEnsureHandler,
     'conversation.remember': conversationRememberHandler,
     'lead.assistant_claim': leadAssistantClaimHandler,
     'lead.assistant_release': leadAssistantReleaseHandler,

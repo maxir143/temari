@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import {
   accountA,
+  apiKeyActor,
   context,
   email,
   freshDb,
@@ -13,7 +14,7 @@ import {
 import type { Db } from '../db/client.ts';
 import { connections, conversations, leads, messages, outbox } from '../db/schema.ts';
 import { newId } from '../ids.ts';
-import { executeCommand, type Tx } from '../pipeline.ts';
+import { executeCommand, type CommandContext, type Tx } from '../pipeline.ts';
 import { messageDeliveryHandler } from './message-delivery.ts';
 
 async function stored(db: Db, messageId: string) {
@@ -63,6 +64,7 @@ function stubLockTx() {
       channel: 'internal',
       direction: 'outbound',
       conversationId: '018f0000-0000-7000-8000-0000000000c9',
+      meta: {},
     }],
   ];
   let selects = 0;
@@ -112,6 +114,7 @@ describe('message.reply on a channel session', () => {
       channel: 'whatsapp',
       status: 'queued',
     });
+    expect(await eventTypes(db)).not.toContain('temari.message.sent.v1');
     const rows = await db.select().from(outbox);
     const requested = rows.find((row) => row.type === 'temari.message.outbound_requested.v1');
     expect(requested?.lane).toBe(`send:${connectionId}`);
@@ -135,6 +138,45 @@ describe('message.reply on a channel session', () => {
 
     expect(await stored(db, reply.message_id)).toMatchObject({ channel: 'internal', status: 'sent' });
     expect(await eventTypes(db)).not.toContain('temari.message.outbound_requested.v1');
+  });
+
+  it('copies host tags onto an internal reply and emits message.sent with its body', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Hola',
+        channel: 'internal',
+        external: { source: 'marketplace', channel: 'sms' },
+      },
+      context(accountA, userActor),
+    );
+
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Te atiendo por aquí' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+
+    expect((await stored(db, reply.message_id))?.meta).toEqual({
+      external_source: 'marketplace',
+      external_channel: 'sms',
+    });
+    const sent = await db.select().from(outbox).where(eq(outbox.type, 'temari.message.sent.v1'));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ subject: `lead/${leadId}` });
+    expect(sent[0]?.envelope.data).toMatchObject({
+      message_id: reply.message_id,
+      channel: 'internal',
+      status: 'sent',
+      body: 'Te atiendo por aquí',
+      external_source: 'marketplace',
+      external_channel: 'sms',
+    });
   });
 
   it('captures the route of the channel the reply goes out on', async () => {
@@ -427,5 +469,126 @@ describe('message.delivery after an opt-out committed', () => {
 
     expect(locks.map((lock) => lock.table)).toEqual([leads, messages]);
     expect(locks.map((lock) => lock.strength)).toEqual(['update', 'update']);
+  });
+});
+
+describe('message.delivery by a host api key', () => {
+  async function queuedWhatsappReply(db: Db) {
+    const { leadId, connectionId } = await seedLead(db, { connectionSource: 'whatsapp' });
+    await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', channel: 'whatsapp', connection_id: connectionId },
+      context(accountA, userActor),
+    );
+    return await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Hola de vuelta' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+  }
+
+  it('accepts delivered, read and failed on an internal outbound and never moves the stage', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', channel: 'internal' },
+      context(accountA, userActor),
+    );
+    const [session] = await db.select().from(conversations).where(eq(conversations.leadId, leadId));
+    const messageId = newId();
+    await db.insert(messages).values({
+      id: messageId,
+      accountId: accountA,
+      conversationId: session!.id,
+      direction: 'outbound',
+      channel: 'internal',
+      body: 'Respuesta',
+      status: 'sent',
+      meta: { external_source: 'marketplace', external_channel: 'whatsapp' },
+      sentBy: apiKeyActor,
+    });
+    const hostCtx = context(accountA, apiKeyActor);
+
+    await expect(executeCommand(
+      db,
+      'message.delivery',
+      { message_id: messageId, status: 'delivered' },
+      hostCtx,
+    )).resolves.toEqual({ message_id: messageId, status: 'delivered' });
+    const sent = await db.select().from(outbox).where(eq(outbox.type, 'temari.message.sent.v1'));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.envelope.data).toMatchObject({
+      message_id: messageId,
+      channel: 'internal',
+      status: 'delivered',
+      external_source: 'marketplace',
+      external_channel: 'whatsapp',
+    });
+    expect(sent[0]?.envelope.data).not.toHaveProperty('body');
+    expect(await leadStage(db, leadId)).toBe('new');
+
+    await expect(executeCommand(
+      db,
+      'message.delivery',
+      { message_id: messageId, status: 'read' },
+      hostCtx,
+    )).resolves.toEqual({ message_id: messageId, status: 'read' });
+    await expect(executeCommand(
+      db,
+      'message.delivery',
+      { message_id: messageId, status: 'failed', error: 'host rejected' },
+      hostCtx,
+    )).resolves.toEqual({ message_id: messageId, status: 'failed' });
+    expect(await leadStage(db, leadId)).toBe('new');
+  });
+
+  it('refuses a host receipt on a transport-channel outbound', async () => {
+    const db = await freshDb();
+    const reply = await queuedWhatsappReply(db);
+
+    await expect(executeCommand(
+      db,
+      'message.delivery',
+      { message_id: reply.message_id, status: 'delivered' },
+      context(accountA, apiKeyActor),
+    )).rejects.toMatchObject({ code: 'forbidden' });
+    expect(await stored(db, reply.message_id)).toMatchObject({ status: 'queued' });
+  });
+
+  it('refuses a host key without leads:write', async () => {
+    const db = await freshDb();
+    const reply = await queuedWhatsappReply(db);
+    const limitedCtx: CommandContext = {
+      ...context(accountA, apiKeyActor),
+      scopes: ['leads:read'],
+    };
+
+    await expect(executeCommand(
+      db,
+      'message.delivery',
+      { message_id: reply.message_id, status: 'delivered' },
+      limitedCtx,
+    )).rejects.toMatchObject({ code: 'forbidden' });
+  });
+
+  it('still lets the scopeless system worker deliver a transport-channel outbound', async () => {
+    const db = await freshDb();
+    const reply = await queuedWhatsappReply(db);
+    const workerCtx: CommandContext = {
+      accountId: accountA,
+      actor: systemActor,
+      correlationId: 'test',
+    };
+
+    await expect(executeCommand(
+      db,
+      'message.delivery',
+      { message_id: reply.message_id, status: 'sent', transport_message_id: 'wamid_2' },
+      workerCtx,
+    )).resolves.toEqual({ message_id: reply.message_id, status: 'sent' });
   });
 });

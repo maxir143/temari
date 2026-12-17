@@ -8,6 +8,7 @@ consumers is in [apps/worker/src/WEBHOOKS.md](../../apps/worker/src/WEBHOOKS.md)
 - **A subscription belongs to one account and names an HTTPS URL plus public event types** — an account must not be able to listen to another account's events.
 - **The secret is returned once and stored encrypted** — a stored plaintext secret turns a database read into a delivery forgery key.
 - **The body is the original event envelope and `webhook-id` is its `id`** — a consumer must be able to correlate a delivery with the event that caused it, not with an internal delivery job.
+- **A host reads internal replies from `temari.message.sent.v1`** — `body` is filled only for `internal` and the copied `external_source` / `external_channel` tags ride the event, because no transport carried the reply and the host has no other copy; receipts include the tags without a body.
 - **Signing follows Standard Webhooks: `v1,<base64 HMAC-SHA256>` over `id.timestamp.rawBody`** — a portable scheme lets consumers verify with a standard library and keeps replay within a timestamp tolerance.
 - **Fan-out runs in a separate worker command (`webhook.fanout`, idempotency key `webhook.fanout:<event id>`) and emits one delivery event per matching active subscription** — one failing endpoint must never cause the same source event to be re-sent to the other subscribers.
 - **Delivery to a subscription runs in its own [lane](../glossary.md)** — a failing endpoint opens only its own lane, not every account's deliveries.

@@ -3,10 +3,23 @@ import { LeadFields } from './lead-list.ts';
 
 export const leadGet = {
   name: 'lead.get',
-  input: z.object({ lead_id: z.uuid() }),
+  input: z.object({
+    lead_id: z.uuid().optional(),
+    external: z.object({
+      source: z.string().trim().min(1).max(60),
+      external_id: z.string().trim().min(1).max(200),
+    }).optional(),
+  }).refine(
+    (value) => Boolean(value.lead_id) !== Boolean(value.external),
+    { message: 'exactly one of lead_id or external is required' },
+  ),
   output: z.object({
     ...LeadFields.shape,
     opt_out_requested: z.boolean(),
+    external_refs: z.array(z.object({
+      source: z.string(),
+      external_id: z.string(),
+    })),
     contacts: z.array(z.object({
       id: z.uuid(),
       kind: z.enum(['phone', 'email']),

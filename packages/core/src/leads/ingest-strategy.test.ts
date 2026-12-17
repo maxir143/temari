@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../db/client.ts';
-import { accounts, leadContacts, leadInquiries, leads } from '../db/schema.ts';
+import { accounts, leadContacts, leadExternalRefs, leadInquiries, leads } from '../db/schema.ts';
 import { withAccount } from '../db/scope.ts';
 import type { CommandContext } from '../pipeline.ts';
+import { newId } from '../ids.ts';
 import { createTestDb } from '../testing.ts';
 import { ingestLead, type IngestStrategy } from './ingest.ts';
 
@@ -102,4 +103,44 @@ describe('lead.ingest duplicate strategies', () => {
     expect(result.output.created).toBe(true);
     expect(await db.select().from(leads)).toHaveLength(2);
   });
+
+  it.each(['fill_blanks', 'overwrite'] as const)(
+    '%s does not copy a contact owned by another lead',
+    async (strategy) => {
+      const leadA = await seedLead(db);
+      const other = await withAccount(db, accountId, (tx) => ingestLead(tx, {
+        name: 'Beto',
+        contacts: [{ kind: 'phone', value: '55 9876 5432' }],
+        source: 'api',
+      }, context()));
+      const leadB = other.output.lead_id;
+      await db.insert(leadExternalRefs).values({
+        id: newId(),
+        accountId,
+        leadId: leadA,
+        source: 'host-app',
+        externalId: 'ext-a',
+      });
+
+      const result = await reinquire(db, strategy, {
+        external: { source: 'host-app', external_id: 'ext-a' },
+        contacts: [
+          { kind: 'email', value: 'ana@example.test' },
+          { kind: 'phone', value: '55 9876 5432' },
+        ],
+      });
+
+      expect(result.output).toEqual({ lead_id: leadA, created: false });
+      const contacts = await db.select().from(leadContacts);
+      expect(contacts).toHaveLength(2);
+      expect(contacts.map((contact) => [contact.leadId, contact.kind, contact.value]))
+        .toEqual(expect.arrayContaining([
+          [leadA, 'email', 'ana@example.test'],
+          [leadB, 'phone', '+525598765432'],
+        ]));
+      const inquiries = await db.select().from(leadInquiries);
+      expect(inquiries.map((inquiry) => inquiry.conflictLeadIds))
+        .toEqual(expect.arrayContaining([[leadB]]));
+    },
+  );
 });

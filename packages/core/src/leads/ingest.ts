@@ -1,7 +1,7 @@
 import { leadIngest } from '@temari/contracts';
 import { and, eq, or } from 'drizzle-orm';
 import type { z } from 'zod';
-import { accounts, leadContacts, leadInquiries, leads } from '../db/schema.ts';
+import { accounts, leadContacts, leadExternalRefs, leadInquiries, leads } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { CommandContext, EmittedEvent, Tx } from '../pipeline.ts';
@@ -35,7 +35,23 @@ async function applyStrategy(
     .from(leadContacts)
     .where(and(eq(leadContacts.accountId, accountId), eq(leadContacts.leadId, leadId)));
   const held = new Set(stored.map((contact) => `${contact.kind}:${contact.value}`));
-  const fresh = contacts.filter((contact) => !held.has(`${contact.kind}:${contact.value}`));
+  let fresh = contacts.filter((contact) => !held.has(`${contact.kind}:${contact.value}`));
+  if (fresh.length > 0) {
+    // A contact may already belong to another lead in this account: the unique key is
+    // (account, kind, value), so it cannot be copied onto this one.
+    const owned = await tx
+      .select({ kind: leadContacts.kind, value: leadContacts.value })
+      .from(leadContacts)
+      .where(and(
+        eq(leadContacts.accountId, accountId),
+        or(...fresh.map((contact) => and(
+          eq(leadContacts.kind, contact.kind),
+          eq(leadContacts.value, contact.value),
+        ))),
+      ));
+    const taken = new Set(owned.map((contact) => `${contact.kind}:${contact.value}`));
+    fresh = fresh.filter((contact) => !taken.has(`${contact.kind}:${contact.value}`));
+  }
   if (fresh.length > 0) {
     const firstPhone = stored.some((contact) => contact.kind === 'phone')
       ? null
@@ -122,6 +138,19 @@ export async function ingestLead(
       eq(leadContacts.value, contact.value),
     ))));
 
+  const external = input.external ?? null;
+  const [externalRef] = external
+    ? await tx
+      .select({ leadId: leadExternalRefs.leadId })
+      .from(leadExternalRefs)
+      .where(and(
+        eq(leadExternalRefs.accountId, accountId),
+        eq(leadExternalRefs.source, external.source),
+        eq(leadExternalRefs.externalId, external.external_id),
+      ))
+      .limit(1)
+    : [];
+
   const phoneMatch = matches.find((match) => match.kind === 'phone');
   const emailMatch = matches.find((match) => match.kind === 'email');
   const inquiryId = newId();
@@ -134,7 +163,7 @@ export async function ingestLead(
     attributes: input.attributes ?? {},
   };
 
-  if (!phoneMatch && !emailMatch) {
+  if (!externalRef && !phoneMatch && !emailMatch) {
     const leadId = newId();
     await tx.insert(leads).values({
       id: leadId,
@@ -155,6 +184,15 @@ export async function ingestLead(
       label: contact.label ?? null,
       isPrimary: contact === firstPhone || contact === firstEmail,
     })));
+    if (external) {
+      await tx.insert(leadExternalRefs).values({
+        id: newId(),
+        accountId,
+        leadId,
+        source: external.source,
+        externalId: external.external_id,
+      });
+    }
     await tx.insert(leadInquiries).values({ ...inquiry, leadId, conflictLeadIds: [] });
 
     return {
@@ -168,12 +206,21 @@ export async function ingestLead(
     };
   }
 
-  const leadId = phoneMatch?.leadId ?? emailMatch!.leadId;
+  const leadId = externalRef?.leadId ?? phoneMatch?.leadId ?? emailMatch!.leadId;
   const conflictLeadIds = [...new Set(
     matches.map((match) => match.leadId).filter((id) => id !== leadId),
   )];
   if (strategy !== 'merge') {
     await applyStrategy(tx, accountId, leadId, input, contacts, strategy);
+  }
+  if (external && !externalRef) {
+    await tx.insert(leadExternalRefs).values({
+      id: newId(),
+      accountId,
+      leadId,
+      source: external.source,
+      externalId: external.external_id,
+    });
   }
   await tx.insert(leadInquiries).values({ ...inquiry, leadId, conflictLeadIds });
 

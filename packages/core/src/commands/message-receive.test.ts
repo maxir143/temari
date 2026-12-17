@@ -282,3 +282,86 @@ describe('message.receive external route guard', () => {
       .toEqual({ connection_id: null, address: 'ana@example.com', transport_ref: null });
   });
 });
+
+describe('message.receive external tags', () => {
+  it('carries host tags from an internal inbound onto the reply message.sent event', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+
+    await executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Hola desde el marketplace',
+        channel: 'internal',
+        external: { source: 'marketplace', channel: 'whatsapp' },
+      },
+      context(accountA, userActor),
+    );
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Te atiendo por aquí' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+
+    const sent = await db.select().from(outbox).where(eq(outbox.type, 'temari.message.sent.v1'));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.envelope.data).toMatchObject({
+      message_id: reply.message_id,
+      channel: 'internal',
+      external_source: 'marketplace',
+      external_channel: 'whatsapp',
+    });
+  });
+
+  it('rejects host tags on an external channel', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+
+    const error = await executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Hola',
+        channel: 'whatsapp',
+        external: { source: 'marketplace' },
+      },
+      context(accountA, userActor),
+    ).catch((err: unknown) => err);
+    expect(error).toMatchObject({
+      code: 'invalid_input',
+      issues: expect.arrayContaining([expect.objectContaining({ path: ['external'] })]),
+    });
+    expect(await db.select().from(messages)).toEqual([]);
+  });
+
+  it('keeps the stored host tags when a retry carries different ones', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const inbound = {
+      lead_id: leadId,
+      body: 'Hola desde el marketplace',
+      channel: 'internal',
+      transport_message_id: 'host-1',
+    };
+
+    await executeCommand(db, 'message.receive', {
+      ...inbound,
+      external: { source: 'marketplace', channel: 'whatsapp' },
+    }, context(accountA, userActor));
+    await executeCommand(db, 'message.receive', {
+      ...inbound,
+      external: { source: 'crm', channel: 'email' },
+    }, context(accountA, userActor));
+
+    const stored = await db.select().from(messages);
+    expect(stored).toHaveLength(1);
+    expect(stored[0]?.meta).toMatchObject({
+      external_source: 'marketplace',
+      external_channel: 'whatsapp',
+    });
+  });
+});

@@ -22,7 +22,7 @@ import {
   users,
 } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
-import type { CommandContext } from '../pipeline.ts';
+import { executeCommand, type CommandContext } from '../pipeline.ts';
 import { newId } from '../ids.ts';
 import { encodeCursor } from './cursor.ts';
 import { executeQuery } from './pipeline.ts';
@@ -63,6 +63,17 @@ async function seedApiKey(
 
 function queryCtx(accountId: string, actorId = 'test_key'): CommandContext {
   return { ...context(accountId, { type: 'api_key' as const, id: actorId }), scopes: ['leads:read'] };
+}
+
+function ingestLeadCommand(
+  db: Db,
+  accountId: string,
+  input: Record<string, unknown>,
+): Promise<{ lead_id: string; created: boolean }> {
+  return executeCommand(db, 'lead.ingest', input, context(accountId)) as Promise<{
+    lead_id: string;
+    created: boolean;
+  }>;
 }
 
 async function seedListLead(
@@ -726,6 +737,107 @@ describe('query pipeline and lead queries', () => {
     expect(accountBMe.account.id).toBe(accountB);
     expect(accountBMe.user.id).toBe(bKey.user_id);
     expect(accountBMe.user.id).not.toBe(aKey.user_id);
+  });
+
+  it('finds a lead by external ref, returns its refs and not_found for an unknown ref', async () => {
+    const lead = await ingestLeadCommand(db, accountA, {
+      contacts: [{ kind: 'phone', value: people[0]!.phone }],
+      source: 'api',
+      external: { source: 'host-app', external_id: 'host-1' },
+    });
+
+    const found = await executeQuery(db, 'lead.get', {
+      external: { source: 'host-app', external_id: 'host-1' },
+    }, queryCtx(accountA)) as { id: string; external_refs: unknown[] };
+    expect(found.id).toBe(lead.lead_id);
+    expect(found.external_refs).toEqual([{ source: 'host-app', external_id: 'host-1' }]);
+
+    await expect(executeQuery(db, 'lead.get', {
+      external: { source: 'host-app', external_id: 'missing' },
+    }, queryCtx(accountA))).rejects.toMatchObject({
+      code: 'not_found',
+      message: 'lead not found',
+    });
+  });
+
+  it('refuses lead.get without exactly one of lead_id or external', async () => {
+    const lead = await ingestLeadCommand(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 2222 3333' }],
+      source: 'api',
+    });
+    const external = { source: 'host-app', external_id: 'host-1' };
+
+    for (const input of [{}, { lead_id: lead.lead_id, external }]) {
+      await expect(executeQuery(db, 'lead.get', input, queryCtx(accountA)))
+        .rejects.toMatchObject({ code: 'invalid_input' });
+    }
+  });
+
+  it('filters lead.list by external_source and optional external_id', async () => {
+    const first = await ingestLeadCommand(db, accountA, {
+      contacts: [{ kind: 'phone', value: people[0]!.phone }],
+      source: 'api',
+      external: { source: 'host-a', external_id: 'one' },
+    });
+    const second = await ingestLeadCommand(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 2222 3333' }],
+      source: 'api',
+      external: { source: 'host-a', external_id: 'two' },
+    });
+    const third = await ingestLeadCommand(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 3333 4444' }],
+      source: 'api',
+      external: { source: 'host-b', external_id: 'one' },
+    });
+
+    const list = async (input: Record<string, unknown>, accountId = accountA) =>
+      (await executeQuery(db, 'lead.list', input, queryCtx(accountId))) as {
+        items: Array<{ id: string }>;
+      };
+    const ids = (result: { items: Array<{ id: string }> }) =>
+      result.items.map((item) => item.id).sort();
+
+    expect(ids(await list({ external_source: 'host-a' })))
+      .toEqual([first.lead_id, second.lead_id].sort());
+    expect(ids(await list({ external_source: 'host-a', external_id: 'one' })))
+      .toEqual([first.lead_id]);
+    expect(ids(await list({ external_source: 'host-b', external_id: 'one' })))
+      .toEqual([third.lead_id]);
+    expect(ids(await list({ external_source: 'host-a', external_id: 'nope' }))).toEqual([]);
+    await expect(executeQuery(db, 'lead.list', { external_id: 'one' }, queryCtx(accountA)))
+      .rejects.toMatchObject({ code: 'invalid_input' });
+  });
+
+  it('keeps a lead external ref invisible to another account', async () => {
+    const leadA = await ingestLeadCommand(db, accountA, {
+      contacts: [{ kind: 'phone', value: people[0]!.phone }],
+      source: 'api',
+      external: { source: 'shared-host', external_id: 'shared-ref' },
+    });
+
+    await expect(executeQuery(db, 'lead.get', {
+      external: { source: 'shared-host', external_id: 'shared-ref' },
+    }, queryCtx(accountB))).rejects.toMatchObject({
+      code: 'not_found',
+      message: 'lead not found',
+    });
+    const bList = await executeQuery(db, 'lead.list', {
+      external_source: 'shared-host',
+    }, queryCtx(accountB)) as { items: unknown[] };
+    expect(bList.items).toEqual([]);
+
+    const leadB = await ingestLeadCommand(db, accountB, {
+      contacts: [{ kind: 'phone', value: '55 2222 3333' }],
+      source: 'api',
+      external: { source: 'shared-host', external_id: 'shared-ref' },
+    });
+    expect(leadB.created).toBe(true);
+    expect(leadB.lead_id).not.toBe(leadA.lead_id);
+    const bOwn = await executeQuery(db, 'lead.list', {
+      external_source: 'shared-host',
+      external_id: 'shared-ref',
+    }, queryCtx(accountB)) as { items: Array<{ id: string }> };
+    expect(bOwn.items.map((item) => item.id)).toEqual([leadB.lead_id]);
   });
 
   it('does not write through a query', async () => {

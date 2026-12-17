@@ -409,6 +409,29 @@ export const leadInquiries = pgTable(
   (t) => [tenantIsolation(), index('lead_inquiries_lead_id_created_at_idx').on(t.leadId, t.createdAt)],
 );
 
+export const leadExternalRefs = pgTable(
+  'lead_external_refs',
+  {
+    id: uuid('id').primaryKey(),
+    accountId: uuid('account_id')
+      .notNull()
+      .references(() => accounts.id),
+    leadId: uuid('lead_id')
+      .notNull()
+      .references(() => leads.id),
+    source: text('source').notNull(),
+    externalId: text('external_id').notNull(),
+    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    tenantIsolation(),
+    unique('lead_external_refs_account_source_external_key').on(
+      t.accountId, t.source, t.externalId,
+    ),
+    index('lead_external_refs_lead_id_idx').on(t.leadId),
+  ],
+);
+
 export const connections = pgTable(
   'connections',
   {

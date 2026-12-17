@@ -54,6 +54,7 @@ export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
       channel: messages.channel,
       direction: messages.direction,
       conversationId: messages.conversationId,
+      meta: messages.meta,
     })
     .from(messages)
     .where(and(eq(messages.id, parsed.message_id), eq(messages.accountId, accountId)))
@@ -61,6 +62,10 @@ export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
     .for('update');
   if (!stored) throw new CommandError('invalid_input', 'message not found');
   if (stored.direction !== 'outbound') throw new CommandError('invalid_input', 'message is inbound');
+  // A host reports receipts only for what it delivers itself; transports stay system-only.
+  if (ctx.actor.type !== 'system' && stored.channel !== 'internal') {
+    throw new CommandError('forbidden', 'receipts for this channel are system-only');
+  }
   if (stored.status === parsed.status) {
     return { output: { message_id: stored.id, status: stored.status }, events: [] };
   }
@@ -110,7 +115,20 @@ export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
         now,
       }));
     }
-    events.push({ type: 'temari.message.sent.v1', ...base, data: { ...base.data, status: parsed.status } });
+    events.push({
+      type: 'temari.message.sent.v1',
+      ...base,
+      data: {
+        ...base.data,
+        status: parsed.status,
+        ...(stored.meta.external_source !== undefined
+          ? { external_source: stored.meta.external_source }
+          : {}),
+        ...(stored.meta.external_channel !== undefined
+          ? { external_channel: stored.meta.external_channel }
+          : {}),
+      },
+    });
   } else if (parsed.status === 'failed') {
     events.push({
       type: 'temari.message.failed.v1',
