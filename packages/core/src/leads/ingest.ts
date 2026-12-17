@@ -35,7 +35,23 @@ async function applyStrategy(
     .from(leadContacts)
     .where(and(eq(leadContacts.accountId, accountId), eq(leadContacts.leadId, leadId)));
   const held = new Set(stored.map((contact) => `${contact.kind}:${contact.value}`));
-  const fresh = contacts.filter((contact) => !held.has(`${contact.kind}:${contact.value}`));
+  let fresh = contacts.filter((contact) => !held.has(`${contact.kind}:${contact.value}`));
+  if (fresh.length > 0) {
+    // A contact may already belong to another lead in this account: the unique key is
+    // (account, kind, value), so it cannot be copied onto this one.
+    const owned = await tx
+      .select({ kind: leadContacts.kind, value: leadContacts.value })
+      .from(leadContacts)
+      .where(and(
+        eq(leadContacts.accountId, accountId),
+        or(...fresh.map((contact) => and(
+          eq(leadContacts.kind, contact.kind),
+          eq(leadContacts.value, contact.value),
+        ))),
+      ));
+    const taken = new Set(owned.map((contact) => `${contact.kind}:${contact.value}`));
+    fresh = fresh.filter((contact) => !taken.has(`${contact.kind}:${contact.value}`));
+  }
   if (fresh.length > 0) {
     const firstPhone = stored.some((contact) => contact.kind === 'phone')
       ? null

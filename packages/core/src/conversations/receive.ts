@@ -12,6 +12,7 @@ type Input = ReturnType<typeof messageReceive.input.parse>;
 type Result = {
   output: { message_id: string; conversation_id: string };
   events: EmittedEvent[];
+  created: boolean;
 };
 
 const ACTOR_TYPES = ['user', 'api_key', 'system'];
@@ -113,7 +114,7 @@ export async function receiveMessage(
       ))
       .limit(1);
     // A transport retry must not store the same inbound twice.
-    if (stored) return { output: { message_id: stored.id, conversation_id: session.id }, events: [] };
+    if (stored) return { output: { message_id: stored.id, conversation_id: session.id }, events: [], created: false };
   }
 
   const now = new Date();
@@ -169,5 +170,5 @@ export async function receiveMessage(
     });
   }
 
-  return { output: { message_id: messageId, conversation_id: session.id }, events };
+  return { output: { message_id: messageId, conversation_id: session.id }, events, created: true };
 }

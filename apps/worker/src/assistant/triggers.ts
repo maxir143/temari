@@ -8,6 +8,7 @@ import {
   type ModelSlot,
 } from '@temari/contracts';
 import { loadAssistantContext, type Db, type Handler } from '@temari/core';
+import { RetryableError } from '@temari/adapters';
 import type { LanguageModel } from 'ai';
 import { runAssistant, type AssistantRunDeps } from './run.ts';
 
@@ -56,12 +57,13 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     const resolved = await resolveRun(accountId, lead_id);
     if (!resolved) return;
 
-    await runAssistant({ db, ...resolved, handlers }, {
+    const result = await runAssistant({ db, ...resolved, handlers }, {
       accountId,
       leadId: lead_id,
       purpose: 'reply',
       correlationId: envelope.id,
     });
+    if (result.status === 'busy') throw new RetryableError('assistant lease busy');
   }
 
   /** A new lead arrived: make first contact; csv imports must not message old leads. */
@@ -74,12 +76,13 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     const resolved = await resolveRun(accountId, lead_id);
     if (!resolved) return;
 
-    await runAssistant({ db, ...resolved, handlers }, {
+    const result = await runAssistant({ db, ...resolved, handlers }, {
       accountId,
       leadId: lead_id,
       purpose: 'first_contact',
       correlationId: envelope.id,
     });
+    if (result.status === 'busy') throw new RetryableError('assistant lease busy');
   }
 
   return {

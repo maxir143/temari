@@ -64,6 +64,7 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'message.reply': 'leads:write',
   // Internal receipts by leads:write (host or worker); the handler keeps transports system-only.
   'message.delivery': 'leads:write',
+  'conversation.ensure': 'internal',
   'conversation.remember': 'leads:write',
   'lead.assistant_claim': 'internal',
   'lead.assistant_release': 'internal',

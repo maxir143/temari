@@ -156,6 +156,11 @@ export async function runAssistant(
   if (!claim.run_id) return { status: 'busy' };
 
   try {
+    // First contact has no session yet: create and pin it so the pinned goal, not the
+    // null-pin defaults, governs the first message. Idempotent when it already exists.
+    if (job.purpose === 'first_contact') {
+      await executeCommand(deps.db, 'conversation.ensure', { lead_id: job.leadId }, systemCtx, deps.handlers);
+    }
     // The pinned knobs load once per run; the pace preset then sizes the context.
     const config = await loadRunConfig(deps.db, job.accountId, job.leadId);
     const pace = PACE_PRESETS[config.knobs.pace];
@@ -265,6 +270,8 @@ export async function runAssistant(
     // Dedupe belongs under the lease: an older event may answer the newest inbound,
     // but that inbound's own event must not produce a second reply.
     if (job.purpose === 'first_contact' && outbound.length > 0) {
+      // Retryable: a first reply that committed before compaction still gets its facts stored.
+      await compact();
       return { status: 'skipped', reason: 'already contacted' };
     }
     if (job.purpose === 'reply' && newestInbound) {

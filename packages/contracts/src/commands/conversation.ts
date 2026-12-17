@@ -13,3 +13,13 @@ export const conversationRemember = {
   }),
   output: z.object({ stored: z.int().min(0) }),
 } as const;
+
+/**
+ * Internal: creates and pins the lead session if absent. Idempotent: an existing
+ * session returns its id unchanged.
+ */
+export const conversationEnsure = {
+  name: 'conversation.ensure',
+  input: z.object({ lead_id: z.uuid() }),
+  output: z.object({ conversation_id: z.uuid() }),
+} as const;

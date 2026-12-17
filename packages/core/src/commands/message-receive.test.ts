@@ -320,7 +320,7 @@ describe('message.receive external tags', () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
 
-    await expect(executeCommand(
+    const error = await executeCommand(
       db,
       'message.receive',
       {
@@ -330,7 +330,38 @@ describe('message.receive external tags', () => {
         external: { source: 'marketplace' },
       },
       context(accountA, userActor),
-    )).rejects.toMatchObject({ code: 'invalid_input' });
+    ).catch((err: unknown) => err);
+    expect(error).toMatchObject({
+      code: 'invalid_input',
+      issues: expect.arrayContaining([expect.objectContaining({ path: ['external'] })]),
+    });
     expect(await db.select().from(messages)).toEqual([]);
+  });
+
+  it('keeps the stored host tags when a retry carries different ones', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const inbound = {
+      lead_id: leadId,
+      body: 'Hola desde el marketplace',
+      channel: 'internal',
+      transport_message_id: 'host-1',
+    };
+
+    await executeCommand(db, 'message.receive', {
+      ...inbound,
+      external: { source: 'marketplace', channel: 'whatsapp' },
+    }, context(accountA, userActor));
+    await executeCommand(db, 'message.receive', {
+      ...inbound,
+      external: { source: 'crm', channel: 'email' },
+    }, context(accountA, userActor));
+
+    const stored = await db.select().from(messages);
+    expect(stored).toHaveLength(1);
+    expect(stored[0]?.meta).toMatchObject({
+      external_source: 'marketplace',
+      external_channel: 'whatsapp',
+    });
   });
 });

@@ -8,7 +8,7 @@ export const messageReceiveHandler: Handler = async (tx, input, ctx) => {
   const parsed = messageReceive.input.parse(input);
   const { external, ...received } = parsed;
   const result = await receiveMessage(tx, received, ctx);
-  if (external && ctx.accountId) {
+  if (external && result.created && ctx.accountId) {
     const meta = {
       ...(external.source !== undefined ? { external_source: external.source } : {}),
       ...(external.channel !== undefined ? { external_channel: external.channel } : {}),

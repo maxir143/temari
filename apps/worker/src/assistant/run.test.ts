@@ -1527,6 +1527,43 @@ describe('runAssistant', () => {
       expect(system).toContain('los dos datos');
     });
 
+    it('first contact pins the active config before the run', async () => {
+      const configId = newId();
+      await seedData.db.insert(schema.assistantConfigs).values({
+        id: configId,
+        accountId: ACCOUNT,
+        version: 1,
+        goal: 'qualify_only',
+        tone: null,
+        requiredFields: ['budget', 'zone', 'timing', 'property_type'],
+        handoffOn: [],
+        pace: 'standard',
+        scheduling: 'same_day',
+        offers: 'three',
+        isActive: true,
+        createdBy: { type: 'system', id: 'test' },
+      });
+      let toolNames: string[] = [];
+      const model = new MockLanguageModelV4({
+        modelId: MODEL_ID,
+        doGenerate: async (options) => {
+          toolNames = (options.tools ?? []).map((entry) =>
+            (entry as { name?: string }).name ?? '');
+          return toolStep([toolCall('handoff', { reason: 'listo' })]);
+        },
+      });
+
+      const result = await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, {
+        ...jobFor(seedData), purpose: 'first_contact',
+      });
+
+      expect(result).toEqual({ status: 'handed_off' });
+      expect(toolNames).not.toContain('find_slots');
+      expect(toolNames).not.toContain('book_appointment');
+      const [session] = await seedData.db.select().from(schema.conversations);
+      expect(session!.assistantConfigId).toBe(configId);
+    });
+
     it('an explicit tone overrides the country default', async () => {
       await addHistory(seedData, [inbound('Hola', new Date(Date.now() - 60_000))]);
       await pinConfig(seedData, { tone: 'formal' });
