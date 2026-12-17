@@ -42,6 +42,10 @@ export const messageSentV1 = {
     message_id: z.uuid(),
     channel: MessageChannel,
     status: z.enum(['sent', 'delivered']),
+    // Filled only for the owned channel: a host has no other copy of the reply.
+    body: z.string().optional(),
+    external_source: z.string().max(60).optional(),
+    external_channel: z.enum(['whatsapp', 'sms', 'email']).optional(),
   }),
 } as const;
 

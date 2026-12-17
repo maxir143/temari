@@ -23,9 +23,14 @@ export const leadList = {
     assistant_state: AssistantState.optional(),
     attention: Attention.optional(),
     q: z.string().trim().max(200).optional(),
+    external_source: z.string().trim().min(1).max(60).optional(),
+    external_id: z.string().trim().min(1).max(200).optional(),
     cursor: z.string().max(1000).optional(),
     limit: z.number().int().min(1).max(100).default(50),
-  }),
+  }).refine(
+    (value) => !value.external_id || Boolean(value.external_source),
+    { message: 'external_id requires external_source', path: ['external_id'] },
+  ),
   output: z.object({
     items: z.array(LeadFields.extend({
       last_message: z.object({

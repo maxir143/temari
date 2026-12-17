@@ -1,6 +1,6 @@
 import { leadGet } from '@temari/contracts';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
-import { activities, leadContacts, leadInquiries, leads } from '../db/schema.ts';
+import { activities, leadContacts, leadExternalRefs, leadInquiries, leads } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { QueryHandler } from './pipeline.ts';
 
@@ -20,6 +20,21 @@ function propertyRef(value: unknown): string | null {
 
 export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
   const parsed = leadGet.input.parse(input);
+  let leadId = parsed.lead_id;
+  if (parsed.external) {
+    const [ref] = await tx
+      .select({ leadId: leadExternalRefs.leadId })
+      .from(leadExternalRefs)
+      .where(and(
+        eq(leadExternalRefs.accountId, ctx.accountId),
+        eq(leadExternalRefs.source, parsed.external.source),
+        eq(leadExternalRefs.externalId, parsed.external.external_id),
+      ))
+      .limit(1);
+    if (!ref) throw new CommandError('not_found', 'lead not found');
+    leadId = ref.leadId;
+  }
+  if (!leadId) throw new CommandError('not_found', 'lead not found');
 
   const [lead] = await tx
     .select({
@@ -37,11 +52,11 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
       updatedAt: leads.updatedAt,
     })
     .from(leads)
-    .where(and(eq(leads.id, parsed.lead_id), eq(leads.accountId, ctx.accountId)))
+    .where(and(eq(leads.id, leadId), eq(leads.accountId, ctx.accountId)))
     .limit(1);
   if (!lead) throw new CommandError('not_found', 'lead not found');
 
-  const [contacts, inquiries, appointments] = await Promise.all([
+  const [contacts, externalRefs, inquiries, appointments] = await Promise.all([
     tx.select({
       id: leadContacts.id,
       kind: leadContacts.kind,
@@ -56,6 +71,16 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
         eq(leadContacts.leadId, lead.id),
       ))
       .orderBy(asc(leadContacts.createdAt), asc(leadContacts.id)),
+    tx.select({
+      source: leadExternalRefs.source,
+      externalId: leadExternalRefs.externalId,
+    })
+      .from(leadExternalRefs)
+      .where(and(
+        eq(leadExternalRefs.accountId, ctx.accountId),
+        eq(leadExternalRefs.leadId, lead.id),
+      ))
+      .orderBy(asc(leadExternalRefs.createdAt), asc(leadExternalRefs.id)),
     tx.select({
       id: leadInquiries.id,
       source: leadInquiries.source,
@@ -106,6 +131,10 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
       label: contact.label,
       is_primary: contact.isPrimary,
       created_at: contact.createdAt.toISOString(),
+    })),
+    external_refs: externalRefs.map((ref) => ({
+      source: ref.source,
+      external_id: ref.externalId,
     })),
     qualification: asRecord(attributes.qualification),
     inquiries: inquiries.map((inquiry) => ({

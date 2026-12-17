@@ -17,6 +17,10 @@ export const leadIngest = {
       .max(10),
     source: LeadSource,
     source_ref: z.string().max(200).optional(),
+    external: z.object({
+      source: z.string().trim().min(1).max(60),
+      external_id: z.string().trim().min(1).max(200),
+    }).optional(),
     inbound_record_id: z.uuid().optional(),
     consent: z
       .object({

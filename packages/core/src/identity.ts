@@ -62,8 +62,8 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'lead.qualify': 'leads:write',
   'message.receive': 'leads:write',
   'message.reply': 'leads:write',
-  // Only the worker and a transport receipt write a delivery state.
-  'message.delivery': 'system',
+  // Internal receipts by leads:write (host or worker); the handler keeps transports system-only.
+  'message.delivery': 'leads:write',
   'conversation.remember': 'leads:write',
   'lead.assistant_claim': 'internal',
   'lead.assistant_release': 'internal',
@@ -130,6 +130,11 @@ export function authorize(ctx: CommandContext, name: CommandName): void {
     name === 'connection.disable' && ctx.accountId && ctx.actor.type === 'integration'
   ) {
     // The worker disables a mailbox on an invalid grant with an integration actor.
+    return;
+  } else if (
+    name === 'message.delivery' && ctx.accountId && ctx.actor.type === 'system'
+  ) {
+    // The worker writes transport receipts with a scopeless system actor.
     return;
   } else if (ctx.accountId && ctx.scopes?.includes(access)) {
     return;

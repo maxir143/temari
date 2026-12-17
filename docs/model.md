@@ -46,6 +46,7 @@ erDiagram
   ACCOUNT ||--o{ LEAD : holds
   LEAD ||--o{ LEAD_CONTACT : has
   LEAD ||--o{ LEAD_INQUIRY : receives
+  LEAD ||--o{ LEAD_EXTERNAL_REF : identified_by
   ACCOUNT ||--o{ CONNECTION : owns
   CONNECTION |o--o{ CONVERSATION : "carries (transport)"
   LEAD ||--o| CONVERSATION : has
@@ -176,7 +177,6 @@ stateDiagram-v2
     legal --> lost : deal.lose · user|api_key · reason required, planned P1
     class proposal,legal,win,lost planned
 ```
-
 ## 4. Cross-domain invariants
 | Rule | Why | Enforced in |
 | --- | --- | --- |

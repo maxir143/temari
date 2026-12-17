@@ -3,7 +3,8 @@ import { leadIngestHandler } from '../commands/lead-ingest.ts';
 import type { Db } from '../db/client.ts';
 import { accounts, leadContacts, leadInquiries, leads } from '../db/schema.ts';
 import { withAccount } from '../db/scope.ts';
-import type { CommandContext, EmittedEvent } from '../pipeline.ts';
+import { executeQuery } from '../queries/pipeline.ts';
+import { executeCommand, type CommandContext, type EmittedEvent } from '../pipeline.ts';
 import { createTestDb } from '../testing.ts';
 
 const accountA = '018f0000-0000-7000-8000-00000000000a';
@@ -147,5 +148,68 @@ describe('lead.ingest', () => {
     const inquiries = await db.select().from(leadInquiries);
     expect(inquiries).toHaveLength(3);
     expect(inquiries[2]?.conflictLeadIds).toEqual([leadB.output.lead_id]);
+  });
+
+  it('ingests the same external ref once and returns the same lead on repeat', async () => {
+    const first = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      external: { source: 'host-app', external_id: 'ext-1' },
+    }, context(accountA)) as { lead_id: string; created: boolean };
+
+    const second = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'email', value: 'otra@example.com' }],
+      source: 'api',
+      external: { source: 'host-app', external_id: 'ext-1' },
+    }, context(accountA)) as { lead_id: string; created: boolean };
+
+    expect(first.created).toBe(true);
+    expect(second).toEqual({ lead_id: first.lead_id, created: false });
+    const found = await executeQuery(db, 'lead.get', {
+      external: { source: 'host-app', external_id: 'ext-1' },
+    }, context(accountA)) as { id: string; external_refs: unknown[] };
+    expect(found.id).toBe(first.lead_id);
+    expect(found.external_refs).toEqual([{ source: 'host-app', external_id: 'ext-1' }]);
+  });
+
+  it('lets an existing external ref win over a contact match on another lead', async () => {
+    const leadA = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      external: { source: 'host-app', external_id: 'ext-a' },
+    }, context(accountA)) as { lead_id: string; created: boolean };
+    const leadB = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 2222 3333' }],
+      source: 'api',
+    }, context(accountA)) as { lead_id: string; created: boolean };
+
+    const result = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 2222 3333' }],
+      source: 'api',
+      external: { source: 'host-app', external_id: 'ext-a' },
+    }, context(accountA)) as { lead_id: string; created: boolean };
+
+    expect(result).toEqual({ lead_id: leadA.lead_id, created: false });
+    expect(result.lead_id).not.toBe(leadB.lead_id);
+  });
+
+  it('attaches a new external ref when contacts match an existing lead', async () => {
+    const first = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+    }, context(accountA)) as { lead_id: string; created: boolean };
+
+    const second = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '+52 55 1234 5678' }],
+      source: 'api',
+      external: { source: 'host-app', external_id: 'ext-new' },
+    }, context(accountA)) as { lead_id: string; created: boolean };
+
+    expect(second).toEqual({ lead_id: first.lead_id, created: false });
+    const found = await executeQuery(db, 'lead.get', {
+      external: { source: 'host-app', external_id: 'ext-new' },
+    }, context(accountA)) as { id: string; external_refs: unknown[] };
+    expect(found.id).toBe(first.lead_id);
+    expect(found.external_refs).toEqual([{ source: 'host-app', external_id: 'ext-new' }]);
   });
 });

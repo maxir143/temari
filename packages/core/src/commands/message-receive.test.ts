@@ -282,3 +282,55 @@ describe('message.receive external route guard', () => {
       .toEqual({ connection_id: null, address: 'ana@example.com', transport_ref: null });
   });
 });
+
+describe('message.receive external tags', () => {
+  it('carries host tags from an internal inbound onto the reply message.sent event', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+
+    await executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Hola desde el marketplace',
+        channel: 'internal',
+        external: { source: 'marketplace', channel: 'whatsapp' },
+      },
+      context(accountA, userActor),
+    );
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Te atiendo por aquí' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+
+    const sent = await db.select().from(outbox).where(eq(outbox.type, 'temari.message.sent.v1'));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.envelope.data).toMatchObject({
+      message_id: reply.message_id,
+      channel: 'internal',
+      external_source: 'marketplace',
+      external_channel: 'whatsapp',
+    });
+  });
+
+  it('rejects host tags on an external channel', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+
+    await expect(executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Hola',
+        channel: 'whatsapp',
+        external: { source: 'marketplace' },
+      },
+      context(accountA, userActor),
+    )).rejects.toMatchObject({ code: 'invalid_input' });
+    expect(await db.select().from(messages)).toEqual([]);
+  });
+});

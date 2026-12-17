@@ -29,7 +29,8 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **A run replies with its own text through `message.reply`** — `internal` replies store as `sent`, external-channel replies as `queued` for the worker's lane; the model never writes a delivery state itself.
 - **A run with no reply text hands the lead off** — a lead that got no answer needs a human.
 - **A run that books a visit hands the lead off** — the appointment is the funnel's goal, and a human confirms the details from there.
-- **`temari.message.received.v1` is the only inbound trigger** — the assistant is reachable at runtime again; there is no proactive first contact before the lead writes.
+- **`temari.message.received.v1` triggers a reply run and a new lead triggers a `first_contact` run** — a lead who writes gets an answer, and a new lead gets a first message without writing first.
+- **`csv` leads never trigger a first contact** — a bulk import must not message old leads.
 - **When an opt-out intent is open, only `opt_out` and `handoff` are available** — a pending baja must not get a sales reply while it is unresolved.
 - **Handoff stops the assistant; only a human command resumes it** — a lead who gets a wrong answer is worse than one who waits for a person.
 - **Base handoff triggers, before any `handoff_on` extra: the lead asks for a person, complains, asks for legal or financial advice, or the assistant is not sure of an answer** — these are moments a wrong automated answer costs the lead.

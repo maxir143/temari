@@ -20,6 +20,11 @@ One [Lead](../glossary.md) per [Account](../glossary.md), found by any of its ph
 - **A vendor's contact status stays in attributes, not in lead stage** — statuses are account-specific labels; only guarded stage transitions move the funnel.
 - **An invalid contact set is rejected, not stored as a contactless Lead** — a Lead without a reachable contact cannot move the first-contact metric.
 - **`lead.ingest` accepts at most 10 contacts** — why: TODO(owner).
+- **A Lead external ref is unique per Account, source and external id** — a host's ids identify one Lead, and two hosts can reuse the same id.
+- **An existing external ref wins over a contact match** — the host already named the Lead its id refers to, even when contacts match another Lead.
+- **A contact-matched inquiry attaches its external ref, and a new Lead attaches its own** — the host can find by its id every Lead it ingested.
+- **`lead.ingest` external source is free text of at most 60 characters, not `LeadSource`, and external id at most 200** — `source` names the host app, and `source_ref` stays the inquiry ref.
+- **`lead.get` takes exactly one of `lead_id` or external `{ source, external_id }`; `lead.list` filters by `external_source`, and `external_id` requires it** — host lookups use the host's own ids.
 - **Invalid contacts are skipped; the call is rejected only when none remain** — a Lead without a reachable contact cannot move the first-contact metric.
 - **Lead search uses trigram GIN indexes on name and contact value** — `ILIKE '%q%'` cannot use a btree.
 - **Qualification stores catalog keys (operation, kind, subtype, use, minimum bedrooms and bathrooms) next to the lead's own words** — matching needs keys; the lead's words stay for humans. Zone stays text until place search exists.

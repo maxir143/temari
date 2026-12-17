@@ -61,6 +61,17 @@ export const leadListHandler: QueryHandler = async (tx, input, ctx) => {
         and c.opt_out_requested_at is not null
     )`);
   }
+  if (parsed.external_source) {
+    const externalIdFilter = parsed.external_id
+      ? sql` and r.external_id = ${parsed.external_id}`
+      : sql.empty();
+    filters.push(sql`exists (
+      select 1 from "lead_external_refs" r
+      where r.account_id = leads.account_id and r.lead_id = leads.id
+        and r.source = ${parsed.external_source}
+        ${externalIdFilter}
+    )`);
+  }
   if (parsed.q) {
     const pattern = likePattern(parsed.q);
     filters.push(sql`(
