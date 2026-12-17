@@ -86,7 +86,7 @@ function toneFragment(locale: 'es-MX' | 'es-ES', tone: AssistantKnobs['tone']): 
 
 /** One versioned prompt for every reply on the owned conversation. */
 export const REPLY_PROMPT = {
-  version: 'reply.v5',
+  version: 'reply.v6',
   system(input: ReplyPromptInput): string {
     const knobs = input.knobs ?? DEFAULT_ASSISTANT_KNOBS;
     const region = `${input.locale === 'es-MX' ? 'México; usa MXN' : 'España; usa EUR'} y ${toneFragment(input.locale, knobs.tone)}`;
@@ -135,6 +135,7 @@ export const REPLY_PROMPT = {
       ...goalFragment(knobs, knobs.required_fields.length),
       '',
       'Escribe siempre el texto de tu respuesta: es lo que el lead recibe.',
+      'Nunca digas que agendaste, pasaste el caso a un agente, enviaste algo o diste de baja sin haber llamado a la herramienta: el sistema añade la confirmación.',
       '',
       ...handoffLines,
       'Llama a opt_out solo cuando el lead confirme claramente que no quiere más mensajes;',

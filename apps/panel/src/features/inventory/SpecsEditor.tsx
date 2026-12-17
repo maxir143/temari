@@ -10,7 +10,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../../components/ui/select';
-import type { PropertyGet } from './propertyForm';
+import type { PropertyGet } from './propertyFormModel';
 
 type SpecKey = keyof typeof SPEC_CATALOG;
 type InheritedSpec = PropertyGet['specs'][number];

@@ -50,7 +50,7 @@ import {
   type PropertyFormValues,
   type PropertyGet,
   type PropertyUpsertInput,
-} from './propertyForm';
+} from './propertyFormModel';
 import { useInventory } from './useInventory';
 import { useVocabulary } from './useVocabulary';
 

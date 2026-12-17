@@ -1,0 +1,591 @@
+{"claim": "Buena pregunta 👌\n\nNo hay un techo fijo, depende del modelo que elijas:\n\n🏛 **Fractional Ownership** — desde 335.000€ hasta ~400.000€ por fracción. Si quieres más exposición, puedes tomar **varias fracciones** en distintos inmuebles (diversificas zonas y activos dentro de Madrid prime).\n\n🏠 **Propiedad Completa** — adquisición del 100% de un inmueble residencial de lujo en Madrid. Ticket referencial de **1.500.000€ a 5.000.000€+**, sin límite superior real: depende del activo que elijas (hay propiedades en Salamanca o Recoletos que superan los 8M€).\n\nCon tu capacidad puedes tomar una posición sólida en fractional (incluso 2 fracciones para diversificar), o sumar capital y entrar a propiedad com …", "reason": "phantom_property_name"}
+{"claim": "No hay un techo fijo de inversión. Manejamos dos modelos:\n\n🏛 **Fractional Ownership** — fracción escriturada en propiedad residencial de lujo en Madrid prime, desde **335.000€**. Puedes tomar varias fracciones para diversificar.\n\n🏠 **Propiedad Completa** — adquisición del 100% de un inmueble en Madrid prime. El ticket exacto depende del activo disponible, y es justamente lo que el {{person}} presenta en detalle durante el evento.\n\nEn la **Investment Session del 30 de junio** se muestra el portafolio actualizado con cifras reales, estructura jurídica y proyecciones de cada oportunidad. Es el espacio correcto para ver números concretos y decidir con toda la información sobre la mesa.\n\n¿Te apar …", "reason": "phantom_property_name"}
+{"claim": "¡Listo, {{agent.name}} {{lead.last_name}}! 🎉\n\nQueda *pendiente de confirmación* — te aviso por aquí en cuanto el asesor valide el horario con el {{person}}.\n\nResumen:\n- 📅 Viernes 10 de julio, 11:00 am (Colombia)\n- 💻 Zoom\n- 🏠 {{person}} de León + Gta. Ruiz Giménez\n\nSi tienes alguna duda antes de la llamada, escríbeme por aquí. ¡Nos vemos el viernes! 😊", "reason": "phantom_appointment_confirmation"}
+{"claim": "¡Quedó registrada, {{agent.name}} {{lead.last_name}}! 🎉\n\nLa videollamada queda *pendiente de confirmación* — te aviso por aquí en cuanto el equipo la confirme con el {{person}}.\n\nResumen:\n📅 *Viernes 10 de julio, 11:00 am* (hora Colombia)\n💻 *Zoom*\n🏠 *{{person}} de León + Gta. Ruiz Giménez*\n\nSi tienes alguna duda antes de la llamada, escríbeme por aquí. ¡Nos vemos el viernes! 😊", "reason": "phantom_appointment_confirmation"}
+{"claim": "¿Te gustaría agendar una visita para conocerla, o prefieres que te mande las fotos primero?", "reason": "phantom_send"}
+{"claim": "Te mandé las fotos a este mismo chat.", "reason": "phantom_send"}
+{"claim": "¡Hola {{lead.first_name}}! 😊 Gracias por escribir.\n\nTe contacto desde **NOLAB**. Veo que en su momento te interesó *Raimundo Fernández Villaverde 29* en Chamberí. Esa propiedad ya no aparece disponible en nuestro inventario actual, pero tengo una alternativa muy interesante en la zona que creo te puede gustar:\n\n🏠 *Gta. Ruiz Giménez 5 — Fractional Ownership*\n💰 Precio: 335,000 EUR\n🛏 Recámaras: 3\n📐 Metros: 202 m²\n📍 Ubicación: Trafalgar, Madrid (junto a Chamberí)\n🔗 Ver más: {{listing_url}}\n\nEs una **fracción escriturada** en una propiedad residencial de lujo: propiedad real, máximo 8 socios, ~45 días de uso al año, con posibilidad de rentar los días que no uses. Estructura jurídica clara.\n\nAdemá …", "reason": "phantom_property_url"}
+{"claim": "¿Quieres que te mande fotos?", "reason": "phantom_send"}
+{"claim": "Me alegra que estén considerando conocer Paseo de los Ahuehuetes Norte III en persona.", "reason": "phantom_handoff"}
+{"claim": "Listo, {{lead.first_name}}. Cita registrada para el *martes 15 de septiembre a las 10:30 am*, presencial en Salamanca.\n\nQueda pendiente de confirmación — en cuanto el equipo valide el horario con el propietario, te enviamos la dirección exacta por aquí. ¿Alguna otra duda?", "reason": "phantom_appointment_confirmation"}
+{"claim": "¿Quieres que te mande fotos?", "reason": "phantom_send"}
+{"claim": "En este momento *no tenemos proyectos en Alcobendas* — nuestro inventario está enfocado en zonas prime de Madrid capital (Salamanca, Chamberí, Retiro, Centro).\n\nLo que sí tenemos disponible y que podría interesarte son dos opciones muy alineadas con tu presupuesto de 300,000€:\n\n🏠 *{{person}} de León Fractional Ownership*\n💰 Precio: 345,000€\n🛏 Recámaras: 3\n📐 Metros: 165 m²\n📍 Ubicación: Lista, Madrid\n🔗 Ver más: {{listing_url}}\n\n🏠 *Gta. Ruiz Giménez 5 Fractional Ownership*\n💰 Precio: 335,000€\n🛏 Recámaras: 3\n📐 Metros: 202 m²\n📍 Ubicación: Trafalgar, Madrid\n🔗 Ver más: {{listing_url}}\n\nAmbas están en colonias muy cotizadas, bien conectadas y con perfil residencial de alto nivel. La de Trafalgar tiene …", "reason": "phantom_property_url"}
+{"claim": "Te mandé las fotos del *408 XI*.", "reason": "phantom_send"}
+{"claim": "Listo, ya te mandé las fotos.", "reason": "phantom_send"}
+{"claim": "{{lead.first_name}}, registré tu solicitud. ¿Te llamo ahora a este mismo número o prefieres otro horario?\n\nMientras tanto, aquí algunas opciones en Arquímedes, Polanco que pueden interesarte:\n\n---\n\n🏠 *Arquímedes I – Depto 102*\n💰 Precio: $12,776,000 MXN\n🛏 Recámaras: 3\n📐 Metros: 152 m²\n📍 Arquímedes 138, Polanco\n🔗 Ver más: {{listing_url}}\n\n---\n\n🏠 *Arquímedes I – Depto 103*\n💰 Precio: $13,872,000 MXN\n🛏 Recámaras: 3\n📐 Metros: 168 m²\n📍 Arquímedes 138, Polanco\n🔗 Ver más: {{listing_url}}\n\n---\n\n🏠 *Arquímedes II – Preventa*\n💰 Precio: $21,000,000 MXN\n🛏 Recámaras: 3\n📐 Metros: 197 m²\n📍 Arquímedes 65, Polanco\n🔗 Ver más: {{listing_url}}\n\n---\n\nTenemos 3 opciones más, incluyendo un penthouse de 240 m² y un gr …", "reason": "phantom_property_name"}
+{"claim": "¡Listo, {{lead.first_name}}! La visita quedó registrada para el *jueves 23 de julio a las 11:00 am* en *{{agent.name}}  53, Dpto. 806* — presencial. 🏠\n\nQueda pendiente de confirmación; te aviso por aquí en cuanto el asesor confirme con el propietario. ¡Que disfrutes Cozumel! 🌊😊", "reason": "phantom_appointment_confirmation"}
+{"claim": "¡Listo, {{lead.first_name}}! 🎉 Tu visita quedó registrada:\n\n🏠 *{{agent.name}}  53 — Dpto. 806*\n📅 Jueves 23 de julio\n🕐 11:00 am\n📍 Presencial en sitio\n\nQueda pendiente de confirmación — te aviso por aquí en cuanto el asesor coordine con el propietario. ¡Que disfrutes Cozumel! 🌊", "reason": "phantom_appointment_confirmation"}
+{"claim": "Encontré tres opciones que se acercan bien a lo que buscas:\n\n🏠 *Eugenio Sue 50 Dep. 202*\n💰 Precio: $22,000,000 MXN\n🛏 Recámaras: 3\n📐 Metros: 214 m²\n📍 Ubicación: Polanco IV Sección, CDMX\n🔗 Ver más: {{listing_url}}\n\n🏠 *Sócrates 311 - PH*\n💰 Precio: $21,500,000 MXN\n🛏 Recámaras: 3\n📐 Metros: 345 m²\n📍 Ubicación: Polanco, CDMX\n🔗 Ver más: {{listing_url}}\n\n🏠 *Arquímedes 65 (Preventa)*\n💰 Precio: $21,000,000 MXN\n🛏 Recámaras: 3\n📐 Metros: 196 m²\n📍 Ubicación: Polanco V Sección, CDMX\n🔗 Ver más: {{listing_url}}\n\nLas tres tienen 3 recámaras y están en Polanco. ¿Te llama la atención alguna para ver fotos y detalles?", "reason": "phantom_property_name"}
+{"claim": "Encontré tres opciones en Polanco dentro de tu rango:\n\n🏠 *Eugenio Sue 50 Dep. 202*\n💰 Precio: $22,000,000 MXN\n🛏 Recámaras: 3\n📐 Metros: 214 m²\n📍 Ubicación: Polanco IV Sección, CDMX\n🔗 Ver más: {{listing_url}}\n\n🏠 *Sócrates 311 - PH*\n💰 Precio: $21,500,000 MXN\n🛏 Recámaras: 3\n📐 Metros: 345 m²\n📍 Ubicación: Polanco, CDMX\n🔗 Ver más: {{listing_url}}\n\n🏠 *Arquímedes II (Preventa)*\n💰 Precio: $21,000,000 MXN\n🛏 Recámaras: 3\n📐 Metros: 196 m²\n📍 Ubicación: Polanco V Sección, CDMX\n🔗 Ver más: {{listing_url}}\n\nEl Sócrates destaca por los 345 m², que es bastante espacio para el precio. ¿Te gustaría ver fotos de alguna o más detalles?", "reason": "phantom_property_name"}
+{"claim": "¡Hola! Con gusto, aquí tienes el resumen de los 4 desarrollos en *Lomas de Tecamachalco*. Todos son departamentos de 3 recámaras — te los desglozo por desarrollo:\n\n---\n\n*1️⃣ Fuente de La Juventud 74 (Fuente de La Juventud VI)*\n🏠 Departamentos en preventa\n🛏 3 recámaras | 3 baños\n📐 ~181 – 186 m²\n💰 Desde $9,800,000 hasta $9,900,000 MXN\n📍 Lomas de Tecamachalco, Naucalpan de Juárez\n🔗 {{listing_url}}\n\n---\n\n*2️⃣ Fuente de Las Pirámides VI*\n🏠 Departamentos en venta\n🛏 3 recámaras | 3 baños\n📐 197 m²\n💰 $9,650,000 MXN\n📍 Naucalpan de Juárez\n🔗 {{listing_url}}\n\n---\n\n*3️⃣ Fuente de Acueducto 39 (Fuente de Acueducto II)*\n🏠 Departamento en preventa\n🛏 3 recámaras | 3 baños\n📐 167 m²\n💰 $10,300,000 MXN\n📍 Lomas de …", "reason": "phantom_property_name"}
+{"claim": "Aquí la información usando *únicamente* los datos reales del catálogo:\n\n---\n\n*1️⃣ Fuente de La Juventud 74 — Lomas de Tecamachalco*\n🏠 Departamentos en preventa | Varias unidades disponibles\n🛏 3 recámaras | 3 baños\n📐 ~181 – 186 m²\n💰 Desde $9,800,000 hasta $9,900,000 MXN\n📍 Lomas de Tecamachalco, Naucalpan de Juárez\n🔗 {{listing_url}}\n\n---\n\n*2️⃣ Fuente De Pirámides S/N — Naucalpan de Juárez*\n🏠 Departamento en venta\n🛏 3 recámaras | 3 baños\n📐 197 m²\n💰 $9,650,000 MXN\n📍 Naucalpan de Juárez\n🔗 {{listing_url}}\n\n---\n\n*3️⃣ Fuente de Acueducto 39 — Unidad 501*\n🏠 Departamento en preventa\n🛏 3 recámaras | 3 baños\n📐 167.4 m²\n💰 $10,300,000 MXN\n📍 Lomas de Tecamachalco, Naucalpan de Juárez\n🔗 {{listing_url}}\n\n--- …", "reason": "phantom_property_name"}
+{"claim": "¿Cuál le llama más la atención a tu jefa, o quieres que te mande fotos de alguna?", "reason": "phantom_send"}
+{"claim": "¿Quieres que te mande las fotos de ambas para que las puedas incluir en tu presentación?", "reason": "phantom_send"}
+{"claim": "¡Hola, {{lead.first_name}}! Encantado de atenderte 👋\n\nHe visto tu formulario y lo tengo todo apuntado. Con un presupuesto de hasta *1.000.000 €* y financiación hipotecaria, hay buenas opciones. He buscado en nuestro catálogo y esto es lo que tenemos en venta en Madrid ahora mismo:\n\n---\n\n🏠 *Hilarión Eslava 48, 1ºA*\n💰 Precio: 769.000 €\n🛏 Habitaciones: 2\n📐 Metros: 66 m²\n📍 Ubicación: Gaztambide, Chamberí — Madrid\n🔗 Ver más: {{listing_url}}\n\n---\n\n🏠 *Santa Isabel 9 — Piso 3B*\n💰 Precio: 596.000 €\n🛏 Habitaciones: 1\n📐 Metros: 61 m²\n📍 Ubicación: Barrio de las Cortes — Madrid\n\n---\n\nSon las opciones disponibles en este momento dentro de tu rango. Tengo una pregunta para afinar mejor la búsqueda: ¿tienes …", "reason": "phantom_property_name"}
+{"claim": "¡Sí, {{lead.first_name}}! Te cuento brevemente:\n\nTrabajamos con *dos modelos* de inversión inmobiliaria en Madrid prime (Salamanca, Chamberí, Retiro):\n\n🏠 *Propiedad Completa*\nAdquieres el 100% de un inmueble de lujo. Ticket desde *1.5M€*. {{agent.name}} total, escritura individual.\n\n🔑 *Fractional Ownership*\nAdquieres una fracción escriturada de una propiedad de lujo. Máximo 8 socios por inmueble. Ticket desde *200.000€*. ~45 días de uso al año + participación en plusvalía. No es timeshare — es propiedad real vía sociedad jurídica española.\n\nActualmente tenemos dos propiedades disponibles en fracción:\n\n📍 *{{person}} de León 51* (Salamanca) — 345.000€ por 1/8\n📍 *Glorieta Ruiz Giménez 5* (Chamb …", "reason": "phantom_property_name"}
+{"claim": "Trabajamos con *dos modelos* de inversión en Madrid prime:\n\n🔑 *Fractional Ownership* — desde *200.000€*\nAdquieres una fracción escriturada de una propiedad de lujo. Máximo 8 socios por inmueble. Propiedad real vía sociedad jurídica española (no es timeshare). ~45 días de uso al año + participación en plusvalía.\n\n🏠 *Propiedad Completa* — desde *1.5M€*\nAdquisición del 100% de un inmueble residencial de lujo en zonas prime de Madrid.\n\nPara el modelo fractional, actualmente tenemos dos propiedades disponibles:\n\n📍 *{{person}} de León 51* (Salamanca) — 345.000€ por 1/8\n📍 *Glorieta Ruiz Giménez 5* (Chamberí) — 352.000€ por 1/8\n\n---\n\n¿Esto se alinea con lo que tienes en mente, {{lead.first_name}}? ¿ …", "reason": "phantom_property_name"}
+{"claim": "Listo, ya le avisé al asesor con los datos de {{person}}.", "reason": "phantom_handoff"}
+{"claim": "Encontré opciones en *Lomas de Santa Fe*. Lo que tenemos disponible actualmente son departamentos en el desarrollo *Vasco de {{person}} I*. Te comparto algunas opciones:\n\n🏠 *Vasco de {{person}} I — SK0B0806*\n💰 Precio: $5,417,453 MXN\n🛏 Recámaras: 1\n📐 Metros: 67.72 m²\n📍 Ubicación: Lomas de Santa Fe, Cuajimalpa\n🔗 Ver más: {{listing_url}}\n\n🏠 *Vasco de {{person}} I — SK0B1202*\n💰 Precio: $5,935,931 MXN\n🛏 Recámaras: 1\n📐 Metros: 70.12 m²\n📍 Ubicación: Lomas de Santa Fe, Cuajimalpa\n🔗 Ver más: {{listing_url}}\n\n🏠 *Vasco de {{person}} I — SK0B1804*\n💰 Precio: $5,996,012 MXN\n🛏 Recámaras: 1\n📐 Metros: 66.04 m²\n📍 Ubicación: Lomas de Santa Fe, Cuajimalpa\n🔗 Ver más: {{listing_url}}\n\nSobre tu pregunta del *resta …", "reason": "phantom_property_name"}
+{"claim": "Las fotos de la Unidad 5 ya te llegaron. Para la Unidad 2, aquí tienes la ficha completa con toda la info:\n\n{{listing_url}}\n\n¿Cuál te llama más la atención?", "reason": "phantom_property_url"}
+{"claim": "Ya avisé a un asesor para que te contacte y puedan platicar sobre tu proyecto.", "reason": "phantom_handoff"}
+{"claim": "Te acabo de mandar las fotos de la Unidad 101 en Lomas Manuel Ávila Camacho. Toda la info también la tienes aquí:\n{{listing_url}}\n\n¿En qué rango de inversión te estás moviendo, {{lead.first_name}}?", "reason": "phantom_property_url"}
+{"claim": "¿Quieres que te mande las fotos de ambas para que puedas compararlas?", "reason": "phantom_send"}
+{"claim": "¿Quieres que te mande fotos de alguna en particular para que tengas una mejor idea del espacio?", "reason": "phantom_send"}
+{"claim": "{{lead.first_name}}, ya avisé a tu asesor y te contactará en breve.", "reason": "phantom_handoff"}
+{"claim": "¿Quieres que te mande fotos de alguno, o prefieres que un asesor busque opciones más específicas de ático en la zona?", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor para que se ponga en contacto contigo a partir de la próxima semana.", "reason": "phantom_handoff"}
+{"claim": "¿Quieres que te mande las fotos del Serrano V para que lo puedas valorar con calma?", "reason": "phantom_send"}
+{"claim": "¿Quieres que te mande las fotos?", "reason": "phantom_send"}
+{"claim": "Ya avisé a nuestro equipo con tu caso.", "reason": "phantom_handoff"}
+{"claim": "¿Cuál te llama la atención o quieres que te mande fotos de alguna?", "reason": "phantom_send"}
+{"claim": "De las que te gustaron — la de Lomas ($16.8M) y la de Bosques ($18.75M) — ¿quieres que te mande fotos de alguna para decidir cuál visitar?", "reason": "phantom_send"}
+{"claim": "Parece que el envío no salió como esperaba. Te comparto directamente el link con toda la info de la unidad disponible en Amores VIII:\n\n{{listing_url}}\n\n¿Puedes verla desde ahí? Cuando tengas un momento me dices si te interesa conocer más detalles.", "reason": "phantom_property_url"}
+{"claim": "¿Te interesa que te mande las fotos también?", "reason": "phantom_send"}
+{"claim": "Listo, visita presencial agendada para el sábado 15 de agosto a las 10:00 am en *Av Baja California I*, Roma Sur.\n\nQueda pendiente de confirmación — te aviso por aquí en cuanto el asesor confirme con el propietario.", "reason": "phantom_appointment_confirmation"}
+{"claim": "Ya avisé a un asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Quedó registrada la videollamada para el *lunes 26 a las 11:00 am*. Te confirmamos en cuanto el {{person}} apruebe el horario. 👋", "reason": "phantom_appointment_confirmation"}
+{"claim": "Las fotos de la primera unidad ya van en camino. Para las otras dos, déjame confirmarte los detalles y te las mando de inmediato.\n\n¿Mientras tanto, tienes alguna preferencia entre las 3? La de $14.95M tiene ya el link completo aquí: {{listing_url}}", "reason": "phantom_property_url"}
+{"claim": "Listo, te mandé las fotos del Piso 9 (el premium).", "reason": "phantom_send"}
+{"claim": "Parece que hubo un detalle con el envío. Te comparto directamente la ficha con toda la información y fotos:\n\n{{listing_url}}\n\n¿Hay alguna unidad en particular que te interese más, o quieres que te cuente las diferencias entre las tres disponibles?", "reason": "phantom_property_url"}
+{"claim": "¿Quieres que te mande las fotos de las dos por aquí para que las tengas de referencia mientras comparas?", "reason": "phantom_send"}
+{"claim": "¿Quieres que te mande fotos de alguna de las tres unidades para que las puedas comparar?", "reason": "phantom_send"}
+{"claim": "Ya te mandé las fotos de las unidades.", "reason": "phantom_send"}
+{"claim": "Listo, {{lead.first_name}}. Visita agendada para mañana viernes 11 a las 2:00 pm. Queda pendiente de confirmación — te aviso por aquí en cuanto el asesor lo confirme con el propietario.", "reason": "phantom_appointment_confirmation"}
+{"claim": "Listo, te mandé las fotos.", "reason": "phantom_send"}
+{"claim": "¿Quieres que te mande fotos, o tienes alguna pregunta concreta sobre el piso?", "reason": "phantom_send"}
+{"claim": "Veo que compartiste un enlace de una propiedad.", "reason": "phantom_send"}
+{"claim": "Listas 📷 Te mandé las fotos de la 403C (piso 4).", "reason": "phantom_send"}
+{"claim": "¿Quieres que te mande las fotos o prefieres agendar una visita para conocerla en persona?", "reason": "phantom_send"}
+{"claim": "¿Te interesa alguna en particular o prefieres que te mande fotos?", "reason": "phantom_send"}
+{"claim": "¿Te gustaría que te mande fotos o hay algo concreto que quieras saber?", "reason": "phantom_send"}
+{"claim": "¿Te interesa que te mande fotos o prefieres agendar una visita?", "reason": "phantom_send"}
+{"claim": "¡Buenos días, {{lead.first_name}}! Ya tienes la cita movida al viernes 21 de agosto a las 2:15 pm — ese cambio lo hicimos en tu mensaje anterior. Está pendiente de confirmación del asesor, te aviso en cuanto confirmen.", "reason": "phantom_reschedule_confirmation"}
+{"claim": "Ya avisé a un asesor con todo el detalle de lo que buscan.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}} — te contacta en breve.", "reason": "phantom_handoff"}
+{"claim": "¿Alguna te suena o quieres que te mande fotos de alguna?", "reason": "phantom_send"}
+{"claim": "¿Quieres que mientras tanto te mande las fotos de la propiedad?", "reason": "phantom_send"}
+{"claim": "Listo, visita agendada para el viernes 21 de agosto a las 9:00 am. Queda pendiente de confirmación — te aviso por aquí en cuanto el asesor confirme con el propietario.", "reason": "phantom_appointment_confirmation"}
+{"claim": "Para los planos y la ubicación exacta, ¿te agendaría una visita presencial o prefieres primero que te mande las fotos por aquí?", "reason": "phantom_send"}
+{"claim": "Te mandé las fotos.", "reason": "phantom_send"}
+{"claim": "Listo, visita agendada para hoy a las 6:00 pm. Queda pendiente de confirmación — te aviso por aquí en cuanto el asesor confirme con el propietario.\n\n¿Tienes alguna pregunta antes de la visita?", "reason": "phantom_appointment_confirmation"}
+{"claim": "¿Te gustaría que te mande fotos?", "reason": "phantom_send"}
+{"claim": "¿Te interesa que te mande fotos?", "reason": "phantom_send"}
+{"claim": "Veo que compartiste una URL de una propiedad.", "reason": "phantom_send"}
+{"claim": "Para temas de alianzas comerciales o co-brokeraje, lo ideal es que contactes directamente a nuestro equipo directivo.", "reason": "phantom_handoff"}
+{"claim": "Ya le avisé a un asesor para que se ponga en contacto contigo.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor para que coordine si pueden recibirlos antes.", "reason": "phantom_handoff"}
+{"claim": "¿Te gustaría que te mande fotos de alguna de las opciones?", "reason": "phantom_send"}
+{"claim": "¿Quieres que le pase el requerimiento a nuestro equipo comercial?", "reason": "phantom_handoff"}
+{"claim": "Listo, ya avisé a tu asesor para que te escriba en breve con las opciones de pago.", "reason": "phantom_handoff"}
+{"claim": "¿Alguna te llama la atención o quieres que te mande fotos de alguna?", "reason": "phantom_send"}
+{"claim": "Listo, {{lead.first_name}}. Visita agendada para el *sábado 5 de septiembre a las 11:00 am* en Av. de los Poetas III. Queda pendiente de confirmación — te aviso por aquí en cuanto el asesor confirme con el propietario.", "reason": "phantom_appointment_confirmation"}
+{"claim": "Listo, {{lead.first_name}}. Cita registrada para el *sábado 5 de septiembre a las 11:00 am*. Queda pendiente de confirmación — te aviso por aquí en cuanto el asesor confirme el horario con el propietario.", "reason": "phantom_appointment_confirmation"}
+{"claim": "Ya avisé al equipo, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Listo, {{lead.first_name}}. Visita agendada para el *jueves 17 de septiembre a las 11:00 am* en Bosque Arteaga I. Queda pendiente de confirmación — te aviso por aquí en cuanto el asesor confirme con el propietario.", "reason": "phantom_appointment_confirmation"}
+{"claim": "Listo, {{lead.first_name}}. Visita agendada para el *jueves 17 de septiembre a las 11:00 am* en Bosque Arteaga I. Queda pendiente de confirmación — te aviso por aquí en cuanto el asesor confirme con el propietario.", "reason": "phantom_appointment_confirmation"}
+{"claim": "Ya le avisé a un asesor de Nolab para que te contacte directamente.", "reason": "phantom_handoff"}
+{"claim": "Si es así, puedo compartirte los términos de colaboración y las fichas completas con toda la disponibilidad.", "reason": "phantom_send"}
+{"claim": "Te envié las fotos.", "reason": "phantom_send"}
+{"claim": "¿Te gustaría que te mande las fotos también por aquí?", "reason": "phantom_send"}
+{"claim": "¿Quieres que te mande las fotos para que lo veas y decides si es el que recuerdas?", "reason": "phantom_send"}
+{"claim": "Listo, ya avisé a tu asesor.", "reason": "phantom_handoff"}
+{"claim": "¿Te agendo una llamada o prefieres que te contacte un asesor por aquí?", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor y te escribirá por aquí a la brevedad con toda la info de Ámsterdam VIII.", "reason": "phantom_handoff"}
+{"claim": "¿Alguna te llama la atención, o prefieres que te mande fotos de alguna en específico?", "reason": "phantom_send"}
+{"claim": "Te acabo de enviar las fotos de la Unidad 604 de Horacio XXXI (3 rec · 128 m² · $15,100,000 MXN).\n\nPara que la veas completa con todos los detalles: {{listing_url}}\n\n¿En qué rango de inversión te estás moviendo?", "reason": "phantom_property_url"}
+{"claim": "Te envié las fotos por aquí.", "reason": "phantom_send"}
+{"claim": "Si mientras tanto quieres que te mande fotos de alguna unidad, con gusto lo hago.", "reason": "phantom_send"}
+{"claim": "Ya avisé a un asesor, {{lead.first_name}} — te contacta en breve por aquí mismo.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, te contacta en breve por este mismo chat para darte los detalles sobre estacionamientos y cualquier otra duda del proyecto.", "reason": "phantom_handoff"}
+{"claim": "Te mandé las fotos de la unidad.", "reason": "phantom_send"}
+{"claim": "Listo, te mandé las fotos.", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Listo, {{lead.first_name}}, ya avisé a tu asesor — te contacta en breve por este mismo canal.", "reason": "phantom_handoff"}
+{"claim": "Sobre esa propiedad que te mostré en Polanco (905) — ¿te gustaría conocerla en persona o prefieres que te mande más fotos?", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor con todos tus datos.", "reason": "phantom_handoff"}
+{"claim": "Listo, {{lead.first_name}} — ya le avisé a un asesor de Nolab para que te contacte y confirme la disponibilidad en renta de esa propiedad.", "reason": "phantom_handoff"}
+{"claim": "¿Cuál te llama más la atención o quieres que te mande fotos de alguna?", "reason": "phantom_send"}
+{"claim": "Aquí van las opciones en ambas zonas, {{lead.first_name}}:\n\n*Bosques de las Lomas*\n\nCasa · 4 rec · 1,100 m² construidos\n$3,100,000 USD\n{{listing_url}}\n\nCasa · 4 rec · 800 m² construidos\n$3,500,000 USD\n{{listing_url}}\n\nCasa · 3 rec · 800 m² construidos\n$4,450,000 USD\n{{listing_url}}\n\n---\n\n*Lomas de Chapultepec*\n\nDepartamento · 3 rec · 296 m²\n$1,000,000 USD\n{{listing_url}}\n\nDepartamento · 2 rec · 507 m²\n$1,860,000 USD\n{{listing_url}}\n\nCasa · 4 rec · 660 m² construidos · seguridad\n$2,000,000 USD\n{{listing_url}}\n\nCompártelas con {{person}} y cuando quiera más detalle o agendar una visita, que me escriba directamente por aquí.", "reason": "phantom_property_url"}
+{"claim": "Te mandé 6 fotos de Altezza Interlomas I. También puedes ver toda la info aquí:\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerlo en persona?", "reason": "phantom_property_url"}
+{"claim": "Ya te compartí las fotos de la Unidad 702 el 6 de octubre — deberían estar en este mismo chat.", "reason": "phantom_send"}
+{"claim": "Ya te mandé las fotos de Av.", "reason": "phantom_send"}
+{"claim": "Listo, {{lead.first_name}}, ya avisé a tu asesor y te contactará en breve.", "reason": "phantom_handoff"}
+{"claim": "¿Quieres que te pase la ficha de alguna de estas opciones, o tu cliente tiene un perfil específico (recámaras, presupuesto) que me ayude a afinar?", "reason": "phantom_send"}
+{"claim": "¿Cuál le interesa a tu cliente, o quieres que te mande fotos de alguna?", "reason": "phantom_send"}
+{"claim": "¿Te gustaría agendar una visita para conocerlo en persona, o prefieres que te mande fotos primero?", "reason": "phantom_send"}
+{"claim": "Así te ubico la opción correcta y te paso la ficha completa.", "reason": "phantom_send"}
+{"claim": "¿Quieres que te mande las fotos o necesitas info de alguna otra unidad del desarrollo?", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}} — te contactan en breve.", "reason": "phantom_handoff"}
+{"claim": "Listo, {{lead.first_name}}, ya notifiqué a tu asesor para que te contacte en breve.", "reason": "phantom_handoff"}
+{"claim": "Ya notifiqué a tu asesor y te contactará en breve por este mismo canal.", "reason": "phantom_handoff"}
+{"claim": "¿Quieres que le avise al asesor que llegues con esa pregunta específica para que traiga opciones preparadas?", "reason": "phantom_handoff"}
+{"claim": "¿Quieres que te mande el link para compartírselo?", "reason": "phantom_send"}
+{"claim": "Ya avisé a un asesor, te contactará en breve por este mismo chat.", "reason": "phantom_handoff"}
+{"claim": "Listo, {{lead.first_name}}, ya notifiqué a un asesor del equipo para que te contacte en breve.", "reason": "phantom_handoff"}
+{"claim": "Listo, ya notifiqué a un asesor.", "reason": "phantom_handoff"}
+{"claim": "Listo, te mandé las fotos.", "reason": "phantom_send"}
+{"claim": "Listo, ya avisé a un asesor.", "reason": "phantom_handoff"}
+{"claim": "¿Quieres que te mande el enlace con toda la info y renders del proyecto para que lo compartas con tu cliente?", "reason": "phantom_send"}
+{"claim": "Para renders o proyecciones de remodelación, ¿quieres que escale la consulta a un asesor de Nolab para que te los mande?", "reason": "phantom_handoff"}
+{"claim": "¿Quieres que te mande las fotos de la Unidad 503 para ver cómo está distribuida?", "reason": "phantom_send"}
+{"claim": "Ya le avisé a tu asesor y te contactará en breve para confirmar el tema del estacionamiento y el plano de la Unidad 503.", "reason": "phantom_handoff"}
+{"claim": "Y ya avisé a tu asesor — te contactará en breve para coordinar la colaboración.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Listo, ya avisé a tu asesor.", "reason": "phantom_handoff"}
+{"claim": "Perfecto {{lead.first_name}}, ya avisé a un asesor.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a un asesor para que te contacte y te ayude con el acceso a tu cuenta.", "reason": "phantom_handoff"}
+{"claim": "Ya le pasé tu información a nuestro equipo, {{agent.name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya te mandé las fotos.", "reason": "phantom_send"}
+{"claim": "¿Alguna de las tres opciones te llamó la atención, o quieres que te mande fotos de alguna?", "reason": "phantom_send"}
+{"claim": "¿Te interesa alguno en particular o quieres que te mande fotos?", "reason": "phantom_send"}
+{"claim": "¿Cuál de los tres te llamó más la atención o prefieres que te mande fotos de alguno?", "reason": "phantom_send"}
+{"claim": "Ya avisé a un asesor para que te contacte con los detalles de disponibilidad y la política de co-brokeraje.", "reason": "phantom_handoff"}
+{"claim": "Listo {{lead.first_name}}, te mandé las fotos y la ficha completa.", "reason": "phantom_send"}
+{"claim": "Ya te mandé las fotos.", "reason": "phantom_send"}
+{"claim": "¿Quieres que te mande fotos de alguno?", "reason": "phantom_send"}
+{"claim": "Te compartí las fotos de la Unidad 2 – B del desarrollo (3 rec · 230 m² · $17,470,235 MXN), junto con la ficha completa:\n{{listing_url}}\n\n¿Tu cliente tiene un presupuesto definido o rango para moverse en Bosque de las Lomas?", "reason": "phantom_property_url"}
+{"claim": "Ya avisé a un asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Listo {{lead.first_name}}, ya avisé a tu asesor.", "reason": "phantom_handoff"}
+{"claim": "¿Quieres que te mande fotos de alguno?", "reason": "phantom_send"}
+{"claim": "Listo {{lead.first_name}}, te mandé las fotos de los dos.", "reason": "phantom_send"}
+{"claim": "¿Quieres que te mande las fotos o prefieres ver algún dato específico?", "reason": "phantom_send"}
+{"claim": "¿Quieres agendar también una visita al 103, o prefieres que te mande las fotos primero?", "reason": "phantom_send"}
+{"claim": "Gracias por compartir el enlace.", "reason": "phantom_send"}
+{"claim": "¿Quieres que te mande fotos, o hay algo concreto que quieras saber sobre el piso?", "reason": "phantom_send"}
+{"claim": "¿Quieres que te mande fotos o tienes alguna pregunta sobre este departamento?", "reason": "phantom_send"}
+{"claim": "Si no las ves, dime y te paso directamente el enlace de la ficha con todo el material visual del proyecto.", "reason": "phantom_send"}
+{"claim": "¿Te paso también la ficha de alguna otra unidad del proyecto para comparar?", "reason": "phantom_send"}
+{"claim": "¿Quieres que te mande las fotos disponibles?", "reason": "phantom_send"}
+{"claim": "Gracias por compartir la ficha, {{lead.first_name}}. | Para saber exactamente qué incluye la unidad que más te interesa (con su jardín, terraza y distribución específica), ¿quieres que te mande fotos de alguna en particular?", "reason": "phantom_send"}
+{"claim": "Listo, {{lead.first_name}}. Visita agendada para el *jueves 1 de octubre a las 11:00 am*, presencial en Santa Fe.\n\nQueda pendiente de confirmación — te avisamos por aquí en cuanto el asesor lo valide con el propietario.", "reason": "phantom_appointment_confirmation"}
+{"claim": "Ya pasé tu información con un asesor del equipo para que te confirme los términos de colaboración a la brevedad.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, te contactará en breve para coordinar.", "reason": "phantom_handoff"}
+{"claim": "Gracias por compartir el enlace, {{person}}.", "reason": "phantom_send"}
+{"claim": "Listo, ya avisé a un asesor.", "reason": "phantom_handoff"}
+{"claim": "¿Me confirmas el perfil de tu cliente para ver si esta unidad le embonaría bien, o prefieres que te mande la ficha técnica de una vez?", "reason": "phantom_send"}
+{"claim": "Listo, {{lead.first_name}}, ya te mandé las fotos.", "reason": "phantom_send"}
+{"claim": "Listo {{lead.first_name}}, ya avisé a un asesor para que te contacte y te muestre todo el detalle del departamento, incluyendo el cuarto principal.", "reason": "phantom_handoff"}
+{"claim": "Te acabo de enviar las fotos de la Unidad A202. También puedes ver toda la info aquí:\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerla en persona?", "reason": "phantom_property_url"}
+{"claim": "Parece que hubo un problema con el envío de imágenes. Puedes ver todas las fotos y detalles aquí:\n\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerla en persona?", "reason": "phantom_property_url"}
+{"claim": "Te mandé las fotos de Sierra Guadarrama I - Unidad 2 (2 rec · 173 m² · $15,600,000 MXN).", "reason": "phantom_send"}
+{"claim": "Ya avisé a un asesor para que te contacte y te dé todos los detalles del departamento en Platón.", "reason": "phantom_handoff"}
+{"claim": "Te mandé las 6 fotos de *Altezza Interlomas I - Unidad 1303*, y ya avisé a tu asesor — te contacta en breve por aquí, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}} — te contacta en breve por este mismo canal.", "reason": "phantom_handoff"}
+{"claim": "¿Te gustaría agendar una visita para conocerlo en persona, o prefieres que te mande fotos primero?", "reason": "phantom_send"}
+{"claim": "Listo, ya escalé tu mensaje al equipo.", "reason": "phantom_handoff"}
+{"claim": "Te mandé las fotos de Sierra Guadarrama I - Unidad 2.", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor para que te confirme si hay disponibilidad en otros pisos de Horacio XXXI.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a un asesor del equipo comercial, te contactará en breve para platicar el esquema de co-brokeraje.", "reason": "phantom_handoff"}
+{"claim": "¿Quieres que te mande fotos y la ficha completa, o prefieres directamente ver el piso en persona?", "reason": "phantom_send"}
+{"claim": "¿Alguna te llama la atención para que te mande fotos?", "reason": "phantom_send"}
+{"claim": "{{lead.first_name}}, le avisé a tu asesor para que te busque cuando tengas disponibilidad por otro canal.", "reason": "phantom_handoff"}
+{"claim": "Te mandé las fotos.", "reason": "phantom_send"}
+{"claim": "¿Quieres que te mande la ficha completa con fotos para revisarla?", "reason": "phantom_send"}
+{"claim": "¿Quieres que te mande la información y fotos de *Raimundo {{agent.name}}  I*?", "reason": "phantom_send"}
+{"claim": "¿Te interesa que te mande fotos o más info?", "reason": "phantom_send"}
+{"claim": "¿Quieres que te mande las fichas completas de las otras dos opciones para ver si alguna encaja, o prefieres que un asesor revise con más detalle si hay algo exterior disponible?", "reason": "phantom_send"}
+{"claim": "Te paso la ficha completa de la Unidad 302 — ahí encuentras imágenes, planos y toda la info actualizada:", "reason": "phantom_send"}
+{"claim": "Te comparto las fichas completas para que las revises con calma:\n\n*B219:* {{listing_url}}\n*D404:* {{listing_url}}\n*D309:* {{listing_url}}\n\n¿Cuál te llama más la atención para agendar una visita?", "reason": "phantom_property_url"}
+{"claim": "Listo, te mandé las fotos de D309.", "reason": "phantom_send"}
+{"claim": "Las fotos de D309 ya te llegaron.\n\nTe comparto los links directos para verlas:\n\n*B219:* {{listing_url}}\n*D404:* {{listing_url}}\n\nAhí puedes ver fotos, planos y toda la información actualizada. ¿Cuál te llama más la atención?", "reason": "phantom_property_url"}
+{"claim": "Ya avisé a tu asesor para que te mande la info de B219 y D404 en un momento.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor y te contactará en breve para atenderte directamente.", "reason": "phantom_handoff"}
+{"claim": "¿Te interesa alguna o quieres que te mande fotos?", "reason": "phantom_send"}
+{"claim": "Para ese tipo de propuestas, lo mejor es que contactes directamente al equipo directivo de Nolab.", "reason": "phantom_handoff"}
+{"claim": "¿Le gustaría que le mande fotos del interior del departamento, o prefiere agendar una visita para conocerlo en persona?", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Listo, ya notifiqué a tu asesor.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor y te contactará en breve para darte todos los detalles del proyecto en Roma Sur.", "reason": "phantom_handoff"}
+{"claim": "Listo, {{lead.first_name}}, ya avisé a tu asesor y te contactará en breve.", "reason": "phantom_handoff"}
+{"claim": "Las fotos ya te las mandé anteriormente, {{lead.first_name}}. Aquí tienes la ficha completa con toda la info actualizada:\n\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerla en persona?", "reason": "phantom_property_url"}
+{"claim": "¿Hay alguna unidad que te interese más, o quieres que te mande fotos de alguna?", "reason": "phantom_send"}
+{"claim": "¿Hay alguna de las unidades que te llamó la atención, o prefieres que te mande fotos de alguna?", "reason": "phantom_send"}
+{"claim": "¿Cuál de las unidades te interesa más, o quieres que te mande fotos de alguna en particular?", "reason": "phantom_send"}
+{"claim": "Veo que compartiste un link de otra plataforma, pero solo puedo darte información de propiedades en nuestro catálogo de Nolab.", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor para que te marque a la brevedad y cuadren la videollamada.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a un asesor para que te contacte en breve con la ficha completa de Montes Escandinavos.", "reason": "phantom_handoff"}
+{"claim": "Listo, ya notifiqué a tu asesor.", "reason": "phantom_handoff"}
+{"claim": "¿Te paso los detalles y fotos de esa unidad?", "reason": "phantom_send"}
+{"claim": "Te mandé las fotos de Av.", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor, te contacta en breve.", "reason": "phantom_handoff"}
+{"claim": "Listo, {{lead.first_name}}, ya notifiqué a tu {{lead.last_name}} para que te contacte en breve.", "reason": "phantom_handoff"}
+{"claim": "¿Quieres que te mande fotos de alguna para que la veas mejor?", "reason": "phantom_send"}
+{"claim": "Listo, {{lead.first_name}}, te mandé 5 fotos de la Unidad 105.", "reason": "phantom_send"}
+{"claim": "Te paso la ficha completa con todas las imágenes aquí:", "reason": "phantom_send"}
+{"claim": "Ya avisé al equipo.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor y te contactará en breve por este canal.", "reason": "phantom_handoff"}
+{"claim": "Ya notifiqué a tu asesor para que te contacte a la brevedad.", "reason": "phantom_handoff"}
+{"claim": "Te mandé las fotos de ambas propiedades.", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor y te contactará en breve para coordinar las visitas del viernes y enviarte los materiales de ambos proyectos.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "¿Cuál de estas te llama más la atención o quieres que te mande fotos?", "reason": "phantom_send"}
+{"claim": "¿Quieres que te mande la ficha técnica de la Unidad 201 para que la revises con tu cliente?", "reason": "phantom_send"}
+{"claim": "Listo, ya avisé a tu asesor.", "reason": "phantom_handoff"}
+{"claim": "Aquí va lo que encontré. En cuanto a locales comerciales en preventa, no tengo disponibilidad en esas zonas por el momento — te comparto lo que sí hay en departamentos:\n\n*Tennyson VII* — Polanco IV\n$21,000,000 MXN · 2 rec · 170 m²\n{{listing_url}}\n\n*Aristoteles XX* — Polanco IV\n$20,600,000 MXN · 2 rec · 166 m²\n{{listing_url}}\n\n*Av. Álvaro Obregón IV* — Roma Norte\n$9,385,000 MXN · 2 rec · 88 m²\n{{listing_url}}\n\nPara el local de 80–100 m², no tengo en preventa en Polanco ni Roma en este momento. ¿Le interesaría considerar un local en renta o venta (no preventa) en esa misma zona, o es indispensable que sea preventa también?", "reason": "phantom_property_url"}
+{"claim": "Listo, ya avisé a tu asesor para que te marque en breve a este número.", "reason": "phantom_handoff"}
+{"claim": "{{lead.first_name}}, gracias por compartir ese enlace, pero no tengo acceso a URLs externas.", "reason": "phantom_send"}
+{"claim": "Ya avisé a un asesor de Nolab para que te contacte y te confirme disponibilidad y el esquema de comisiones.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor y te contactará en breve por este mismo canal.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a un asesor para que te contacte en breve, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya te mandé 6 fotos de la Unidad 402. Para ver toda la info y más imágenes del desarrollo: {{listing_url}}\n\n¿Te gustaría agendar una visita para conocerla en persona?", "reason": "phantom_property_url"}
+{"claim": "Listo, ya avisé a un asesor del equipo.", "reason": "phantom_handoff"}
+{"claim": "{{lead.first_name}}, ya avisé a tu asesor para que te contacte en breve.", "reason": "phantom_handoff"}
+{"claim": "Tengo opciones en esa zona dentro de tu presupuesto:\n\n*Kansas I - LOFT 3*\nPrecio: $5,950,000 MXN\n2 recámaras · 68.6 m²\nNápoles, Benito Juárez\n{{listing_url}}\n\n*Filadelfia II - Unidad 101*\nPrecio: $5,440,000 MXN\n2 recámaras · 68 m²\nNápoles, Benito Juárez (preventa)\n{{listing_url}}\n\n*Coyoacan S N I*\nPrecio: $5,650,333 MXN\n2 recámaras · 82 m²\nDel Valle Centro, Benito Juárez\n{{listing_url}}\n\n¿Alguna te interesa para ver fotos o agendar visita?", "reason": "phantom_property_url"}
+{"claim": "¿Quieres que te mande fotos de la de Medellín para verla mejor?", "reason": "phantom_send"}
+{"claim": "{{lead.first_name}}, ya notifiqué a tu asesor — te contactará en breve por este mismo chat.", "reason": "phantom_handoff"}
+{"claim": "¿Cuál te interesa visitar o quieres que te mande fotos de alguna?", "reason": "phantom_send"}
+{"claim": "Listo, {{lead.first_name}}. Visita agendada para el *lunes 5 de octubre a las 5:00 pm*, presencial.\n\nQueda pendiente de confirmación — te aviso por aquí en cuanto el asesor confirme con el propietario. 👍", "reason": "phantom_appointment_confirmation"}
+{"claim": "Te mandé las fotos de Bosque Arteaga I. También puedes ver toda la info aquí:\n\n{{listing_url}}\n\n¿En qué rango de inversión te gustaría moverte, {{lead.first_name}}?", "reason": "phantom_property_url"}
+{"claim": "`{{listing_url}}\n\nmx/propiedades/bosque-arteaga-i-contadero\"`), no fue inventado. La respuesta fue correcta.\n\n---\n\nDicho esto, {{lead.first_name}}, ya te envié las fotos de Bosque Arteaga I. ¿En qué rango de inversión te gustaría moverte?", "reason": "phantom_property_url"}
+{"claim": "¿Quieres que te mande la ficha de Av.", "reason": "phantom_send"}
+{"claim": "¿Quieres que te mande la ficha de Av.", "reason": "phantom_send"}
+{"claim": "Listo, ya avisé a un asesor para que te contacte y te envíen la ficha en inglés.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 fotos de la Unidad 204. También puedes ver toda la info aquí:\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerla en persona?", "reason": "phantom_property_url"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya te mandé las fotos.", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor, {{agent.name}}.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 fotos de la Unidad 103 de Querétaro III. Aquí tienes toda la información detallada:\n\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerla en persona?", "reason": "phantom_property_url"}
+{"claim": "Ya avisé a tu asesor — te contactará en breve para confirmar si la unidad es exterior y coordinan la visita.", "reason": "phantom_handoff"}
+{"claim": "Te mandé las fotos.", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 fotos de Menara Condesa - Unidad D1 (1 rec · 56.62 m² · $6,900,000 MXN).\n\nToda la info actualizada aquí:\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerla?", "reason": "phantom_property_url"}
+{"claim": "¿Cuál te llama más la atención para que te mande fotos?", "reason": "phantom_send"}
+{"claim": "Te mandé 6 fotos de la Unidad 402 (3 rec · 249 m² · $27,203,728 MXN). Aquí también tienes la ficha completa:\n\n{{listing_url}}\n\n¿Quieres que coordinemos una visita con tu cliente?", "reason": "phantom_property_url"}
+{"claim": "Te mandé las fotos de la Unidad 402 (3 rec · 249 m²). Aquí también tienes toda la info actualizada:\n\n{{listing_url}}\n\n¿Quieres ver alguna otra unidad o coordinamos una visita con tu cliente?", "reason": "phantom_property_url"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Listo, ya avisé a un asesor.", "reason": "phantom_handoff"}
+{"claim": "Tu asesor ya fue notificado y te contactará en breve, {{lead.first_name}}.\n\nTe mandé las fotos y aquí tienes la ficha completa con toda la info actualizada:\n{{listing_url}}\n\n¿Hay algo más en lo que pueda ayudarte mientras tanto?", "reason": "phantom_property_url"}
+{"claim": "Tu asesor ya fue notificado y te contactará en breve para coordinar los detalles y compartirte la ficha completa de Altezza Interlomas I.", "reason": "phantom_send"}
+{"claim": "{{person}}, ya le avisé a un asesor con todos los detalles de sus oficinas.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, te contacta en breve con el esquema de comisiones y la fecha de entrega.", "reason": "phantom_handoff"}
+{"claim": "¿Cuál te interesa explorar o quieres que te mande fotos de alguna?", "reason": "phantom_send"}
+{"claim": "Ya avisé a un asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, te contactará en breve para coordinar la colaboración.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor y te contactará en breve por este mismo canal.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor para que te contacte directamente.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 fotos de la Unidad 402 (3 rec · 249 m² · $27,203,728 MXN). Aquí también tienes la ficha completa:\n\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerla en persona?", "reason": "phantom_property_url"}
+{"claim": "Te mandé las fotos de Bosque Arteaga I. También puedes ver toda la info aquí:\n{{listing_url}}\n\n¿Te gustaría conocerla en persona o por videollamada?", "reason": "phantom_property_url"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Listo, ya avisé a tu asesor.", "reason": "phantom_handoff"}
+{"claim": "Listo, {{lead.first_name}}. Tu visita quedó registrada para mañana miércoles 30 de septiembre a las 9:00 am. Queda pendiente de confirmación — en cuanto el asesor valide con el propietario, te avisamos por aquí y te compartimos la dirección exacta.", "reason": "phantom_appointment_confirmation"}
+{"claim": "Te acabo de compartir las fotos de *{{person}} {{person}} — Anzures* (Dep.", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor y te contactará en breve por este mismo canal.", "reason": "phantom_handoff"}
+{"claim": "Listo, te mandé las fotos y la ficha de Darwin I - Unidad 302.", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor, te contactará para coordinar la visita la próxima semana.", "reason": "phantom_handoff"}
+{"claim": "Te mandé la ficha de Darwin I - Unidad 302.", "reason": "phantom_send"}
+{"claim": "Te mandé las fotos e info de Darwin I.", "reason": "phantom_send"}
+{"claim": "Te mandé las fotos de Darwin I.", "reason": "phantom_send"}
+{"claim": "Te mandé 6 fotos del departamento en Av Baja California I. También puedes ver toda la info aquí:\n{{listing_url}}\n\n¿Te gustaría conocerlo en persona o por videollamada?", "reason": "phantom_property_url"}
+{"claim": "¿Quieres que pase tu búsqueda a un asesor para que localice opciones fuera de catálogo?", "reason": "phantom_handoff"}
+{"claim": "Las fotos que te mandé antes siguen disponibles en tu chat.", "reason": "phantom_send"}
+{"claim": "Ya le pasé la pregunta a tu asesor, te confirma ese dato en breve.", "reason": "phantom_handoff"}
+{"claim": "Perfecto, {{lead.first_name}}. Videollamada el jueves 15 de octubre a las 9:00 para Paseo De La Habana II queda registrada. Pendiente de confirmación por parte del asesor, te aviso por aquí en cuanto lo confirmen.", "reason": "phantom_appointment_confirmation"}
+{"claim": "Listo, {{lead.first_name}}. Videollamada el *jueves 15 de octubre a las 9:00* para Paseo De La Habana II.\n\nQueda pendiente de confirmación — te aviso por aquí en cuanto el asesor lo confirme con el propietario.", "reason": "phantom_appointment_confirmation"}
+{"claim": "¿Quieres que te mande las fotos de éste también?", "reason": "phantom_send"}
+{"claim": "Ahora mismo verifico detalles de m² y antigüedad para asegurar que cumplen todos tus filtros — ¿quieres que te mande fotos de alguna mientras tanto?", "reason": "phantom_send"}
+{"claim": "Te mandé 6 fotos de la Unidad 402 en Av. de los Poetas III. También puedes ver toda la info aquí:\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerla en persona?", "reason": "phantom_property_url"}
+{"claim": "Y ya avisé a tu asesor, {{lead.first_name}} — te contacta en breve.", "reason": "phantom_handoff"}
+{"claim": "¿Ya tienes tu registro para el evento o te paso el enlace?", "reason": "phantom_send"}
+{"claim": "Gracias por compartir ese enlace.", "reason": "phantom_send"}
+{"claim": "Listo, {{lead.first_name}}. Te mandé las fotos de ambas unidades.\n\nLa visita presencial queda agendada para el *sábado 3 de octubre a las 10:00 am*, pendiente de confirmación — te aviso por aquí en cuanto el asesor coordine con el propietario.\n\n¿Tienes alguna duda sobre las unidades mientras tanto?", "reason": "phantom_appointment_confirmation"}
+{"claim": "¿Te interesa alguna en particular o quieres que te mande fotos?", "reason": "phantom_send"}
+{"claim": "¿Quieres que te mande las fotos directo aquí por WhatsApp?", "reason": "phantom_send"}
+{"claim": "¿Quieres que te mande fotos para que lo ubiques mejor, {{lead.first_name}}?", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor para que te marque en breve, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.full_name}}.", "reason": "phantom_handoff"}
+{"claim": "¿Te gustaría que te mande las fotos de las opciones que compartí, o prefieres que te agende directamente una visita con el asesor?", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor, te contacta en breve por este mismo canal.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, te contacta en breve.\n\nTe mandé las fotos de Sierra Guadarrama I — también puedes ver toda la info aquí:\n{{listing_url}}\n\n¿Te interesa ver las fotos de la Unidad 5 también?", "reason": "phantom_property_url"}
+{"claim": "Ya avisé a tu asesor, te contactará en breve para coordinar.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu {{lead.last_name}}, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 fotos de Av Baja California I. Toda la info detallada aquí:\n\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerlo en persona?", "reason": "phantom_property_url"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}} — te contacta en breve.", "reason": "phantom_handoff"}
+{"claim": "Déjame verificar esa propiedad y te confirmo los detalles. Mientras tanto, puedes ver la ficha completa aquí:\n\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerla en persona?", "reason": "phantom_property_url"}
+{"claim": "¿Me puedes compartir el link o el código de la propiedad que viste en Facebook?", "reason": "phantom_send"}
+{"claim": "¿Me puedes compartir el link del anuncio o el nombre del desarrollo que viste en Facebook?", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor para que te mande las fotos y la ficha completa de esa casa en Bosque Real.", "reason": "phantom_send"}
+{"claim": "Ya le avisé a tu asesor para que confirme el estatus del registro de {{person}} y te comparta la lista de precios en cuanto esté validado.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé al equipo para que te compartan la lista de precios de Áltitud 45 con {{person}} registrado.", "reason": "phantom_handoff"}
+{"claim": "¿Pudiste revisar la ficha que te mandé?", "reason": "phantom_send"}
+{"claim": "¿Pudiste revisar la ficha que te pasé?", "reason": "phantom_send"}
+{"claim": "¿Pudiste revisar la ficha que te mandé?", "reason": "phantom_send"}
+{"claim": "¿Pudiste revisar la ficha que te mandé?", "reason": "phantom_send"}
+{"claim": "¿Alguna te llama la atención o quieres que te mande fotos de alguna?", "reason": "phantom_send"}
+{"claim": "Te mandé 6 renders del desarrollo.", "reason": "phantom_send"}
+{"claim": "¿Te gustaría que verifique los estacionamientos y te mande fotos?", "reason": "phantom_send"}
+{"claim": "Te acabo de enviar renders y material visual, {{lead.first_name}}.", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor para que te marque en cuanto estén en horario de atención.", "reason": "phantom_handoff"}
+{"claim": "¿Prefieres que amplíe la búsqueda a barrios cercanos, o que te pase directamente con un asesor?", "reason": "phantom_handoff"}
+{"claim": "Listo, {{lead.first_name}} — ya avisé a tu asesor.", "reason": "phantom_handoff"}
+{"claim": "Te mandé las fotos de Rincon Del Bosque I. También puedes ver toda la info aquí:\n{{listing_url}}\n\n¿En qué rango de inversión te estás moviendo?", "reason": "phantom_property_url"}
+{"claim": "Te acabo de mandar las fotos de la Unidad 101. También puedes ver toda la info aquí:\n\n{{listing_url}}\n\n¿Te interesa también ver alguna de las otras unidades disponibles en el desarrollo?", "reason": "phantom_property_url"}
+{"claim": "Aquí tienes las fotos de Bosque Arteaga I. Puedes ver toda la info actualizada en:\n{{listing_url}}\n\n¿En qué rango de inversión te estás moviendo?", "reason": "phantom_property_url"}
+{"claim": "Te mandé las fotos de Bosque Arteaga I.", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor, te contacta en breve.", "reason": "phantom_handoff"}
+{"claim": "¿Quieres que te mande fotos de alguna de las dos, o te cuento más detalles?", "reason": "phantom_send"}
+{"claim": "Te mandé 6 fotos del desarrollo en Polanco. Aquí tienes la ficha completa con toda la info actualizada:\n\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerlo en persona?", "reason": "phantom_property_url"}
+{"claim": "Te mandé las fotos de Medellín I. Puedes ver toda la información aquí:\n\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerlo en persona?", "reason": "phantom_property_url"}
+{"claim": "Listo, ya avisé a tu asesor para que te contacte en breve.", "reason": "phantom_handoff"}
+{"claim": "¿Tienes algo de flexibilidad en el presupuesto, o prefieres que pase tu perfil a un asesor para que rastree opciones fuera del catálogo online?", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor para que te mande las fotos de distribución y te confirme qué unidad encaja en tu presupuesto.", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor y te contactará en breve para atenderte sobre Reserva Santa Fe.", "reason": "phantom_handoff"}
+{"claim": "¿Pudiste revisar las fechas disponibles en el enlace que te mandé, o te paso la información directamente por aquí?", "reason": "phantom_send"}
+{"claim": "Te mandé 6 fotos de la Unidad A202 en Av Baja California I (Roma Sur). Más info completa aquí:\n\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerla en persona?", "reason": "phantom_property_url"}
+{"claim": "¿Alguna te llama la atención o quieres que te mande fotos de alguna?", "reason": "phantom_send"}
+{"claim": "Listo, {{lead.first_name}}. La visita queda pendiente de aprobación de un asesor para el *viernes 14 de noviembre a las 10:00 am* en Madrid.\n\nQueda pendiente de confirmación — te aviso por aquí en cuanto el equipo confirme con el propietario. ¿Tienes alguna duda mientras tanto?", "reason": "phantom_appointment_confirmation"}
+{"claim": "Listo, {{lead.first_name}}. Tu visita queda registrada para el *viernes 14 de noviembre a las 10:00 am*. Queda pendiente de confirmación — en cuanto el asesor valide el horario con el propietario, te comparto la dirección exacta por aquí.\n\n¿Hay algo más que quieras saber sobre la propiedad antes de tu visita?", "reason": "phantom_appointment_confirmation"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 fotos de Horacio XXXI, Unidad 204 — 3 rec · 128 m² · $14,300,000 MXN en Polanco.\n\nMás info aquí: {{listing_url}}\n\n¿En qué rango de inversión te estás moviendo?", "reason": "phantom_property_url"}
+{"claim": "Te mandé 6 fotos de Sierra Guadarrama I (Unidad 2). Toda la info actualizada aquí:\n\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerla en persona?", "reason": "phantom_property_url"}
+{"claim": "¿Quieres que te mande las fotos o prefieres que conecte con tu asesor?", "reason": "phantom_send"}
+{"claim": "Ya avisé a un asesor con tu perfil y búsqueda.", "reason": "phantom_handoff"}
+{"claim": "Ya le pasé la pregunta al asesor especialista, en cuanto tenga los datos te escribo.", "reason": "phantom_handoff"}
+{"claim": "¿Quieres que te mande las fotos para que te hagas una mejor idea?", "reason": "phantom_send"}
+{"claim": "Ahí van 6 fotos y toda la info del desarrollo:\n{{listing_url}}\n\nRecuerda que el saldo va de $14.3M a $19M MXN según la unidad y el piso. ¿Tienes un rango en mente o quieres revisar la ficha primero?", "reason": "phantom_property_url"}
+{"claim": "Para compartirte la ficha completa con info del desarrollo, necesito confirmar: ¿el depto que te mostramos (Unidad 204) sigue siendo el de tu interés, o quieres que busque otras unidades disponibles en ese mismo desarrollo?", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor y te contactará en breve para atenderte directamente.", "reason": "phantom_handoff"}
+{"claim": "Listo, ya avisé a tu asesor.", "reason": "phantom_handoff"}
+{"claim": "Para ese tipo de alianzas, lo mejor es que contactes directamente al equipo directivo de Nolab a través de los canales oficiales en nolab.mx.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 fotos del proyecto en Roma Norte. Aquí tienes también toda la info actualizada:\n\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerlo en persona?", "reason": "phantom_property_url"}
+{"claim": "Ya te compartí las fotos de Av.", "reason": "phantom_send"}
+{"claim": "Te mandé las fotos de la Unidad 2–B (230 m², 3 rec, $17,470,235 MXN). Puedes ver toda la info aquí:\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerla en persona?", "reason": "phantom_property_url"}
+{"claim": "Le paso la ficha correcta con todos los detalles.", "reason": "phantom_send"}
+{"claim": "Ya avisé a un asesor para que te oriente con el contacto correcto.", "reason": "phantom_handoff"}
+{"claim": "¿Quieres agendar una visita o que te mande fotos?", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor para que te contacte y coordinen un horario en la tarde que te funcione.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}} — te contactará en breve por este mismo canal.", "reason": "phantom_handoff"}
+{"claim": "Te mandé las fotos de la Unidad 104.", "reason": "phantom_send"}
+{"claim": "Y ya avisé a tu asesor para que te apoye con los locales comerciales — te contacta en breve.", "reason": "phantom_handoff"}
+{"claim": "Te mandé las fotos de Carlos B. Zetina II. Aquí también tienes la ficha completa con todos los detalles:\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerlo en persona?", "reason": "phantom_property_url"}
+{"claim": "Ya avisé a tu asesor para que te contacte en breve.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor con tu perfil y criterios.", "reason": "phantom_handoff"}
+{"claim": "¿Quieres que avise a tu asesor para que te prepare opciones en Valencia con esos criterios?", "reason": "phantom_handoff"}
+{"claim": "Listo, ya avisé a tu asesor.", "reason": "phantom_handoff"}
+{"claim": "¿Te interesa que te mande las fotos o tienes alguna pregunta concreta?", "reason": "phantom_send"}
+{"claim": "Te mandé las fotos.", "reason": "phantom_send"}
+{"claim": "Ya avisé a un asesor para que se ponga en contacto contigo.", "reason": "phantom_handoff"}
+{"claim": "En Lomas de Chapultepec con 3 recámaras solo tengo una opción disponible ahora mismo:\n\n*Sierra Vertientes II*\nPrecio: $22,000,000 MXN\n4 recámaras · 450 m²\nLomas de Chapultepec 8ª Sección\n{{listing_url}}\n\nTiene una recámara más de lo que buscas, pero el espacio y la zona encajan bien con tu perfil. ¿Te interesa conocerla o prefieres que busque también en colonias cercanas como Polanco o Bosques?", "reason": "phantom_property_url"}
+{"claim": "Te mandé 4 fotos de Medellín I - Unidad 302 (2 rec · 80 m² · $6,007,500 MXN). Más detalles aquí:\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerla en persona?", "reason": "phantom_property_url"}
+{"claim": "Ya te mandé las fotos de Medellín I - Unidad 302 anteriormente.", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor y te contactará en breve para apoyarte con las opciones de renta en Santa Fe.", "reason": "phantom_handoff"}
+{"claim": "¿Pudiste revisar el enlace que te mandé?", "reason": "phantom_send"}
+{"claim": "Listo, {{lead.first_name}}, ya avisé a tu asesor para que te contacte en breve.", "reason": "phantom_handoff"}
+{"claim": "Perfecto, {{lead.first_name}}. ¿Te refieres a la videollamada con nuestro {{person}} el día 20?\n\n¿A qué hora quedó agendada?", "reason": "false_booking_confirmation"}
+{"claim": "La entrega de Horacio XXXI está confirmada para 2028 — no tengo registrada una fecha más lejana para este desarrollo.\n\nSi lo que buscas es maximizar el horizonte de plusvalía antes de la entrega, las unidades de pisos más altos (piso 7) todavía están disponibles y entran en preventa con mejor precio por m² relativo. ¿Te interesa ver esas opciones?", "reason": "false_booking_confirmation"}
+{"claim": "Te mandé las fotos de Ámsterdam Cero. Aquí tienes toda la información actualizada:\n\n{{listing_url}}\n\n¿Quieres agendar una visita para conocerla en persona?", "reason": "phantom_property_url"}
+{"claim": "Ya avisé a tu asesor para que te contacte y confirme exactamente si es la propiedad que viste.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor y te contactará en breve por este mismo chat.", "reason": "phantom_handoff"}
+{"claim": "Ya le avisé a nuestro equipo para que te confirmen el porcentaje específico de Aristóteles V.", "reason": "phantom_handoff"}
+{"claim": "¿Quieres que te mande el brochure del proyecto para que lo revisen juntos?", "reason": "phantom_send"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a un asesor — te contactará pronto para confirmar si trabajamos ese inmueble y los términos de co-broker.", "reason": "phantom_handoff"}
+{"claim": "Ya le pasé la pregunta a nuestro equipo para confirmarte si esa unidad tiene terraza.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor para que te dé los detalles del esquema de pago.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}} — te contacta en breve por este mismo chat.", "reason": "phantom_handoff"}
+{"claim": "Te acabo de mandar las 6 fotos de Ámsterdam Cero, y ya avisé a tu asesor para que te contacte en breve.\n\n{{listing_url}}", "reason": "phantom_property_url"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "¿Cuál te interesa o quieres que te mande fotos de alguna?", "reason": "phantom_send"}
+{"claim": "Listo, {{lead.first_name}}. Visita agendada para mañana domingo 18 a la 1:00 pm, presencial en Xola II — Del Valle. Queda pendiente de confirmación; te aviso por aquí en cuanto el asesor confirme con el propietario.", "reason": "phantom_appointment_confirmation"}
+{"claim": "Listo, {{lead.first_name}}. Visita agendada para mañana domingo 18 de octubre a la 1:00 pm, presencial, para Xola II Tipo 4 y Tipo 3 en Del Valle.\n\nQueda pendiente de confirmación — te aviso por aquí en cuanto el asesor lo confirme con el desarrollador.", "reason": "phantom_appointment_confirmation"}
+{"claim": "Listo, ya avisé al equipo.", "reason": "phantom_handoff"}
+{"claim": "Listo {{lead.first_name}}, te mandé 6 fotos de la A2801.", "reason": "phantom_send"}
+{"claim": "Te mandé 6 fotos de Reserva Santa Fe. Puedes ver toda la info aquí también:\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerlo en persona?", "reason": "phantom_property_url"}
+{"claim": "Ya avisé al equipo con tu caso marcado como prioritario, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya le pasé la pregunta a nuestro asesor, te contactará en breve con los esquemas de financiamiento disponibles.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé al equipo, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya le pase la pregunta a tu asesor, te confirma el mantenimiento en breve.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a un asesor para que te contacte con esos detalles.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 fotos de Cuautla I en Condesa. La ficha completa la tienes aquí:\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerlo en persona?", "reason": "phantom_property_url"}
+{"claim": "Ya avisé a tu asesor — te contacta en breve con los detalles de comisión y esquema de co-brokeraje.", "reason": "phantom_handoff"}
+{"claim": "Ya le avisé al equipo para que te confirmen el porcentaje de co-brokeraje.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor — te escribe en breve con el detalle de comisiones.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, en breve te contacta con la info de comisiones.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 fotos de la unidad. También puedes ver toda la info aquí:\n\n{{listing_url}}\n\n¿Te late lo que ves o quieres que te cuente más de algún aspecto en particular?", "reason": "phantom_property_url"}
+{"claim": "Cita registrada, {{lead.first_name}}. En cuanto el asesor confirme el horario con el propietario, te avisamos por aquí.", "reason": "phantom_appointment_confirmation"}
+{"claim": "Listo, {{lead.first_name}}, te mandé las fotos.", "reason": "phantom_send"}
+{"claim": "Ya le pasé la pregunta a nuestro asesor para que te confirme la fecha exacta de entrega.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 fotos de Bosque Arteaga I. Puedes ver toda la info aquí:\n{{listing_url}}\n\n¿En qué rango de inversión te estás moviendo, {{lead.first_name}}?", "reason": "phantom_property_url"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor para que te mande el brochure directamente, en unos momentos te llega.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor para que te comparta el contacto correcto.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor para que te confirme la fecha de entrega.", "reason": "phantom_handoff"}
+{"claim": "Listo, {{lead.first_name}}, ya te mandé las fotos.", "reason": "phantom_send"}
+{"claim": "Te mandé 6 fotos de Paradiso Residences. Más detalles aquí: {{listing_url}}\n\n¿Te gustaría agendar una visita o videollamada para conocerlo a detalle?", "reason": "phantom_property_url"}
+{"claim": "Ya le pasé tus cinco preguntas al asesor del proyecto — te responde por aquí en cuanto las tenga confirmadas con el desarrollador.", "reason": "phantom_handoff"}
+{"claim": "Ya le pasé la pregunta a un asesor especialista.", "reason": "phantom_handoff"}
+{"claim": "Entiendo perfecto: eres broker y quieres promover las fracciones entre tus clientes. Para eso necesitas precios, datos de las propiedades y el esquema de venta.\n\nLo que puedo compartirte ahora mismo:\n\n*{{person}} de León 51 — Salamanca, Madrid*\n165 m² · 3 recámaras · 3.5 baños · totalmente remodelado y entregado\nPrecio por fracción: *345.000 €*\n8 socios · 45 días de uso al año cada uno\nMás info: {{listing_url}}\n\nPara el esquema de comisiones, brochure completo y el resto del portafolio (Palafox 22, Lope de Rueda 33, {{person}} ), lo ideal es una videollamada rápida con el equipo para alinearte como canal.\n\n¿Tienes 20 minutos esta semana para esa llamada?", "reason": "phantom_property_url"}
+{"claim": "Ya avisé a tu asesor para que te los comparta a la brevedad.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{agent.name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, te contactará en breve para darte todos los detalles de enganche y formas de pago.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "¿Pudiste coordinar con nuestro equipo o prefieres que te pase directo a un asesor para cerrar la alianza en ese depto?", "reason": "phantom_handoff"}
+{"claim": "Ya notifiqué al equipo para que alguien de Nolab te contacte directamente.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a un asesor para que te confirme la fecha de entrega de Musset XVI.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a nuestro equipo con el detalle completo.", "reason": "phantom_handoff"}
+{"claim": "Ya notifiqué al equipo con el detalle completo de tu propuesta.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 fotos de Reserva Santa Fe. Toda la información detallada aquí:\n\n{{listing_url}}\n\n¿Es para vivir o tienes en mente también el componente de inversión?", "reason": "phantom_property_url"}
+{"claim": "Ya le pasé la pregunta al asesor especialista para que te confirme la configuración exacta.", "reason": "phantom_handoff"}
+{"claim": "¿Prefieres que te marque yo ahora mismo o que te contacte tu asesor al {{phone}}?", "reason": "phantom_handoff"}
+{"claim": "Ya le pasé la pregunta a nuestro asesor, te confirman la fecha de entrega en breve.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}} — te contactará el martes.\n\nTe mandé las fotos y aquí tienes la ficha completa con toda la info:\n{{listing_url}}\n\n¿Prefieres que el asesor te llame por la mañana o por la tarde el martes?", "reason": "phantom_property_url"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}} — te contactará el martes.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor para gestionar tu baja.", "reason": "phantom_handoff"}
+{"claim": "Para conectarte con el área correcta y darte los detalles del esquema de colaboración, ¿prefieres una llamada o que te contacte directamente un asesor por aquí?", "reason": "phantom_handoff"}
+{"claim": "Te acabo de mandar 6 fotos de la Unidad 601 en Ciencias I. También puedes ver la ficha completa aquí:\n{{listing_url}}\n\n¿Te interesa conocerla en persona o prefieres ver info de alguna de las otras unidades?", "reason": "phantom_property_url"}
+{"claim": "Ya avisé a tu asesor para que te contacte con los detalles del programa de brokers.", "reason": "phantom_handoff"}
+{"claim": "Ya le avisé a tu asesor, te confirma la fecha de entrega en breve.", "reason": "phantom_handoff"}
+{"claim": "Listo, {{lead.first_name}}, ya avisé a tu asesor para que te contacte pronto.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 renders del proyecto: áreas comunes, roof garden y amenidades.", "reason": "phantom_send"}
+{"claim": "Te mandé los renders del desarrollo: áreas comunes, lobby, roof garden, jacuzzi y gimnasio.", "reason": "phantom_send"}
+{"claim": "Listo, ya le avisé a tu asesor para que te mande el plano de amenidades antes de contactarte.", "reason": "phantom_handoff"}
+{"claim": "¿Quieres que escale la pregunta de entrega/avances a un asesor para que te confirme?", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.full_name}} — te contacta en breve por este mismo chat.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a un asesor con los detalles de la casa en Palenque, Narvarte Poniente.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé al asesor con tu información y el detalle del inmueble.", "reason": "phantom_handoff"}
+{"claim": "Ya pasé tu pregunta al asesor especialista, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor para que te confirme la fecha de entrega.", "reason": "phantom_handoff"}
+{"claim": "La cita queda pendiente de confirmación. Un asesor te confirmará la dirección exacta y el detalle de la visita en cuanto valide el horario con el propietario. Te avisamos por aquí.", "reason": "phantom_appointment_confirmation"}
+{"claim": "Todo listo. La visita presencial de Pedro para mañana jueves 12 a las 3:30 pm queda pendiente de confirmación — te avisamos aquí en cuanto el asesor lo valide con el propietario. ¡Hasta entonces!", "reason": "phantom_appointment_confirmation"}
+{"claim": "¿Te cuento más de alguna en particular o te paso fotos?", "reason": "phantom_send"}
+{"claim": "Te mandé 6 fotos de Bosque Arteaga I. Puedes ver toda la info aquí:\n{{listing_url}}\n\n{{lead.first_name}}, ¿en qué rango de inversión te estás moviendo para este proyecto?", "reason": "phantom_property_url"}
+{"claim": "Ya avisé a tu asesor, {{lead.full_name}}", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé al asesor correspondiente para que te contacte y aclare de qué propiedad se trata.", "reason": "phantom_handoff"}
+{"claim": "Listo, {{lead.first_name}} — ya avisé a tu asesor y te estará contactando en breve.", "reason": "phantom_handoff"}
+{"claim": "Aquí tienes las fotos de Sierra Guadarrama I 👆\n\nMás detalle en: {{listing_url}}\n\n¿Te interesa agendar una visita para conocerlo en persona?", "reason": "phantom_property_url"}
+{"claim": "Lo que está confirmado para Lope de Rueda 33:\n\n- 102 m² construidos / 93 m² útiles\n- 2 habitaciones · 2 baños completos · salón-comedor\n- Piso exterior con ascensor\n- Se entrega *totalmente amueblado, equipado y con menaje* — listo para usar desde el primer día\n- Interiorismo a cargo de un estudio especializado\n\nPlanos, fotos y renders los comparte el equipo en la videollamada con el inventario actualizado.\n\n¿Te animas a agendar esa sesión de 20 minutos esta semana?", "reason": "false_booking_confirmation"}
+{"claim": "Queda pendiente de confirmación por parte del equipo — te avisamos por aquí en cuanto esté confirmada. ¿Algo más que quieras preparar antes de la llamada?", "reason": "phantom_appointment_confirmation"}
+{"claim": "Ya avisé al equipo para que un asesor senior retome contigo.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a un asesor del equipo de ventas para que te contacte y te comparta los detalles de colaboración.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.full_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor para que te mande las fotos del ático directamente.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 fotos del departamento en Lomas Manuel Ávila Camacho. Aquí tienes también la ficha completa:\n\n{{listing_url}}\n\n¿En qué rango de inversión te estás moviendo?", "reason": "phantom_property_url"}
+{"claim": "Listo, {{lead.first_name}}, ya avisé a tu asesor.", "reason": "phantom_handoff"}
+{"claim": "Ya le avisé a tu asesor para que te confirme si es exactamente la misma unidad y si incluye mobiliario.", "reason": "phantom_handoff"}
+{"claim": "Ya le avisé a un asesor para que te dé cifras reales de rendimiento.", "reason": "phantom_handoff"}
+{"claim": "¿Quieres que lo escale con un asesor?", "reason": "phantom_handoff"}
+{"claim": "Sobre tus preguntas técnicas (obra blanca/acabados en Templanza, fecha de entrega de Fuente de la Juventud y si Tamarindos es un solo edificio), ya avisé al asesor especialista para que te confirme esos datos con precisión.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé al equipo para que validen si pueden abrir el domingo 8 para la visita.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé al equipo, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya pasé tu información al asesor encargado, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}} — te contacta en breve para atenderte directamente.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 fotos del desarrollo en Lomas Manuel Ávila Camacho. Más detalles aquí:\n{{listing_url}}\n\n¿En qué rango de inversión te estás moviendo, {{lead.first_name}}?", "reason": "phantom_property_url"}
+{"claim": "Ya le pasé la pregunta a un asesor, te confirman la fecha de entrega en breve.", "reason": "phantom_handoff"}
+{"claim": "Listo, {{lead.first_name}}. Visita agendada para el domingo 8 de noviembre a las 10:00 am en Pitágoras II. Queda pendiente de confirmación — te aviso por aquí en cuanto el asesor lo confirme con el propietario.", "reason": "phantom_appointment_confirmation"}
+{"claim": "No hay penthouse en Pitágoras II, solo los dos departamentos que te mostré.\n\nVisita agendada para el *domingo 8 de noviembre a las 10:00 am* — Unidad 202, 151 m². Queda pendiente de confirmación; te aviso en cuanto el asesor lo valide con el propietario.\n\nSobre tu pregunta: es *preventa*, así que es probable que vayas a ver el avance de obra o un departamento muestra. El asesor te confirmará el detalle en sitio.", "reason": "phantom_appointment_confirmation"}
+{"claim": "Listo, {{lead.first_name}}. Visita agendada para el *domingo 8 de noviembre a las 10:00 am* en la Unidad 202 de Pitágoras II. Queda pendiente de confirmación — te aviso por aquí en cuanto el asesor lo confirme con el propietario.\n\nSobre el penthouse, déjame verificarlo y te confirmo si hay disponibilidad en el desarrollo.", "reason": "phantom_appointment_confirmation"}
+{"claim": "Quedó solicitada la visita para el *domingo 8 de noviembre a las 10:00 am* — Pitágoras II, Unidad 202.\n\nQueda pendiente de confirmación; te aviso por aquí en cuanto el asesor lo valide con el propietario. Sobre los penthouses, te consulto disponibilidad y te confirmo.", "reason": "phantom_appointment_confirmation"}
+{"claim": "Ya avisé al equipo, te contactarán pronto.", "reason": "phantom_handoff"}
+{"claim": "¿Prefieres que te marque yo ahora mismo, o que te contacte tu asesor cuando abra la oficina a las 9:00 am?", "reason": "phantom_handoff"}
+{"claim": "Ya le avisé a un asesor — te confirman esos tres puntos en breve por aquí mismo.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 fotos del desarrollo en Roma Norte. También puedes ver toda la info aquí:\n\n{{listing_url}}\n\n¿Te gustaría conocerlo en persona o por videollamada?", "reason": "phantom_property_url"}
+{"claim": "Te mandé 6 fotos del desarrollo en Roma Norte. Puedes ver toda la info aquí:\n{{listing_url}}\n\n¿En qué rango de inversión te estás moviendo?", "reason": "phantom_property_url"}
+{"claim": "Ya pasé tu información a nuestro equipo comercial.", "reason": "phantom_handoff"}
+{"claim": "Listo, ya avisé a tu asesor.", "reason": "phantom_handoff"}
+{"claim": "Listo, {{lead.first_name}}, ya avisé a tu asesor.", "reason": "phantom_handoff"}
+{"claim": "Listo, ya avisé a un asesor de Nolab con tus datos.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a un asesor para que te confirme la fecha de entrega con precisión.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{agent.name}}.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 fotos de Loma de Vista Hermosa I. Puedes ver también la ficha completa aquí:\n{{listing_url}}\n\n¿En qué rango de inversión te estás moviendo?", "reason": "phantom_property_url"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor — te contacta en breve con el esquema de colaboración y la disponibilidad completa.", "reason": "phantom_handoff"}
+{"claim": "¿Quieres que notifique a nuestro asesor para coordinar la colaboración?", "reason": "phantom_handoff"}
+{"claim": "Listo {{lead.first_name}}, ya avisé a tu asesor.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 fotos de Menara Condesa. También puedes ver toda la info aquí:\n\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerlo en persona?", "reason": "phantom_property_url"}
+{"claim": "{{lead.first_name}}, ya avisé a tu asesor para que te confirme los dos datos con precisión:", "reason": "phantom_handoff"}
+{"claim": "El brochure oficial está aquí:\nhttps://drive.google.com/drive/folders/1OXe2IL5lp99QltC2OR29f1w3MwTrVcjq\n\nY tu videollamada por Meet quedó agendada para *mañana miércoles 18 a las 10:00 am*, pendiente de confirmación del asesor. Te avisamos por aquí en cuanto esté lista.", "reason": "phantom_appointment_confirmation"}
+{"claim": "Ya avisé a un asesor para que te confirme ese detalle.", "reason": "phantom_handoff"}
+{"claim": "Hola {{agent.name}}, todo bien por acá. Te compartí las fotos de Paseo de los Ahuehuetes Norte XXX en Tecamachalco.\n\n{{listing_url}}\n\n¿Te interesa agendar una visita para conocerlo en persona?", "reason": "phantom_property_url"}
+{"claim": "Ya le avisé a un asesor, te contacta en breve con los detalles de comisión.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé al equipo para que te manden el brochure y los planos de Darwin I.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor con prioridad alta, {{agent.name}}.", "reason": "phantom_handoff"}
+{"claim": "Listo, {{lead.first_name}}, ya avisé a tu asesor.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a nuestro equipo, en breve te contacta alguien para explicarte cómo funciona la red y los términos de colaboración.", "reason": "phantom_handoff"}
+{"claim": "Listo, ya avisé al equipo.", "reason": "phantom_handoff"}
+{"claim": "Ya te mandé las fotos antes, {{agent.name}}.", "reason": "phantom_send"}
+{"claim": "Ya le avisé a tu asesor — te escribe en breve con ese detalle.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 fotos de Bosque Arteaga I. Puedes ver toda la info aquí:\n\n{{listing_url}}\n\n¿En qué rango de inversión te gustaría moverte?", "reason": "phantom_property_url"}
+{"claim": "Listo, ya avisé a tu asesor.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Le paso la ficha del proyecto a {{lead.email}} para que se la reenvíes a tu clienta.", "reason": "phantom_send"}
+{"claim": "Ya le avisé a nuestro asesor — te escribe pronto con toda la información del proyecto para que se la puedas hacer llegar a la Sra.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé al equipo, {{agent.name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya le pasé la pregunta a un asesor especialista, te confirman la fecha de entrega en breve.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 fotos de Texas I. También puedes ver toda la info aquí:\n\n{{listing_url}}\n\n¿Te interesa agendar una visita para conocerlo en persona?", "reason": "phantom_property_url"}
+{"claim": "Ya avisé al asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor — te confirma estacionamiento y mantenimiento de la F 11-12 en cuanto lo tenga.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, te contacta en breve.", "reason": "phantom_handoff"}
+{"claim": "Ya le avisé a tu asesor, te escribe en breve con las indicaciones exactas de entrada.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 fotos de Paradiso Residences. Aquí también la ficha completa:\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerla en persona?", "reason": "phantom_property_url"}
+{"claim": "Para temas de alianzas o colaboraciones B2B, lo mejor es que contactes directamente a nuestro equipo en la oficina.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a un asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Listo, {{lead.first_name}}. Videollamada agendada para el *jueves 3 de diciembre a las 10:00 am*. Queda pendiente de confirmación — te aviso por aquí en cuanto el asesor confirme. 📞", "reason": "phantom_appointment_confirmation"}
+{"claim": "Listo, {{lead.first_name}}, ya te mandé las fotos.", "reason": "phantom_send"}
+{"claim": "Ya avisé a un asesor para que te contacte y te explique el esquema de colaboración.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 fotos del proyecto en Polanco. Puedes ver toda la info aquí también:\n{{listing_url}}\n\n¿Es para vivir o para invertir?", "reason": "phantom_property_url"}
+{"claim": "Ya le avisé a tu asesor — te escribe en breve con los esquemas de pago disponibles para Horacio XXXI.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé al equipo para que te den de baja.", "reason": "phantom_handoff"}
+{"claim": "Te mandé 6 fotos de Amsterdam IV. Puedes ver toda la info aquí también:\n{{listing_url}}\n\n¿Te gustaría conocerlo en persona o por videollamada?", "reason": "phantom_property_url"}
+{"claim": "Listo, {{lead.first_name}}, ya avisé a tu asesor para que te contacte en breve.", "reason": "phantom_handoff"}
+{"claim": "Eso es exactamente lo que resuelve el modelo.\n\nEs decir, planificas tu viaje y la propiedad está reservada para ti.\n\nNo dependes de hoteles ni disponibilidad externa. Es tu espacio en Madrid, cuando lo necesites.\n\n¿Tienes ya una idea aproximada de cuántas veces al año viajarías a Madrid?", "reason": "false_booking_confirmation"}
+{"claim": "Listo {{lead.first_name}}, ya avisé a tu asesor para que te marque en breve.", "reason": "phantom_handoff"}
+{"claim": "Ya le pasé tu propuesta a un asesor.", "reason": "phantom_handoff"}
+{"claim": "Listo, ya avisé a tu asesor.", "reason": "phantom_handoff"}
+{"claim": "Ya le pasé la pregunta a tu asesor — te responde por aquí en breve con el monto exacto.", "reason": "phantom_handoff"}
+{"claim": "Listo, te mandé 6 fotos de Altezza Interlomas I. Puedes ver toda la info aquí también:\n{{listing_url}}\n\n¿Te gustaría agendar una visita para conocerlo en persona?", "reason": "phantom_property_url"}
+{"claim": "Ahí te mandé las fotos de Lope de Rueda 33.", "reason": "phantom_send"}
+{"claim": "Listo, {{lead.first_name}}, ya avisé a tu asesor para que te contacte en breve.", "reason": "phantom_handoff"}
+{"claim": "Para propuestas de colaboración comercial, lo mejor es que contactes directamente a nuestro equipo en la oficina.", "reason": "phantom_handoff"}
+{"claim": "Sobre la lista de precios detallada y el esquema de colaboración con asesores externos, ya le pasé tu consulta al equipo de B-A Desarrollos — ellos te confirman directamente si tienen un programa para inmobiliarias y los términos.", "reason": "phantom_handoff"}
+{"claim": "Para propuestas comerciales o alianzas con Nolab, lo mejor es que contactes directamente al equipo:", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Listo, {{lead.first_name}}. Tu visita presencial a Lago Andrómaco I quedó solicitada para mañana miércoles 25 de noviembre a las 11:00 am. Queda pendiente de confirmación — te aviso por aquí en cuanto el asesor confirme con el propietario.\n\n¿Tienes alguna duda sobre el desarrollo mientras tanto?", "reason": "phantom_appointment_confirmation"}
+{"claim": "Ya avisé a tu asesor — te responde con la antigüedad en cuanto pueda.", "reason": "phantom_handoff"}
+{"claim": "Listo, ya le avisé a tu asesor con tu situación.", "reason": "phantom_handoff"}
+{"claim": "Listo, {{lead.first_name}}, ya te mandé las fotos.", "reason": "phantom_send"}
+{"claim": "Ya avisé a un asesor especialista para que te confirme opciones de financiamiento y tasas según tu perfil.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor para que te explique el proceso completo.", "reason": "phantom_handoff"}
+{"claim": "Listo, {{lead.first_name}} — ya te envié las fotos de las tres:", "reason": "phantom_send"}
+{"claim": "Ya avisé a un asesor sobre tu pregunta de financiación — te contactarán en breve con la respuesta.", "reason": "phantom_handoff"}
+{"claim": "Listas, {{lead.first_name}}. Aquí tienes las fotos de Sierra Guadarrama I en Lomas de Chapultepec.\n\nLa ficha completa está en: {{listing_url}}\n\n¿Te gustaría conocerla en persona o por videollamada?", "reason": "phantom_property_url"}
+{"claim": "Listo, ya avisé a nuestro asesor.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a un asesor para que le comparta esa información directamente.", "reason": "phantom_handoff"}
+{"claim": "¿Prefieres que sea una videollamada conmigo ahora mismo, o que te contacte directamente uno de nuestros asesores?", "reason": "phantom_handoff"}
+{"claim": "¿Sigues interesado en conectar con nuestro equipo de alianzas, o prefieres que te pase directo con un asesor?", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a tu asesor para que prepare y te envíe la información antes del miércoles.", "reason": "phantom_handoff"}
+{"claim": "Ya le pasé tu pregunta a un asesor especialista para que te confirme el desglose exacto de gastos de operación por fracción.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a un asesor para que te confirme esos datos.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé al asesor especialista — te escribe en breve con el esquema de pagos y el detalle de comisiones.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé al asesor — te manda los esquemas de pago de ambos desarrollos en breve.", "reason": "phantom_handoff"}
+{"claim": "Ya le pasé el caso a un asesor especialista para que te confirme:", "reason": "phantom_handoff"}
+{"claim": "Perfecto, aquí te dejo la ficha:\n\n*Bosque De Canelos III*\nPrecio: $6,500,000 MXN\n2 recámaras · 110 m²\nBosques de las Lomas, Cuajimalpa\n{{listing_url}}\n\nLa revisas con calma y me dices. Para enviarte info adicional por correo, ¿me compartes tu email?", "reason": "phantom_property_url"}
+{"claim": "Ya le avisé a tu asesor — te contacta con los planos y la fecha de entrega en breve.", "reason": "phantom_handoff"}
+{"claim": "Ya le pasé tu pregunta a un asesor especialista para confirmarte si el Depto 3 tiene terraza privada y cuarto de servicio.", "reason": "phantom_handoff"}
+{"claim": "Ya le avisé a tu asesor — te escribe en breve con fotos y distribución de ambas opciones, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya pasé tu mensaje al equipo para que alguien del área correspondiente te contacte.", "reason": "phantom_handoff"}
+{"claim": "Ya le pasé tu consulta a un asesor especialista, {{lead.first_name}}.", "reason": "phantom_handoff"}
+{"claim": "Ya le avisé a tu asesor para que te confirme el esquema de pagos a detalle.", "reason": "phantom_handoff"}
+{"claim": "Ya le pasé la consulta a nuestro equipo.", "reason": "phantom_handoff"}
+{"claim": "Ya avisé a su asesor para que le escriba aquí con los detalles de la preventa en {{person}} {{person}}.", "reason": "phantom_handoff"}
+{"claim": "¿Pudiste revisar el enlace que compartí con {{agent.name}}, o prefieres que te busque opciones similares en otra zona?", "reason": "phantom_send"}
+{"claim": "Ya avisé a un asesor especialista en Madrid para que te contacte con opciones reales en esa zona.", "reason": "phantom_handoff"}
+{"claim": "{{lead.first_name}}, ya avisé a tu asesor.", "reason": "phantom_handoff"}
+{"claim": "Cuando tengas un momento me confirmas la hora y queda agendado.", "reason": "false_booking_confirmation"}
+{"claim": "¿Alguna de las cinco propiedades que te pasé te interesó para conocerla en persona?", "reason": "phantom_handoff"}
+{"claim": "Ya avisé al equipo para que te confirmen disponibilidad, comisión y el problema de acceso a tu portal.", "reason": "phantom_handoff"}
+{"claim": "¡Hola {{lead.first_name}}! No te preocupes 😊\n\nClaro, aquí va la información de {{person}} de León Fractional:\n\n- *165 m²* totalmente remodelado · 3 recámaras · 3.5 baños\n- Barrio de Salamanca, Madrid\n- Modelo 1/8: 45 días de uso al año, gestión integral incluida\n- *Precio por fracción: 345.000 €*\n- Más info: {{listing_url}}\n\nLa propuesta de diciembre es hospedarte en el piso antes de decidir: *480 € por noche*, mínimo 7 noches, y lo que pagues por noches es reembolsable si compras una fracción.\n\nLas fechas disponibles y la reserva están aquí:\nhttps://noulivin.com/alojamiento/diego-de-leon-i\n\n¿Tienes fechas en mente para viajar a Madrid este diciembre?", "reason": "phantom_property_url"}
+{"claim": "Este canal es de atención a compradores e inversionistas, así que ya pasé tu propuesta al equipo de Nolab.", "reason": "phantom_handoff"}
+{"claim": "Te comparto 3 opciones disponibles en Roma Norte:\n\n🏠 *Durango 193 Dpto 303*\n💰 Precio: $5,990,000 MXN\n🛏 Recámaras: 1\n📐 Metros: 40 m²\n📍 Ubicación: Roma Norte, Cuauhtémoc\n🔗 Ver más: {{listing_url}}\n\n🏠 *Depto 604*\n💰 Precio: $3,800,000 MXN\n🛏 Recámaras: 1\n📐 Metros: 40 m²\n📍 Ubicación: Roma Norte, Cuauhtémoc\n🔗 Ver más: {{listing_url}}\n\n🏠 *Depto 405*\n💰 Precio: $3,279,000 MXN\n🛏 Recámaras: 1\n📐 Metros: 45.52 m²\n📍 Ubicación: Roma Norte, Cuauhtémoc\n\n¿Te gustaría ver fotos o más detalles de alguno? Y aprovecho: ¿me compartes tu **nombre y correo** para enviarte las fichas completas y darte seguimiento?", "reason": "phantom_property_name"}

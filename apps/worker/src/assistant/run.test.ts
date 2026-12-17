@@ -244,7 +244,7 @@ describe('runAssistant', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
       leadId: seedData.leadId, purpose: 'reply', model: MODEL_ID,
-      promptVersion: 'reply.v5', inputTokens: 12, outputTokens: 5, outcome: 'ok', error: null,
+      promptVersion: 'reply.v6', inputTokens: 12, outputTokens: 5, outcome: 'ok', error: null,
     });
     expect(calls[0]!.latencyMs).toBeGreaterThanOrEqual(0);
     await assertLeaseReleased(seedData);
@@ -1434,7 +1434,7 @@ describe('runAssistant', () => {
       };
     }
 
-    /** The reply.v4 system text, frozen from the previous prompt version. */
+    /** The reply.v4 system text plus the unbacked-claim line, frozen. */
     function replyV4(now: string): string {
       return [
         'Eres el asistente virtual de Temari para el corredor de México; usa MXN y un tono cálido.',
@@ -1467,6 +1467,7 @@ describe('runAssistant', () => {
         'No ofrezcas horarios antes de 2 horas a partir de ahora.',
         '',
         'Escribe siempre el texto de tu respuesta: es lo que el lead recibe.',
+        'Nunca digas que agendaste, pasaste el caso a un agente, enviaste algo o diste de baja sin haber llamado a la herramienta: el sistema añade la confirmación.',
         '',
         'Si pide hablar con una persona, se queja, pide consejo legal o financiero, hay',
         'algo que no sabes con certeza, o la visita ya quedó agendada, llama a handoff:',
@@ -1480,7 +1481,7 @@ describe('runAssistant', () => {
       ].join('\n');
     }
 
-    it('reply.v5 with default knobs reproduces the reply.v4 text exactly', () => {
+    it('reply.v6 with default knobs reproduces the reply.v4 text plus the unbacked-claim line', () => {
       const fixed = new Date('2026-06-15T23:30:00Z');
       const now = new Intl.DateTimeFormat('es-MX', {
         dateStyle: 'full',
@@ -1497,7 +1498,7 @@ describe('runAssistant', () => {
 
       expect(REPLY_PROMPT.system(input)).toBe(replyV4(now));
       expect(REPLY_PROMPT.system({ ...input, knobs: DEFAULT_ASSISTANT_KNOBS })).toBe(replyV4(now));
-      expect(REPLY_PROMPT.version).toBe('reply.v5');
+      expect(REPLY_PROMPT.version).toBe('reply.v6');
     });
 
     it('a conversation without a pin runs the built-in defaults', async () => {

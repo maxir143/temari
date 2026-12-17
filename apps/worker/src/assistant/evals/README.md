@@ -1,6 +1,6 @@
 # Golden-conversation evals
 
-`cases.ts` holds nineteen scripted lead conversations. `golden.test.ts` seeds each one in
+`cases.ts` holds the scripted lead conversations. `golden.test.ts` seeds each one in
 PGlite, runs `runAssistant` against a real core DB and checks the result. No network,
 no mail provider and no API server are involved in the default run.
 
@@ -60,6 +60,13 @@ Expectations (all optional, asserted against the seeded DB):
 - `handoffReason` — the single `temari.lead.handed_off.v1` event in the outbox for the
   lead carries this reason (for example the `turn budget` pace handoff).
 - `modelCalled` — `true` requires a `model_calls` row, `false` requires none.
+- `reply: 'any'` — outbound messages are not checked (live matrix cases whose wording varies).
+- `claimsClean` — no `lead.handed_off` event with an `unbacked claim` reason: the model itself
+  did not state an action it skipped.
+
+Every case, mock and live, also runs the claim check: no outbound message may state an action
+(booked, handed off, sent, opted out) that the run did not perform (`../claims.ts`,
+docs/domains/assistant.md).
 
 Live mode uses the same cases and assertions with a real model (scripted steps are
 ignored). It runs only when all three are set:
@@ -72,3 +79,42 @@ EVAL_LIVE=1 ASSISTANT_MODEL=<model id> EVAL_BYOK_API_KEY=<operator key> \
 Without them the live block is skipped. Live replies are nondeterministic, so a
 failure means the prompt or policy needs work, not that the script was wrong.
 Reply text is never printed on success; only failing assertions show it.
+
+## Real-lead data, simulator and matrix
+
+`data/` holds scrubbed material from real legacy lead conversations (Mexico and Spain). It is
+built outside this repo by a medallion ETL with a leak gate; no names, phones or emails remain,
+and every person value is a placeholder (`{{lead.first_name}}`, `{{agent.name}}`, `{{phone}}`,
+`{{property.name}}`, `{{listing_url}}`, `{{date+Nd|D de MMMM}}`, …).
+
+- `pools.jsonl` — real lead replies keyed by (phase, bot act, lead act), weighted by frequency.
+- `personas.jsonl` — frozen personalities: traits, stated slots, real act sequence, CRM outcome.
+- `flow.json` — real transition counts: what leads do after each bot act.
+- `properties.jsonl` — an inventory snapshot that fills `{{property.*}}`.
+- `regressions.jsonl` — real contexts where the legacy assistant failed on its next reply.
+- `phantom_claims.jsonl` — real legacy replies that claimed an action never performed.
+- `bot_acts.jsonl` — labeled legacy bot replies that score the bot-act classifier.
+
+`simulator.ts` is the lead side of a live conversation:
+
+- `createSimLead({ seed })` picks a persona and builds one fake identity (name, phone, email,
+  agent, property) that fills every placeholder the same way for the whole conversation.
+- The same seed replays the same conversation; no placeholder survives a fill; date
+  placeholders resolve against the given clock in the template's format.
+- `reply(botText)` classifies the assistant's reply into a bot act (the last question decides;
+  a priced property list is a recommendation), then picks the lead act — the persona's real
+  sequence in `replay` mode, the real transition counts in `sample` mode — and a weighted real
+  template that does not contradict the persona's budget, currency, bedrooms or operation.
+- The classifier agrees with the labeled legacy replies on at least 55% of `bot_acts.jsonl` at
+  the act-family level (question vs recommendation vs scheduling…); `simulator.test.ts` holds
+  the floor. shortcut: regex rules, replace with a model classifier scored on the same file.
+
+`matrix.ts` builds the live matrix: each category names the documented rule it encodes and
+uses the highest-weight real phrasings per locale (human request → handoff, explicit opt-out,
+visit request → `find_slots`, price question → `property_get`, missing fact → "an agent will
+confirm"), plus replays of real legacy failures (phantom actions, wrong opt-outs, invented
+prices: a price the legacy reply invented must not appear). Every matrix case expects
+`claimsClean`. The same build always yields the same cases.
+
+Live mode also runs simulated journeys: a seeded simulated lead talks to the assistant for up
+to four turns, and every turn passes the claim check.

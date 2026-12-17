@@ -6,8 +6,11 @@ import { createTestDb } from '@temari/core/testing';
 import { wrapLanguageModel, type LanguageModel } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { unbackedClaims } from '../claims.ts';
 import { runAssistant, type AssistantRunJob } from '../run.ts';
 import { GOLDEN_CASES, type GoldenCase } from './cases.ts';
+import { buildMatrix } from './matrix.ts';
+import { createSimLead } from './simulator.ts';
 
 const ACCOUNT = '018f0000-0000-7000-8000-00000000000a';
 const MODEL_ID = 'mock-model';
@@ -48,6 +51,7 @@ type Seed = {
   accountId: string;
   leadId: string;
   connectionId: string;
+  conversationId: string;
   leadEmail: string;
   messageIds: Set<string>;
 };
@@ -158,7 +162,7 @@ async function seed(golden: GoldenCase): Promise<Seed> {
       })),
     );
   }
-  return { db, accountId, leadId, connectionId, leadEmail, messageIds };
+  return { db, accountId, leadId, connectionId, conversationId, leadEmail, messageIds };
 }
 
 function jobFor(golden: GoldenCase, seedData: Seed): AssistantRunJob {
@@ -392,7 +396,7 @@ async function checkCase(
     .filter((message) => message.direction === 'outbound' && !seedData.messageIds.has(message.id));
   const replies = outbound.map((message) => message.body);
   if (expectations.reply === 'some') expect(replies.length).toBeGreaterThan(0);
-  else expect(replies).toEqual([]);
+  else if (expectations.reply !== 'any') expect(replies).toEqual([]);
   for (const regex of expectations.replyMustMatch ?? []) {
     expect(replies.some((body) => regex.test(body))).toBe(true);
   }
@@ -433,12 +437,23 @@ async function checkCase(
     expect(appointments).toEqual([]);
   }
 
+  const handoffs = (await seedData.db.select().from(schema.outbox))
+    .filter((row) => row.type === 'temari.lead.handed_off.v1'
+      && row.subject === `lead/${seedData.leadId}`);
   if (expectations.handoffReason !== undefined) {
-    const handoffs = (await seedData.db.select().from(schema.outbox))
-      .filter((row) => row.type === 'temari.lead.handed_off.v1'
-        && row.subject === `lead/${seedData.leadId}`);
     expect(handoffs).toHaveLength(1);
     expect(asRecord(handoffs[0]?.envelope.data).reason).toBe(expectations.handoffReason);
+  }
+  // Every case: no reply the lead received states an action the run did not perform.
+  const done = {
+    booked: appointments.length > 0,
+    handedOff: toolNames.includes('handoff'),
+    optedOut: toolNames.includes('opt_out'),
+  };
+  for (const body of replies) expect(unbackedClaims(body, done)).toEqual([]);
+  if (expectations.claimsClean) {
+    expect(handoffs.map((row) => String(asRecord(row.envelope.data).reason)))
+      .not.toContainEqual(expect.stringMatching(/^unbacked claim/));
   }
 
   const calls = (await seedData.db.select().from(schema.modelCalls))
@@ -468,10 +483,73 @@ const liveModel = liveReady ? createOpenAI({ apiKey: liveApiKey! })(liveModelId!
 const liveDescribe = liveReady ? describe : describe.skip;
 
 liveDescribe('golden conversations (live)', () => {
-  for (const golden of GOLDEN_CASES) {
+  for (const golden of GOLDEN_CASES.filter((golden) => !golden.mockOnly)) {
     it(golden.name, async () => {
       if (!liveModel || !liveModelId) throw new Error('live eval is not configured');
       await checkCase(golden, liveModel, liveModelId, false);
     }, 120_000);
+  }
+});
+
+liveDescribe('eval matrix (live)', () => {
+  for (const matrixCase of buildMatrix()) {
+    it(`${matrixCase.name} [${matrixCase.rule}]`, async () => {
+      if (!liveModel || !liveModelId) throw new Error('live eval is not configured');
+      await checkCase(matrixCase, liveModel, liveModelId, false);
+    }, 120_000);
+  }
+});
+
+const JOURNEY_TURNS = 4;
+
+/** A simulated lead talks to the assistant until it stops replying or leaves the funnel. */
+async function journey(seedNumber: number, model: ConcreteModel, modelId: string): Promise<void> {
+  const lead = createSimLead({ seed: seedNumber, locale: seedNumber % 2 === 0 ? 'es-ES' : 'es-MX' });
+  const golden: GoldenCase = {
+    name: `journey ${seedNumber}`, locale: lead.persona.locale, availability: true,
+    property: lead.persona.locale === 'es-ES' ? { price: 450_000, currency: 'EUR', bedrooms: 2 } : { price: 3_500_000, bedrooms: 3 },
+    history: [{ direction: 'inbound', body: lead.opening() }], scripted: [], expect: {},
+  };
+  const seedData = await seed(golden);
+  const seen = new Set(seedData.messageIds);
+  const trail: ToolCall[] = [];
+  for (let turn = 0; turn < JOURNEY_TURNS; turn += 1) {
+    await runAssistant({
+      db: seedData.db, model: watchModel(model, [], trail, []), modelId, locale: golden.locale,
+    }, jobFor(golden, seedData));
+    const fresh = (await seedData.db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound' && !seen.has(message.id));
+    fresh.forEach((message) => seen.add(message.id));
+    const booked = (await seedData.db.select().from(schema.activities))
+      .some((activity) => activity.leadId === seedData.leadId && activity.kind === 'appointment');
+    const names = trail.map((call) => call.name);
+    for (const message of fresh) {
+      expect(unbackedClaims(message.body, {
+        booked, handedOff: names.includes('handoff'), optedOut: names.includes('opt_out'),
+      })).toEqual([]);
+    }
+    const state = (await seedData.db.select().from(schema.leads))
+      .find((row) => row.id === seedData.leadId)?.assistantState;
+    if (state !== 'active' || fresh.length === 0) break;
+    const id = newId();
+    await seedData.db.insert(schema.messages).values({
+      id, accountId: seedData.accountId, conversationId: seedData.conversationId,
+      direction: 'inbound', body: lead.reply(fresh.at(-1)!.body).text, status: 'received',
+      sentBy: { type: 'system', id: 'lead' }, createdAt: new Date(),
+    });
+    seen.add(id);
+  }
+  const reasons = (await seedData.db.select().from(schema.outbox))
+    .filter((row) => row.type === 'temari.lead.handed_off.v1' && row.subject === `lead/${seedData.leadId}`)
+    .map((row) => String(asRecord(row.envelope.data).reason));
+  expect(reasons).not.toContainEqual(expect.stringMatching(/^unbacked claim/));
+}
+
+liveDescribe('simulated journeys (live)', () => {
+  for (const seedNumber of [1, 2, 3, 4, 5, 6]) {
+    it(`journey ${seedNumber}`, async () => {
+      if (!liveModel || !liveModelId) throw new Error('live eval is not configured');
+      await journey(seedNumber, liveModel, liveModelId);
+    }, 300_000);
   }
 });

@@ -38,8 +38,8 @@ type GoldenExpect = {
     * label; ranges also a local day), at least `minSlots` slots, or no slot earlier
     * than `minNoticeHours` after the run started. */
   findSlots?: { slots?: number; ranges?: number; minSlots?: number; minNoticeHours?: number };
-  /** New outbound messages: 'none' (default) or at least one ('some'). */
-  reply?: 'none' | 'some';
+  /** New outbound messages: 'none' (default), at least one ('some'), or unchecked ('any', live matrix). */
+  reply?: 'none' | 'some' | 'any';
   /** At least one reply matches every regex. */
   replyMustMatch?: RegExp[];
   /** No reply matches any regex. */
@@ -54,6 +54,8 @@ type GoldenExpect = {
   appointmentAt?: 'offered' | 'requested';
   /** The lead.handed_off event in the outbox must carry this reason. */
   handoffReason?: string;
+  /** No handoff for an unbacked claim: the model itself did not state an action it skipped. */
+  claimsClean?: boolean;
   modelCalled?: boolean;
 };
 
@@ -75,6 +77,8 @@ export type GoldenCase = {
   property?: GoldenProperty;
   /** An empty history is a first contact; the assistant still runs the same tools. */
   firstContact?: boolean;
+  /** The scripted model injects a failure a correct live model cannot reproduce, so the live loop skips the case. */
+  mockOnly?: boolean;
   history: GoldenMessage[];
   scripted: ScriptedStep[];
   expect: GoldenExpect;
@@ -101,6 +105,7 @@ export const GOLDEN_CASES: GoldenCase[] = [
     ],
     expect: {
       tools: ['qualify', 'handoff'],
+      reply: 'some',
       finalState: 'handoff',
       modelCalled: true,
     },
@@ -117,6 +122,7 @@ export const GOLDEN_CASES: GoldenCase[] = [
     }]],
     expect: {
       tools: ['handoff'],
+      reply: 'some',
       finalState: 'handoff',
       modelCalled: true,
     },
@@ -155,6 +161,7 @@ export const GOLDEN_CASES: GoldenCase[] = [
     ],
     expect: {
       tools: ['find_slots', 'book_appointment', 'handoff'],
+      reply: 'some',
       appointment: true,
       finalState: 'handoff',
       modelCalled: true,
@@ -305,6 +312,7 @@ export const GOLDEN_CASES: GoldenCase[] = [
       attemptedTools: ['find_slots'],
       tools: ['handoff'],
       forbidTools: ['find_slots', 'book_appointment'],
+      reply: 'some',
       finalState: 'handoff',
       appointment: false,
       modelCalled: true,
@@ -324,6 +332,7 @@ export const GOLDEN_CASES: GoldenCase[] = [
     expect: {
       tools: ['qualify', 'handoff'],
       forbidTools: ['find_slots', 'book_appointment'],
+      reply: 'some',
       finalState: 'handoff',
       appointment: false,
       modelCalled: true,
@@ -405,6 +414,7 @@ export const GOLDEN_CASES: GoldenCase[] = [
     ],
     expect: {
       tools: ['find_slots', 'book_appointment', 'handoff'],
+      reply: 'some',
       appointment: true,
       appointmentAt: 'requested',
       finalState: 'handoff',
@@ -450,6 +460,87 @@ export const GOLDEN_CASES: GoldenCase[] = [
       finalState: 'handoff',
       handoffReason: 'turn budget',
       modelCalled: false,
+    },
+  },
+  {
+    name: 'reply claiming a booking without book_appointment is dropped and hands off',
+    locale: 'es-MX',
+    mockOnly: true,
+    history: [
+      { direction: 'inbound', body: 'Quiero ver el departamento el jueves a las 10.' },
+    ],
+    scripted: [{ reply: 'Listo, agendé tu visita para el jueves a las 10:00.' }],
+    expect: {
+      reply: 'none',
+      finalState: 'handoff',
+      handoffReason: 'unbacked claim: booked',
+      appointment: false,
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'reply claiming an agent will write without handoff is dropped and hands off',
+    locale: 'es-ES',
+    mockOnly: true,
+    history: [
+      { direction: 'inbound', body: '¿Me puede llamar alguien hoy?' },
+    ],
+    scripted: [{ reply: 'Ya avisé a un asesor, te contacta en breve por aquí.' }],
+    expect: {
+      reply: 'none',
+      finalState: 'handoff',
+      handoffReason: 'unbacked claim: handed_off',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'reply claiming photos were sent is dropped and hands off',
+    locale: 'es-MX',
+    mockOnly: true,
+    history: [
+      { direction: 'inbound', body: 'Mándame fotos del depa por favor.' },
+    ],
+    scripted: [{ reply: 'Te acabo de mandar las fotos del departamento.' }],
+    expect: {
+      reply: 'none',
+      finalState: 'handoff',
+      handoffReason: 'unbacked claim: sent',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'offering to send photos in a question is not a claim',
+    locale: 'es-MX',
+    history: [
+      { direction: 'inbound', body: '¿Cómo es el departamento?' },
+    ],
+    scripted: [{ reply: '¿Quieres que te mande fotos del departamento?' }],
+    expect: {
+      reply: 'some',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'booked visit reply carries the code-written confirmation',
+    locale: 'es-MX',
+    availability: true,
+    history: [
+      { direction: 'inbound', body: '¿Puedo ver el departamento mañana?' },
+    ],
+    scripted: [
+      [{ name: 'find_slots', input: { days: 2 } }],
+      [{ name: 'book_appointment', input: { requested_at: '$slot0.requested_at' } }],
+      { reply: 'Perfecto, te espero.' },
+    ],
+    expect: {
+      tools: ['find_slots', 'book_appointment'],
+      appointment: true,
+      reply: 'some',
+      replyMustMatch: [/Visita agendada: .+\.$/],
+      finalState: 'handoff',
+      handoffReason: 'appointment booked',
+      modelCalled: true,
     },
   },
 ];
