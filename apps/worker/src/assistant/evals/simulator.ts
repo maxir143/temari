@@ -215,12 +215,13 @@ export function createSimLead(options: { seed: number; locale?: Locale; mode?: '
     return true;
   };
 
-  const pickTemplate = (pools: Pool[]): string | undefined => {
-    // "[Imagen enviada…]", "[LOCATION]": media stand-ins answer only as media.
+  // "[Imagen enviada…]", "[LOCATION]": media stand-ins answer only as media.
+  const pickTemplate = (pools: Pool[], requireCompatible = true): string | undefined => {
     const entries = pools.flatMap((pool) => pool.entries.filter((entry) =>
       entry.locale === locale && (pool.lead_act === 'media_only' || !entry.template.startsWith('['))));
-    const fitting = entries.filter(compatible);
-    return weighted(fitting.length > 0 ? fitting : entries, (entry) => entry.weight, random)?.template;
+    // An incompatible entry contradicts what the persona already said; no entry beats a contradiction.
+    const fitting = requireCompatible ? entries.filter(compatible) : entries;
+    return fitting.length > 0 ? weighted(fitting, (entry) => entry.weight, random)?.template : undefined;
   };
 
   const choose = (botAct: string): { leadAct: string; template: string } => {
@@ -235,7 +236,9 @@ export function createSimLead(options: { seed: number; locale?: Locale; mode?: '
       : weighted(acts, (act) => counts[act] ?? 1, random) ?? 'ack';
     const template = pickTemplate(here.filter((pool) => pool.lead_act === leadAct))
       ?? pickTemplate(data.pools.filter((pool) => pool.lead_act === leadAct))
-      ?? pickTemplate(data.pools.filter((pool) => pool.lead_act === 'ack'))!;
+      ?? pickTemplate(data.pools.filter((pool) => pool.lead_act === 'ack'))
+      ?? pickTemplate(data.pools.filter((pool) => pool.lead_act === 'ack'), false)
+      ?? '';
     return { leadAct, template };
   };
 

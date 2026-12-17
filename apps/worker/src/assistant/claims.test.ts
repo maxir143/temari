@@ -58,6 +58,7 @@ describe('unbacked claims (docs/domains/assistant.md)', () => {
     expect(claimedActions('No tengo ninguna visita agendada; ¿qué día prefieres?')).toEqual([]);
     expect(claimedActions('Tu visita no está agendada todavía.')).toEqual([]);
     expect(claimedActions('Tu visita está agendada para el jueves.')).toEqual(['booked']);
+    expect(claimedActions('No te preocupes, tu visita está agendada para el jueves.')).toEqual(['booked']);
     expect(claimedActions('He compartido tus datos con un asesor.')).toEqual(['handed_off']);
   });
 

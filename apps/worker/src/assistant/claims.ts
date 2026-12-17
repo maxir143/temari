@@ -54,8 +54,10 @@ const PATTERNS: Record<ClaimedAction, RegExp[]> = {
 const FACT_PROMISE = re(String.raw`confirm|direcci[oó]n|ubicaci[oó]n`);
 /** Conditions describe a future booking; they do not claim one. */
 const CONDITION = re(String.raw`\b(?:una vez que|cuando|hasta que|en cuanto|si (?:ya )?(?:tienes|hay|quieres|prefieres))\b`);
-/** A negated booking is not a claim either. */
-const NEGATED = re(String.raw`\b(?:no|ni|nunca|jam[aá]s|sin)\b[^.!\n]{0,25}\b(?:${VISIT}|agend|reserv|registr|confirm|apart|program)`);
+/** A negation governing the assertion kills it ("no tengo ninguna visita agendada", "tu visita no está agendada"); a stray "no" nearby ("no te preocupes, tu visita está agendada") does not. */
+const NO = String.raw`\b(?:no|ni|nunca|jam[aá]s|sin)\b`;
+const STEMS = String.raw`(?:agend|reserv|registr|confirm|apart|program)`;
+const NEGATED = re(String.raw`${NO}\s*(?:(?:tengo|hay|queda|est[aá]|he|hice|ha|fue|pued[oe]|quier[oe]|deb[oe]|podemos|tenemos)\s*)?(?:ningun[oaú]?\s*)?(?:${VISIT}\b[^.!?\n]{0,25}\b)?${STEMS}`);
 const URL = /https?:\/\/\S+/i;
 
 /** Sentences, with every question split off on its own: "¿...?" offers an action, never claims it. */
