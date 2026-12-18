@@ -30,6 +30,8 @@ export const leadMessages = {
       status: z.string(),
       channel: z.string(),
       actor_type: Actor.shape.type.optional(),
+      external_source: z.string().optional(),
+      external_channel: z.enum(['whatsapp', 'sms', 'email']).optional(),
       created_at: z.iso.datetime(),
     })),
     next_cursor: z.string().nullable(),
