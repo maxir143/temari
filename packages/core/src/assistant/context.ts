@@ -78,6 +78,8 @@ async function readReplyDedupe(
   newestInbound: { id: string; createdAt: Date } | null;
   answered: boolean;
   newestMessageId: string | null;
+  assistantAnswerId: string | null;
+  newestAssistantOutboundId: string | null;
 }> {
   const conversationIds = tx
     .select({ id: conversations.id })
@@ -86,13 +88,15 @@ async function readReplyDedupe(
       eq(conversations.accountId, accountId),
       eq(conversations.leadId, leadId),
     ));
+  // Every message counts as newest, failed included, because a follow-up chain is
+  // anchored by message id and a failed delivery is not a chain stop; the anchor
+  // must stay the reference instead of making the step look stale.
   const [newestMessage] = await tx
     .select({ id: messages.id })
     .from(messages)
     .where(and(
       eq(messages.accountId, accountId),
       inArray(messages.conversationId, conversationIds),
-      or(eq(messages.direction, 'inbound'), ne(messages.status, 'failed')),
     ))
     .orderBy(desc(messages.createdAt), desc(messages.id))
     .limit(1);
@@ -107,10 +111,31 @@ async function readReplyDedupe(
     ))
     .orderBy(desc(messages.createdAt), desc(messages.id))
     .limit(1);
-  if (!newestInbound) return { newestInbound: null, answered: false, newestMessageId };
+  const [newestAssistantOutbound] = await tx
+    .select({ id: messages.id })
+    .from(messages)
+    .where(and(
+      eq(messages.accountId, accountId),
+      inArray(messages.conversationId, conversationIds),
+      eq(messages.direction, 'outbound'),
+      ne(messages.status, 'failed'),
+      sql`${messages.sentBy}->>'type' = 'assistant'`,
+    ))
+    .orderBy(desc(messages.createdAt), desc(messages.id))
+    .limit(1);
+  const newestAssistantOutboundId = newestAssistantOutbound?.id ?? null;
+  if (!newestInbound) {
+    return {
+      newestInbound: null,
+      answered: false,
+      newestMessageId,
+      assistantAnswerId: null,
+      newestAssistantOutboundId,
+    };
+  }
   // A reply that points at the inbound, or a person answering after it.
   const [answer] = await tx
-    .select({ id: messages.id })
+    .select({ id: messages.id, sentBy: messages.sentBy })
     .from(messages)
     .where(and(
       eq(messages.accountId, accountId),
@@ -126,7 +151,10 @@ async function readReplyDedupe(
       ),
     ))
     .limit(1);
-  return { newestInbound, answered: answer !== undefined, newestMessageId };
+  const assistantAnswerId = answer !== undefined && asRecord(answer.sentBy).type === 'assistant'
+    ? answer.id
+    : null;
+  return { newestInbound, answered: answer !== undefined, newestMessageId, assistantAnswerId, newestAssistantOutboundId };
 }
 
 /** Scheduled appointments per agent in [from, to), for load-spreading picks. */
@@ -179,6 +207,8 @@ export type AssistantTurn = {
   newestInbound: { id: string; createdAt: Date } | null;
   answered: boolean;
   newestMessageId: string | null;
+  assistantAnswerId: string | null;
+  newestAssistantOutboundId: string | null;
 };
 
 export async function loadAssistantTurn(

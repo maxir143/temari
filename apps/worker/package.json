@@ -20,6 +20,7 @@
   },
   "devDependencies": {
     "@faker-js/faker": "10.6.0",
+    "drizzle-orm": "^0.45.4",
     "esbuild": "^0.28.2",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",

@@ -41,6 +41,12 @@ export type AssistantSubscriberDeps = {
   now?: () => Date;
 };
 
+type FollowUpPresetShape = (typeof FOLLOW_UP_PRESETS)[FollowUpPreset];
+
+function handoffHoursFor(preset: FollowUpPresetShape, step: number): number | null {
+  return preset.steps_hours.length === step ? preset.handoff_after_hours : null;
+}
+
 export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
   db,
   model,
@@ -52,18 +58,22 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
   async function resolveRun(
     accountId: string,
     leadId: string,
-  ): Promise<{ resolved: AssistantModelSource; timezone: string } | null> {
+  ): Promise<
+    | { kind: 'ok'; resolved: AssistantModelSource; timezone: string }
+    | { kind: 'inactive' }
+    | { kind: 'no_model'; timezone: string }
+  > {
     const context = await loadAssistantContext(db, accountId, leadId);
-    if (!context || context.lead.assistantState !== 'active') return null;
+    if (!context || context.lead.assistantState !== 'active') return { kind: 'inactive' };
 
     const resolved = model && modelId ? { model, modelId } : await modelFor?.(accountId, 'chat');
     if (!resolved) {
       // No hosted key: a run without the account's own slot is skipped, never billed elsewhere.
       // shortcut: a skipped event is done, so configuring a slot later does not replay it.
       console.log(JSON.stringify({ event: 'assistant_model_unavailable', lead_id: leadId }));
-      return null;
+      return { kind: 'no_model', timezone: context.timezone };
     }
-    return { resolved, timezone: context.timezone };
+    return { kind: 'ok', resolved, timezone: context.timezone };
   }
 
   function scheduleContext(accountId: string, envelope: EventEnvelope): CommandContext {
@@ -91,7 +101,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     envelope: EventEnvelope,
     leadId: string,
     knobsFollowUp: FollowUpPreset,
-    options: { step: number; silenceFrom: Date; afterMessageId: string; timezone: string },
+    options: { step: number; silenceFrom: Date; afterMessageId?: string; timezone: string },
   ): Promise<void> {
     const preset = FOLLOW_UP_PRESETS[knobsFollowUp];
     let hours: number | null = null;
@@ -110,7 +120,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
       purpose: 'follow_up',
       step: options.step,
       silence_from: options.silenceFrom.toISOString(),
-      after_message_id: options.afterMessageId,
+      ...(options.afterMessageId === undefined ? {} : { after_message_id: options.afterMessageId }),
       at: at.toISOString(),
     }, scheduleContext(accountId, envelope), handlers);
   }
@@ -122,7 +132,13 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     result: AssistantRunResult,
     timezone: string,
   ): Promise<void> {
-    if (result.status !== 'replied' || !result.messageId) return;
+    if (
+      result.messageId === undefined
+      || (result.status !== 'replied' && result.status !== 'skipped')
+    ) return;
+    // A skipped result carries an anchor only when a retry recovers a reply that
+    // committed before its chain was scheduled; the schedule idempotency key dedupes
+    // the original attempt.
     const knob = await followUpKnob(accountId, leadId);
     await scheduleNext(accountId, envelope, leadId, knob, {
       step: 0,
@@ -163,7 +179,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     if (!accountId) throw new Error('assistant event has no account');
 
     const run = await resolveRun(accountId, lead_id);
-    if (!run) return;
+    if (run.kind !== 'ok') return;
 
     const result = await runAssistant({ db, ...run.resolved, handlers }, {
       accountId,
@@ -183,7 +199,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     if (!accountId) throw new Error('assistant event has no account');
 
     const run = await resolveRun(accountId, lead_id);
-    if (!run) return;
+    if (run.kind !== 'ok') return;
 
     const current = now();
     if (await deferIfQuiet(accountId, envelope, lead_id, 'first_contact', 0, {}, run.timezone, current)) return;
@@ -205,15 +221,22 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     if (!accountId) throw new Error('assistant event has no account');
 
     const current = now();
+    const silenceFrom = new Date(silence_from ?? current.toISOString());
 
     // The final handoff is a plain command: it must run even when the account has no model slot.
     if (purpose === 'follow_up') {
       const knob = await followUpKnob(accountId, lead_id);
       const preset = FOLLOW_UP_PRESETS[knob];
-      if (preset.handoff_after_hours !== null && step === preset.steps_hours.length) {
+      const handoffHours = handoffHoursFor(preset, step);
+      // The final step is a handoff only once its preset deadline has come, so a step
+      // scheduled under a previous preset is not reinterpreted by a knob change.
+      if (
+        handoffHours !== null
+        && silenceFrom.getTime() + handoffHours * 3_600_000 <= current.getTime()
+      ) {
         const turn = await loadAssistantTurn(db, accountId, lead_id);
         if (!turn) return;
-        if (await deferIfQuiet(accountId, envelope, lead_id, purpose, step, { silence_from, after_message_id }, turn.context.timezone, current)) return;
+        if (await deferIfQuiet(accountId, envelope, lead_id, purpose, step, { silence_from: silenceFrom.toISOString(), after_message_id }, turn.context.timezone, current)) return;
         if (turn.context.lead.assistantState !== 'active' || turn.context.lead.stage === 'trash' || turn.newestMessageId !== after_message_id) return;
         // shortcut: the final handoff runs without the lease; a lead writing in the same second may still be handed off, move it under runAssistant if pilots show it.
         await executeCommand(db, 'lead.handoff', {
@@ -230,9 +253,27 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     }
 
     const run = await resolveRun(accountId, lead_id);
-    if (!run) return;
+    if (run.kind === 'inactive') return;
+    if (run.kind === 'no_model') {
+      if (purpose === 'follow_up') {
+        const knob = await followUpKnob(accountId, lead_id);
+        const preset = FOLLOW_UP_PRESETS[knob];
+        const handoffHours = handoffHoursFor(preset, step);
+        // Without a hosted slot intermediate steps stay silent, but the chain still
+        // advances so its final handoff, which needs no model, happens.
+        if (step < preset.steps_hours.length || handoffHours !== null) {
+          await scheduleNext(accountId, envelope, lead_id, knob, {
+            step: handoffHours !== null ? step : step + 1,
+            silenceFrom,
+            ...(after_message_id === undefined ? {} : { afterMessageId: after_message_id }),
+            timezone: run.timezone,
+          });
+        }
+      }
+      return;
+    }
 
-    if (await deferIfQuiet(accountId, envelope, lead_id, purpose, step, { silence_from, after_message_id }, run.timezone, current)) return;
+    if (await deferIfQuiet(accountId, envelope, lead_id, purpose, step, { silence_from: silenceFrom.toISOString(), after_message_id }, run.timezone, current)) return;
 
     if (purpose === 'first_contact') {
       const result = await runAssistant({ db, ...run.resolved, handlers }, {
@@ -248,8 +289,8 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
 
     const knob = await followUpKnob(accountId, lead_id);
     const preset = FOLLOW_UP_PRESETS[knob];
-    const silenceFrom = new Date(silence_from ?? current.toISOString());
-    if (step < preset.steps_hours.length) {
+    const handoffStep = handoffHoursFor(preset, step) !== null;
+    if (step < preset.steps_hours.length || handoffStep) {
       const result = await runAssistant({ db, ...run.resolved, handlers }, {
         accountId,
         leadId: lead_id,
@@ -258,9 +299,11 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
         correlationId: envelope.id,
       });
       if (result.status === 'busy') throw new RetryableError('assistant lease busy');
-      if (result.status === 'replied' && result.messageId) {
+      // An early handoff step reschedules the handoff event from the same silence_from
+      // origin; a skipped result with a recovered anchor also advances the chain.
+      if (result.messageId !== undefined) {
         await scheduleNext(accountId, envelope, lead_id, knob, {
-          step: step + 1,
+          step: handoffStep ? step : step + 1,
           silenceFrom,
           afterMessageId: result.messageId,
           timezone: run.timezone,

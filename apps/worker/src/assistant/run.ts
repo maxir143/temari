@@ -23,10 +23,12 @@ import {
   loadAssistantContext,
   loadAssistantTurn,
   loadConversationConfig,
+  nextSendableAt,
   type CommandContext,
   type Db,
   type Handler,
 } from '@temari/core';
+import { RetryableError } from '@temari/adapters';
 import {
   APICallError,
   generateText,
@@ -281,14 +283,28 @@ export async function runAssistant(
     if (job.purpose === 'first_contact' && outbound.length > 0) {
       // Retryable: a first reply that committed before compaction still gets its facts stored.
       await compact();
-      return { status: 'skipped', reason: 'already contacted' };
+      // A retry after the reply committed but before its chain was scheduled recovers
+      // the stored reply as the anchor; the schedule idempotency key dedupes the
+      // original attempt.
+      return {
+        status: 'skipped',
+        reason: 'already contacted',
+        ...(turn.newestAssistantOutboundId === null
+          ? {}
+          : { messageId: turn.newestAssistantOutboundId }),
+      };
     }
     if (job.purpose === 'reply' && newestInbound) {
       if (answered) {
         // Retryable: a reply that committed before the compaction step still gets its
         // facts stored on the next run, without sending a second reply.
         await compact();
-        return { status: 'skipped', reason: 'answered' };
+        // Only an assistant answer anchors the chain; a human answer must stop it.
+        return {
+          status: 'skipped',
+          reason: 'answered',
+          ...(turn.assistantAnswerId === null ? {} : { messageId: turn.assistantAnswerId }),
+        };
       }
     }
 
@@ -686,6 +702,30 @@ export async function runAssistant(
     const replied = reply !== '' && !optOutPending;
     let messageId: string | undefined;
     if (replied) {
+      // Revalidate the anchor at the send boundary: the lease fences runs, not inbound
+      // commits, so a lead reply during generation must not get a proactive nudge on top.
+      // shortcut: a commit racing the same read can still slip through, an in-command check needs an anchor field on the message.reply contract.
+      if (job.purpose === 'follow_up') {
+        const fresh = await loadAssistantTurn(deps.db, job.accountId, job.leadId, {
+          messageLimit: pace.context_messages,
+        });
+        if (!fresh || fresh.newestMessageId !== job.afterMessageId) {
+          await compact();
+          return { status: 'skipped', reason: 'stale follow-up' };
+        }
+      }
+      // A proactive send that crosses 21:00 during generation is retried, and the due
+      // event defers it to the next 09:00; inbound replies are exempt. A booked visit or
+      // an executed handoff sends its confirmation like a reply.
+      // shortcut: the external transport delivers its queued sends without this check, add it when a real sender lands.
+      if (
+        job.purpose !== 'reply'
+        && !booked
+        && !handedOff
+        && nextSendableAt(new Date(), timeZone).getTime() > Date.now()
+      ) {
+        throw new RetryableError('assistant quiet hours');
+      }
       const stored = await executeCommand(deps.db, 'message.reply', {
         lead_id: job.leadId,
         body: reply,

@@ -1,5 +1,7 @@
 import { DEFAULT_ASSISTANT_KNOBS } from '@temari/contracts';
+import { RetryableError } from '@temari/adapters';
 import { createDefaultHandlers, newId, type Db, type Handler } from '@temari/core';
+import { eq } from 'drizzle-orm';
 import { schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { APICallError } from 'ai';
@@ -818,7 +820,9 @@ describe('runAssistant', () => {
       db: seedData.db, model: modelWith(), modelId: MODEL_ID,
     }, { ...jobFor(seedData), purpose: 'first_contact' });
 
-    expect(result).toEqual({ status: 'skipped', reason: 'already contacted' });
+    expect(result).toEqual({
+      status: 'skipped', reason: 'already contacted', messageId: expect.any(String),
+    });
     expect(await seedData.db.select().from(schema.modelCalls)).toEqual([]);
     await assertLeaseReleased(seedData);
   });
@@ -848,7 +852,9 @@ describe('runAssistant', () => {
       db: seedData.db, model: modelWith(), modelId: MODEL_ID,
     }, { ...jobFor(seedData), purpose: 'reply' });
 
-    expect(result).toEqual({ status: 'skipped', reason: 'answered' });
+    expect(result).toEqual({
+      status: 'skipped', reason: 'answered', messageId: expect.any(String),
+    });
     expect(await seedData.db.select().from(schema.modelCalls)).toEqual([]);
     await assertLeaseReleased(seedData);
   });
@@ -882,7 +888,9 @@ describe('runAssistant', () => {
       db: seedData.db, model: modelWith(), modelId: MODEL_ID,
     }, { ...jobFor(seedData), purpose: 'reply' });
 
-    expect(result).toEqual({ status: 'skipped', reason: 'answered' });
+    expect(result).toEqual({
+      status: 'skipped', reason: 'answered', messageId: expect.any(String),
+    });
     const fragments = (await seedData.db.select().from(schema.conversationMemories))
       .map((row) => row.text);
     expect(fragments).toContain('presupuesto máximo: 2,000,000 MXN');
@@ -1895,6 +1903,77 @@ describe('runAssistant', () => {
         vi.useRealTimers();
       }
     });
+  });
+
+  it('revalidates the follow-up anchor at the send boundary', async () => {
+    vi.setSystemTime(new Date('2026-12-17T16:00:00.000Z'));
+    try {
+      const anchorId = newId();
+      await addHistory(seedData, [{
+        id: anchorId,
+        direction: 'outbound',
+        body: 'Mensaje ancla',
+        status: 'sent',
+        sentBy: { type: 'assistant', id: 'assistant' },
+        createdAt: new Date(Date.now() - 3 * 60_000),
+      }]);
+      const [conversation] = await seedData.db.select().from(schema.conversations)
+        .where(eq(schema.conversations.leadId, seedData.leadId));
+      const model = new MockLanguageModelV4({
+        modelId: MODEL_ID,
+        doGenerate: async () => {
+          await seedData.db.insert(schema.messages).values({
+            id: newId(),
+            accountId: ACCOUNT,
+            conversationId: conversation!.id,
+            direction: 'inbound',
+            body: 'Se me adelanto',
+            status: 'received',
+            sentBy: { type: 'system', id: 'lead' },
+            createdAt: new Date(),
+          });
+          return textStep('Seguimiento');
+        },
+      });
+
+      const result = await runAssistant({
+        db: seedData.db, model, modelId: MODEL_ID,
+      }, { ...jobFor(seedData), purpose: 'follow_up', afterMessageId: anchorId });
+
+      expect(result).toEqual({ status: 'skipped', reason: 'stale follow-up' });
+      const outbound = (await seedData.db.select().from(schema.messages))
+        .filter((message) => message.direction === 'outbound');
+      expect(outbound.map((message) => message.id)).toEqual([anchorId]);
+      await assertLeaseReleased(seedData);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('defers a proactive send that crosses into quiet hours during generation', async () => {
+    const anchorId = newId();
+    await addHistory(seedData, [{
+      id: anchorId,
+      direction: 'outbound',
+      body: 'Mensaje ancla',
+      status: 'sent',
+      sentBy: { type: 'assistant', id: 'assistant' },
+      createdAt: new Date(Date.now() - 3 * 60_000),
+    }]);
+
+    vi.setSystemTime(new Date('2026-06-16T03:30:00.000Z'));
+    try {
+      await expect(runAssistant({
+        db: seedData.db, model: modelWith(textStep('Seguimiento')), modelId: MODEL_ID,
+      }, { ...jobFor(seedData), purpose: 'follow_up', afterMessageId: anchorId }))
+        .rejects.toThrow(new RetryableError('assistant quiet hours'));
+      const outbound = (await seedData.db.select().from(schema.messages))
+        .filter((message) => message.direction === 'outbound');
+      expect(outbound.map((message) => message.id)).toEqual([anchorId]);
+      await assertLeaseReleased(seedData);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 
