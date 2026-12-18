@@ -52,7 +52,6 @@ async function main(): Promise<void> {
   const db = createDb(url);
   const handlers = createDefaultHandlers({
     secretsKey,
-    signupAllowlist: process.env.SIGNUP_ALLOWLIST,
     allowPrivateWebhook: webhookAllowPrivate,
   });
   const assistant = {

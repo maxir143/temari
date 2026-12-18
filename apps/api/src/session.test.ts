@@ -1,10 +1,9 @@
 import { authOtpRequestedV1 } from '@temari/contracts';
-import { executeCommand, type Db } from '@temari/core';
+import { createDefaultHandlers, decodeSecretsKey, executeCommand, type Db } from '@temari/core';
 import { outbox, schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from './app.ts';
-import { liveTestHandlers } from './test-handlers.ts';
 
 const json = { 'Content-Type': 'application/json' };
 const account = { name: 'Predovic, Quitzon and Little', country: 'MX', timezone: 'America/Mexico_City' };
@@ -13,15 +12,9 @@ const landingOrigin = 'http://localhost:8081';
 const allowedOrigin = origins[0]!;
 const foreignOrigin = 'https://evil.example';
 const secretsKey = `${'a'.repeat(43)}=`;
-const originalAllowlist = process.env.SIGNUP_ALLOWLIST;
 const systemCtx = { accountId: null, actor: { type: 'system', id: 'test_runner' }, correlationId: 'setup' } as const;
 
 type Login = { account_id: string; user_id: string; created: boolean; api_key?: string };
-
-function setAllowlist(value: string | undefined): void {
-  if (value === undefined) delete process.env.SIGNUP_ALLOWLIST;
-  else process.env.SIGNUP_ALLOWLIST = value;
-}
 
 describe('panel session cookie', () => {
   let db: Db;
@@ -32,7 +25,7 @@ describe('panel session cookie', () => {
     app = createApp({
       db,
       web: { origins, secureCookie: false },
-      handlers: liveTestHandlers(secretsKey),
+      handlers: createDefaultHandlers({ secretsKey: decodeSecretsKey(secretsKey) }),
     });
   });
 
@@ -82,7 +75,6 @@ describe('panel session cookie', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
-    setAllowlist(originalAllowlist);
   });
 
   it('sets an httpOnly session cookie and omits the key from the body', async () => {
@@ -105,7 +97,7 @@ describe('panel session cookie', () => {
     const secureApp = createApp({
       db,
       web: { origins, secureCookie: true },
-      handlers: liveTestHandlers(secretsKey),
+      handlers: createDefaultHandlers({ secretsKey: decodeSecretsKey(secretsKey) }),
     });
     await executeCommand(db, 'waitlist.join', { email: 'Hertha.Collier@hotmail.com' }, systemCtx);
     await otpRequest('Hertha.Collier@hotmail.com');
@@ -160,20 +152,6 @@ describe('panel session cookie', () => {
     expect(await first.json()).toEqual({ ok: true });
     expect(await second.json()).toEqual({ ok: true });
     expect(await db.select().from(schema.waitlistEntries)).toHaveLength(1);
-  });
-
-  it('returns 403 for a new user whose email is not in the allowlist', async () => {
-    const email = 'unapproved@example.com';
-    setAllowlist(email);
-    await otpRequest(email);
-    setAllowlist('someone@example.com');
-    const res = await post('/v1/commands/auth.otp_verify', {
-      email, code: await otpCode(), account, session: true,
-    });
-
-    expect(res.status).toBe(403);
-    expect(await res.json()).toEqual({ error: 'signup_not_approved' });
-    expect((await db.select().from(schema.users)).length).toBe(0);
   });
 
   it('expires a stale session cookie on a 401 so the browser prunes it', async () => {
@@ -343,81 +321,4 @@ describe('panel session cookie', () => {
     expect(JSON.stringify(logs.map((log) => log.mock.calls))).not.toContain(key!);
   });
 
-  describe('signup allowlist over HTTP', () => {
-    it('re-reads the allowlist on each signup and treats empty values as open', async () => {
-      setAllowlist('one@example.com');
-      await otpRequest('one@example.com');
-      expect((await verify('one@example.com', await otpCode())).status).toBe(200);
-
-      setAllowlist('two@example.com');
-      await otpRequest('two@example.com');
-      const second = await verify('two@example.com', await otpCode());
-      expect(second.status).toBe(200);
-      expect((await second.json() as Login).created).toBe(true);
-
-      setAllowlist('blocked@example.com');
-      await otpRequest('blocked@example.com');
-      const blockedCode = await otpCode();
-      setAllowlist('other@example.com');
-      const gated = await verify('blocked@example.com', blockedCode);
-      expect(gated.status).toBe(403);
-      expect(await gated.json()).toEqual({ error: 'signup_not_approved' });
-
-      setAllowlist(' , ,\t');
-      await otpRequest('open@example.com');
-      const opened = await verify('open@example.com', await otpCode());
-      expect(opened.status).toBe(200);
-      expect((await opened.json() as Login).created).toBe(true);
-
-      setAllowlist(undefined);
-      await otpRequest('unset@example.com');
-      expect((await verify('unset@example.com', await otpCode())).status).toBe(200);
-
-      expect((await db.select().from(schema.users)).map((row) => row.email)).toEqual([
-        'one@example.com', 'two@example.com', 'open@example.com', 'unset@example.com',
-      ]);
-    });
-
-    it('rejects lookalike and plus-addressing bypasses', async () => {
-      setAllowlist('plus+tag@example.com');
-      await otpRequest('plus+tag@example.com');
-      const plusCode = await otpCode();
-      setAllowlist('plus@example.com');
-      const plusDenied = await verify('plus+tag@example.com', plusCode);
-      expect(plusDenied.status).toBe(403);
-      expect(await plusDenied.json()).toEqual({ error: 'signup_not_approved' });
-
-      setAllowlist('allowed@example.com');
-      await otpRequest('allowed@example.com');
-      const code = await otpCode();
-      for (const lookalike of ['allowed＠example.com', 'allowed@example.com.']) {
-        const badEmail = await verify(lookalike, code);
-        expect(badEmail.status).toBe(400);
-        expect(await badEmail.json()).toMatchObject({ error: 'invalid_input' });
-      }
-      expect((await verify('allowed@example.com', code)).status).toBe(200);
-
-      setAllowlist('other@example.com');
-      await otpRequest('other@example.com');
-      const otherCode = await otpCode();
-      setAllowlist('other＠example.com');
-      expect((await verify('other@example.com', otherCode)).status).toBe(403);
-      expect((await db.select().from(schema.users)).map((row) => row.email))
-        .toEqual(['allowed@example.com']);
-    });
-
-    it('does not gate an existing user who is absent from the allowlist', async () => {
-      setAllowlist(undefined);
-      const email = 'known@example.com';
-      await otpRequest(email);
-      expect((await verify(email, await otpCode())).status).toBe(200);
-
-      setAllowlist('someone@example.com');
-      await otpRequest(email);
-      const res = await verify(email, await otpCode());
-      expect(res.status).toBe(200);
-      expect(await res.json()).toMatchObject({ created: false, user_id: expect.any(String) });
-      expect(await db.select().from(schema.users)).toHaveLength(1);
-    });
-  });
 });

@@ -69,7 +69,6 @@ import { webhookFanoutHandler } from './webhook-fanout.ts';
 
 export type DefaultHandlersConfig = {
   secretsKey: SecretKey;
-  signupAllowlist?: string;
   allowPrivateWebhook?: boolean;
 };
 
@@ -152,7 +151,6 @@ let cachedEnvHandlers: Record<CommandName, Handler> | undefined;
 function envHandlers(): Record<CommandName, Handler> {
   return cachedEnvHandlers ??= createDefaultHandlers({
     secretsKey: process.env.SECRETS_KEY ?? '',
-    signupAllowlist: process.env.SIGNUP_ALLOWLIST,
     allowPrivateWebhook: process.env.WEBHOOK_ALLOW_PRIVATE === '1',
   });
 }

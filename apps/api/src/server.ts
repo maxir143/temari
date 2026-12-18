@@ -50,7 +50,6 @@ const app = createApp({
   },
   handlers: createDefaultHandlers({
     secretsKey,
-    signupAllowlist: process.env.SIGNUP_ALLOWLIST,
     allowPrivateWebhook: process.env.WEBHOOK_ALLOW_PRIVATE === '1',
   }),
 });

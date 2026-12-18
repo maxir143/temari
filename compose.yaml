@@ -37,7 +37,6 @@ services:
       SECRETS_KEY: ${SECRETS_KEY:-}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3100}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
-      SIGNUP_ALLOWLIST: ${SIGNUP_ALLOWLIST:-}
       WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE:-}
     depends_on:
       migrate:

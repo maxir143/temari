@@ -301,8 +301,6 @@ export function createApp({ db, web, handlers }: CreateAppOptions) {
           return c.json({ error: 'invalid_code' }, 400);
         case 'account_required':
           return c.json({ error: 'account_required' }, 422);
-        case 'signup_not_approved':
-          return c.json({ error: 'signup_not_approved' }, 403);
         case 'account_choice_required':
           return c.json({ error: 'account_choice_required' }, 409);
         case 'idempotency_conflict':

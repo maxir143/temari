@@ -12,7 +12,7 @@ import {
   step,
 } from './lib';
 
-// Fixed account allowlisted in scripts/e2e.sh; OTP verify is IP-rate-limited.
+// Fixed account; OTP verify is IP-rate-limited.
 const simulatorEmail = 'e2e-simulator@ejemplo.test';
 
 function escaped(value: string): string {

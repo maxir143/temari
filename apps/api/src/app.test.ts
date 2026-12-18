@@ -27,6 +27,7 @@ describe('api app', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.restoreAllMocks();
     vi.unstubAllEnvs();
   });
@@ -246,6 +247,8 @@ describe('api app', () => {
   });
 
   it('does not let spoofed x-forwarded-for values bypass the public rate limit', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-03-02T10:00:05Z'));
     const body = JSON.stringify({ email: EMAIL });
     const send = (forwarded: string, remoteAddress = '203.0.113.9') =>
       app.request(
@@ -337,6 +340,8 @@ describe('api app', () => {
   });
 
   it('rate limits by socket address when x-forwarded-for is absent', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-03-02T10:00:05Z'));
     const send = (remoteAddress: string) =>
       app.request(
         '/v1/commands/auth.otp_request',
