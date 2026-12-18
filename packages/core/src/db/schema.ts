@@ -57,6 +57,7 @@ export const assistantConfigs = pgTable('assistant_configs', {
   pace: text('pace').notNull(),
   scheduling: text('scheduling').notNull(),
   offers: text('offers').notNull(),
+  followUp: text('follow_up').notNull().default('standard'),
   isActive: boolean('is_active').notNull().default(false),
   createdBy: jsonb('created_by').$type<Actor>().notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -90,6 +91,10 @@ export const assistantConfigs = pgTable('assistant_configs', {
   check(
     'assistant_configs_offers_check',
     sql`${t.offers} in ('one', 'three', 'five', 'full_day')`,
+  ),
+  check(
+    'assistant_configs_follow_up_check',
+    sql`${t.followUp} in ('off', 'gentle', 'standard')`,
   ),
   check('assistant_configs_version_check', sql`${t.version} >= 1`),
   check('assistant_configs_required_fields_nonempty_check', sql`cardinality(${t.requiredFields}) >= 1`),

@@ -10,6 +10,7 @@ export type ReplyPromptInput = {
   optOutPending?: boolean;
   /** Pinned knobs; the defaults reproduce reply.v4's exact sentences. */
   knobs?: AssistantKnobs;
+  purpose?: 'first_contact' | 'reply' | 'follow_up';
 };
 
 const FIELD_WORDS: Record<AssistantKnobs['required_fields'][number], string> = {
@@ -86,7 +87,7 @@ function toneFragment(locale: 'es-MX' | 'es-ES', tone: AssistantKnobs['tone']): 
 
 /** One versioned prompt for every reply on the owned conversation. */
 export const REPLY_PROMPT = {
-  version: 'reply.v6',
+  version: 'reply.v7',
   system(input: ReplyPromptInput): string {
     const knobs = input.knobs ?? DEFAULT_ASSISTANT_KNOBS;
     const region = `${input.locale === 'es-MX' ? 'México; usa MXN' : 'España; usa EUR'} y ${toneFragment(input.locale, knobs.tone)}`;
@@ -118,6 +119,13 @@ export const REPLY_PROMPT = {
       'Haz una sola pregunta por mensaje; espera la respuesta antes de hacer otra.',
       'Escribe mensajes cortos de WhatsApp: una o dos frases, sin firmas ni texto de relleno.',
       'Responde en el idioma del lead, aunque estas instrucciones estén en español.',
+      ...(input.purpose === 'follow_up'
+        ? [
+            'Este turno es un seguimiento: el lead no respondió tu último mensaje.',
+            'Escribe un recordatorio breve y amable que retome el tema pendiente, sin repetir la presentación ni presionar.',
+            'No agregues datos nuevos de inmuebles salvo que una herramienta los devuelva en este turno.',
+          ]
+        : []),
       '',
       'En el primer mensaje de la conversación preséntate diciendo que eres el asistente',
       'virtual de Temari para el corredor (divulgación de IA, art. 50 del Reglamento UE',

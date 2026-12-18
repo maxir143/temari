@@ -60,6 +60,8 @@ export {
   type ConversationConfig,
 } from './assistant/index.ts';
 
+export { nextSendableAt } from './assistant/index.ts';
+
 export {
   checkWebhookUrl,
   isBlockedAddress,

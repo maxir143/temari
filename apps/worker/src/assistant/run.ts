@@ -72,13 +72,15 @@ export type AssistantRunDeps = {
 export type AssistantRunJob = {
   accountId: string;
   leadId: string;
-  purpose: 'first_contact' | 'reply';
+  purpose: 'first_contact' | 'reply' | 'follow_up';
+  afterMessageId?: string;
   correlationId: string;
 };
 
 export type AssistantRunResult = {
   status: 'replied' | 'handed_off' | 'opted_out' | 'skipped' | 'busy';
   reason?: string;
+  messageId?: string;
 };
 
 type CommandResult =
@@ -168,7 +170,13 @@ export async function runAssistant(
       messageLimit: pace.context_messages,
     });
     const context = turn?.context;
-    if (!context || context.lead.assistantState !== 'active' || context.lead.stage === 'trash') {
+    if (!context) {
+      return { status: 'skipped', reason: 'lead not active' };
+    }
+    if (job.purpose === 'follow_up' && turn.newestMessageId !== job.afterMessageId) {
+      return { status: 'skipped', reason: 'stale follow-up' };
+    }
+    if (context.lead.assistantState !== 'active' || context.lead.stage === 'trash') {
       return { status: 'skipped', reason: 'lead not active' };
     }
 
@@ -267,6 +275,7 @@ export async function runAssistant(
       }, assistantCtx, deps.handlers);
     }
 
+    // shortcut: follow-ups send free text on every channel; WhatsApp needs an approved template outside the 24h window, add it with the first real WhatsApp sender (G6).
     // Dedupe belongs under the lease: an older event may answer the newest inbound,
     // but that inbound's own event must not produce a second reply.
     if (job.purpose === 'first_contact' && outbound.length > 0) {
@@ -554,6 +563,7 @@ export async function runAssistant(
           timeZone: me.account.timezone,
           optOutPending,
           knobs: config.knobs,
+          purpose: job.purpose,
         }),
       },
       ...history,
@@ -608,6 +618,7 @@ export async function runAssistant(
           timeZone: me.account.timezone,
           optOutPending,
           knobs: config.knobs,
+          purpose: job.purpose,
         }),
         messages,
         tools,
@@ -673,12 +684,14 @@ export async function runAssistant(
     // The reply lands through message.reply: internal stores sent, a channel transport queues.
     const reply = [modelReply, ...confirmations].filter(function (line) { return line !== ''; }).join('\n\n');
     const replied = reply !== '' && !optOutPending;
+    let messageId: string | undefined;
     if (replied) {
-      await executeCommand(deps.db, 'message.reply', {
+      const stored = await executeCommand(deps.db, 'message.reply', {
         lead_id: job.leadId,
         body: reply,
         ...(newestInbound ? { reply_to_message_id: newestInbound.id } : {}),
-      }, assistantCtx, deps.handlers);
+      }, assistantCtx, deps.handlers) as { message_id: string };
+      messageId = stored.message_id;
     }
 
     // A handoff the model already executed still compacts: a later inbound must not lose
@@ -722,7 +735,7 @@ export async function runAssistant(
     // Every replied turn compacts, from the state the turn left behind.
     await compact();
 
-    return { status: 'replied' };
+    return { status: 'replied', ...(messageId === undefined ? {} : { messageId }) };
   } finally {
     await executeCommand(
       deps.db,

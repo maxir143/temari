@@ -61,6 +61,22 @@ export const leadHandoff = {
   output: z.object({ lead_id: z.uuid() }),
 } as const;
 
+export const AssistantDuePurpose = z.enum(['first_contact', 'follow_up']);
+export type AssistantDuePurpose = z.infer<typeof AssistantDuePurpose>;
+
+export const assistantSchedule = {
+  name: 'assistant.schedule',
+  input: z.object({
+    lead_id: z.uuid(),
+    purpose: AssistantDuePurpose,
+    step: z.int().min(0),
+    silence_from: z.iso.datetime({ offset: true }).optional(),
+    after_message_id: z.uuid().optional(),
+    at: z.iso.datetime({ offset: true }),
+  }),
+  output: z.object({ scheduled_at: z.iso.datetime({ offset: true }) }),
+} as const;
+
 export const leadAssistantResume = {
   name: 'lead.assistant_resume',
   input: z.object({ lead_id: z.uuid() }),

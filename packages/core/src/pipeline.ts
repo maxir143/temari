@@ -43,6 +43,8 @@ export type EmittedEvent = {
   data: unknown;
   /** Outbox lane for the circuit breaker. Omitted: no breaker. */
   lane?: string;
+  /** Outbox availability; omitted means now. */
+  availableAt?: Date;
 };
 
 /**
@@ -79,6 +81,7 @@ export function outboxRow(event: EmittedEvent, actor: Actor, correlationId: stri
     type: envelope.type,
     subject: envelope.subject,
     lane: event.lane ?? null,
+    ...(event.availableAt === undefined ? {} : { availableAt: event.availableAt }),
     envelope,
   };
 }

@@ -10,6 +10,7 @@ import {
 } from './commands/csv-file.ts';
 import { secretRemove, secretRotate, secretSet } from './commands/secret.ts';
 import {
+  assistantSchedule,
   leadAssistantClaim,
   leadAssistantRelease,
   leadAssistantResume,
@@ -55,6 +56,7 @@ import { leadMessages } from './queries/lead-messages.ts';
 import { webhookList } from './queries/webhook-list.ts';
 import { accountCreatedV1 } from './events/account.ts';
 import { appointmentBookedV1, appointmentCancelledV1 } from './events/activity.ts';
+import { assistantDueV1 } from './events/assistant.ts';
 import { laneClosedV1, laneOpenedV1 } from './events/lane.ts';
 import { authOtpRequestedV1 } from './events/auth.ts';
 import { inboundBlockedV1, inboundReceivedV1, inboundTransformedV1 } from './events/inbound.ts';
@@ -129,6 +131,7 @@ export const commands = {
   [conversationRemember.name]: conversationRemember,
   [leadAssistantClaim.name]: leadAssistantClaim,
   [leadAssistantRelease.name]: leadAssistantRelease,
+  [assistantSchedule.name]: assistantSchedule,
   [leadHandoff.name]: leadHandoff,
   [leadAssistantResume.name]: leadAssistantResume,
   [modelCallRecord.name]: modelCallRecord,
@@ -182,6 +185,7 @@ export const events = {
   [accountCreatedV1.type]: accountCreatedV1,
   [appointmentBookedV1.type]: appointmentBookedV1,
   [appointmentCancelledV1.type]: appointmentCancelledV1,
+  [assistantDueV1.type]: assistantDueV1,
   [leadIngestedV1.type]: leadIngestedV1,
   [leadReinquiredV1.type]: leadReinquiredV1,
   [leadOptOutRequestedV1.type]: leadOptOutRequestedV1,

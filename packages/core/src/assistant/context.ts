@@ -2,7 +2,7 @@ import type { Actor, MessageMeta } from '@temari/contracts';
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import {
-  activities, conversationMemories, conversations, leadContacts, leads, messages,
+  accounts, activities, conversationMemories, conversations, leadContacts, leads, messages,
 } from '../db/schema.ts';
 import { withAccount, type Tx } from '../db/scope.ts';
 
@@ -26,6 +26,7 @@ export type AssistantMessage = {
   meta: MessageMeta;
 };
 export type AssistantContext = {
+  timezone: string;
   lead: {
     id: string;
     name: string | null;
@@ -76,6 +77,7 @@ async function readReplyDedupe(
 ): Promise<{
   newestInbound: { id: string; createdAt: Date } | null;
   answered: boolean;
+  newestMessageId: string | null;
 }> {
   const conversationIds = tx
     .select({ id: conversations.id })
@@ -84,6 +86,17 @@ async function readReplyDedupe(
       eq(conversations.accountId, accountId),
       eq(conversations.leadId, leadId),
     ));
+  const [newestMessage] = await tx
+    .select({ id: messages.id })
+    .from(messages)
+    .where(and(
+      eq(messages.accountId, accountId),
+      inArray(messages.conversationId, conversationIds),
+      or(eq(messages.direction, 'inbound'), ne(messages.status, 'failed')),
+    ))
+    .orderBy(desc(messages.createdAt), desc(messages.id))
+    .limit(1);
+  const newestMessageId = newestMessage?.id ?? null;
   const [newestInbound] = await tx
     .select({ id: messages.id, createdAt: messages.createdAt })
     .from(messages)
@@ -94,7 +107,7 @@ async function readReplyDedupe(
     ))
     .orderBy(desc(messages.createdAt), desc(messages.id))
     .limit(1);
-  if (!newestInbound) return { newestInbound: null, answered: false };
+  if (!newestInbound) return { newestInbound: null, answered: false, newestMessageId };
   // A reply that points at the inbound, or a person answering after it.
   const [answer] = await tx
     .select({ id: messages.id })
@@ -113,7 +126,7 @@ async function readReplyDedupe(
       ),
     ))
     .limit(1);
-  return { newestInbound, answered: answer !== undefined };
+  return { newestInbound, answered: answer !== undefined, newestMessageId };
 }
 
 /** Scheduled appointments per agent in [from, to), for load-spreading picks. */
@@ -165,6 +178,7 @@ export type AssistantTurn = {
   context: AssistantContext;
   newestInbound: { id: string; createdAt: Date } | null;
   answered: boolean;
+  newestMessageId: string | null;
 };
 
 export async function loadAssistantTurn(
@@ -199,6 +213,12 @@ async function readContext(
     .where(and(eq(leads.id, leadId), eq(leads.accountId, accountId)))
     .limit(1);
   if (!lead) return null;
+  const [account] = await tx
+    .select({ timezone: accounts.timezone })
+    .from(accounts)
+    .where(eq(accounts.id, accountId))
+    .limit(1);
+  if (!account) return null;
 
   const [contacts, conversationsForLead] = await Promise.all([
     tx.select({ kind: leadContacts.kind, value: leadContacts.value })
@@ -275,6 +295,7 @@ async function readContext(
   }
 
   return {
+    timezone: account.timezone,
     lead: {
       id: lead.id,
       name: lead.name,

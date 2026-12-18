@@ -12,6 +12,7 @@ export type KnobColumns = {
   pace: string;
   scheduling: string;
   offers: string;
+  followUp: string;
 };
 
 export function knobsToColumns(knobs: AssistantKnobs): KnobColumns {
@@ -23,6 +24,7 @@ export function knobsToColumns(knobs: AssistantKnobs): KnobColumns {
     pace: knobs.pace,
     scheduling: knobs.scheduling,
     offers: knobs.offers,
+    followUp: knobs.follow_up,
   };
 }
 
@@ -36,5 +38,6 @@ export function columnsToKnobs(row: KnobColumns): AssistantKnobs {
     pace: row.pace as AssistantKnobs['pace'],
     scheduling: row.scheduling as AssistantKnobs['scheduling'],
     offers: row.offers as AssistantKnobs['offers'],
+    follow_up: row.followUp as AssistantKnobs['follow_up'],
   };
 }

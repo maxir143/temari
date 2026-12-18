@@ -1,9 +1,11 @@
 import {
+  FOLLOW_UP_PRESETS,
   OFFERS_MODES,
   PACE_PRESETS,
   SCHEDULING_PRESETS,
   type AssistantGoal,
   type AssistantTone,
+  type FollowUpPreset,
   type HandoffTrigger,
   type OffersMode,
   type PacePreset,
@@ -72,6 +74,20 @@ export const pacePresetLabels: Record<PacePreset, string> = {
   compact: `Compacto — hasta ${PACE_PRESETS.compact.replies_24h} respuestas al día`,
   standard: `Estándar — hasta ${PACE_PRESETS.standard.replies_24h} respuestas al día`,
   extended: `Extendido — hasta ${PACE_PRESETS.extended.replies_24h} respuestas al día. Más tokens`,
+};
+
+function followUpReminders(preset: { steps_hours: readonly number[] }): string {
+  const days = preset.steps_hours.map((hours) => hours / 24);
+  const listed = days.length > 1
+    ? `${days.slice(0, -1).join(', ')} y ${days[days.length - 1]}`
+    : String(days[0]);
+  return `${days.length} recordatorios (días ${listed}) y luego pasa a un agente`;
+}
+
+export const followUpPresetLabels: Record<FollowUpPreset, string> = {
+  off: 'Desactivado — el asistente no vuelve a escribir si el lead no responde',
+  gentle: `Suave — ${followUpReminders(FOLLOW_UP_PRESETS.gentle)}`,
+  standard: `Estándar — ${followUpReminders(FOLLOW_UP_PRESETS.standard)}`,
 };
 
 /** 120 → "2 h", 1440 → "24 h", 4320 → "3 días". */

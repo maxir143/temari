@@ -21,6 +21,9 @@ export type SchedulingPreset = z.infer<typeof SchedulingPreset>;
 export const OffersMode = z.enum(['one', 'three', 'five', 'full_day']);
 export type OffersMode = z.infer<typeof OffersMode>;
 
+export const FollowUpPreset = z.enum(['off', 'gentle', 'standard']);
+export type FollowUpPreset = z.infer<typeof FollowUpPreset>;
+
 /** Field schemas shared by the full knob set and the overwrite patch. */
 const knobFields = {
   goal: AssistantGoal,
@@ -32,6 +35,7 @@ const knobFields = {
   pace: PacePreset,
   scheduling: SchedulingPreset,
   offers: OffersMode,
+  follow_up: FollowUpPreset,
 };
 
 /** The closed knob set. `tone: null` means "from the account country": MX warm, ES neutral. */
@@ -43,6 +47,7 @@ export const AssistantKnobs = z.object({
   pace: knobFields.pace.default('standard'),
   scheduling: knobFields.scheduling.default('same_day'),
   offers: knobFields.offers.default('three'),
+  follow_up: knobFields.follow_up.default('standard'),
 });
 export type AssistantKnobs = z.infer<typeof AssistantKnobs>;
 
@@ -56,6 +61,9 @@ export type AssistantKnobsPatch = z.infer<typeof AssistantKnobsPatch>;
 
 export const DEFAULT_ASSISTANT_KNOBS: AssistantKnobs = AssistantKnobs.parse({});
 
+/** Every day, local to the account timezone: proactive sends stay inside [start, end). */
+export const QUIET_HOURS = { start: '21:00', end: '09:00' } as const;
+
 /**
  * Preset values are ceilings the worker reads; a panel shows the name, never the
  * numbers, so one change updates every consumer.
@@ -65,6 +73,12 @@ export const PACE_PRESETS = {
   standard: { replies_24h: 8, context_messages: 20, max_steps: 6 },
   extended: { replies_24h: 15, context_messages: 40, max_steps: 8 },
 } as const satisfies Record<PacePreset, { replies_24h: number; context_messages: number; max_steps: number }>;
+
+export const FOLLOW_UP_PRESETS = {
+  off: { steps_hours: [], handoff_after_hours: null },
+  gentle: { steps_hours: [48, 168], handoff_after_hours: 240 },
+  standard: { steps_hours: [24, 72, 168], handoff_after_hours: 240 },
+} as const satisfies Record<FollowUpPreset, { steps_hours: readonly number[]; handoff_after_hours: number | null }>;
 
 export const SCHEDULING_PRESETS = {
   same_day: { notice_minutes: 120 },

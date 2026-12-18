@@ -1,5 +1,5 @@
 {
-  "id": "3590c2b2-b32d-47b1-83d9-6d3e2251f70e",
+  "id": "46d4b4fb-4c75-4131-aa98-09fcc35fbda4",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -805,6 +805,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "follow_up": {
+          "name": "follow_up",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'standard'"
+        },
         "is_active": {
           "name": "is_active",
           "type": "boolean",
@@ -922,6 +929,10 @@
         "assistant_configs_offers_check": {
           "name": "assistant_configs_offers_check",
           "value": "\"assistant_configs\".\"offers\" in ('one', 'three', 'five', 'full_day')"
+        },
+        "assistant_configs_follow_up_check": {
+          "name": "assistant_configs_follow_up_check",
+          "value": "\"assistant_configs\".\"follow_up\" in ('off', 'gentle', 'standard')"
         },
         "assistant_configs_version_check": {
           "name": "assistant_configs_version_check",

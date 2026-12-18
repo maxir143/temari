@@ -7,6 +7,7 @@ import { apikeyExchangeHandler, apikeySetupIssueHandler } from './apikey-setup.t
 import { appointmentBookHandler } from './appointment-book.ts';
 import { appointmentCancelHandler } from './appointment-cancel.ts';
 import { assistantConfigCreateHandler } from './assistant-config-create.ts';
+import { assistantScheduleHandler } from './assistant-schedule.ts';
 import { assistantConfigOverwriteHandler } from './assistant-config-overwrite.ts';
 import { assistantConfigSetActiveHandler } from './assistant-config-set-active.ts';
 import { createAuthOtpRequestHandler } from './auth-otp-request.ts';
@@ -120,6 +121,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'conversation.ensure': conversationEnsureHandler,
     'conversation.remember': conversationRememberHandler,
     'lead.assistant_claim': leadAssistantClaimHandler,
+    'assistant.schedule': assistantScheduleHandler,
     'lead.assistant_release': leadAssistantReleaseHandler,
     'lead.handoff': leadHandoffHandler,
     'lead.assistant_resume': leadAssistantResumeHandler,

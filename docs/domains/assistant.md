@@ -29,7 +29,15 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **A run replies with its own text through `message.reply`** — `internal` replies store as `sent`, external-channel replies as `queued` for the worker's lane; the model never writes a delivery state itself.
 - **A run with no reply text hands the lead off** — a lead that got no answer needs a human.
 - **A run that books a visit hands the lead off** — the appointment is the funnel's goal, and a human confirms the details from there.
-- **`temari.message.received.v1` triggers a reply run and a new lead triggers a `first_contact` run** — a lead who writes gets an answer, and a new lead gets a first message without writing first.
+- **`temari.message.received.v1` triggers a reply run, a new lead triggers a `first_contact` run, and `temari.assistant.due.v1` triggers a scheduled `first_contact` or `follow_up` run** — a lead who writes gets an answer, a new lead gets a first message without writing first, and a silent lead is written to again.
+- **First contact and follow-ups go out only 09:00–21:00 in the account's timezone; one due inside quiet hours is scheduled for the next 09:00** — a proactive message at night breaks trust and, in Spain, consumer rules for commercial contact.
+- **A reply to an inbound is never held by quiet hours** — the lead started the conversation and expects an answer now.
+- **After a run stores a reply, the worker schedules the next follow-up through `assistant.schedule` (actor `system`), which writes an internal `temari.assistant.due.v1` with a future `available_at`** — the outbox is the only scheduler, so a follow-up survives restarts and retries like any side effect.
+- **The follow-up preset sets the steps, counted in hours from the unanswered assistant message: `standard` 24, 72, 168 then handoff at 240; `gentle` 48, 168 then handoff at 240; `off` none** — the preset owns the numbers so panel and worker cannot drift, and a fixed origin keeps the cadence from stretching.
+- **A chain stops when, after its unanswered message, the lead wrote or a human wrote, the lead is not `active`, or the stage is `trash`; a newer assistant reply starts a new chain** — checks at fire time replace cancellation, so a stale step can never message a lead who already answered.
+- **After the last step with no answer the lead is handed off with reason `no reply`** — a lead who ignores three messages needs a person, not a fourth automated one.
+- **A follow-up counts toward the pace preset's 24-hour reply budget** — one budget bounds every assistant message to a lead.
+- **Scheduling calls carry an idempotency key from the triggering event id** — an outbox retry of the subscriber must not schedule a second follow-up.
 - **`csv` leads never trigger a first contact** — a bulk import must not message old leads.
 - **When an opt-out intent is open, only `opt_out` and `handoff` are available** — a pending baja must not get a sales reply while it is unresolved.
 - **Handoff stops the assistant; only a human command resumes it** — a lead who gets a wrong answer is worse than one who waits for a person.
