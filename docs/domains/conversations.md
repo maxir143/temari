@@ -13,6 +13,7 @@ transport; whatsapp, sms and email adapt over it with a sender and stamp each me
 - **A route is per channel and captured when the inbound arrives** — `meta.transport[channel] = { connection_id, address, transport_ref }` holds the connection, normalized address and provider thread that channel reached the lead on, so a mixed-channel lead answers each channel on its own connection and address instead of borrowing the session's first one. A message with no connection is unlaned: it is delivered with `connection_id: null`, so no lane gates it and there is no per-connection ordering guarantee.
 - **Only `message.reply` opens an outbound message** — it stores an `internal` reply as `sent` (the owned channel delivers on write) and an external-channel reply as `queued` with the channel's route in the same transaction; the worker delivers it through that channel's sender, using the captured route, not the session's current fields.
 - **Only `message.delivery` advances it** — a provider receipt or the worker's dispatch result moves `queued → sending → sent → delivered → read`; `failed` is reachable from every status and is terminal, any other backward step is refused, and a message in `sending` is never resent automatically. `message.sent` / `message.failed` events carry the public truth.
+- **Send window (planned): `lead.ingest` and `message.receive` take an optional `reply_until` (ISO timestamp, latest value wins); past it Temari sends nothing — no reply, first contact or follow-up — and emits an event so the host can send its own template; absent means no limit** — channel rules belong to the channel owner, and no message is lost silently to a closed channel; the event name is decided in its spec.
 - **Only one dispatch claim runs a sender** — the worker claims a `queued` message to `sending` in one transaction that re-checks opt-out; a claim that loses sends nothing, and a retryable failure hands the claim back to `queued`.
 - **A message is deduplicated by transport id inside its session and channel** — a transport retry with the same `transport_message_id` stores nothing twice, and two channels may reuse one provider id.
 - **One gate decides every send** — opt-out first (`forbidden`), trashed lead for an automated send, then an open opt-out intent for an automated send. A human reply is refused only by opt-out and by the session body cap.
@@ -34,15 +35,14 @@ A new transport adds a sender, not a data model. It adapts in three places only:
 2. **Outbound** — the worker subscriber to `message.outbound_requested` claims the message, calls the channel sender with the route the event carries and writes the result with `message.delivery`; failures stay in that transport (a retryable one retries the lane, a refusal fails the message).
 3. **Session meta** — the transport writes its cap, async flag and thread id on the session before the first turn.
 
-Transport rules that come back with one (WhatsApp's 24h window and templates, a
-mailbox lease and cursor, a provider timeout counted as ambiguous) are not in the
-agent and not in this doc until a transport ships.
+Channel rules (WhatsApp's 24h window and templates, a mailbox lease and cursor, a
+provider timeout counted as ambiguous) belong to the channel owner and are not in the
+agent and not in this doc.
 
 ## Send rules a real transport restores
 
 - **When a provider call can time out, only one dispatch claim may move a message from `queued` to `sending`**, and a message already in `sending` is never resent automatically — a crash after the provider call is ambiguous; no duplicate is worse than a missing reply. With the fake senders the claim is the outbox row plus the `sending` write.
 - **A send is retried automatically only when the provider proves it was not accepted**, and a provider HTTP call times out after 60 seconds; a timeout counts as ambiguous.
-- **A WhatsApp reply outside 24 hours needs an approved template** — the window is the provider's rule, not our own timer.
 
 ## Keep aligned
 

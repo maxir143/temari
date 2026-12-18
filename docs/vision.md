@@ -22,11 +22,13 @@ Positioning: **"Your leads answered in 60 seconds, qualified and booked on Whats
 
 The order is fixed. Each phase must prove its metric before the next one starts.
 
-1. **Phase 0 — Lead assistant wedge.** Connect Meta Lead Ads, Google Ads lead forms and portal lead emails. The assistant contacts each lead on WhatsApp (email as fallback), qualifies it, books an appointment and hands it to a human. Minimal properties come from a manual entry, CSV or URL import, or the EasyBroker API, so the assistant can answer questions. Panel: lead inbox, conversation view, takeover button. Landing page with a waitlist and signup.
+Temari is the brain and the orchestrator. Any host (a CRM, a portal, an omnichannel tool, the user's own apps) plugs in through the API, MCP and signed webhooks; the host owns the channel and delivers on it. Vendor connectors (Twilio, WhatsApp Cloud API, lead ads, portal email, EasyBroker, portal feeds, webchat widget), the landing page and waitlist, the lead inbox and conversation UI with takeover, and deals and their owners belong to a later SaaS layer or the host CRM built on top of Temari.
+
+1. **Phase 0 — Lead assistant wedge.** A host brings its leads in through the API, MCP or signed webhooks. The assistant contacts each lead on the owned conversation, qualifies it, books an appointment and hands it to a human; the host delivers on its own channel and reports receipts. Minimal properties come from manual entry, CSV or URL import, so the assistant can answer questions. Panel is a config and setup console: connect inventory and a messaging channel.
    - Metric: time to first contact, contact rate, appointments booked per 100 leads.
-2. **Phase 1 — CRM core.** Lead and deal funnels, activities (calls, appointments, notifications), owners, properties, locations. Public API, MCP server and webhooks with the standard event envelope. Per-account ingestion mapping. Telegram and SMS channels. The agent-operability fundamental: a user's own AI agent sets up and operates Temari end-to-end through MCP with a disposable setup key; the permanent key never transits the agent (see D9).
-   - Metric: weekly active accounts that use the API or MCP, and deals created.
-3. **Phase 2 — Inventory.** Listing import assistant ("bring my listings from my portal or website"). Feed export to portals (EasyBroker, Idealista and Fotocasa XML feeds). Matchmaking between leads and properties.
+2. **Phase 1 — CRM core.** Lead funnel, activities (calls, appointments, notifications), properties, locations. Public API, MCP server and webhooks with the standard event envelope. Per-account ingestion mapping. The agent-operability fundamental: a user's own AI agent sets up and operates Temari end-to-end through MCP with a disposable setup key; the permanent key never transits the agent (see D9).
+   - Metric: weekly active accounts that use the API or MCP.
+3. **Phase 2 — Inventory.** Listing import assistant ("bring my listings from my portal or website"). Feed export to portals ships in the SaaS layer. Matchmaking between leads and properties.
 4. **Phase 3 — Network.** Shared inventory between accounts (MLS-like), market data, owner acquisition.
 
 ## Non-goals (until a phase needs them)
