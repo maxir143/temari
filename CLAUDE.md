@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Status
 
-Temari is a headless real-estate CRM for Mexico and Spain. Its core is an autonomous AI lead assistant. **Pre-release, in active development.** There is no prod and no staging, and no data to preserve: breaking schema and API changes are fine, and a schema change resets the DB (`pnpm db:reset`) instead of shipping a backfill. The working milestone lives in local, gitignored `plan/PLAN.md`.
+Temari is a headless real-estate CRM for Mexico and Spain. Its core is an autonomous AI lead assistant. V1 is the brain and the orchestrator: any host plugs in through the API, MCP and signed webhooks; vendor connectors are a later SaaS layer. **Pre-release, in active development.** There is no prod and no staging, and no data to preserve: breaking schema and API changes are fine, and a schema change resets the DB (`pnpm db:reset`) instead of shipping a backfill. The working milestone lives in local, gitignored `plan/PLAN.md`.
 
 ## Commands
 
@@ -33,15 +33,15 @@ Setup, reset and seed always run through these commands, in this order. Do not s
 
 ## Git
 
-- Agents and humans commit and push straight to `main`. No PRs, no feature branches.
-- Before a push: `pnpm test` and `pnpm typecheck` green. CI runs on every push to `main`.
+- Agents and humans work on a branch, push it, and a human opens the PR to `main`. Direct push to `main` is rejected (GH013).
+- Before a push: `pnpm test` and `pnpm typecheck` green. CI runs on every push and pull request.
 - History is disposable until launch: it gets folded into one commit when Temari moves to prod.
 
 ## Layout
 
 - `packages/contracts` — zod schemas for commands and events. This is the public API.
 - `packages/core` — Drizzle schema, migrations, `executeCommand`, outbox claim/done/fail. `@temari/core/testing` gives a PGlite db.
-- `packages/adapters` — vendor-specific webhooks and mappers (Google Ads, Meta Lead Ads, CSV, Twilio, Gmail, Outlook).
+- `packages/adapters` — edge mapping code: channel mappers and fake senders (whatsapp, sms, email) and CSV mapping. No vendor connectors; vendor connectors are the SaaS layer.
 - `apps/api` — Hono. Generates one `POST /v1/commands/<name>` route per contract command.
 - `apps/worker` — drains the outbox into `subscribers.ts` and polls leased mailboxes.
 - `apps/panel` — Vite React SPA, Spanish UI, session-cookie login.

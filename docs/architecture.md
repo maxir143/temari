@@ -5,24 +5,24 @@ Terms are defined in `docs/glossary.md`. This doc sets out the system shape and 
 ## Shape
 
 ```
-   sources (CSV import, public API)              channels: whatsapp, sms, email
-        │ ingest                                                  ▲
-        ▼                                                        │
-  [ingestion] raw inbound record → mapping ──┐                   │
-                                             ▼                   │
-   panel ─┐                             ┌──────────┐              │
-   API  ──┼──── commands ─────────────► │   core   │ ── state + events (1 tx) ──┴──► webhooks
-   MCP  ──┤                             └──────────┘                  (MCP clients planned)
+   host: CRM, portal, omnichannel tool, apps
+        │  API, MCP, signed webhooks
+        ▼
+  [ingestion] raw inbound record → mapping ──┐
+                                             ▼
+   panel ─┐                             ┌──────────┐
+   API  ──┼──── commands ─────────────► │   core   │ ── state + events (1 tx) ──► webhooks
+   MCP  ──┤                             └──────────┘
 assistant ┘  (the assistant is just another actor)
 ```
 
-Temari ships no vendor connectors: the whatsapp, sms and email transports are mappers and senders with a fake implementation, no credentials and no vendor HTTP. The conversation is Temari's own entity, one session per lead, and the assistant answers on it; a transport adapts over it and adds no agent logic. Lead and property intake is the CSV import and the public API commands, and OTP mail prints to the worker log. Outbound webhooks are Temari's own HMAC delivery, not a vendor channel.
+Any host plugs in through the API, MCP and signed webhooks; no host gets special code. V1 ships no vendor senders or receivers: the host owns the channel. Temari talks on `internal`, emits `temari.message.sent.v1` for the host to deliver and takes receipts through `message.delivery`. The conversation is Temari's own entity, one session per lead, and the assistant answers on it; a later SaaS layer adds vendor connectors as adapters over it and adds no agent logic. Lead and property intake is the CSV import and the public API commands, and OTP mail prints to the worker log. Outbound webhooks are Temari's own HMAC delivery, not a vendor channel. Dev-only fake senders (whatsapp, sms, email) remain in `adapters` with no credentials and no vendor HTTP.
 
-Inbound a transport payload resolves the lead from the address and calls `message.receive`; outbound an external-channel reply is stored `queued`, delivered by a worker subscriber on the `send:<connection_id>` lane through that channel's sender, and its receipt is written by `message.delivery`. The `internal` channel still delivers on write.
+Inbound a host calls `message.receive` on `internal` (optionally tagging the origin channel), or an adapted payload resolves the lead from the address and calls it; outbound an internal reply is stored `sent` on write, while an external-channel reply is stored `queued`, delivered by a worker subscriber on the `send:<connection_id>` lane through that channel's sender, and its receipt is written by `message.delivery`.
 
-- **Apps:** `api` (HTTP and webhook receivers; MCP planned), `worker` (outbox drainer and schedules), `panel` (SPA), `landing` (static site).
+- **Apps:** `api` (HTTP, MCP and webhook receivers), `worker` (outbox drainer and schedules), `panel` (SPA), `landing` (static site).
 - **Packages:** `core` (domain modules and commands), `contracts` (zod schemas for commands, queries and events; the only code panel and backend share), `adapters/*`.
-- **Decoupling:** the panel talks to the public API only. Anything the panel can do, an API key or MCP client (planned) can do too. Headless is proven by the panel itself.
+- **Decoupling:** the panel talks to the public API only. Anything the panel can do, an API key or MCP client can do too. Headless is proven by the panel itself.
 - **The panel authenticates with an httpOnly session cookie trusted only with an allowlisted same-site Origin** — browser script cannot read a Bearer key, and a cross-site request must not ride the cookie; panel and API stay same-site.
 
 ## Core modules (deep: small interface, hidden side effects)
@@ -35,7 +35,7 @@ Inbound a transport payload resolves the lead from the address and calls `messag
 | activities | `appointment.book`, `appointment.cancel`, `availability.set`; `activity.schedule`, `activity.log`, `activity.complete` (planned) | reminders, calendar sync, notifications |
 | inventory | `property.upsert`, `property.merge`, `property.get`, `property.list`, `property.brief`, `property.search`, `project.upsert`, `project.get`, `project.list` | external-ref dedupe, parent and project rules, financials, catalog-checked specs, inheritance, labeled agent payloads with privacy applied, media/document/party side effects |
 | vocabulary | `vocabulary.set`, `vocabulary.reset`, `vocabulary.get` | base dictionaries, account overrides, lookup |
-| conversations | `message.receive`, `message.reply`, `message.delivery`, `conversation.remember` | one session per lead, channel per message, opt-out gate, delivery state machine, session memory; a transport adds a sender |
+| conversations | `message.receive`, `message.reply`, `message.delivery`, `conversation.remember` | one session per lead, channel per message, opt-out gate, delivery state machine, session memory |
 | assistant | `assistant.run(lead)`, `assistant.ask(prompt, scope)` (planned) | prompts, model routing, tools, guardrails, evals |
 | ingestion | `source.connect`, `inbound.accept(raw)` | raw storage, hash dedup, mapping, replay |
 | delivery | (no commands; consumes the outbox) | retries, backoff, lane breaker, webhook HMAC signing |
@@ -55,7 +55,7 @@ An idempotency key is accepted on every command. Inbound webhooks derive it from
 
 ## Queries
 
-Reads go through `executeQuery` in `core`, never raw from apps — one catalog, one scope check and one scoped transaction keep the panel, API and MCP clients (planned) on the same read path.
+Reads go through `executeQuery` in `core`, never raw from apps — one catalog, one scope check and one scoped transaction keep the panel, API and MCP clients on the same read path.
 
 ## Event envelope (public contract)
 
@@ -81,7 +81,7 @@ The envelope follows CloudEvents 1.0 field names, so consumers can use standard 
 
 ## Ingestion (raw first, map second)
 
-1. Receive: webhook, scheduled pull or inbound email. Verify the signature, then store the payload verbatim as an inbound record (hash dedup).
+1. Receive: CSV upload or API. Verify the caller, then store the payload verbatim as an inbound record (hash dedup).
 2. Map: apply the account's mapping for that source (default mapping if none) to produce a command, usually `lead.ingest`.
 3. Failure: an unmapped or invalid record stays `blocked` with the reason. It can be replayed after the mapping is fixed. Nothing is lost.
 4. Custom transforms: mappings are declarative (field paths plus a small expression language such as JSONata). Arbitrary user code is out of scope. A user who needs code runs their own ETL and calls `lead.ingest` with the API.
@@ -89,7 +89,7 @@ The envelope follows CloudEvents 1.0 field names, so consumers can use standard 
 ## Assistant
 
 - **It is an actor, not a subsystem with private access.** Its tools are the same commands with narrower schemas. Closed vocabularies live in the tool schema, not in the prompt.
-- **A deterministic policy layer sits above the LLM:** opt-out, quiet hours for proactive messages, handoff state, a per-lead lease (one reply in flight), loop breaker, message budget per lead per day, 24h-window check.
+- **A deterministic policy layer sits above the LLM:** opt-out, quiet hours for proactive messages, handoff state, a per-lead lease (one reply in flight), loop breaker, message budget per lead per day.
 - **The model never authors IDs.** IDs come from tool results. Unknown facts produce "I'll confirm with an agent", never invented data.
 - **Triggers are events:** `message.received` → the assistant answers on the owned conversation; `lead.ingested` → first contact; internal `assistant.due` (scheduled through the outbox `available_at`) → deferred first contact or follow-up; `activity.due` → reminder (planned).
 - **Everything is recorded:** prompts are versioned in the repo, every model call is logged (model, tokens, latency), and golden-conversation evals run in CI before any prompt or model change.
@@ -114,7 +114,7 @@ Each decision states the problem, the choice and what must stay aligned.
   - Problem: brokers and cron-to-HTTP added failure modes. axia needed zombie, orphan and rescue jobs.
   - Choice: a transactional outbox drained with `SKIP LOCKED`. This is proven in nolab-marketplace.
   - Keep aligned: a side effect is never run inside a request.
-- **D3. Neutral core, vendor adapters.** Only fake channel transports ship today; the rule holds for the next one: `adapters/` holds it, `core` sees neutral shapes only.
+- **D3. Neutral core, vendor adapters.** In v1 adapters hold mappings only (CSV, declarative inbound mapping); no vendor senders or receivers ship in v1. A later SaaS layer adds vendor connectors as adapters; `adapters/` holds them, `core` sees neutral shapes only.
   - Problem: Zoho, EasyBroker and Meta vocabulary leaked into the core in both nolab repos.
   - Choice: adapters translate at the edge.
   - Keep aligned: deleting an adapter directory compiles and needs no migration.

@@ -11,7 +11,7 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **A model call gets 60 seconds and no SDK retries** — the lease is bounded and the outbox owns retries; an SDK retry loop would outlive the run.
 - **A retryable model error throws so the outbox retries; a non-retryable one hands off** — auth failures, 403s and exhausted quota will not resolve themselves, so the lead goes back to a human.
 - **Lead facts travel in a `<lead_data>` user message, never in the system prompt** — lead text stays data the model can inspect but cannot use to rewrite its rules.
-- **First WhatsApp contact uses the `welcome` template with no model call** — outside the 24h window a free-form reply is not deliverable, so the template is the only first message.
+- **The assistant obeys the send window in [conversations](conversations.md)** — one rule, owned by the channel owner, not redefined here.
 - **A reply run skips when the newest inbound already has an outgoing reply by `reply_to_message_id`, or a human replied later** — dedupe lives under the lease, so one inbound cannot produce two answers.
 - **The pace preset sets the reply budget per 24 hours (standard: 8); the next run hands off** — a runaway loop stops without waiting for a human to notice, and the preset owns the number so panel and worker cannot drift.
 - **The pace preset sets how many messages the assistant context carries (standard: 20), each capped at 2000 characters** — the cap keeps one long message from eating the context; the preset owns the count.
