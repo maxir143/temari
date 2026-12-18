@@ -19,6 +19,7 @@ import {
   loadAppointment,
   loadAssistantContext,
   loadAssistantTurn,
+  withScheduledAppointment,
   loadConversationConfig,
   nextSendableAt,
   type CommandContext,
@@ -322,28 +323,26 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     // no model slot, and it still goes out while the lead is in handoff.
     if (purpose === 'visit_reminder') {
       if (activity_id === undefined) return;
-      const appointment = await loadAppointment(db, accountId, activity_id);
-      if (
-        !appointment
-        || appointment.leadId !== lead_id
-        || appointment.kind !== 'appointment'
-        || appointment.status !== 'scheduled'
-        || appointment.startsAt.getTime() <= current.getTime()
-      ) return;
       const context = await loadAssistantContext(db, accountId, lead_id);
       if (!context) return;
       if (context.lead.assistantState === 'opted_out' || context.lead.stage === 'trash') return;
       if (await deferIfQuiet(accountId, envelope, lead_id, purpose, step, { activity_id }, context.timezone, current)) return;
-      await executeCommand(db, 'message.reply', {
-        lead_id,
-        body: visitReminderBody(step, appointment.startsAt, context.timezone, current),
-      }, {
-        accountId,
-        actor: { type: 'assistant', id: 'assistant' },
-        scopes: ['leads:write'],
-        correlationId: envelope.id,
-        idempotencyKey: `visit_reminder:${activity_id}:${step}`,
-      }, handlers);
+      // The status re-check and the send share one transaction: the row lock
+      // makes a concurrent appointment.cancel commit before the check or after
+      // the send, never between them.
+      await withScheduledAppointment(db, accountId, lead_id, activity_id, async (tx, startsAt) => {
+        if (startsAt.getTime() <= current.getTime()) return;
+        await executeCommand(tx, 'message.reply', {
+          lead_id,
+          body: visitReminderBody(step, startsAt, context.timezone, current),
+        }, {
+          accountId,
+          actor: { type: 'assistant', id: 'assistant' },
+          scopes: ['leads:write'],
+          correlationId: envelope.id,
+          idempotencyKey: `visit_reminder:${activity_id}:${step}`,
+        }, handlers);
+      });
       return;
     }
 

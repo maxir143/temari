@@ -54,6 +54,7 @@ export {
   loadAssistantContext,
   loadAssistantTurn,
   loadAppointment,
+  withScheduledAppointment,
   findOpenSlots,
   loadConversationConfig,
   type AssistantContext,

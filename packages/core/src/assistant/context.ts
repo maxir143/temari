@@ -185,6 +185,37 @@ export async function loadAppointment(
   });
 }
 
+/**
+ * Runs `fn` in the transaction that re-checks the appointment, holding the row
+ * lock so a concurrent `appointment.cancel` commits before the check or after
+ * the send - never between them. `fn` runs only if the activity is a scheduled
+ * appointment of this lead.
+ */
+export async function withScheduledAppointment<T>(
+  db: Db,
+  accountId: string,
+  leadId: string,
+  activityId: string,
+  fn: (tx: Tx, startsAt: Date) => Promise<T>,
+): Promise<T | undefined> {
+  return withAccount(db, accountId, async (tx) => {
+    const [appointment] = await tx
+      .select({ id: activities.id, startsAt: activities.startsAt })
+      .from(activities)
+      .where(and(
+        eq(activities.id, activityId),
+        eq(activities.accountId, accountId),
+        eq(activities.leadId, leadId),
+        eq(activities.kind, 'appointment'),
+        eq(activities.status, 'scheduled'),
+      ))
+      .limit(1)
+      .for('update');
+    if (!appointment) return undefined;
+    return fn(tx, appointment.startsAt);
+  });
+}
+
 /** Scheduled appointments per agent in [from, to), for load-spreading picks. */
 export async function countScheduledVisitsByUser(
   db: Db,
