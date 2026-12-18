@@ -8,6 +8,7 @@ export {
   type AssistantTurn,
 } from './context.ts';
 export { findOpenSlots } from './slots.ts';
+export { nextSendableAt } from './next-sendable.ts';
 export {
   loadConversationConfig,
   type ConversationConfig,

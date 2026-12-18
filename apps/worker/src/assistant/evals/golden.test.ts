@@ -54,6 +54,7 @@ type Seed = {
   conversationId: string;
   leadEmail: string;
   messageIds: Set<string>;
+  lastMessageId: string | null;
 };
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -109,10 +110,12 @@ async function seed(golden: GoldenCase): Promise<Seed> {
   });
 
   const messageIds = new Set<string>();
+  let lastMessageId: string | null = null;
   const base = Date.now() - 60_000;
   for (const [index, message] of golden.history.entries()) {
     const id = newId();
     messageIds.add(id);
+    lastMessageId = id;
     await db.insert(schema.messages).values({
       id, accountId, conversationId,
       direction: message.direction, body: message.body,
@@ -162,14 +165,18 @@ async function seed(golden: GoldenCase): Promise<Seed> {
       })),
     );
   }
-  return { db, accountId, leadId, connectionId, conversationId, leadEmail, messageIds };
+  return { db, accountId, leadId, connectionId, conversationId, leadEmail, messageIds, lastMessageId };
 }
 
 function jobFor(golden: GoldenCase, seedData: Seed): AssistantRunJob {
+  const purpose = golden.purpose ?? (golden.firstContact === true ? 'first_contact' : 'reply');
   return {
     accountId: seedData.accountId,
     leadId: seedData.leadId,
-    purpose: golden.firstContact === true ? 'first_contact' : 'reply',
+    purpose,
+    ...(purpose === 'follow_up' && seedData.lastMessageId !== null
+      ? { afterMessageId: seedData.lastMessageId }
+      : {}),
     correlationId: `golden-${golden.name}`,
   };
 }

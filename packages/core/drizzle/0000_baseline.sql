@@ -107,6 +107,7 @@ CREATE TABLE "assistant_configs" (
 	"pace" text NOT NULL,
 	"scheduling" text NOT NULL,
 	"offers" text NOT NULL,
+	"follow_up" text DEFAULT 'standard' NOT NULL,
 	"is_active" boolean DEFAULT false NOT NULL,
 	"created_by" jsonb NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -119,6 +120,7 @@ CREATE TABLE "assistant_configs" (
 	CONSTRAINT "assistant_configs_pace_check" CHECK ("assistant_configs"."pace" in ('compact', 'standard', 'extended')),
 	CONSTRAINT "assistant_configs_scheduling_check" CHECK ("assistant_configs"."scheduling" in ('same_day', 'next_day', 'planned')),
 	CONSTRAINT "assistant_configs_offers_check" CHECK ("assistant_configs"."offers" in ('one', 'three', 'five', 'full_day')),
+	CONSTRAINT "assistant_configs_follow_up_check" CHECK ("assistant_configs"."follow_up" in ('off', 'gentle', 'standard')),
 	CONSTRAINT "assistant_configs_version_check" CHECK ("assistant_configs"."version" >= 1),
 	CONSTRAINT "assistant_configs_required_fields_nonempty_check" CHECK (cardinality("assistant_configs"."required_fields") >= 1)
 );

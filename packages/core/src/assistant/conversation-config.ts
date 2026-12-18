@@ -34,6 +34,7 @@ export async function loadConversationConfig(
         pace: assistantConfigs.pace,
         scheduling: assistantConfigs.scheduling,
         offers: assistantConfigs.offers,
+        followUp: assistantConfigs.followUp,
       })
       .from(conversations)
       .leftJoin(assistantConfigs, eq(conversations.assistantConfigId, assistantConfigs.id))

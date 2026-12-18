@@ -345,6 +345,9 @@ importers:
       '@faker-js/faker':
         specifier: 10.6.0
         version: 10.6.0
+      drizzle-orm:
+        specifier: ^0.45.4
+        version: 0.45.4(@electric-sql/pglite@0.6.1)(postgres@4.2.0)
       esbuild:
         specifier: ^0.28.2
         version: 0.28.2

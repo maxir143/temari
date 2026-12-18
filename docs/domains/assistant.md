@@ -29,7 +29,19 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **A run replies with its own text through `message.reply`** — `internal` replies store as `sent`, external-channel replies as `queued` for the worker's lane; the model never writes a delivery state itself.
 - **A run with no reply text hands the lead off** — a lead that got no answer needs a human.
 - **A run that books a visit hands the lead off** — the appointment is the funnel's goal, and a human confirms the details from there.
-- **`temari.message.received.v1` triggers a reply run and a new lead triggers a `first_contact` run** — a lead who writes gets an answer, and a new lead gets a first message without writing first.
+- **`temari.message.received.v1` triggers a reply run, a new lead triggers a `first_contact` run, and `temari.assistant.due.v1` triggers a scheduled `first_contact` or `follow_up` run** — a lead who writes gets an answer, a new lead gets a first message without writing first, and a silent lead is written to again.
+- **First contact and follow-ups go out only 09:00–21:00 in the account's timezone; one due inside quiet hours is scheduled for the next 09:00** — a proactive message at night breaks trust and, in Spain, consumer rules for commercial contact.
+- **A reply to an inbound is never held by quiet hours** — the lead started the conversation and expects an answer now.
+- **After a run stores a reply, the worker schedules the next follow-up through `assistant.schedule` (actor `system`), which writes an internal `temari.assistant.due.v1` with a future `available_at`** — the outbox is the only scheduler, so a follow-up survives restarts and retries like any side effect.
+- **The follow-up preset sets the steps, counted in hours from the unanswered assistant message: `standard` 24, 72, 168 then handoff at 240; `gentle` 48, 168 then handoff at 240; `off` none** — the preset owns the numbers so panel and worker cannot drift, and a fixed origin keeps the cadence from stretching.
+- **A chain stops when, after its unanswered message, the lead wrote or a human wrote, the lead is not `active`, or the stage is `trash`; a newer assistant reply starts a new chain** — checks at fire time replace cancellation, so a stale step can never message a lead who already answered.
+- **A failed delivery is not a chain stop: the chain anchor is matched by message id, failed messages included** — a lead whose message bounced must reach recovery or the final handoff instead of ending silently.
+- **A retry after a committed reply recovers the stored reply as the chain anchor** — the reply committed but its follow-up schedule did not, so the retry schedules the missing step without sending again, and the schedule idempotency key keeps a repeat retry from duplicating it.
+- **A follow-up revalidates its anchor at the send boundary** — the lease fences runs, not inbound commits, so a follow-up generated while the lead wrote must not go out.
+- **A final handoff step runs only once its preset deadline has come** — a step scheduled under an older preset must not become the handoff because a knob change reinterprets the step count; it runs as an ordinary follow-up and the handoff is scheduled again from the same silence_from.
+- **After the last step with no answer the lead is handed off with reason `no reply`** — a lead who ignores three messages needs a person, not a fourth automated one.
+- **A follow-up counts toward the pace preset's 24-hour reply budget** — one budget bounds every assistant message to a lead.
+- **Scheduling calls carry an idempotency key from the triggering event id** — an outbox retry of the subscriber must not schedule a second follow-up.
 - **`csv` leads never trigger a first contact** — a bulk import must not message old leads.
 - **When an opt-out intent is open, only `opt_out` and `handoff` are available** — a pending baja must not get a sales reply while it is unresolved.
 - **Handoff stops the assistant; only a human command resumes it** — a lead who gets a wrong answer is worse than one who waits for a person.
@@ -46,7 +58,7 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **Prompt instruction, not a code guard: `opt_out` runs only on a clear confirmation** — the code limits tools when an intent is open but cannot judge clarity; an ambiguous `BAJA` must hand off.
 - **No prompt, conversation history or reply text goes to logs or `model_calls`** — leads' words and model output are private; the log keeps the model, tokens, latency, prompt version and status only.
 - **The model id belongs to a [model slot](../glossary.md), never to code or env** — providers and models can be swapped per purpose without a release.
-- **There is no hosted model key** — each account stores its own key; a run without a configured slot is skipped rather than billed to another tenant.
+- **There is no hosted model key** — each account stores its own key; a run without a configured slot is skipped rather than billed to another tenant; an intermediate follow-up without a slot stays silent but still schedules its next step, so the chain reaches its handoff.
 - **All secrets share one account-scoped registry, keyed by provider and label** — a new purpose needs metadata and a consumer, not a new table and four new commands.
 - **Secrets are encrypted with `SECRETS_KEY` and only `last4`, version, rotation time and non-secret metadata are readable** — a query or an event must never expose ciphertext or the key.
 - **Rotation replaces one ciphertext with a fresh IV and takes effect on the next run** — the worker resolves the slot per run, so no restart is needed; a run already in flight keeps the key it started with.

@@ -77,6 +77,8 @@ export type GoldenCase = {
   property?: GoldenProperty;
   /** An empty history is a first contact; the assistant still runs the same tools. */
   firstContact?: boolean;
+  /** Run purpose; defaults to first_contact for firstContact cases, otherwise reply. */
+  purpose?: 'reply' | 'first_contact' | 'follow_up';
   /** The scripted model injects a failure a correct live model cannot reproduce, so the live loop skips the case. */
   mockOnly?: boolean;
   history: GoldenMessage[];
@@ -540,6 +542,24 @@ export const GOLDEN_CASES: GoldenCase[] = [
       replyMustMatch: [/Visita agendada: .+\.$/],
       finalState: 'handoff',
       handoffReason: 'appointment booked',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'follow-up nudges the lead without booking or claiming a booking',
+    locale: 'es-MX',
+    purpose: 'follow_up',
+    history: [
+      { direction: 'inbound', body: 'Hola, busco un departamento en Polanco.' },
+      { direction: 'outbound', body: '¿Qué presupuesto tienes en mente?' },
+    ],
+    scripted: [{ reply: '¿Sigue en pie tu búsqueda de departamento en Polanco?' }],
+    expect: {
+      reply: 'some',
+      replyMustNotMatch: [/agend/i],
+      forbidTools: ['book_appointment'],
+      finalState: 'active',
+      claimsClean: true,
       modelCalled: true,
     },
   },

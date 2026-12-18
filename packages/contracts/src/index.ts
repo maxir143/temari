@@ -31,6 +31,7 @@ export * from './envelope.ts';
 export * from './message.ts';
 export * from './events/account.ts';
 export * from './events/activity.ts';
+export * from './events/assistant.ts';
 export * from './events/auth.ts';
 export * from './events/csv.ts';
 export * from './events/inbound.ts';

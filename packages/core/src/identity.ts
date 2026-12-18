@@ -67,6 +67,7 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'conversation.ensure': 'internal',
   'conversation.remember': 'leads:write',
   'lead.assistant_claim': 'internal',
+  'assistant.schedule': 'internal',
   'lead.assistant_release': 'internal',
   'lead.handoff': 'leads:write',
   'lead.assistant_resume': 'leads:write',

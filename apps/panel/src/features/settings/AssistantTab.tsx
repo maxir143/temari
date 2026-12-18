@@ -19,6 +19,7 @@ import { ApiError, command, query } from '../../lib/api';
 import { cn } from '../../lib/utils';
 import { friendlyError, isForbidden, settingsKeys } from './keys';
 import {
+  followUpPresetLabels,
   goalLabels,
   handoffLabels,
   handoffTriggers,
@@ -35,6 +36,7 @@ type VersionItem = z.output<typeof assistantConfigList.output>['items'][number];
 const goalOptions = Object.keys(goalLabels) as (keyof typeof goalLabels)[];
 const toneOptions = Object.keys(toneLabels) as (keyof typeof toneLabels)[];
 const paceOptions = Object.keys(pacePresetLabels) as (keyof typeof pacePresetLabels)[];
+const followUpOptions = Object.keys(followUpPresetLabels) as (keyof typeof followUpPresetLabels)[];
 const schedulingOptions = Object.keys(schedulingPresetLabels) as (keyof typeof schedulingPresetLabels)[];
 const offersOptions = Object.keys(offersLabels) as (keyof typeof offersLabels)[];
 
@@ -393,6 +395,20 @@ export function AssistantTab() {
           />
           <p className="text-xs text-muted-foreground">
             Límite de respuestas del asistente por lead cada 24 h. Más respuestas, más tokens.
+          </p>
+        </fieldset>
+
+        <fieldset className="space-y-3">
+          <legend className="text-sm font-semibold">Seguimiento</legend>
+          <PresetRadioGroup
+            label="Seguimiento"
+            options={followUpOptions}
+            value={knobs.follow_up}
+            onChange={(followUp) => setKnobs((prev) => ({ ...prev, follow_up: followUp as Knobs['follow_up'] }))}
+            labels={followUpPresetLabels}
+          />
+          <p className="text-xs text-muted-foreground">
+            Si el lead deja de responder, el asistente le escribe de nuevo. Nunca entre las 21:00 y las 9:00 (hora de la cuenta).
           </p>
         </fieldset>
 

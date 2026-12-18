@@ -64,6 +64,8 @@ Structure (relations, state machines) lives in model.md.
 - **Assistant run** — one fenced execution of the assistant for a lead, from an event trigger to lease release.
 - **Assistant lease** — a fenced per-lead claim held for one run, expiring by TTL; release is checked against the run id.
 - **Handoff** — the assistant stops and a human owns the conversation. Only a human command resumes the assistant.
+- **Follow-up** — an assistant message sent after the lead did not answer the assistant's last message; a chain of them runs on the account's follow-up preset and ends in a handoff.
+- **Quiet hours** — 21:00–09:00 in the account's timezone; first contact and follow-ups wait for 09:00, replies to an inbound do not.
 - **Unbacked claim** — assistant reply text stating an action (booked, handed off, sent, opted out) that no successful tool call of the same run performed.
 - **Template** — a provider-approved message, needed on WhatsApp outside the 24h window.
 - **Dispatch claim** — the one-time claim that moves a message from `queued` to `sending`.

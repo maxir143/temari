@@ -1,5 +1,7 @@
 import { DEFAULT_ASSISTANT_KNOBS } from '@temari/contracts';
+import { RetryableError } from '@temari/adapters';
 import { createDefaultHandlers, newId, type Db, type Handler } from '@temari/core';
+import { eq } from 'drizzle-orm';
 import { schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { APICallError } from 'ai';
@@ -244,7 +246,7 @@ describe('runAssistant', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
       leadId: seedData.leadId, purpose: 'reply', model: MODEL_ID,
-      promptVersion: 'reply.v6', inputTokens: 12, outputTokens: 5, outcome: 'ok', error: null,
+      promptVersion: 'reply.v7', inputTokens: 12, outputTokens: 5, outcome: 'ok', error: null,
     });
     expect(calls[0]!.latencyMs).toBeGreaterThanOrEqual(0);
     await assertLeaseReleased(seedData);
@@ -818,7 +820,9 @@ describe('runAssistant', () => {
       db: seedData.db, model: modelWith(), modelId: MODEL_ID,
     }, { ...jobFor(seedData), purpose: 'first_contact' });
 
-    expect(result).toEqual({ status: 'skipped', reason: 'already contacted' });
+    expect(result).toEqual({
+      status: 'skipped', reason: 'already contacted', messageId: expect.any(String),
+    });
     expect(await seedData.db.select().from(schema.modelCalls)).toEqual([]);
     await assertLeaseReleased(seedData);
   });
@@ -848,7 +852,9 @@ describe('runAssistant', () => {
       db: seedData.db, model: modelWith(), modelId: MODEL_ID,
     }, { ...jobFor(seedData), purpose: 'reply' });
 
-    expect(result).toEqual({ status: 'skipped', reason: 'answered' });
+    expect(result).toEqual({
+      status: 'skipped', reason: 'answered', messageId: expect.any(String),
+    });
     expect(await seedData.db.select().from(schema.modelCalls)).toEqual([]);
     await assertLeaseReleased(seedData);
   });
@@ -882,7 +888,9 @@ describe('runAssistant', () => {
       db: seedData.db, model: modelWith(), modelId: MODEL_ID,
     }, { ...jobFor(seedData), purpose: 'reply' });
 
-    expect(result).toEqual({ status: 'skipped', reason: 'answered' });
+    expect(result).toEqual({
+      status: 'skipped', reason: 'answered', messageId: expect.any(String),
+    });
     const fragments = (await seedData.db.select().from(schema.conversationMemories))
       .map((row) => row.text);
     expect(fragments).toContain('presupuesto máximo: 2,000,000 MXN');
@@ -1187,7 +1195,7 @@ describe('runAssistant', () => {
 
     const result = await runAssistant({ db: booking.db, model, modelId: MODEL_ID }, jobFor(booking));
 
-    expect(result).toEqual({ status: 'replied' });
+    expect(result).toMatchObject({ status: 'replied' });
     expect(options).toMatchObject({ ok: false, error: 'not_available' });
     expect((options as { options?: { slots?: unknown[] } }).options?.slots?.length)
       .toBeGreaterThan(0);
@@ -1330,12 +1338,12 @@ describe('runAssistant', () => {
       modelId: MODEL_ID,
     }, jobFor(seedData));
 
-    expect(await turn()).toEqual({ status: 'replied' });
+    expect(await turn()).toMatchObject({ status: 'replied' });
     const first = await seedData.db.select().from(schema.conversationMemories);
     expect(first.map((row) => row.text)).toContain('presupuesto máximo: 5,000,000 MXN');
 
     // Same facts on the next turn: the fragment is already stored, so nothing repeats.
-    expect(await turn()).toEqual({ status: 'replied' });
+    expect(await turn()).toMatchObject({ status: 'replied' });
     const second = await seedData.db.select().from(schema.conversationMemories);
     const texts = second.map((row) => row.text);
     expect(texts.filter((text) => text === 'presupuesto máximo: 5,000,000 MXN')).toHaveLength(1);
@@ -1352,7 +1360,7 @@ describe('runAssistant', () => {
     );
 
     expect(await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData)))
-      .toEqual({ status: 'replied' });
+      .toMatchObject({ status: 'replied' });
     const fragments = (await seedData.db.select().from(schema.conversationMemories))
       .map((row) => row.text);
     expect(fragments).toContain('presupuesto máximo: 2,000,000 MXN');
@@ -1380,6 +1388,7 @@ describe('runAssistant', () => {
       pace: 'compact' | 'standard' | 'extended';
       scheduling: 'same_day' | 'next_day' | 'planned';
       offers: 'one' | 'three' | 'five' | 'full_day';
+      follow_up: 'off' | 'gentle' | 'standard';
     }>;
 
     async function pinConfig(
@@ -1399,6 +1408,7 @@ describe('runAssistant', () => {
         pace: knobs.pace ?? 'standard',
         scheduling: knobs.scheduling ?? 'same_day',
         offers: knobs.offers ?? 'three',
+        followUp: knobs.follow_up ?? 'standard',
         createdBy: { type: 'system', id: 'test' },
       });
       await seedData.db.update(schema.conversations).set({
@@ -1481,7 +1491,7 @@ describe('runAssistant', () => {
       ].join('\n');
     }
 
-    it('reply.v6 with default knobs reproduces the reply.v4 text plus the unbacked-claim line', () => {
+    it('reply.v7 without follow_up reproduces the reply.v6 text plus the unbacked-claim line', () => {
       const fixed = new Date('2026-06-15T23:30:00Z');
       const now = new Intl.DateTimeFormat('es-MX', {
         dateStyle: 'full',
@@ -1498,7 +1508,40 @@ describe('runAssistant', () => {
 
       expect(REPLY_PROMPT.system(input)).toBe(replyV4(now));
       expect(REPLY_PROMPT.system({ ...input, knobs: DEFAULT_ASSISTANT_KNOBS })).toBe(replyV4(now));
-      expect(REPLY_PROMPT.version).toBe('reply.v6');
+      expect(REPLY_PROMPT.system({ ...input, purpose: 'reply' })).toBe(replyV4(now));
+      expect(REPLY_PROMPT.system({ ...input, purpose: 'first_contact' })).toBe(replyV4(now));
+      expect(REPLY_PROMPT.version).toBe('reply.v7');
+    });
+
+    it('reply.v7 appends the follow-up block only for the follow_up purpose', () => {
+      const fixed = new Date('2026-06-15T23:30:00Z');
+      const now = new Intl.DateTimeFormat('es-MX', {
+        dateStyle: 'full',
+        timeStyle: 'short',
+        timeZone: 'America/Mexico_City',
+      }).format(fixed);
+      const input = {
+        now: fixed,
+        leadName: 'Ana',
+        qualification: {},
+        locale: 'es-MX' as const,
+        timeZone: 'America/Mexico_City',
+      };
+      const block = [
+        'Este turno es un seguimiento: el lead no respondió tu último mensaje.',
+        'Escribe un recordatorio breve y amable que retome el tema pendiente, sin repetir la presentación ni presionar.',
+        'No agregues datos nuevos de inmuebles salvo que una herramienta los devuelva en este turno.',
+      ].join('\n');
+
+      const followUp = REPLY_PROMPT.system({ ...input, purpose: 'follow_up' });
+      expect(followUp).toContain(block);
+      expect(followUp.indexOf(block)).toBeGreaterThan(
+        followUp.indexOf('Responde en el idioma del lead, aunque estas instrucciones estén en español.'),
+      );
+      expect(followUp.indexOf(block)).toBeLessThan(
+        followUp.indexOf('En el primer mensaje de la conversación preséntate'),
+      );
+      expect(replyV4(now)).not.toContain('Este turno es un seguimiento');
     });
 
     it('a conversation without a pin runs the built-in defaults', async () => {
@@ -1540,6 +1583,7 @@ describe('runAssistant', () => {
         pace: 'standard',
         scheduling: 'same_day',
         offers: 'three',
+        followUp: 'standard',
         isActive: true,
         createdBy: { type: 'system', id: 'test' },
       });
@@ -1595,7 +1639,7 @@ describe('runAssistant', () => {
       await addHistory(standard, replies(5));
       expect(await runAssistant({
         db: standard.db, model: modelWith(textStep('hola')), modelId: MODEL_ID,
-      }, jobFor(standard))).toEqual({ status: 'replied' });
+      }, jobFor(standard))).toMatchObject({ status: 'replied' });
     });
 
     it('the pace preset sets the step cap', async () => {
@@ -1616,7 +1660,7 @@ describe('runAssistant', () => {
       // The default standard pace runs the same script to its reply.
       const standard = await seed();
       expect(await runAssistant({ db: standard.db, model: modelWith(...script), modelId: MODEL_ID }, jobFor(standard)))
-        .toEqual({ status: 'replied' });
+        .toMatchObject({ status: 'replied' });
     });
 
     it('the pace preset sizes the model context', async () => {
@@ -1859,6 +1903,77 @@ describe('runAssistant', () => {
         vi.useRealTimers();
       }
     });
+  });
+
+  it('revalidates the follow-up anchor at the send boundary', async () => {
+    vi.setSystemTime(new Date('2026-12-17T16:00:00.000Z'));
+    try {
+      const anchorId = newId();
+      await addHistory(seedData, [{
+        id: anchorId,
+        direction: 'outbound',
+        body: 'Mensaje ancla',
+        status: 'sent',
+        sentBy: { type: 'assistant', id: 'assistant' },
+        createdAt: new Date(Date.now() - 3 * 60_000),
+      }]);
+      const [conversation] = await seedData.db.select().from(schema.conversations)
+        .where(eq(schema.conversations.leadId, seedData.leadId));
+      const model = new MockLanguageModelV4({
+        modelId: MODEL_ID,
+        doGenerate: async () => {
+          await seedData.db.insert(schema.messages).values({
+            id: newId(),
+            accountId: ACCOUNT,
+            conversationId: conversation!.id,
+            direction: 'inbound',
+            body: 'Se me adelanto',
+            status: 'received',
+            sentBy: { type: 'system', id: 'lead' },
+            createdAt: new Date(),
+          });
+          return textStep('Seguimiento');
+        },
+      });
+
+      const result = await runAssistant({
+        db: seedData.db, model, modelId: MODEL_ID,
+      }, { ...jobFor(seedData), purpose: 'follow_up', afterMessageId: anchorId });
+
+      expect(result).toEqual({ status: 'skipped', reason: 'stale follow-up' });
+      const outbound = (await seedData.db.select().from(schema.messages))
+        .filter((message) => message.direction === 'outbound');
+      expect(outbound.map((message) => message.id)).toEqual([anchorId]);
+      await assertLeaseReleased(seedData);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('defers a proactive send that crosses into quiet hours during generation', async () => {
+    const anchorId = newId();
+    await addHistory(seedData, [{
+      id: anchorId,
+      direction: 'outbound',
+      body: 'Mensaje ancla',
+      status: 'sent',
+      sentBy: { type: 'assistant', id: 'assistant' },
+      createdAt: new Date(Date.now() - 3 * 60_000),
+    }]);
+
+    vi.setSystemTime(new Date('2026-06-16T03:30:00.000Z'));
+    try {
+      await expect(runAssistant({
+        db: seedData.db, model: modelWith(textStep('Seguimiento')), modelId: MODEL_ID,
+      }, { ...jobFor(seedData), purpose: 'follow_up', afterMessageId: anchorId }))
+        .rejects.toThrow(new RetryableError('assistant quiet hours'));
+      const outbound = (await seedData.db.select().from(schema.messages))
+        .filter((message) => message.direction === 'outbound');
+      expect(outbound.map((message) => message.id)).toEqual([anchorId]);
+      await assertLeaseReleased(seedData);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

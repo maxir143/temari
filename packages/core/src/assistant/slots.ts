@@ -25,9 +25,9 @@ export function localTime(instant: Date, timeZone: string): { weekday: number; m
   };
 }
 
-type CalendarDate = { year: number; month: number; day: number };
+export type CalendarDate = { year: number; month: number; day: number };
 
-function localDate(instant: Date, timeZone: string): CalendarDate {
+export function localDate(instant: Date, timeZone: string): CalendarDate {
   const parts = new Intl.DateTimeFormat('en-US', {
     timeZone,
     year: 'numeric',
