@@ -261,6 +261,16 @@ CREATE TABLE "inbound_records" (
 );
 --> statement-breakpoint
 ALTER TABLE "inbound_records" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "knowledge_notes" (
+	"id" uuid PRIMARY KEY NOT NULL,
+	"account_id" uuid NOT NULL,
+	"title" text NOT NULL,
+	"body" text NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+);
+--> statement-breakpoint
+ALTER TABLE "knowledge_notes" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "lead_contacts" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"account_id" uuid NOT NULL,
@@ -618,6 +628,7 @@ ALTER TABLE "inbound_records" ADD CONSTRAINT "inbound_records_account_id_account
 ALTER TABLE "inbound_records" ADD CONSTRAINT "inbound_records_connection_id_connections_id_fk" FOREIGN KEY ("connection_id") REFERENCES "public"."connections"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "inbound_records" ADD CONSTRAINT "inbound_records_csv_file_id_csv_files_id_fk" FOREIGN KEY ("csv_file_id") REFERENCES "public"."csv_files"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "inbound_records" ADD CONSTRAINT "inbound_records_lead_id_leads_id_fk" FOREIGN KEY ("lead_id") REFERENCES "public"."leads"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "knowledge_notes" ADD CONSTRAINT "knowledge_notes_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "lead_contacts" ADD CONSTRAINT "lead_contacts_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "lead_contacts" ADD CONSTRAINT "lead_contacts_lead_id_leads_id_fk" FOREIGN KEY ("lead_id") REFERENCES "public"."leads"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "lead_external_refs" ADD CONSTRAINT "lead_external_refs_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -655,6 +666,7 @@ CREATE INDEX "conversation_memories_account_conversation_idx" ON "conversation_m
 CREATE INDEX "conversations_account_lead_idx" ON "conversations" USING btree ("account_id","lead_id");--> statement-breakpoint
 CREATE INDEX "csv_files_account_updated_id_idx" ON "csv_files" USING btree ("account_id","updated_at","id");--> statement-breakpoint
 CREATE INDEX "inbound_records_csv_file_id_idx" ON "inbound_records" USING btree ("csv_file_id","id");--> statement-breakpoint
+CREATE INDEX "knowledge_notes_account_updated_at_idx" ON "knowledge_notes" USING btree ("account_id","updated_at");--> statement-breakpoint
 CREATE INDEX "lead_contacts_value_trgm_idx" ON "lead_contacts" USING gin ("value" gin_trgm_ops);--> statement-breakpoint
 CREATE INDEX "lead_external_refs_lead_id_idx" ON "lead_external_refs" USING btree ("lead_id");--> statement-breakpoint
 CREATE INDEX "lead_inquiries_lead_id_created_at_idx" ON "lead_inquiries" USING btree ("lead_id","created_at");--> statement-breakpoint
@@ -683,6 +695,7 @@ CREATE POLICY "tenant_isolation" ON "csv_files" AS PERMISSIVE FOR ALL TO "temari
 CREATE POLICY "tenant_isolation" ON "csv_mappings" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "idempotency_keys" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "inbound_records" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "knowledge_notes" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "lead_contacts" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "lead_external_refs" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "lead_inquiries" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint

@@ -18,6 +18,7 @@ import { projectGetHandler, projectListHandler } from './project.ts';
 import { propertyBriefHandler } from './property-brief.ts';
 import { propertyGetHandler, propertyListHandler, propertySearchHandler } from './property.ts';
 import { vocabularyGetHandler, vocabularySearchHandler } from './vocabulary.ts';
+import { knowledgeListHandler, knowledgeSearchHandler } from './knowledge.ts';
 import { secretGetHandler, secretListHandler } from './secret.ts';
 import { setupStatusHandler } from './setup-status.ts';
 import { webhookListHandler } from './webhook-list.ts';
@@ -39,6 +40,8 @@ export const defaultQueryHandlers = {
   'project.list': projectListHandler,
   'vocabulary.get': vocabularyGetHandler,
   'vocabulary.search': vocabularySearchHandler,
+  'knowledge.list': knowledgeListHandler,
+  'knowledge.search': knowledgeSearchHandler,
   'availability.list': availabilityListHandler,
   'connection.list': connectionListHandler,
   'csv_mapping.list': csvMappingListHandler,

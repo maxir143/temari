@@ -48,6 +48,9 @@ const ProjectPage = lazy(() =>
 const VocabularyPage = lazy(() =>
   import('./pages/VocabularyPage').then((m) => ({ default: m.VocabularyPage })),
 );
+const KnowledgeTab = lazy(() =>
+  import('./features/settings/KnowledgeTab').then((m) => ({ default: m.KnowledgeTab })),
+);
 
 // Redirección para marcadores antiguos de /leads/:leadId (apps/panel/PRODUCT.md).
 function LeadRedirect() {
@@ -90,6 +93,7 @@ export function App() {
           <Route path="bloqueados" element={withLoading(<BlockedRecordsTab />)} />
           <Route path="cuenta" element={withLoading(<AccountTab />)} />
           <Route path="vocabulario" element={withLoading(<VocabularyPage />)} />
+          <Route path="conocimiento" element={withLoading(<KnowledgeTab />)} />
           <Route path="*" element={<Navigate to="/ajustes/claves" replace />} />
         </Route>
       </Route>

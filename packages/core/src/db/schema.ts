@@ -136,6 +136,20 @@ export const accountVocabulary = pgTable('account_vocabulary', {
   unique('account_vocabulary_account_locale_key_key').on(t.accountId, t.locale, t.key),
 ]);
 
+export const knowledgeNotes = pgTable('knowledge_notes', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id')
+    .notNull()
+    .references(() => accounts.id),
+  title: text('title').notNull(),
+  body: text('body').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  tenantIsolation(),
+  index('knowledge_notes_account_updated_at_idx').on(t.accountId, t.updatedAt),
+]);
+
 export const users = pgTable('users', {
   id: uuid('id').primaryKey(),
   email: text('email').notNull().unique(),

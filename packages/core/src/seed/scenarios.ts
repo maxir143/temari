@@ -1,20 +1,26 @@
 import { en, es, es_MX, Faker } from '@faker-js/faker';
+import { Email } from '@temari/contracts';
 import type { Db } from '../db/client.ts';
+import type { SecretKey } from '../secrets.ts';
 import {
   bookAppointment,
   createAccount,
   createConversation,
+  createKnowledgeNote,
   createLead,
   createProject,
   createProperty,
+  setChatModel,
   trashLead,
   type AccountHandle,
   type Country,
   type ConversationHandle,
+  type KnowledgeNoteHandle,
   type LeadHandle,
   type ProjectHandle,
   type PropertyHandle,
   type SeedContext,
+  type SeedModel,
 } from './factories.ts';
 
 export type SeedHandle = {
@@ -26,6 +32,7 @@ export type SeedHandle = {
   /** Leads by stage, so a test can pick one without re-querying. */
   leads: { new: LeadHandle[]; contacted: LeadHandle[]; appointment: LeadHandle[]; trash: LeadHandle[] };
   conversations: ConversationHandle[];
+  knowledgeNotes: KnowledgeNoteHandle[];
 };
 
 type Scenario = {
@@ -38,7 +45,7 @@ type Scenario = {
   run: (ctx: SeedContext, account: AccountHandle) => Promise<Omit<SeedHandle, 'scenario' | 'seed' | 'account'>>;
 };
 
-const empty = { projects: [], properties: [], conversations: [], leads: { new: [], contacted: [], appointment: [], trash: [] } };
+const empty = { projects: [], properties: [], conversations: [], knowledgeNotes: [], leads: { new: [], contacted: [], appointment: [], trash: [] } };
 
 /** A broker with inventory, leads in every stage and live conversations. */
 const mxBroker: Scenario = {
@@ -69,7 +76,25 @@ const mxBroker: Scenario = {
     ];
     for (const [i, lead] of leads.appointment.entries()) await bookAppointment(ctx, lead, 3 + i);
     for (const lead of leads.trash) await trashLead(ctx, lead);
-    return { projects: [project], properties, leads, conversations };
+    const knowledgeNotes = [
+      await createKnowledgeNote(ctx, {
+        title: 'Zona Del Valle',
+        body: 'Del Valle es una colonia céntrica al sur de la Ciudad de México, con restaurantes, escuelas y transporte por Insurgentes y el Metro. Ideal para familias que trabajan en Reforma, Polanco o Santa Fe.',
+      }),
+      await createKnowledgeNote(ctx, {
+        title: 'Proceso de apartado y compra',
+        body: 'Para apartar una propiedad se firma una solicitud de compra y se entregan $50,000 MXN de apartado, reembolsables a la firma de la escritura. El resto se cubre con crédito hipotecario o recursos propios en un plazo de 30 a 45 días.',
+      }),
+      await createKnowledgeNote(ctx, {
+        title: 'Créditos Infonavit, Fovissste y bancario',
+        body: 'Aceptamos crédito Infonavit, Fovissste y bancario. Enviamos el expediente al instituto y acompañamos al comprador durante la valuación, el otorgamiento y la firma ante notario.',
+      }),
+      await createKnowledgeNote(ctx, {
+        title: 'Cuota de mantenimiento',
+        body: 'La cuota de mantenimiento es de $2,500 MXN al mes e incluye vigilancia, limpieza de áreas comunes, elevadores y mantenimiento de alberca y gimnasio.',
+      }),
+    ];
+    return { projects: [project], properties, leads, conversations, knowledgeNotes };
   },
 };
 
@@ -89,15 +114,23 @@ export type ScenarioName = keyof typeof scenarios;
 /** Login for e2e and dev: request an OTP for this email; the code prints in the worker output. */
 export const scenarioEmail = (name: string) => `seed-${name}@ejemplo.test`;
 
-export async function seedScenario(db: Db, name: string, options: { seed?: number } = {}): Promise<SeedHandle> {
+export type SeedOptions = {
+  seed?: number;
+  email?: string;
+  model?: SeedModel;
+  secretsKey?: SecretKey;
+};
+
+export async function seedScenario(db: Db, name: string, options: SeedOptions = {}): Promise<SeedHandle> {
   if (!Object.hasOwn(scenarios, name)) throw new Error(`unknown scenario: ${name}`);
   const scenario = scenarios[name as ScenarioName] as Scenario;
   const seed = options.seed ?? scenario.seed;
+  const email = Email.parse(options.email ?? scenarioEmail(name));
   const faker = new Faker({ locale: [scenario.locale === 'es_MX' ? es_MX : es, es, en] });
   faker.seed(seed);
   faker.setDefaultRefDate(scenario.refDate);
   const account = await createAccount(db, faker, {
-    email: scenarioEmail(name),
+    email,
     country: scenario.country,
     timezone: scenario.timezone,
   });
@@ -109,5 +142,10 @@ export async function seedScenario(db: Db, name: string, options: { seed?: numbe
     userId: account.userId,
     timezone: scenario.timezone,
   };
-  return { scenario: name, seed, account, ...(await scenario.run(ctx, account)) };
+  const result = await scenario.run(ctx, account);
+  if (options.model) {
+    if (!options.secretsKey) throw new Error('secretsKey is required when model is set');
+    await setChatModel(ctx, options.model, options.secretsKey);
+  }
+  return { scenario: name, seed, account, ...result };
 }

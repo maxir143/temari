@@ -24,6 +24,7 @@ erDiagram
   PROPERTY["Property"]
   PROJECT["Project"]
   ACCOUNT_VOCABULARY["Vocabulary override"]
+  KNOWLEDGE_NOTE["Knowledge note"]
   PROPERTY_OPERATION["Property operation"]
   PROPERTY_SPEC["Spec / Amenity"]
   EXTERNAL_REF["External ref"]
@@ -61,6 +62,7 @@ erDiagram
   PROJECT ||--o{ PROPERTY : groups
   ACCOUNT ||--o{ PROJECT : holds
   ACCOUNT ||--o{ ACCOUNT_VOCABULARY : overrides
+  ACCOUNT ||--o{ KNOWLEDGE_NOTE : holds
   PROPERTY ||--o{ PROPERTY : parents
   PROPERTY ||--o{ PROPERTY_OPERATION : offers
   PROPERTY ||--o{ CHARGE : costs
@@ -137,7 +139,6 @@ stateDiagram-v2
     open --> closed : lane.resume · user|api_key · owner/admin
     half_open --> closed : lane.resume · user|api_key · owner/admin
 ```
-
 ### 3.6 Inbound record — [ingestion](domains/ingestion.md)
 ```mermaid
 stateDiagram-v2
@@ -149,7 +150,6 @@ stateDiagram-v2
     blocked --> received : inbound.replay · user|api_key · transform failed, no live received event
     blocked --> transformed : inbound.replay · user|api_key · load failed, no live received event
 ```
-
 ### 3.6b CSV file — [ingestion](domains/ingestion.md)
 ```mermaid
 stateDiagram-v2

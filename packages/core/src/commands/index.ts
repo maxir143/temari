@@ -55,6 +55,7 @@ import { propertyMergeHandler } from './property-merge.ts';
 import { propertyUpsertHandler } from './property-upsert.ts';
 import { vocabularyResetHandler } from './vocabulary-reset.ts';
 import { vocabularySetHandler } from './vocabulary-set.ts';
+import { knowledgeDeleteHandler, knowledgeUpsertHandler } from './knowledge.ts';
 import { availabilitySetHandler } from './availability-set.ts';
 import { apikeyRevokeHandler } from './apikey-revoke.ts';
 import { setupStartHandler } from './setup-start.ts';
@@ -86,6 +87,8 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'project.upsert': projectUpsertHandler,
     'vocabulary.set': vocabularySetHandler,
     'vocabulary.reset': vocabularyResetHandler,
+    'knowledge.upsert': knowledgeUpsertHandler,
+    'knowledge.delete': knowledgeDeleteHandler,
     'auth.otp_request': createAuthOtpRequestHandler({ ...config, otpHash }),
     'auth.otp_verify': createAuthOtpVerifyHandler({ ...config, otpHash }),
     'auth.logout': authLogoutHandler,

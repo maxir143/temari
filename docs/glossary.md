@@ -42,6 +42,7 @@ Structure (relations, state machines) lives in model.md.
 - **External ref** — the external-source identity of a property, unique per account and source. Several refs can point to one property after a user merge.
 - **Location** — a property's coordinates (search key, never sent to the assistant) plus one free-text address with a private flag; place names derive from the coordinates.
 - **Place** — a named area or point in the places database (country, state, municipality, neighborhood, point of interest) with a boundary when it has one; shared by all accounts.
+- **Knowledge note** — account-written plain-text note (title and body) the assistant searches with `knowledge_search` for answers; tenant-scoped, no files or embeddings.
 
 ## Messaging
 

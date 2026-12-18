@@ -1,5 +1,6 @@
 import {
   DEFAULT_ASSISTANT_KNOBS,
+  knowledgeSearch,
   leadHandoff,
   leadOptOut,
   localeForCountry,
@@ -341,7 +342,7 @@ export async function runAssistant(
     }
 
     async function runQuery(
-      name: 'property.search' | 'property.brief' | 'vocabulary.search',
+      name: 'property.search' | 'property.brief' | 'vocabulary.search' | 'knowledge.search',
       input: unknown,
     ): Promise<CommandResult> {
       try {
@@ -438,6 +439,16 @@ export async function runAssistant(
           const result = await runQuery('vocabulary.search', { text, domain, locale: renderLocale });
           if (!result.ok) return result;
           return { ok: true, ...result.output as { locale: string; matches: Array<{ key: string; label: string }> } };
+        }),
+      }),
+      knowledge_search: tool({
+        description:
+          'Busca en las notas del corredor (zonas, proceso de compra, créditos, mantenimiento, preguntas frecuentes). Úsala antes de decir que no sabes algo del corredor.',
+        inputSchema: knowledgeSearch.input.omit({ limit: true }),
+        execute: guarded(async ({ text }) => {
+          const result = await runQuery('knowledge.search', { text });
+          if (!result.ok) return result;
+          return { ok: true, notes: (result.output as { notes: unknown[] }).notes };
         }),
       }),
       // Booking resolves time in code, not in the model: the lead's requested

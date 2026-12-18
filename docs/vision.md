@@ -34,7 +34,7 @@ Temari is the brain and the orchestrator. Any host (a CRM, a portal, an omnichan
 ## Non-goals (until a phase needs them)
 
 - A public property marketplace or SEO portal. nolab-marketplace already shows the cost: publish gates, sweeps, listing projections.
-- Visual flow builders, voice agents, a knowledge-base RAG, billing credits. axia-v2 built all of these, and they diluted the core.
+- Visual flow builders, voice agents, a knowledge-base RAG (embeddings), billing credits. axia-v2 built all of these, and they diluted the core. Plain-text account knowledge notes with Spanish full-text search are in; RAG and embeddings are not.
 - iMessage in MX/ES. WhatsApp dominates both markets. iMessage has no open business API: Apple Messages for Business is user-initiated only, and the bridges are unofficial. Revisit only if a paying customer asks for it.
 - Scraping third-party portals to cold-contact owners (FSBO). See the legal section.
 

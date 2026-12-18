@@ -3,6 +3,7 @@ import { modelSlotClear, modelSlotSet } from './commands/model-slot.ts';
 import { propertyMerge, propertyUpsert } from './commands/property.ts';
 import { projectUpsert } from './commands/project.ts';
 import { vocabularyReset, vocabularySet } from './commands/vocabulary.ts';
+import { knowledgeDelete, knowledgeUpsert } from './commands/knowledge.ts';
 import { csvMappingDelete, csvMappingSave } from './commands/csv.ts';
 import {
   csvFileRetag, csvFileRetry, csvFileSettle, csvFileSetStrategy, csvFileStart, csvFileTest,
@@ -42,6 +43,7 @@ import { modelSlotList } from './queries/model-slot.ts';
 import { propertyBrief, propertyGet, propertyList, propertySearch } from './queries/property.ts';
 import { projectGet, projectList } from './queries/project.ts';
 import { vocabularyGet, vocabularySearch } from './queries/vocabulary.ts';
+import { knowledgeList, knowledgeSearch } from './queries/knowledge.ts';
 import { csvMappingList } from './queries/csv-mapping.ts';
 import { csvFileGet, csvFileList } from './queries/csv-file.ts';
 import { importRecords } from './queries/import.ts';
@@ -97,6 +99,8 @@ export const commands = {
   [projectUpsert.name]: projectUpsert,
   [vocabularySet.name]: vocabularySet,
   [vocabularyReset.name]: vocabularyReset,
+  [knowledgeUpsert.name]: knowledgeUpsert,
+  [knowledgeDelete.name]: knowledgeDelete,
   [availabilitySet.name]: availabilitySet,
   [appointmentBook.name]: appointmentBook,
   [appointmentCancel.name]: appointmentCancel,
@@ -168,6 +172,8 @@ export const queries = {
   [projectList.name]: projectList,
   [vocabularyGet.name]: vocabularyGet,
   [vocabularySearch.name]: vocabularySearch,
+  [knowledgeList.name]: knowledgeList,
+  [knowledgeSearch.name]: knowledgeSearch,
   [availabilityList.name]: availabilityList,
   [connectionList.name]: connectionList,
   [eventList.name]: eventList,

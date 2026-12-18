@@ -23,7 +23,7 @@ consumers is in [apps/worker/src/WEBHOOKS.md](../../apps/worker/src/WEBHOOKS.md)
 - **Private, loopback, link-local, CGNAT, documentation, benchmarking, reserved and multicast addresses and redirects are refused** — otherwise a subscription is an HTTP request primitive against the worker's own network.
 - **Delivery is time-bounded: 3s for DNS and 10s for the POST (≤15s per delivery)** — deliveries share an outbox batch under a five-minute lease, so one hostile endpoint must not stall other accounts' work.
 - **Response bodies are always consumed or cancelled** — an unread body holds a socket and TLS session open past the request.
-- **The private-URL override is a local test flag only** — a production deployment that sets it reopens the SSRF hole the checks close.
+- **The private-URL override is a dev flag only** — a production deployment that sets it reopens the SSRF hole the checks close.
 
 ## Decisions
 
@@ -42,5 +42,5 @@ consumers is in [apps/worker/src/WEBHOOKS.md](../../apps/worker/src/WEBHOOKS.md)
 ### Two-sided SSRF guard
 
 - **Problem:** a URL accepted at signup can later resolve to an internal service, a redirect can move the request there after a safe check, and a rebinding host can change its answer between validation and connect.
-- **Choice:** validate the URL when it is saved; at delivery resolve through the connection's own lookup, reject the whole answer if any address is blocked, and connect to an address from that answer; refuse redirects unless the local test flag is set.
-- **Keep aligned:** the save-time check in `core`, the pinned lookup and dispatcher in `worker`, and the test flag documented in `.env.example`.
+- **Choice:** validate the URL when it is saved; at delivery resolve through the connection's own lookup, reject the whole answer if any address is blocked, and connect to an address from that answer; refuse redirects unless the dev flag is set.
+- **Keep aligned:** the save-time check in `core`, the pinned lookup and dispatcher in `worker`, and the dev flag `WEBHOOK_ALLOW_PRIVATE` documented in `.env.example`.
