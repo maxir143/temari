@@ -807,6 +807,27 @@ describe('runAssistant', () => {
     await assertLeaseReleased(seedData);
   });
 
+  it('skips the run as window closed when the assistant reply is withheld', async () => {
+    await seedData.db.update(schema.leads)
+      .set({ replyUntil: new Date(Date.now() - 60_000) });
+
+    const result = await runAssistant({
+      db: seedData.db,
+      model: modelWith(textStep('Hola, te ayudo con la búsqueda.')),
+      modelId: MODEL_ID,
+    }, jobFor(seedData));
+
+    expect(result).toEqual({ status: 'skipped', reason: 'window closed' });
+    expect(result).not.toHaveProperty('messageId');
+    const outbound = (await seedData.db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound');
+    expect(outbound).toEqual([]);
+    const due = (await seedData.db.select().from(schema.outbox))
+      .filter((event) => event.type === 'temari.assistant.due.v1');
+    expect(due).toEqual([]);
+    await assertLeaseReleased(seedData);
+  });
+
   it('skips first contact when an outbound message already exists', async () => {
     await addHistory(seedData, [{
       direction: 'outbound',

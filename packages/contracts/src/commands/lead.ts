@@ -29,6 +29,8 @@ export const leadIngest = {
       })
       .optional(),
     attributes: z.record(z.string(), z.unknown()).optional(),
+    /** Host send window; absent leaves the stored value unchanged. */
+    reply_until: z.iso.datetime({ offset: true }).optional(),
   }),
   output: z.object({ lead_id: z.uuid(), created: z.boolean() }),
 } as const;

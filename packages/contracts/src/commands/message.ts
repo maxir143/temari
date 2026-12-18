@@ -19,6 +19,8 @@ export const messageReceive = {
     lead_address: z.string().trim().min(1).max(320).optional(),
     /** Provider thread id, stored per channel on the session. */
     transport_ref: z.string().trim().min(1).max(300).optional(),
+    /** Host send window; absent leaves the stored value unchanged. */
+    reply_until: z.iso.datetime({ offset: true }).optional(),
     /** Host-app origin tags; stored only on the owned channel for now. */
     external: z.object({
       source: z.string().trim().min(1).max(60).optional(),
@@ -47,7 +49,12 @@ export const messageReply = {
     /** Defaults to the lead's last inbound message channel. */
     channel: MessageChannel.optional(),
   }),
-  output: z.object({ message_id: z.uuid(), conversation_id: z.uuid() }),
+  output: z.object({
+    // Present on every stored reply; withheld: true only when nothing was stored.
+    message_id: z.uuid().optional(),
+    conversation_id: z.uuid(),
+    withheld: z.literal(true).optional(),
+  }),
 } as const;
 
 /** A transport receipt or a worker dispatch result. Only the delivery state machine writes it. */

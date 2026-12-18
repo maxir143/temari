@@ -49,6 +49,18 @@ export const messageSentV1 = {
   }),
 } as const;
 
+export const messageWithheldV1 = {
+  type: 'temari.message.withheld.v1',
+  label: 'Mensaje retenido',
+  group: 'Mensajes',
+  data: z.object({
+    lead_id: z.uuid(),
+    reason: z.literal('window_closed'),
+    reply_until: z.iso.datetime(),
+    body: z.string(),
+  }),
+} as const;
+
 export const messageFailedV1 = {
   type: 'temari.message.failed.v1',
   label: 'Mensaje fallido',

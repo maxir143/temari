@@ -83,6 +83,7 @@ import {
   messageOutboundRequestedV1,
   messageReceivedV1,
   messageSentV1,
+  messageWithheldV1,
 } from './events/message.ts';
 
 export const commands = {
@@ -200,6 +201,7 @@ export const events = {
   [messageOutboundRequestedV1.type]: messageOutboundRequestedV1,
   [messageSentV1.type]: messageSentV1,
   [messageFailedV1.type]: messageFailedV1,
+  [messageWithheldV1.type]: messageWithheldV1,
   [authOtpRequestedV1.type]: authOtpRequestedV1,
   [inboundReceivedV1.type]: inboundReceivedV1,
   [inboundTransformedV1.type]: inboundTransformedV1,

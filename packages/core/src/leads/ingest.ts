@@ -169,6 +169,7 @@ export async function ingestLead(
       id: leadId,
       accountId,
       name: input.name ?? null,
+      replyUntil: input.reply_until === undefined ? null : new Date(input.reply_until),
       consent: input.consent ?? {},
       attributes: input.attributes ?? {},
     });
@@ -212,6 +213,11 @@ export async function ingestLead(
   )];
   if (strategy !== 'merge') {
     await applyStrategy(tx, accountId, leadId, input, contacts, strategy);
+  }
+  if (input.reply_until !== undefined) {
+    await tx.update(leads)
+      .set({ replyUntil: new Date(input.reply_until) })
+      .where(eq(leads.id, leadId));
   }
   if (external && !externalRef) {
     await tx.insert(leadExternalRefs).values({

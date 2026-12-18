@@ -1,3 +1,4 @@
+import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { leadIngestHandler } from '../commands/lead-ingest.ts';
 import type { Db } from '../db/client.ts';
@@ -211,5 +212,58 @@ describe('lead.ingest', () => {
     }, context(accountA)) as { id: string; external_refs: unknown[] };
     expect(found.id).toBe(first.lead_id);
     expect(found.external_refs).toEqual([{ source: 'host-app', external_id: 'ext-new' }]);
+  });
+
+  it('stores reply_until on ingest and leaves it null when absent', async () => {
+    const at = '2026-01-10T18:30:00-06:00';
+    const withWindow = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      reply_until: at,
+    }, context(accountA)) as { lead_id: string; created: boolean };
+    const withoutWindow = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 2222 3333' }],
+      source: 'api',
+    }, context(accountA)) as { lead_id: string; created: boolean };
+
+    const rows = await db.select({ id: leads.id, replyUntil: leads.replyUntil }).from(leads);
+    expect(rows.find((row) => row.id === withWindow.lead_id)?.replyUntil).toEqual(new Date(at));
+    expect(rows.find((row) => row.id === withoutWindow.lead_id)?.replyUntil).toBeNull();
+  });
+
+  it('overwrites reply_until on reinquiry and keeps it when the reinquiry omits it', async () => {
+    const first = '2026-01-10T18:30:00-06:00';
+    const second = '2026-01-11T09:00:00-06:00';
+    const lead = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      reply_until: first,
+    }, context(accountA)) as { lead_id: string; created: boolean };
+
+    await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      reply_until: second,
+    }, context(accountA));
+    const changed = await db.select({ replyUntil: leads.replyUntil }).from(leads)
+      .where(eq(leads.id, lead.lead_id));
+    expect(changed[0]?.replyUntil).toEqual(new Date(second));
+
+    await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+    }, context(accountA));
+    const kept = await db.select({ replyUntil: leads.replyUntil }).from(leads)
+      .where(eq(leads.id, lead.lead_id));
+    expect(kept[0]?.replyUntil).toEqual(new Date(second));
+  });
+
+  it('rejects an invalid reply_until', async () => {
+    await expect(executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      reply_until: 'mañana',
+    }, context(accountA))).rejects.toMatchObject({ code: 'invalid_input' });
+    expect(await db.select().from(leads)).toEqual([]);
   });
 });

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   accountA,
   apiKeyActor,
+  assistantActor,
   context,
   email,
   freshDb,
@@ -270,6 +271,134 @@ describe('message.reply on a channel session', () => {
       address: phone,
       transport_ref: 'wa_thread_1',
     });
+  });
+});
+
+describe('message.reply send window', () => {
+  it('withholds an assistant reply past reply_until, emits message.withheld and stores no message', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const replyUntil = new Date(Date.now() - 60_000).toISOString();
+    const received = await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', reply_until: replyUntil },
+      context(accountA, userActor),
+    ) as { conversation_id: string };
+
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Te atiendo por aquí' },
+      context(accountA, assistantActor),
+    );
+
+    expect(reply).toEqual({ conversation_id: received.conversation_id, withheld: true });
+    const outbound = (await db.select().from(messages))
+      .filter((message) => message.direction === 'outbound');
+    expect(outbound).toEqual([]);
+    const withheld = await db.select().from(outbox).where(eq(outbox.type, 'temari.message.withheld.v1'));
+    expect(withheld).toHaveLength(1);
+    expect(withheld[0]).toMatchObject({ subject: `lead/${leadId}` });
+    expect(withheld[0]?.envelope.data).toEqual({
+      lead_id: leadId,
+      reason: 'window_closed',
+      reply_until: replyUntil,
+      body: 'Te atiendo por aquí',
+    });
+  });
+
+  it('sends an assistant reply while reply_until is in the future', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const replyUntil = new Date(Date.now() + 3_600_000).toISOString();
+    const received = await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', reply_until: replyUntil },
+      context(accountA, userActor),
+    ) as { conversation_id: string };
+
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Te atiendo por aquí' },
+      context(accountA, assistantActor),
+    ) as { conversation_id: string; message_id?: string };
+
+    expect(reply.conversation_id).toBe(received.conversation_id);
+    expect(reply.message_id).toBeDefined();
+    expect((await stored(db, reply.message_id!))?.direction).toBe('outbound');
+    expect(await eventTypes(db)).not.toContain('temari.message.withheld.v1');
+  });
+
+  it('sends an assistant reply when reply_until is null', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Te atiendo por aquí' },
+      context(accountA, assistantActor),
+    ) as { message_id?: string };
+
+    expect(reply.message_id).toBeDefined();
+    expect((await stored(db, reply.message_id!))?.direction).toBe('outbound');
+    expect(await eventTypes(db)).not.toContain('temari.message.withheld.v1');
+  });
+
+  it('never gates a human reply past reply_until', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const replyUntil = new Date(Date.now() - 60_000).toISOString();
+    await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', reply_until: replyUntil },
+      context(accountA, userActor),
+    );
+
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Te atiendo yo' },
+      context(accountA, userActor),
+    ) as { message_id?: string };
+
+    expect(reply.message_id).toBeDefined();
+    expect((await stored(db, reply.message_id!))?.direction).toBe('outbound');
+    expect(await eventTypes(db)).not.toContain('temari.message.withheld.v1');
+  });
+
+  it('refuses an opted-out lead past reply_until with opt-out first and emits no withheld event', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const replyUntil = new Date(Date.now() - 60_000).toISOString();
+    await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', reply_until: replyUntil },
+      context(accountA, userActor),
+    );
+    await executeCommand(
+      db,
+      'lead.opt_out',
+      { lead_id: leadId },
+      context(accountA, userActor),
+    );
+
+    await expect(executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Te atiendo por aquí' },
+      context(accountA, assistantActor),
+    )).rejects.toMatchObject({ code: 'forbidden', message: 'lead opted out' });
+
+    const outbound = (await db.select().from(messages))
+      .filter((message) => message.direction === 'outbound');
+    expect(outbound).toEqual([]);
+    expect(await eventTypes(db)).not.toContain('temari.message.withheld.v1');
   });
 });
 
