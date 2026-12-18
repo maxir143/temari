@@ -91,7 +91,7 @@ The envelope follows CloudEvents 1.0 field names, so consumers can use standard 
 - **It is an actor, not a subsystem with private access.** Its tools are the same commands with narrower schemas. Closed vocabularies live in the tool schema, not in the prompt.
 - **A deterministic policy layer sits above the LLM:** opt-out, quiet hours for proactive messages, handoff state, a per-lead lease (one reply in flight), loop breaker, message budget per lead per day.
 - **The model never authors IDs.** IDs come from tool results. Unknown facts produce "I'll confirm with an agent", never invented data.
-- **Triggers are events:** `message.received` → the assistant answers on the owned conversation; `lead.ingested` → first contact; internal `assistant.due` (scheduled through the outbox `available_at`) → deferred first contact or follow-up; `activity.due` → reminder (planned).
+- **Triggers are events:** `message.received` → the assistant answers on the owned conversation; `lead.ingested` → first contact; `appointment.booked` → schedules the 24h and 2h visit reminders; internal `assistant.due` (scheduled through the outbox `available_at`) → deferred first contact, follow-up, `visit_reminder` or `rebook` (reminders ride `assistant.due`, not a separate `activity.due`).
 - **Everything is recorded:** prompts are versioned in the repo, every model call is logged (model, tokens, latency), and golden-conversation evals run in CI before any prompt or model change.
 - **On-demand mode (planned):** `assistant.ask` lets a user ask anything about their account. It runs with the user's rights, and writes need confirmation.
 

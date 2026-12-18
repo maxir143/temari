@@ -45,6 +45,7 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'availability.set': 'leads:write',
   'appointment.book': 'leads:write',
   'appointment.cancel': 'leads:write',
+  'appointment.outcome': 'leads:write',
   'lead.ingest': 'leads:write',
   'csv_mapping.save': 'leads:write',
   'csv_mapping.delete': 'leads:write',

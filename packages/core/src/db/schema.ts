@@ -307,6 +307,7 @@ export const activities = pgTable('activities', {
   userId: uuid('user_id').references(() => users.id),
   kind: text('kind').notNull(),
   status: text('status').notNull(),
+  outcome: text('outcome'),
   startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
   endsAt: timestamp('ends_at', { withTimezone: true }),
   note: text('note'),
@@ -317,6 +318,11 @@ export const activities = pgTable('activities', {
   tenantIsolation(),
   check('activities_kind_check', sql`${t.kind} in ('call', 'appointment', 'notification')`),
   check('activities_status_check', sql`${t.status} in ('scheduled', 'done', 'cancelled')`),
+  check('activities_outcome_check', sql`${t.outcome} is null or ${t.outcome} in ('held', 'no_show')`),
+  check(
+    'activities_outcome_status_check',
+    sql`(${t.kind} <> 'appointment' or ${t.status} <> 'done' or ${t.outcome} is not null) and (${t.status} = 'done' or ${t.outcome} is null)`,
+  ),
   check('activities_ends_at_check', sql`${t.endsAt} is null or ${t.endsAt} > ${t.startsAt}`),
   index('activities_account_user_starts_at_idx').on(t.accountId, t.userId, t.startsAt),
 ]);

@@ -1,5 +1,5 @@
 {
-  "id": "8a446c2c-0172-4aa9-bbda-ea6154423c83",
+  "id": "aa8fba60-5dfe-4d29-aa89-23ffa3dd56df",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -347,6 +347,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "outcome": {
+          "name": "outcome",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "starts_at": {
           "name": "starts_at",
           "type": "timestamp with time zone",
@@ -478,6 +484,14 @@
         "activities_status_check": {
           "name": "activities_status_check",
           "value": "\"activities\".\"status\" in ('scheduled', 'done', 'cancelled')"
+        },
+        "activities_outcome_check": {
+          "name": "activities_outcome_check",
+          "value": "\"activities\".\"outcome\" is null or \"activities\".\"outcome\" in ('held', 'no_show')"
+        },
+        "activities_outcome_status_check": {
+          "name": "activities_outcome_status_check",
+          "value": "(\"activities\".\"kind\" <> 'appointment' or \"activities\".\"status\" <> 'done' or \"activities\".\"outcome\" is not null) and (\"activities\".\"status\" = 'done' or \"activities\".\"outcome\" is null)"
         },
         "activities_ends_at_check": {
           "name": "activities_ends_at_check",

@@ -605,7 +605,7 @@ describe('countScheduledVisitsByUser', () => {
       // Ignored: cancelled, other kind, other status, outside window, no user.
       { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'appointment', status: 'cancelled', startsAt: day, createdBy: systemActor },
       { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'call', status: 'scheduled', startsAt: day, createdBy: systemActor },
-      { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'appointment', status: 'done', startsAt: day, createdBy: systemActor },
+      { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'appointment', status: 'done', outcome: 'held', startsAt: day, createdBy: systemActor },
       { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'appointment', status: 'scheduled', startsAt: new Date('2030-01-08T18:00:00.000Z'), createdBy: systemActor },
       { id: newId(), accountId: accountA, leadId, userId: null, kind: 'appointment', status: 'scheduled', startsAt: day, createdBy: systemActor },
       // Ignored: other account.

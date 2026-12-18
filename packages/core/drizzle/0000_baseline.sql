@@ -50,6 +50,7 @@ CREATE TABLE "activities" (
 	"user_id" uuid,
 	"kind" text NOT NULL,
 	"status" text NOT NULL,
+	"outcome" text,
 	"starts_at" timestamp with time zone NOT NULL,
 	"ends_at" timestamp with time zone,
 	"note" text,
@@ -58,6 +59,8 @@ CREATE TABLE "activities" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "activities_kind_check" CHECK ("activities"."kind" in ('call', 'appointment', 'notification')),
 	CONSTRAINT "activities_status_check" CHECK ("activities"."status" in ('scheduled', 'done', 'cancelled')),
+	CONSTRAINT "activities_outcome_check" CHECK ("activities"."outcome" is null or "activities"."outcome" in ('held', 'no_show')),
+	CONSTRAINT "activities_outcome_status_check" CHECK (("activities"."kind" <> 'appointment' or "activities"."status" <> 'done' or "activities"."outcome" is not null) and ("activities"."status" = 'done' or "activities"."outcome" is null)),
 	CONSTRAINT "activities_ends_at_check" CHECK ("activities"."ends_at" is null or "activities"."ends_at" > "activities"."starts_at")
 );
 --> statement-breakpoint

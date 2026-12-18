@@ -1,10 +1,13 @@
 import {
+  appointmentBookedV1,
+  appointmentCompletedV1,
   assistantDueV1,
   DEFAULT_ASSISTANT_KNOBS,
   FOLLOW_UP_PRESETS,
   leadIngestedV1,
   messageReceivedV1,
   accountFromSource,
+  type AssistantDuePurpose,
   type CommandName,
   type EventEnvelope,
   type EventType,
@@ -13,8 +16,10 @@ import {
 } from '@temari/contracts';
 import {
   executeCommand,
+  loadAppointment,
   loadAssistantContext,
   loadAssistantTurn,
+  withScheduledAppointment,
   loadConversationConfig,
   nextSendableAt,
   type CommandContext,
@@ -24,6 +29,7 @@ import {
 import { RetryableError } from '@temari/adapters';
 import type { LanguageModel } from 'ai';
 import { runAssistant, type AssistantRunDeps, type AssistantRunResult } from './run.ts';
+import { localDay, nextDay } from './scheduling.ts';
 
 type Subscriber = (envelope: EventEnvelope) => Promise<void>;
 
@@ -43,8 +49,32 @@ export type AssistantSubscriberDeps = {
 
 type FollowUpPresetShape = (typeof FOLLOW_UP_PRESETS)[FollowUpPreset];
 
+const VISIT_REMINDER_OFFSETS_HOURS = [24, 2] as const;
+
 function handoffHoursFor(preset: FollowUpPresetShape, step: number): number | null {
   return preset.steps_hours.length === step ? preset.handoff_after_hours : null;
+}
+
+function visitReminderBody(step: number, startsAt: Date, timeZone: string, current: Date): string {
+  const day = new Intl.DateTimeFormat('es-MX', {
+    timeZone, weekday: 'long', day: 'numeric', month: 'long',
+  }).format(startsAt).replace(',', '');
+  const time = new Intl.DateTimeFormat('es-MX', {
+    timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(startsAt);
+  // shortcut: fixed Spanish text, no lead-language match; move to a model turn if leads in other languages miss it.
+  if (step === 0) {
+    const visitDay = localDay(startsAt.getTime(), timeZone);
+    const today = localDay(current.getTime(), timeZone);
+    if (visitDay === today) {
+      return `Hola, te recordamos tu visita de hoy, ${day} a las ${time}. Si necesitas cambiarla, respóndenos por aquí.`;
+    }
+    if (visitDay === nextDay(today)) {
+      return `Hola, te recordamos tu visita de mañana, ${day} a las ${time}. Si necesitas cambiarla, respóndenos por aquí.`;
+    }
+    return `Hola, te recordamos tu visita del ${day} a las ${time}. Si necesitas cambiarla, respóndenos por aquí.`;
+  }
+  return `Hola, te esperamos hoy a las ${time} para tu visita. Si surge algo, avísanos por aquí.`;
 }
 
 export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
@@ -76,12 +106,16 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     return { kind: 'ok', resolved, timezone: context.timezone };
   }
 
-  function scheduleContext(accountId: string, envelope: EventEnvelope): CommandContext {
+  function scheduleContext(
+    accountId: string,
+    envelope: EventEnvelope,
+    keySuffix = '',
+  ): CommandContext {
     return {
       accountId,
       actor: { type: 'system', id: 'worker' },
       correlationId: envelope.id,
-      idempotencyKey: `assistant.schedule:${envelope.id}`,
+      idempotencyKey: `assistant.schedule:${envelope.id}${keySuffix}`,
     };
   }
 
@@ -153,9 +187,9 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     accountId: string,
     envelope: EventEnvelope,
     leadId: string,
-    purpose: 'first_contact' | 'follow_up',
+    purpose: AssistantDuePurpose,
     step: number,
-    due: { silence_from?: string; after_message_id?: string },
+    due: { silence_from?: string; after_message_id?: string; activity_id?: string },
     timezone: string,
     current: Date,
   ): Promise<boolean> {
@@ -165,11 +199,73 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
       lead_id: leadId,
       purpose,
       step,
+      ...(due.activity_id === undefined ? {} : { activity_id: due.activity_id }),
       ...(due.silence_from === undefined ? {} : { silence_from: due.silence_from }),
       ...(due.after_message_id === undefined ? {} : { after_message_id: due.after_message_id }),
       at: sendableAt.toISOString(),
     }, scheduleContext(accountId, envelope), handlers);
     return true;
+  }
+
+  /** A visit was booked: schedule the 24h and 2h reminders inside the send window. */
+  async function visitBooked(envelope: EventEnvelope): Promise<void> {
+    const { activity_id, lead_id, starts_at } = appointmentBookedV1.data.parse(envelope.data);
+    const accountId = accountFromSource(envelope.source);
+    if (!accountId) throw new Error('assistant event has no account');
+
+    const context = await loadAssistantContext(db, accountId, lead_id);
+    if (!context) return;
+    const current = now();
+    const startsAt = new Date(starts_at);
+    for (const [step, hours] of VISIT_REMINDER_OFFSETS_HOURS.entries()) {
+      const target = new Date(startsAt.getTime() - hours * 3_600_000);
+      if (target.getTime() < current.getTime()) continue;
+      const at = nextSendableAt(target, context.timezone);
+      if (at.getTime() >= startsAt.getTime()) continue;
+      await executeCommand(db, 'assistant.schedule', {
+        lead_id,
+        purpose: 'visit_reminder',
+        step,
+        activity_id,
+        at: at.toISOString(),
+      }, scheduleContext(accountId, envelope, `:visit_reminder:${step}`), handlers);
+    }
+  }
+
+  /** A missed visit: offer the lead a new time through the assistant. */
+  async function runRebook(
+    accountId: string,
+    envelope: EventEnvelope,
+    leadId: string,
+    activityId: string,
+    step: number,
+  ): Promise<void> {
+    const appointment = await loadAppointment(db, accountId, activityId);
+    if (!appointment || appointment.leadId !== leadId || appointment.kind !== 'appointment') return;
+    const run = await resolveRun(accountId, leadId);
+    if (run.kind !== 'ok') return;
+
+    const current = now();
+    if (await deferIfQuiet(accountId, envelope, leadId, 'rebook', step, { activity_id: activityId }, run.timezone, current)) return;
+
+    const result = await runAssistant({ db, ...run.resolved, handlers }, {
+      accountId,
+      leadId,
+      purpose: 'rebook',
+      visitStartsAt: appointment.startsAt,
+      correlationId: envelope.id,
+    });
+    if (result.status === 'busy') throw new RetryableError('assistant lease busy');
+    await startChain(accountId, envelope, leadId, result, run.timezone);
+  }
+
+  /** A visit was missed: start the re-book offer. */
+  async function appointmentCompleted(envelope: EventEnvelope): Promise<void> {
+    const { activity_id, lead_id, outcome } = appointmentCompletedV1.data.parse(envelope.data);
+    if (outcome !== 'no_show') return;
+    const accountId = accountFromSource(envelope.source);
+    if (!accountId) throw new Error('assistant event has no account');
+    await runRebook(accountId, envelope, lead_id, activity_id, 0);
   }
 
   /** A lead wrote in: answer on the owned conversation. */
@@ -216,12 +312,45 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
 
   /** A scheduled assistant step is due. */
   async function due(envelope: EventEnvelope): Promise<void> {
-    const { lead_id, purpose, step, silence_from, after_message_id } = assistantDueV1.data.parse(envelope.data);
+    const { lead_id, purpose, step, activity_id, silence_from, after_message_id } = assistantDueV1.data.parse(envelope.data);
     const accountId = accountFromSource(envelope.source);
     if (!accountId) throw new Error('assistant event has no account');
 
     const current = now();
     const silenceFrom = new Date(silence_from ?? current.toISOString());
+
+    // A visit reminder is a notice about a booked visit, not a model turn: no lease,
+    // no model slot, and it still goes out while the lead is in handoff.
+    if (purpose === 'visit_reminder') {
+      if (activity_id === undefined) return;
+      const context = await loadAssistantContext(db, accountId, lead_id);
+      if (!context) return;
+      if (context.lead.assistantState === 'opted_out' || context.lead.stage === 'trash') return;
+      if (await deferIfQuiet(accountId, envelope, lead_id, purpose, step, { activity_id }, context.timezone, current)) return;
+      // The status re-check and the send share one transaction: the row lock
+      // makes a concurrent appointment.cancel commit before the check or after
+      // the send, never between them.
+      await withScheduledAppointment(db, accountId, lead_id, activity_id, async (tx, startsAt) => {
+        if (startsAt.getTime() <= current.getTime()) return;
+        await executeCommand(tx, 'message.reply', {
+          lead_id,
+          body: visitReminderBody(step, startsAt, context.timezone, current),
+        }, {
+          accountId,
+          actor: { type: 'assistant', id: 'assistant' },
+          scopes: ['leads:write'],
+          correlationId: envelope.id,
+          idempotencyKey: `visit_reminder:${activity_id}:${step}`,
+        }, handlers);
+      });
+      return;
+    }
+
+    if (purpose === 'rebook') {
+      if (activity_id === undefined) return;
+      await runRebook(accountId, envelope, lead_id, activity_id, step);
+      return;
+    }
 
     // The final handoff is a plain command: it must run even when the account has no model slot.
     if (purpose === 'follow_up') {
@@ -317,5 +446,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     'temari.message.received.v1': [answer],
     'temari.lead.ingested.v1': [firstContact],
     'temari.assistant.due.v1': [due],
+    'temari.appointment.booked.v1': [visitBooked],
+    'temari.appointment.completed.v1': [appointmentCompleted],
   };
 }
