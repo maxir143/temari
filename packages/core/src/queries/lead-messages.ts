@@ -61,6 +61,7 @@ export const leadMessagesHandler: QueryHandler = async (tx, input, ctx) => {
       body: messages.body,
       status: messages.status,
       sentBy: messages.sentBy,
+      meta: messages.meta,
       createdAt: messages.createdAt,
       // Date.toISOString() has ms precision; the column has µs. A cursor built
       // from ms would skip rows sharing that millisecond on the next page.
@@ -89,6 +90,12 @@ export const leadMessagesHandler: QueryHandler = async (tx, input, ctx) => {
       body: message.body,
       status: message.status,
       ...(message.sentBy?.type ? { actor_type: message.sentBy.type } : {}),
+      ...(message.meta.external_source !== undefined
+        ? { external_source: message.meta.external_source }
+        : {}),
+      ...(message.meta.external_channel !== undefined
+        ? { external_channel: message.meta.external_channel }
+        : {}),
       created_at: message.createdAt.toISOString(),
     })),
     next_cursor: rows.length > page.length && last

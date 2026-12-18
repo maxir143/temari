@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
-import { newId, type CommandContext, type Db } from '../index.ts';
+import { executeCommand, newId, type CommandContext, type Db } from '../index.ts';
 import { executeQuery } from './pipeline.ts';
 import { accounts, conversations, leads, messages } from '../db/schema.ts';
 import { createTestDb } from '../testing.ts';
@@ -167,6 +167,48 @@ describe('lead.messages', () => {
     }, ctx());
 
     expect(bodies(output)).toEqual(['despues']);
+  });
+
+  it('returns external tags on tagged messages and omits them otherwise', async () => {
+    const seeded = await seed();
+    const hostCtx: CommandContext = {
+      ...ctx(),
+      actor: { type: 'user', id: 'host-user' },
+      scopes: ['leads:read', 'leads:write'],
+    };
+    await executeCommand(seeded.db, 'message.receive', {
+      lead_id: seeded.leadId,
+      body: 'Hola desde el marketplace',
+      channel: 'internal',
+      external: { source: 'marketplace', channel: 'whatsapp' },
+    }, hostCtx);
+    await executeCommand(seeded.db, 'message.reply', {
+      lead_id: seeded.leadId,
+      body: 'Te atiendo por aquí',
+    }, hostCtx);
+    await executeCommand(seeded.db, 'message.receive', {
+      lead_id: seeded.leadId,
+      body: 'Mensaje sin etiqueta',
+      channel: 'internal',
+    }, hostCtx);
+
+    const output = await executeQuery(seeded.db, 'lead.messages', {
+      lead_id: seeded.leadId,
+    }, ctx()) as { messages: Array<Record<string, unknown>> };
+    const [plain, reply, inbound] = output.messages;
+    expect(plain?.body).toBe('Mensaje sin etiqueta');
+    expect(plain).not.toHaveProperty('external_source');
+    expect(plain).not.toHaveProperty('external_channel');
+    expect(reply).toMatchObject({
+      body: 'Te atiendo por aquí',
+      external_source: 'marketplace',
+      external_channel: 'whatsapp',
+    });
+    expect(inbound).toMatchObject({
+      body: 'Hola desde el marketplace',
+      external_source: 'marketplace',
+      external_channel: 'whatsapp',
+    });
   });
 
   it('reads nothing from another account\'s lead', async () => {
