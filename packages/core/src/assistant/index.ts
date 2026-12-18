@@ -4,6 +4,8 @@ export {
   countScheduledVisitsByUser,
   loadAssistantContext,
   loadAssistantTurn,
+  loadAppointment,
+  withScheduledAppointment,
   type AssistantContext,
   type AssistantTurn,
 } from './context.ts';

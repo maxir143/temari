@@ -21,6 +21,8 @@ Structure (relations, state machines) lives in model.md.
 - **Deal** — a commercial opportunity that links a lead to a property. Created when a lead moves past appointment. (planned, phase 1)
 - **Deal stage** — `proposal → legal → win | lost`. `lost` requires a reason. `win` and `lost` are terminal. (planned, phase 1)
 - **Activity** — a scheduled or logged item on a lead or deal: `call | appointment | notification`. In the original brief this was called an "event". It was renamed so that "event" can keep its meaning below.
+- **Visit outcome** — how a started appointment ended: `held` or `no_show`, recorded by a `user` or `api_key` on a scheduled appointment whose start time has passed.
+- **No-show** — a visit outcome of `no_show`; on it a `handoff` lead returns to `active`, the same effect as `lead.assistant_resume`.
 - **Availability** — an agent's weekly open slots (weekday, local start/end, IANA timezone) that appointments must fit inside.
 - **Availability slot** — one weekly open window in an agent's availability; appointments must fit inside it.
 - **Owner** — the person or company that owns a property (propietario). An owner is not a user. (planned, phase 1)

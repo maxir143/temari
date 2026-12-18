@@ -1,9 +1,8 @@
 # Model
 ## 1. Legend
-How Temari's concepts relate and which state changes are legal. Terms: [glossary](glossary.md). Single-domain rules: [docs/domains/](domains/). This doc owns structure and cross-domain invariants. Solid = built: tables in [schema.ts](../packages/core/src/db/schema.ts), handlers in [commands/](../packages/core/src/commands/), commands in [catalog.ts](../packages/contracts/src/catalog.ts); dashed = planned with phase from [vision](vision.md). Phase 1: [Deal](glossary.md), deal stage, [Owner](glossary.md), lead assignment, MCP, per-account declarative mapping, activity on a deal, activity `call`/`notification` kinds; `paused` is a built state with no command setting it, and activity `done`, `assistant.ask`, send rate limits, commercial soft delete and Telegram are planned (§5). Mermaid ER entities cannot be dashed: planned entities carry `(planned P1)` in the relationship label and are listed in §5; single-domain rules are linked, never copied here.
+How Temari's concepts relate and which state changes are legal. Terms: [glossary](glossary.md). Single-domain rules: [docs/domains/](domains/). This doc owns structure and cross-domain invariants. Solid = built: tables in [schema.ts](../packages/core/src/db/schema.ts), handlers in [commands/](../packages/core/src/commands/), commands in [catalog.ts](../packages/contracts/src/catalog.ts); dashed = planned with phase from [vision](vision.md). Phase 1: [Deal](glossary.md), deal stage, [Owner](glossary.md), lead assignment, MCP, per-account declarative mapping, activity on a deal, activity `call`/`notification` kinds; `paused` is a built state with no command setting it, and `assistant.ask`, send rate limits, commercial soft delete and Telegram are planned (§5). Mermaid ER entities cannot be dashed: planned entities carry `(planned P1)` in the relationship label and are listed in §5; single-domain rules are linked, never copied here.
 ## 2. Concept map
 Relations and cardinality only; columns live in the schema. [Deal](glossary.md) and [Owner](glossary.md) are target shapes, not tables.
-
 ```mermaid
 erDiagram
   ACCOUNT["Account"]
@@ -85,10 +84,8 @@ erDiagram
   PROPERTY ||--o{ DEAL : "offered in (planned P1)"
   OWNER ||--o{ PROPERTY : "owns (planned P1)"
 ```
-
 ## 3. State machines
 Every built edge is `command · actor · guard`. Actors follow the handler's `ACTOR_TYPES` or the command's caller; planned edges have no handler yet. Built states use the solid default; planned states use the `planned` dashed class.
-
 ### 3.1 Lead stage — [leads](domains/leads.md)
 ```mermaid
 stateDiagram-v2
@@ -101,7 +98,8 @@ stateDiagram-v2
     appointment --> trash : lead.trash · user|api_key · reason required
     trash --> new : lead.reopen · user|api_key · stage was trash
 ```
-
+### 3.1b Activity status — [activities](domains/activities.md)
+`scheduled → done · appointment.outcome · user|api_key · kind appointment, starts_at <= now, outcome held|no_show`; `done` requires an outcome and a `no_show` on a `handoff` lead resumes it to `active` (§3.2). `scheduled → cancelled · appointment.cancel · user|api_key|assistant · kind appointment`.
 ### 3.2 Assistant state and opt-out intent — [assistant](domains/assistant.md), [conversations](domains/conversations.md)
 ```mermaid
 stateDiagram-v2
@@ -109,6 +107,7 @@ stateDiagram-v2
     paused --> handoff : lead.handoff · user|api_key|assistant · not opted_out
     paused --> active : lead.assistant_resume · user|api_key · not opted_out
     handoff --> active : lead.assistant_resume · user|api_key · not opted_out
+    handoff --> active : appointment.outcome · user|api_key · no_show
     active --> opted_out : lead.opt_out · user|api_key|assistant · lead exists
     paused --> opted_out : lead.opt_out · user|api_key|assistant · lead exists
     handoff --> opted_out : lead.opt_out · user|api_key|assistant · lead exists
@@ -118,7 +117,6 @@ stateDiagram-v2
 
 ### 3.3 Message status — [conversations](domains/conversations.md)
 The owned channel writes two states only: `received` for an inbound (`message.receive`) and `sent` for a reply (`message.reply`), because it delivers on write. An external channel's reply is written `queued` and then moved by `message.delivery`: `queued → sending → sent → delivered → read`, `failed` reachable from every status and terminal (no `sent` or `delivered` from `failed`), any other backward step refused, and `sending` never resent automatically because the provider may have accepted the message. `message.delivery` on the first `sent` or `delivered` is what moves the lead to `contacted` for an external channel.
-
 ### 3.4 Outbox event — [architecture](architecture.md)
 ```mermaid
 stateDiagram-v2
@@ -130,7 +128,6 @@ stateDiagram-v2
     processing --> failed : worker fail · system · attempts >= 20
 ```
 Retries null internal event data only on final failure ([outbox.ts:58](../packages/core/src/outbox.ts#L58)).
-
 ### 3.5 Outbox lane — [architecture](architecture.md)
 ```mermaid
 stateDiagram-v2
@@ -195,7 +192,7 @@ stateDiagram-v2
 | A paused lane loses nothing — rows wait unclaimed | A vendor outage must not burn attempts or hide work | [outbox.ts](../packages/core/src/outbox.ts), [lanes.ts](../apps/worker/src/lanes.ts), [architecture.md](architecture.md) |
 | Quarantine is the only row without `account_id` | The account is unknown until the body parses; an operator must still see unparseable leads | [ingestion.md](domains/ingestion.md) |
 ## 5. Planned (not built)
-- Phase 1 — [Deal](glossary.md): no deal table; [Deal stage](glossary.md): target machine in §3.8, no transition config; [Owner](glossary.md): no owner table or property FK. Lead assignment: no assignee field or command on a lead; Activity on a [Deal](glossary.md): activities are lead-only (`lead_id NOT NULL`); Activity `done`/complete: CHECK allows `done`, no command sets it. Activity `call` and `notification` kinds: CHECK allows them, only `appointment` is written.
+- Phase 1 — [Deal](glossary.md): no deal table; [Deal stage](glossary.md): target machine in §3.8, no transition config; [Owner](glossary.md): no owner table or property FK. Lead assignment: no assignee field or command on a lead; Activity on a [Deal](glossary.md): activities are lead-only (`lead_id NOT NULL`); Activity `done`/complete outside appointments: CHECK allows `done`, no command sets it. Activity `call` and `notification` kinds: CHECK allows them, only `appointment` is written.
 - Phase 1 — per-account declarative mapping (JSONata): adapters map in code today; MCP server: no surface; every conversation transport beyond the owned channel: only `internal` ships, `channel` and `meta` are the adaptation points ([Channel](glossary.md)).
 - Next milestone — Canonical [property shape](domains/properties.md), [vocabulary](domains/vocabulary.md) and projects are published in [contracts](../packages/contracts/src/property-shape.ts) and stored through their commands; places, geocoding and place search are planned. Long-term memory across sessions: designed in [memory.md](domains/memory.md), no table and no command.
 - Phase 0 — Send rate limits: the 8-replies-per-24h stop is in the worker, not a send policy. Phase not set — `assistant.ask`: no read-only query command; Soft delete on commercial rows: webhook subscriptions have `deleted_at`, inventory rows do not.

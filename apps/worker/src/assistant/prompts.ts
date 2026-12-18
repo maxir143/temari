@@ -10,7 +10,8 @@ export type ReplyPromptInput = {
   optOutPending?: boolean;
   /** Pinned knobs; the defaults reproduce reply.v4's exact sentences. */
   knobs?: AssistantKnobs;
-  purpose?: 'first_contact' | 'reply' | 'follow_up';
+  purpose?: 'first_contact' | 'reply' | 'follow_up' | 'rebook';
+  visitStartsAt?: Date;
 };
 
 const FIELD_WORDS: Record<AssistantKnobs['required_fields'][number], string> = {
@@ -87,7 +88,7 @@ function toneFragment(locale: 'es-MX' | 'es-ES', tone: AssistantKnobs['tone']): 
 
 /** One versioned prompt for every reply on the owned conversation. */
 export const REPLY_PROMPT = {
-  version: 'reply.v7',
+  version: 'reply.v8',
   system(input: ReplyPromptInput): string {
     const knobs = input.knobs ?? DEFAULT_ASSISTANT_KNOBS;
     const region = `${input.locale === 'es-MX' ? 'México; usa MXN' : 'España; usa EUR'} y ${toneFragment(input.locale, knobs.tone)}`;
@@ -96,6 +97,13 @@ export const REPLY_PROMPT = {
       timeStyle: 'short',
       timeZone: input.timeZone,
     }).format(input.now);
+    const visit = input.visitStartsAt
+      ? new Intl.DateTimeFormat(input.locale, {
+          dateStyle: 'full',
+          timeStyle: 'short',
+          timeZone: input.timeZone,
+        }).format(input.visitStartsAt)
+      : null;
 
     const handoffExtras = [
       ...(knobs.handoff_on.includes('price_negotiation') ? ['si negocia el precio'] : []),
@@ -124,6 +132,15 @@ export const REPLY_PROMPT = {
             'Este turno es un seguimiento: el lead no respondió tu último mensaje.',
             'Escribe un recordatorio breve y amable que retome el tema pendiente, sin repetir la presentación ni presionar.',
             'No agregues datos nuevos de inmuebles salvo que una herramienta los devuelva en este turno.',
+          ]
+        : []),
+      ...(input.purpose === 'rebook'
+        ? [
+            visit
+              ? `Este turno es una reagenda: el lead no llegó a la visita del ${visit}.`
+              : 'Este turno es una reagenda: el lead no llegó a la visita anterior.',
+            'Ofrece un nuevo horario con find_slots y book_appointment, sin reprochar nada.',
+            'Haz una sola pregunta por mensaje y mantén el mensaje corto.',
           ]
         : []),
       '',

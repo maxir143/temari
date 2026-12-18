@@ -28,6 +28,7 @@ export const assistantScheduleHandler: Handler = async (tx, input, ctx) => {
         lead_id: lead.id,
         purpose: parsed.purpose,
         step: parsed.step,
+        ...(parsed.activity_id === undefined ? {} : { activity_id: parsed.activity_id }),
         ...(parsed.silence_from === undefined ? {} : { silence_from: parsed.silence_from }),
         ...(parsed.after_message_id === undefined ? {} : { after_message_id: parsed.after_message_id }),
       },

@@ -17,6 +17,11 @@ Terms are defined in [glossary](../glossary.md). An [Activity](../glossary.md) i
 - **The assistant books only while the lead's assistant state is `active`** — a handoff or opt-out must not be undone by a tool call already in flight.
 - **Cancelling an appointment keeps the lead stage** — a cancelled visit does not erase that the lead reached the appointment step.
 - **Only a scheduled appointment occupies a slot** — a cancelled one frees the agent for the same time again.
+- **A visit [outcome](../glossary.md) is `held` or `no_show`, recorded on a started appointment by `appointment.outcome`** — only a scheduled appointment whose start time has passed can be recorded; a future, cancelled or already-recorded visit is rejected.
+- **Only `user` and `api_key` record a visit outcome** — the outcome is a human or host report, never an assistant guess.
+- **`done` always carries an outcome and a non-`done` activity never does** — a report can tell how a visit ended without a second table, and a cancelled or scheduled visit has no result yet.
+- **On `no_show` a `handoff` lead returns to `active`; `paused` and `opted_out` keep their state and the lead stage never changes** — a missed visit reopens the assistant conversation only when a human had not paused or opted the lead out, and recording an outcome is not a funnel step.
+- **A `no_show` outcome triggers the assistant's `rebook` offer** — a missed visit is recoverable only if someone reaches out to book another time (see [assistant](assistant.md)).
 - **No calendar sync** — Temari is the source of truth for the wedge; external calendars come after pilot feedback.
 
 ## Decisions

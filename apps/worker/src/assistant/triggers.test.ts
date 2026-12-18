@@ -43,8 +43,9 @@ function ingested(leadId: string, source = 'api'): EventEnvelope {
 function dueEvent(
   leadId: string,
   options: {
-    purpose?: 'first_contact' | 'follow_up';
+    purpose?: 'first_contact' | 'follow_up' | 'visit_reminder' | 'rebook';
     step?: number;
+    activityId?: string;
     silenceFrom?: string;
     afterMessageId?: string;
   } = {},
@@ -60,6 +61,7 @@ function dueEvent(
       lead_id: leadId,
       purpose: options.purpose ?? 'first_contact',
       step: options.step ?? 0,
+      ...(options.activityId === undefined ? {} : { activity_id: options.activityId }),
       ...(options.silenceFrom === undefined ? {} : { silence_from: options.silenceFrom }),
       ...(options.afterMessageId === undefined ? {} : { after_message_id: options.afterMessageId }),
     },
@@ -474,7 +476,7 @@ describe('assistant triggers', () => {
     expect(rows[0]!.availableAt.toISOString()).toBe('2026-12-19T15:00:00.000Z');
   });
 
-  it('runs a due follow-up, logs reply.v7 and schedules step 1 with the new message id', async () => {
+  it('runs a due follow-up, logs reply.v8 and schedules step 1 with the new message id', async () => {
     vi.setSystemTime(TEN_AM_MX());
     try {
       const seeded = await seedAwaitingFollowUp(db);
@@ -509,7 +511,7 @@ describe('assistant triggers', () => {
       expect(system).toContain('Este turno es un seguimiento: el lead no respondió tu último mensaje.');
       const [call] = await db.select().from(schema.modelCalls);
       expect(call).toMatchObject({
-        purpose: 'follow_up', promptVersion: 'reply.v7', outcome: 'ok',
+        purpose: 'follow_up', promptVersion: 'reply.v8', outcome: 'ok',
       });
       const rows = await dueRows(db);
       expect(rows).toHaveLength(1);
@@ -734,5 +736,487 @@ describe('assistant triggers', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+const AGENT = '018f0000-0000-7000-8000-0000000000c1';
+
+function bookedEvent(
+  activityId: string,
+  leadId: string,
+  startsAt: Date,
+): EventEnvelope {
+  const endsAt = new Date(startsAt.getTime() + 3_600_000);
+  return EventEnvelope.parse({
+    specversion: '1.0',
+    id: newId(),
+    type: 'temari.appointment.booked.v1',
+    source: `temari/accounts/${ACCOUNT}`,
+    subject: `activity/${activityId}`,
+    time: new Date().toISOString(),
+    data: {
+      activity_id: activityId,
+      lead_id: leadId,
+      user_id: AGENT,
+      starts_at: startsAt.toISOString(),
+      ends_at: endsAt.toISOString(),
+    },
+    temariactor: { type: 'api_key', id: 'test_key' },
+    temaricorrelation: 'cmd_test',
+  });
+}
+
+async function seedAppointment(
+  db: Db,
+  leadId: string,
+  options: { startsAt: Date; status?: string },
+): Promise<string> {
+  const activityId = newId();
+  await db.insert(schema.users).values({ id: AGENT, email: 'agent@example.test' });
+  await db.insert(schema.activities).values({
+    id: activityId,
+    accountId: ACCOUNT,
+    leadId,
+    userId: AGENT,
+    kind: 'appointment',
+    status: options.status ?? 'scheduled',
+    startsAt: options.startsAt,
+    endsAt: new Date(options.startsAt.getTime() + 3_600_000),
+    createdBy: { type: 'api_key', id: 'test_key' },
+  });
+  return activityId;
+}
+
+function bookedSubscriber(db: Db, now: () => Date = TEN_AM_MX) {
+  return createAssistantSubscribers({
+    db, model: firstContactModel(), modelId: 'mock-model', now,
+  })['temari.appointment.booked.v1']?.[0];
+}
+
+function outboundMessages(db: Db) {
+  return db.select().from(schema.messages).then((rows) =>
+    rows.filter((message) => message.direction === 'outbound'));
+}
+
+describe('visit reminders', () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await createTestDb();
+  });
+
+  it('schedules both reminders for a visit booked 3 days ahead', async () => {
+    const seeded = await seed(db);
+    const startsAt = new Date('2026-12-20T17:00:00.000Z');
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
+    const event = bookedEvent(activityId, seeded.leadId, startsAt);
+
+    await bookedSubscriber(db, TEN_AM_MX)?.(event);
+
+    const rows = await dueRows(db);
+    expect(rows).toHaveLength(2);
+    const reminders = rows
+      .map((row) => ({ at: row.availableAt.toISOString(), data: row.envelope.data }))
+      .sort((a, b) => (a.data as { step: number }).step - (b.data as { step: number }).step);
+    expect(reminders[0]).toMatchObject({
+      at: '2026-12-19T17:00:00.000Z',
+      data: { lead_id: seeded.leadId, purpose: 'visit_reminder', step: 0, activity_id: activityId },
+    });
+    expect(reminders[1]).toMatchObject({
+      at: '2026-12-20T15:00:00.000Z',
+      data: { lead_id: seeded.leadId, purpose: 'visit_reminder', step: 1, activity_id: activityId },
+    });
+
+    await bookedSubscriber(db, TEN_AM_MX)?.(event);
+    expect(await dueRows(db)).toHaveLength(2);
+  });
+
+  it('schedules only the 2h reminder for a visit booked 20h ahead', async () => {
+    const seeded = await seed(db);
+    const at2pm = () => new Date('2026-12-17T20:00:00.000Z');
+    const startsAt = new Date('2026-12-18T16:00:00.000Z');
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
+
+    await bookedSubscriber(db, at2pm)?.(bookedEvent(activityId, seeded.leadId, startsAt));
+
+    const rows = await dueRows(db);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.availableAt.toISOString()).toBe('2026-12-18T15:00:00.000Z');
+    expect(rows[0]!.envelope.data).toMatchObject({
+      lead_id: seeded.leadId,
+      purpose: 'visit_reminder',
+      step: 1,
+      activity_id: activityId,
+    });
+  });
+
+  it('moves a 24h target inside quiet hours to the next sendable time', async () => {
+    const seeded = await seed(db);
+    const startsAt = new Date('2026-12-20T04:00:00.000Z');
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
+
+    await bookedSubscriber(db, TEN_AM_MX)?.(bookedEvent(activityId, seeded.leadId, startsAt));
+
+    const rows = await dueRows(db);
+    const byStep = new Map(rows.map((row) =>
+      [(row.envelope.data as { step: number }).step, row.availableAt.toISOString()]));
+    expect(byStep.get(0)).toBe('2026-12-19T15:00:00.000Z');
+    expect(byStep.get(1)).toBe('2026-12-20T02:00:00.000Z');
+  });
+
+  it('skips a 2h reminder whose next sendable time is not before the visit', async () => {
+    const seeded = await seed(db);
+    const startsAt = new Date('2026-12-18T13:00:00.000Z');
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
+
+    await bookedSubscriber(db, TEN_AM_MX)?.(bookedEvent(activityId, seeded.leadId, startsAt));
+
+    expect(await dueRows(db)).toEqual([]);
+  });
+
+  it('sends the fixed reminder text once for a due visit reminder', async () => {
+    const seeded = await seed(db);
+    const startsAt = new Date('2026-12-20T17:00:00.000Z');
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
+    const now = () => new Date('2026-12-19T16:00:00.000Z');
+    const event = dueEvent(seeded.leadId, {
+      purpose: 'visit_reminder', step: 0, activityId,
+    });
+    const subscriber = dueSubscriber(db, now);
+
+    await subscriber?.(event);
+    await subscriber?.(event);
+
+    const outbound = await outboundMessages(db);
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]).toMatchObject({
+      body: 'Hola, te recordamos tu visita de mañana, domingo 20 de diciembre a las 11:00. Si necesitas cambiarla, respóndenos por aquí.',
+      status: 'sent',
+      sentBy: { type: 'assistant', id: 'assistant' },
+    });
+    expect(await db.select().from(schema.modelCalls)).toEqual([]);
+  });
+
+  it('does not send a reminder for a cancelled visit', async () => {
+    const seeded = await seed(db);
+    const startsAt = new Date('2026-12-20T17:00:00.000Z');
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt, status: 'cancelled' });
+    const now = () => new Date('2026-12-19T16:00:00.000Z');
+
+    await dueSubscriber(db, now)?.(dueEvent(seeded.leadId, {
+      purpose: 'visit_reminder', step: 0, activityId,
+    }));
+
+    expect(await outboundMessages(db)).toEqual([]);
+    expect(await dueRows(db)).toEqual([]);
+  });
+
+  it('sends the 2h reminder while the lead is in handoff', async () => {
+    const seeded = await seed(db, { assistantState: 'handoff' });
+    const startsAt = new Date('2026-12-20T17:00:00.000Z');
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
+    const now = () => new Date('2026-12-20T15:00:00.000Z');
+
+    await dueSubscriber(db, now)?.(dueEvent(seeded.leadId, {
+      purpose: 'visit_reminder', step: 1, activityId,
+    }));
+
+    const outbound = await outboundMessages(db);
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]).toMatchObject({
+      body: 'Hola, te esperamos hoy a las 11:00 para tu visita. Si surge algo, avísanos por aquí.',
+      status: 'sent',
+    });
+  });
+
+  it('sends a visit reminder without a configured model slot', async () => {
+    const seeded = await seed(db);
+    const startsAt = new Date('2026-12-20T17:00:00.000Z');
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
+    const now = () => new Date('2026-12-20T15:00:00.000Z');
+    const subscriber = createAssistantSubscribers({ db, modelFor: async () => null, now })
+      ['temari.assistant.due.v1']?.[0];
+
+    await subscriber?.(dueEvent(seeded.leadId, {
+      purpose: 'visit_reminder', step: 1, activityId,
+    }));
+
+    expect(await outboundMessages(db)).toHaveLength(1);
+    expect(await db.select().from(schema.modelCalls)).toEqual([]);
+  });
+
+  it('withholds a visit reminder when reply_until has passed', async () => {
+    const seeded = await seed(db);
+    const startsAt = new Date('2026-12-20T17:00:00.000Z');
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
+    const now = () => new Date('2026-12-19T16:00:00.000Z');
+    await db.update(schema.leads).set({ replyUntil: new Date('2026-12-19T15:00:00.000Z') })
+      .where(eq(schema.leads.id, seeded.leadId));
+    vi.setSystemTime(now());
+    try {
+      await dueSubscriber(db, now)?.(dueEvent(seeded.leadId, {
+        purpose: 'visit_reminder', step: 0, activityId,
+      }));
+    } finally {
+      vi.useRealTimers();
+    }
+
+    expect(await outboundMessages(db)).toEqual([]);
+    const withheld = (await db.select().from(schema.outbox))
+      .filter((row) => row.type === 'temari.message.withheld.v1');
+    expect(withheld).toHaveLength(1);
+    expect(withheld[0]?.envelope.data).toMatchObject({
+      lead_id: seeded.leadId,
+      reason: 'window_closed',
+    });
+  });
+
+  it('defers a due reminder inside quiet hours and keeps the activity id', async () => {
+    const seeded = await seed(db);
+    const startsAt = new Date('2026-12-20T17:00:00.000Z');
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
+    const at10pm = () => new Date('2026-12-19T04:00:00.000Z');
+
+    await dueSubscriber(db, at10pm)?.(dueEvent(seeded.leadId, {
+      purpose: 'visit_reminder', step: 0, activityId,
+    }));
+
+    expect(await outboundMessages(db)).toEqual([]);
+    const rows = await dueRows(db);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.availableAt.toISOString()).toBe('2026-12-19T15:00:00.000Z');
+    expect(rows[0]!.envelope.data).toMatchObject({
+      lead_id: seeded.leadId,
+      purpose: 'visit_reminder',
+      step: 0,
+      activity_id: activityId,
+    });
+  });
+
+  it('says hoy when a deferred 24h reminder goes out the same local day as the visit', async () => {
+    const seeded = await seed(db);
+    const startsAt = new Date('2026-12-21T05:00:00.000Z');
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
+    const now = () => new Date('2026-12-20T15:00:00.000Z');
+
+    await dueSubscriber(db, now)?.(dueEvent(seeded.leadId, {
+      purpose: 'visit_reminder', step: 0, activityId,
+    }));
+
+    const outbound = await outboundMessages(db);
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]).toMatchObject({
+      body: 'Hola, te recordamos tu visita de hoy, domingo 20 de diciembre a las 23:00. Si necesitas cambiarla, respóndenos por aquí.',
+      status: 'sent',
+    });
+  });
+
+  it.each([
+    { state: 'opted_out', set: async (leadId: string) => {
+      await db.update(schema.leads).set({ assistantState: 'opted_out' })
+        .where(eq(schema.leads.id, leadId));
+    } },
+    { state: 'trashed', set: async (leadId: string) => {
+      await db.update(schema.leads).set({ stage: 'trash' })
+        .where(eq(schema.leads.id, leadId));
+    } },
+  ])('skips a reminder for a $state lead without throwing', async ({ set }) => {
+    const seeded = await seed(db);
+    const startsAt = new Date('2026-12-20T17:00:00.000Z');
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
+    const now = () => new Date('2026-12-19T16:00:00.000Z');
+    await set(seeded.leadId);
+
+    await expect(dueSubscriber(db, now)?.(dueEvent(seeded.leadId, {
+      purpose: 'visit_reminder', step: 0, activityId,
+    }))).resolves.toBeUndefined();
+
+    expect(await outboundMessages(db)).toEqual([]);
+    expect(await dueRows(db)).toEqual([]);
+  });
+});
+
+describe('rebook offer', () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await createTestDb();
+  });
+
+  const at = new Date('2026-12-19T16:00:00.000Z');
+  const startsAt = new Date('2026-12-19T15:00:00.000Z');
+
+  async function withFixedTime<T>(date: Date, fn: () => Promise<T>): Promise<T> {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(date);
+    try {
+      return await fn();
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  async function outcomeEvent(
+    activityId: string,
+    outcome: 'held' | 'no_show',
+  ): Promise<EventEnvelope> {
+    await executeCommand(db, 'appointment.outcome', {
+      activity_id: activityId,
+      outcome,
+    }, {
+      accountId: ACCOUNT,
+      actor: { type: 'api_key', id: 'test_key' },
+      scopes: ['leads:write'],
+      correlationId: 'cmd_outcome',
+    });
+    const row = (await db.select().from(schema.outbox))
+      .filter((entry) => entry.type === 'temari.appointment.completed.v1')
+      .at(-1);
+    if (!row) throw new Error('completed event not emitted');
+    return row.envelope;
+  }
+
+  function completedSubscriber(db: Db, now: () => Date, model = firstContactModel()) {
+    return createAssistantSubscribers({
+      db, model, modelId: 'mock-model', now,
+    })['temari.appointment.completed.v1']?.[0];
+  }
+
+  it('sends one rebook message for a no_show on a lead resumed by the outcome', async () => {
+    const seeded = await seed(db, { assistantState: 'handoff' });
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
+    let system = '';
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doGenerate: async (options) => {
+        system = JSON.stringify((options.prompt as Array<{ role: string; content: unknown }>)
+          .filter((message) => message.role === 'system'));
+        return {
+          content: [{ type: 'text' as const, text: 'Claro, ¿qué día te acomoda para tu visita?' }],
+          finishReason: { unified: 'stop' as const, raw: 'stop' },
+          usage: {
+            inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+            outputTokens: { total: 6, text: 6, reasoning: 0 },
+          },
+          warnings: [],
+        };
+      },
+    });
+
+    await withFixedTime(at, async () => {
+      const event = await outcomeEvent(activityId, 'no_show');
+      const [lead] = await db.select().from(schema.leads);
+      expect(lead?.assistantState).toBe('active');
+      await completedSubscriber(db, () => at, model)?.(event);
+    });
+
+    const outbound = await outboundMessages(db);
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]).toMatchObject({
+      body: 'Claro, ¿qué día te acomoda para tu visita?',
+      status: 'sent',
+    });
+    const visit = new Intl.DateTimeFormat('es-MX', {
+      dateStyle: 'full',
+      timeStyle: 'short',
+      timeZone: 'America/Mexico_City',
+    }).format(startsAt);
+    expect(system).toContain(`Este turno es una reagenda: el lead no llegó a la visita del ${visit}.`);
+    const calls = await db.select().from(schema.modelCalls);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ purpose: 'rebook', promptVersion: 'reply.v8', outcome: 'ok' });
+    const followUps = (await dueRows(db))
+      .filter((row) => (row.envelope.data as { purpose: string }).purpose === 'follow_up');
+    expect(followUps).toHaveLength(1);
+    expect(followUps[0]!.envelope.data).toMatchObject({
+      purpose: 'follow_up',
+      step: 0,
+      after_message_id: outbound[0]!.id,
+    });
+  });
+
+  it('does nothing when the visit was held', async () => {
+    const seeded = await seed(db);
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
+
+    await withFixedTime(at, async () => {
+      const event = await outcomeEvent(activityId, 'held');
+      await completedSubscriber(db, () => at)?.(event);
+    });
+
+    expect(await db.select().from(schema.modelCalls)).toEqual([]);
+    expect(await outboundMessages(db)).toEqual([]);
+  });
+
+  it('does nothing for a paused lead', async () => {
+    const seeded = await seed(db, { assistantState: 'paused' });
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
+
+    await withFixedTime(at, async () => {
+      const event = await outcomeEvent(activityId, 'no_show');
+      await completedSubscriber(db, () => at)?.(event);
+    });
+
+    expect(await db.select().from(schema.modelCalls)).toEqual([]);
+    expect(await outboundMessages(db)).toEqual([]);
+    const [lead] = await db.select().from(schema.leads);
+    expect(lead?.assistantState).toBe('paused');
+  });
+
+  it('defers the rebook offer inside quiet hours and runs it at the next sendable time', async () => {
+    const seeded = await seed(db);
+    const quietAt = new Date('2026-12-19T04:00:00.000Z');
+    const visit = new Date('2026-12-19T03:00:00.000Z');
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt: visit });
+
+    await withFixedTime(quietAt, async () => {
+      const event = await outcomeEvent(activityId, 'no_show');
+      await completedSubscriber(db, () => quietAt)?.(event);
+    });
+
+    expect(await db.select().from(schema.modelCalls)).toEqual([]);
+    expect(await outboundMessages(db)).toEqual([]);
+    const scheduled = await dueRows(db);
+    expect(scheduled).toHaveLength(1);
+    const nextSendable = new Date('2026-12-19T15:00:00.000Z');
+    expect(scheduled[0]!.availableAt.toISOString()).toBe(nextSendable.toISOString());
+    expect(scheduled[0]!.envelope.data).toMatchObject({
+      lead_id: seeded.leadId,
+      purpose: 'rebook',
+      step: 0,
+      activity_id: activityId,
+    });
+
+    await withFixedTime(nextSendable, async () => {
+      await dueSubscriber(db, () => nextSendable)?.(scheduled[0]!.envelope);
+    });
+
+    const outbound = await outboundMessages(db);
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]).toMatchObject({ status: 'sent' });
+    const calls = await db.select().from(schema.modelCalls);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({ purpose: 'rebook', outcome: 'ok' });
+  });
+
+  it('skips without throwing when the account has no chat model', async () => {
+    const seeded = await seed(db);
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      await withFixedTime(at, async () => {
+        const event = await outcomeEvent(activityId, 'no_show');
+        const subscriber = createAssistantSubscribers({
+          db, modelFor: async () => null, now: () => at,
+        })['temari.appointment.completed.v1']?.[0];
+        await expect(subscriber?.(event)).resolves.toBeUndefined();
+      });
+    } finally {
+      log.mockRestore();
+    }
+
+    expect(await outboundMessages(db)).toEqual([]);
+    expect(await db.select().from(schema.modelCalls)).toEqual([]);
+    expect(await dueRows(db)).toEqual([]);
   });
 });

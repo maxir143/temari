@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { VisitOutcome } from '../commands/activity.ts';
 
 export const appointmentBookedV1 = {
   type: 'temari.appointment.booked.v1',
@@ -18,4 +19,16 @@ export const appointmentCancelledV1 = {
   label: 'Cita cancelada',
   group: 'Citas',
   data: z.object({ activity_id: z.uuid(), lead_id: z.uuid() }),
+} as const;
+
+export const appointmentCompletedV1 = {
+  type: 'temari.appointment.completed.v1',
+  label: 'Cita completada',
+  group: 'Citas',
+  data: z.object({
+    activity_id: z.uuid(),
+    lead_id: z.uuid(),
+    user_id: z.uuid().nullable(),
+    outcome: VisitOutcome,
+  }),
 } as const;

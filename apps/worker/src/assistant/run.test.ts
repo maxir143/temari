@@ -247,7 +247,7 @@ describe('runAssistant', () => {
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({
       leadId: seedData.leadId, purpose: 'reply', model: MODEL_ID,
-      promptVersion: 'reply.v7', inputTokens: 12, outputTokens: 5, outcome: 'ok', error: null,
+      promptVersion: 'reply.v8', inputTokens: 12, outputTokens: 5, outcome: 'ok', error: null,
     });
     expect(calls[0]!.latencyMs).toBeGreaterThanOrEqual(0);
     await assertLeaseReleased(seedData);
@@ -1646,7 +1646,7 @@ describe('runAssistant', () => {
       ].join('\n');
     }
 
-    it('reply.v7 without follow_up reproduces the reply.v6 text plus the unbacked-claim line', () => {
+    it('reply.v8 without a purpose reproduces the reply.v6 text plus the unbacked-claim line', () => {
       const fixed = new Date('2026-06-15T23:30:00Z');
       const now = new Intl.DateTimeFormat('es-MX', {
         dateStyle: 'full',
@@ -1665,10 +1665,10 @@ describe('runAssistant', () => {
       expect(REPLY_PROMPT.system({ ...input, knobs: DEFAULT_ASSISTANT_KNOBS })).toBe(replyV4(now));
       expect(REPLY_PROMPT.system({ ...input, purpose: 'reply' })).toBe(replyV4(now));
       expect(REPLY_PROMPT.system({ ...input, purpose: 'first_contact' })).toBe(replyV4(now));
-      expect(REPLY_PROMPT.version).toBe('reply.v7');
+      expect(REPLY_PROMPT.version).toBe('reply.v8');
     });
 
-    it('reply.v7 appends the follow-up block only for the follow_up purpose', () => {
+    it('reply.v8 appends the follow-up block only for the follow_up purpose', () => {
       const fixed = new Date('2026-06-15T23:30:00Z');
       const now = new Intl.DateTimeFormat('es-MX', {
         dateStyle: 'full',
@@ -1697,6 +1697,41 @@ describe('runAssistant', () => {
         followUp.indexOf('En el primer mensaje de la conversación preséntate'),
       );
       expect(replyV4(now)).not.toContain('Este turno es un seguimiento');
+    });
+
+    it('reply.v8 appends the rebook block only for the rebook purpose', () => {
+      const fixed = new Date('2026-06-15T23:30:00Z');
+      const visit = new Date('2026-06-14T17:00:00Z');
+      const format = (date: Date) => new Intl.DateTimeFormat('es-MX', {
+        dateStyle: 'full',
+        timeStyle: 'short',
+        timeZone: 'America/Mexico_City',
+      }).format(date);
+      const input = {
+        now: fixed,
+        leadName: 'Ana',
+        qualification: {},
+        locale: 'es-MX' as const,
+        timeZone: 'America/Mexico_City',
+      };
+      const block = [
+        `Este turno es una reagenda: el lead no llegó a la visita del ${format(visit)}.`,
+        'Ofrece un nuevo horario con find_slots y book_appointment, sin reprochar nada.',
+        'Haz una sola pregunta por mensaje y mantén el mensaje corto.',
+      ].join('\n');
+
+      const rebook = REPLY_PROMPT.system({ ...input, purpose: 'rebook', visitStartsAt: visit });
+      expect(rebook).toContain(block);
+      expect(rebook.indexOf(block)).toBeGreaterThan(
+        rebook.indexOf('Responde en el idioma del lead, aunque estas instrucciones estén en español.'),
+      );
+      expect(rebook.indexOf(block)).toBeLessThan(
+        rebook.indexOf('En el primer mensaje de la conversación preséntate'),
+      );
+      expect(REPLY_PROMPT.system({ ...input, purpose: 'reply', visitStartsAt: visit }))
+        .not.toContain('Este turno es una reagenda');
+      expect(REPLY_PROMPT.system({ ...input, purpose: 'follow_up', visitStartsAt: visit }))
+        .not.toContain('Este turno es una reagenda');
     });
 
     it('a conversation without a pin runs the built-in defaults', async () => {

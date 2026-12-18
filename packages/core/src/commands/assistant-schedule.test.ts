@@ -72,6 +72,28 @@ describe('assistant.schedule', () => {
     });
   });
 
+  it('passes a visit reminder through with its activity id', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const activityId = newId();
+
+    await executeCommand(db, 'assistant.schedule', {
+      lead_id: leadId,
+      purpose: 'visit_reminder',
+      step: 1,
+      activity_id: activityId,
+      at: AT,
+    }, systemContext());
+
+    const [row] = await db.select().from(outbox);
+    expect(row?.envelope.data).toMatchObject({
+      lead_id: leadId,
+      purpose: 'visit_reminder',
+      step: 1,
+      activity_id: activityId,
+    });
+  });
+
   it('refuses user and api_key actors', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
