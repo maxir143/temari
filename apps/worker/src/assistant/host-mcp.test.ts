@@ -296,6 +296,41 @@ describe('host MCP tools loader', () => {
     }
   });
 
+  it('keeps both tools when cut-down host tool keys collide', async () => {
+    const serverName = 'a'.repeat(40);
+    const firstTool = `${'x'.repeat(17)}1`;
+    const secondTool = `${'x'.repeat(17)}2`;
+    const host = await startFakeHost({
+      tools: {
+        [firstTool]: () => ({ content: [{ type: 'text', text: 'primero' }] }),
+        [secondTool]: () => ({ content: [{ type: 'text', text: 'segundo' }] }),
+      },
+    });
+    await registerServer(serverName, host.url);
+    const load = createHostToolsLoader({ db, secretsKey, allowPrivate: true });
+    const session = await load(ACCOUNT);
+    try {
+      const plainName = `host_${serverName}__${'x'.repeat(17)}`;
+      expect(plainName).toHaveLength(64);
+      const keys = Object.keys(session.tools);
+      expect(keys).toHaveLength(2);
+      expect(keys).toContain(plainName);
+      const suffixed = keys.find((key) => key !== plainName);
+      expect(suffixed?.endsWith('_1')).toBe(true);
+      expect(suffixed?.length).toBeLessThanOrEqual(64);
+      for (const key of keys) {
+        const result = await executeTool(session.tools[key], {}) as {
+          ok: boolean;
+          host_data: unknown;
+        };
+        expect(result.ok).toBe(true);
+        expect(typeof result.host_data).toBe('string');
+      }
+    } finally {
+      await session.close();
+    }
+  });
+
   it('skips a loopback server when allowPrivate is false', async () => {
     const host = await startFakeHost();
     await registerServer('inventario', host.url);

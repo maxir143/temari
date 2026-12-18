@@ -192,8 +192,13 @@ export function createHostToolsLoader(config: HostToolsLoaderConfig) {
       .filter((session): session is OpenedServer => session !== null);
     const tools: Record<string, Tool> = {};
     for (const session of opened) {
-      for (const [name, modelTool] of session.tools) {
-        if (name in tools) continue;
+      for (const [baseName, modelTool] of session.tools) {
+        let name = baseName;
+        let suffix = 1;
+        while (name in tools) {
+          const discriminator = `_${suffix++}`;
+          name = `${baseName.slice(0, MAX_TOOL_NAME - discriminator.length)}${discriminator}`;
+        }
         tools[name] = modelTool;
       }
     }

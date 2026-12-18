@@ -14,6 +14,7 @@ Let an account expose tools from its own MCP server (live price, availability, t
 
 - **An account registers many host MCP servers, each active or inactive** — several host systems can serve different tools, and an inactive server switches one off without deleting its configuration.
 - **A server name is 1–40 characters with the secret-label charset and is unique per account** — the name becomes part of the model tool name, so it must be stable and easy to address.
+- **Colliding host tool names get a `_N` suffix** — the cut-down key would otherwise silently hide the tool.
 - **An optional tool allowlist limits a server to named tools; absent (null) means all of the server's tools** — the account chooses the boundary, and a trusted host may already limit tools on its side.
 - **The optional bearer key is stored encrypted under `SECRETS_KEY` and is never returned; list shows only its last 4 characters** — a database read must not leak a credential that authorizes requests to the host.
 - **The URL is checked at save time and again at call time with the webhook SSRF guard** — DNS and route ownership can change after a server is accepted, and a private address must not become an HTTP primitive against the worker's network.
