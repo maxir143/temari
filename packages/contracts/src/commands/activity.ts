@@ -40,3 +40,17 @@ export const appointmentCancel = {
   }),
   output: z.object({ activity_id: z.uuid() }),
 } as const;
+
+export const VisitOutcome = z.enum(['held', 'no_show']);
+
+export const appointmentOutcome = {
+  name: 'appointment.outcome',
+  input: z.object({
+    activity_id: z.uuid(),
+    outcome: VisitOutcome,
+  }),
+  output: z.object({
+    activity_id: z.uuid(),
+    outcome: VisitOutcome,
+  }),
+} as const;

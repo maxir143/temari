@@ -6,6 +6,7 @@ import { apikeyIssueHandler } from './apikey-issue.ts';
 import { apikeyExchangeHandler, apikeySetupIssueHandler } from './apikey-setup.ts';
 import { appointmentBookHandler } from './appointment-book.ts';
 import { appointmentCancelHandler } from './appointment-cancel.ts';
+import { appointmentOutcomeHandler } from './appointment-outcome.ts';
 import { assistantConfigCreateHandler } from './assistant-config-create.ts';
 import { assistantScheduleHandler } from './assistant-schedule.ts';
 import { assistantConfigOverwriteHandler } from './assistant-config-overwrite.ts';
@@ -100,6 +101,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'availability.set': availabilitySetHandler,
     'appointment.book': appointmentBookHandler,
     'appointment.cancel': appointmentCancelHandler,
+    'appointment.outcome': appointmentOutcomeHandler,
     'lead.ingest': leadIngestHandler,
     'csv_mapping.save': csvMappingSaveHandler,
     'csv_mapping.delete': csvMappingDeleteHandler,

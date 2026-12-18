@@ -1,5 +1,5 @@
 import { eq, sql } from 'drizzle-orm';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   accountA,
   accountB,
@@ -55,9 +55,32 @@ function cancel(db: Db, activityId: string, accountId = accountA) {
   ) as Promise<{ activity_id: string }>;
 }
 
+function outcome(
+  db: Db,
+  input: unknown,
+  accountId = accountA,
+  actor = apiKeyActor,
+) {
+  return executeCommand(
+    db,
+    'appointment.outcome',
+    input,
+    context(accountId, actor),
+  ) as Promise<{ activity_id: string; outcome: string }>;
+}
+
+function atNow(iso: string) {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(new Date(iso));
+}
+
 describe('activities and agent availability', () => {
   let db: Db;
   let leadId: string;
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
   beforeEach(async () => {
     db = await freshDb();
@@ -487,6 +510,179 @@ describe('activities and agent availability', () => {
       await expect(cancel(db, booked.activity_id, accountB))
         .rejects.toMatchObject({ code: 'invalid_input', message: 'appointment not found' });
       const [activity] = await db.select().from(activities).where(eq(activities.id, booked.activity_id));
+      expect(activity?.status).toBe('scheduled');
+    });
+  });
+
+  describe('appointment.outcome', () => {
+    beforeEach(async () => {
+      await setAvailability(db, agentMx);
+    });
+
+    it('marks a started visit held and emits the completed event', async () => {
+      const booked = await book(db, {
+        lead_id: leadId,
+        user_id: agentMx,
+        starts_at: MX_MONDAY,
+      });
+      atNow('2030-01-07T10:05:00-06:00');
+
+      const result = await outcome(db, {
+        activity_id: booked.activity_id,
+        outcome: 'held',
+      });
+
+      expect(result).toEqual({ activity_id: booked.activity_id, outcome: 'held' });
+      const [activity] = await db.select().from(activities)
+        .where(eq(activities.id, booked.activity_id));
+      expect(activity).toMatchObject({ status: 'done', outcome: 'held' });
+      const [lead] = await db.select().from(leads).where(eq(leads.id, leadId));
+      expect(lead?.stage).toBe('appointment');
+
+      const [event] = await db.select().from(outbox)
+        .where(eq(outbox.type, 'temari.appointment.completed.v1'));
+      expect(event).toMatchObject({
+        accountId: accountA,
+        subject: `activity/${booked.activity_id}`,
+      });
+      expect(event?.envelope.data).toEqual({
+        activity_id: booked.activity_id,
+        lead_id: leadId,
+        user_id: agentMx,
+        outcome: 'held',
+      });
+    });
+
+    it('resumes a handoff lead to active on no_show', async () => {
+      const handoff = await seedLead(db, {
+        assistantState: 'handoff',
+        leadPhone: '+525512345695',
+        leadEmail: 'handoff-outcome@example.com',
+      });
+      const booked = await book(db, {
+        lead_id: handoff.leadId,
+        user_id: agentMx,
+        starts_at: MX_MONDAY,
+      });
+      atNow('2030-01-07T10:05:00-06:00');
+
+      const result = await outcome(db, {
+        activity_id: booked.activity_id,
+        outcome: 'no_show',
+      }, accountA, userActor);
+
+      expect(result).toEqual({ activity_id: booked.activity_id, outcome: 'no_show' });
+      const [lead] = await db.select().from(leads)
+        .where(eq(leads.id, handoff.leadId));
+      expect(lead).toMatchObject({ assistantState: 'active', stage: 'appointment' });
+      const [completed] = await db.select().from(outbox)
+        .where(eq(outbox.type, 'temari.appointment.completed.v1'));
+      expect(completed?.envelope.data).toEqual({
+        activity_id: booked.activity_id,
+        lead_id: handoff.leadId,
+        user_id: agentMx,
+        outcome: 'no_show',
+      });
+      const [resumed] = await db.select().from(outbox)
+        .where(eq(outbox.type, 'temari.lead.assistant_resumed.v1'));
+      expect(resumed?.envelope.data).toEqual({ lead_id: handoff.leadId });
+    });
+
+    it('keeps a paused lead paused on no_show', async () => {
+      const paused = await seedLead(db, {
+        assistantState: 'paused',
+        leadPhone: '+525512345697',
+        leadEmail: 'paused-outcome@example.com',
+      });
+      const booked = await book(db, {
+        lead_id: paused.leadId,
+        user_id: agentMx,
+        starts_at: MX_MONDAY,
+      });
+      atNow('2030-01-07T10:05:00-06:00');
+
+      await outcome(db, { activity_id: booked.activity_id, outcome: 'no_show' });
+
+      const [lead] = await db.select().from(leads).where(eq(leads.id, paused.leadId));
+      expect(lead).toMatchObject({ assistantState: 'paused', stage: 'appointment' });
+      expect(await db.select().from(outbox)
+        .where(eq(outbox.type, 'temari.lead.assistant_resumed.v1'))).toEqual([]);
+    });
+
+    it('rejects a visit that has not started yet', async () => {
+      const booked = await book(db, {
+        lead_id: leadId,
+        user_id: agentMx,
+        starts_at: MX_MONDAY,
+      });
+      atNow('2030-01-07T09:00:00-06:00');
+
+      await expect(outcome(db, { activity_id: booked.activity_id, outcome: 'held' }))
+        .rejects.toMatchObject({ code: 'invalid_input', message: 'appointment not started' });
+      const [activity] = await db.select().from(activities)
+        .where(eq(activities.id, booked.activity_id));
+      expect(activity).toMatchObject({ status: 'scheduled', outcome: null });
+    });
+
+    it('rejects a cancelled or already-recorded visit', async () => {
+      const cancelled = await book(db, {
+        lead_id: leadId,
+        user_id: agentMx,
+        starts_at: MX_MONDAY,
+      });
+      await cancel(db, cancelled.activity_id);
+      const other = await seedLead(db, {
+        leadPhone: '+525512345696',
+        leadEmail: 'done-outcome@example.com',
+      });
+      const booked = await book(db, {
+        lead_id: other.leadId,
+        user_id: agentMx,
+        starts_at: MX_MONDAY,
+      });
+      atNow('2030-01-07T10:05:00-06:00');
+
+      await expect(outcome(db, { activity_id: cancelled.activity_id, outcome: 'held' }))
+        .rejects.toMatchObject({ code: 'invalid_input', message: 'appointment not found' });
+      await outcome(db, { activity_id: booked.activity_id, outcome: 'held' });
+      await expect(outcome(db, { activity_id: booked.activity_id, outcome: 'no_show' }))
+        .rejects.toMatchObject({ code: 'invalid_input', message: 'appointment not found' });
+    });
+
+    it('rejects a visit from another account', async () => {
+      const booked = await book(db, {
+        lead_id: leadId,
+        user_id: agentMx,
+        starts_at: MX_MONDAY,
+      });
+      atNow('2030-01-07T10:05:00-06:00');
+
+      await expect(outcome(db, {
+        activity_id: booked.activity_id,
+        outcome: 'held',
+      }, accountB)).rejects.toMatchObject({
+        code: 'invalid_input',
+        message: 'appointment not found',
+      });
+      const [activity] = await db.select().from(activities)
+        .where(eq(activities.id, booked.activity_id));
+      expect(activity?.status).toBe('scheduled');
+    });
+
+    it('forbids the assistant actor', async () => {
+      const booked = await book(db, {
+        lead_id: leadId,
+        user_id: agentMx,
+        starts_at: MX_MONDAY,
+      });
+      atNow('2030-01-07T10:05:00-06:00');
+
+      await expect(outcome(db, {
+        activity_id: booked.activity_id,
+        outcome: 'held',
+      }, accountA, assistantActor)).rejects.toMatchObject({ code: 'forbidden' });
+      const [activity] = await db.select().from(activities)
+        .where(eq(activities.id, booked.activity_id));
       expect(activity?.status).toBe('scheduled');
     });
   });

@@ -157,6 +157,34 @@ async function readReplyDedupe(
   return { newestInbound, answered: answer !== undefined, newestMessageId, assistantAnswerId, newestAssistantOutboundId };
 }
 
+/** Account-scoped appointment read for reminder checks. */
+export async function loadAppointment(
+  db: Db,
+  accountId: string,
+  activityId: string,
+): Promise<{
+  id: string;
+  leadId: string;
+  kind: string;
+  status: string;
+  startsAt: Date;
+} | null> {
+  return withAccount(db, accountId, async (tx) => {
+    const [row] = await tx
+      .select({
+        id: activities.id,
+        leadId: activities.leadId,
+        kind: activities.kind,
+        status: activities.status,
+        startsAt: activities.startsAt,
+      })
+      .from(activities)
+      .where(and(eq(activities.id, activityId), eq(activities.accountId, accountId)))
+      .limit(1);
+    return row ?? null;
+  });
+}
+
 /** Scheduled appointments per agent in [from, to), for load-spreading picks. */
 export async function countScheduledVisitsByUser(
   db: Db,

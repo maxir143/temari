@@ -53,6 +53,7 @@ export {
   countScheduledVisitsByUser,
   loadAssistantContext,
   loadAssistantTurn,
+  loadAppointment,
   findOpenSlots,
   loadConversationConfig,
   type AssistantContext,

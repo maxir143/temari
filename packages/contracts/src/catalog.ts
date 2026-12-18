@@ -1,4 +1,6 @@
-import { appointmentBook, appointmentCancel, availabilitySet } from './commands/activity.ts';
+import {
+  appointmentBook, appointmentCancel, appointmentOutcome, availabilitySet,
+} from './commands/activity.ts';
 import { modelSlotClear, modelSlotSet } from './commands/model-slot.ts';
 import { propertyMerge, propertyUpsert } from './commands/property.ts';
 import { projectUpsert } from './commands/project.ts';
@@ -57,7 +59,9 @@ import { leadList } from './queries/lead-list.ts';
 import { leadMessages } from './queries/lead-messages.ts';
 import { webhookList } from './queries/webhook-list.ts';
 import { accountCreatedV1 } from './events/account.ts';
-import { appointmentBookedV1, appointmentCancelledV1 } from './events/activity.ts';
+import {
+  appointmentBookedV1, appointmentCancelledV1, appointmentCompletedV1,
+} from './events/activity.ts';
 import { assistantDueV1 } from './events/assistant.ts';
 import { laneClosedV1, laneOpenedV1 } from './events/lane.ts';
 import { authOtpRequestedV1 } from './events/auth.ts';
@@ -104,6 +108,7 @@ export const commands = {
   [availabilitySet.name]: availabilitySet,
   [appointmentBook.name]: appointmentBook,
   [appointmentCancel.name]: appointmentCancel,
+  [appointmentOutcome.name]: appointmentOutcome,
   [authOtpRequest.name]: authOtpRequest,
   [authOtpVerify.name]: authOtpVerify,
   [authLogout.name]: authLogout,
@@ -192,6 +197,7 @@ export const events = {
   [accountCreatedV1.type]: accountCreatedV1,
   [appointmentBookedV1.type]: appointmentBookedV1,
   [appointmentCancelledV1.type]: appointmentCancelledV1,
+  [appointmentCompletedV1.type]: appointmentCompletedV1,
   [assistantDueV1.type]: assistantDueV1,
   [leadIngestedV1.type]: leadIngestedV1,
   [leadReinquiredV1.type]: leadReinquiredV1,

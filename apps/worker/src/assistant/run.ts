@@ -75,8 +75,9 @@ export type AssistantRunDeps = {
 export type AssistantRunJob = {
   accountId: string;
   leadId: string;
-  purpose: 'first_contact' | 'reply' | 'follow_up';
+  purpose: 'first_contact' | 'reply' | 'follow_up' | 'rebook';
   afterMessageId?: string;
+  visitStartsAt?: Date;
   correlationId: string;
 };
 
@@ -590,6 +591,7 @@ export async function runAssistant(
           optOutPending,
           knobs: config.knobs,
           purpose: job.purpose,
+          visitStartsAt: job.visitStartsAt,
         }),
       },
       ...history,
@@ -645,6 +647,7 @@ export async function runAssistant(
           optOutPending,
           knobs: config.knobs,
           purpose: job.purpose,
+          visitStartsAt: job.visitStartsAt,
         }),
         messages,
         tools,
