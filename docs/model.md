@@ -28,6 +28,7 @@ erDiagram
   PROPERTY_SPEC["Spec / Amenity"]
   EXTERNAL_REF["External ref"]
   WEBHOOK_SUBSCRIPTION["Webhook subscription"]
+  MCP_SERVER["Host MCP server"]
   ACCOUNT_SECRET["Account secret"]
   MODEL_SLOT["Model slot"]
   MODEL_CALL["Model call"]
@@ -68,6 +69,7 @@ erDiagram
   PROPERTY ||--o{ PROPERTY_SPEC : describes
   PROPERTY ||--o{ EXTERNAL_REF : identified_by
   ACCOUNT ||--o{ WEBHOOK_SUBSCRIPTION : registers
+  ACCOUNT ||--o{ MCP_SERVER : registers
   ACCOUNT ||--o{ ACCOUNT_SECRET : stores
   ACCOUNT_SECRET ||--o{ MODEL_SLOT : backs
   ACCOUNT ||--o{ MODEL_SLOT : configures
@@ -84,7 +86,6 @@ erDiagram
 ```
 ## 3. State machines
 Every built edge is `command · actor · guard`. Actors follow the handler's `ACTOR_TYPES` or the command's caller; planned edges have no handler yet. Built states use the solid default; planned states use the `planned` dashed class.
-
 ### 3.1 Lead stage — [leads](domains/leads.md)
 ```mermaid
 stateDiagram-v2
@@ -116,7 +117,6 @@ stateDiagram-v2
 
 ### 3.3 Message status — [conversations](domains/conversations.md)
 The owned channel writes two states only: `received` for an inbound (`message.receive`) and `sent` for a reply (`message.reply`), because it delivers on write. An external channel's reply is written `queued` and then moved by `message.delivery`: `queued → sending → sent → delivered → read`, `failed` reachable from every status and terminal (no `sent` or `delivered` from `failed`), any other backward step refused, and `sending` never resent automatically because the provider may have accepted the message. `message.delivery` on the first `sent` or `delivered` is what moves the lead to `contacted` for an external channel.
-
 ### 3.4 Outbox event — [architecture](architecture.md)
 ```mermaid
 stateDiagram-v2
@@ -128,7 +128,6 @@ stateDiagram-v2
     processing --> failed : worker fail · system · attempts >= 20
 ```
 Retries null internal event data only on final failure ([outbox.ts:58](../packages/core/src/outbox.ts#L58)).
-
 ### 3.5 Outbox lane — [architecture](architecture.md)
 ```mermaid
 stateDiagram-v2

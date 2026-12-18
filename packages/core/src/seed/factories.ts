@@ -217,6 +217,23 @@ export async function createKnowledgeNote(
   return { noteId: out.note_id, title, body };
 }
 
+export type McpServerHandle = { mcpServerId: string; name: string; url: string };
+
+export async function createMcpServer(
+  ctx: SeedContext,
+  overrides: { name?: string; url?: string; key?: string; tools?: string[] } = {},
+): Promise<McpServerHandle> {
+  const name = overrides.name ?? 'inventario';
+  const url = overrides.url ?? 'https://mcp.inmobiliaria-ejemplo.mx/mcp';
+  const out = await run(ctx, 'mcp_server.create', {
+    name,
+    url,
+    ...(overrides.key === undefined ? {} : { key: overrides.key }),
+    ...(overrides.tools === undefined ? {} : { tools: overrides.tools }),
+  });
+  return { mcpServerId: out.mcp_server_id, name, url };
+}
+
 export async function trashLead(ctx: SeedContext, lead: LeadHandle): Promise<void> {
   await run(ctx, 'lead.trash', { lead_id: lead.leadId, reason: ctx.faker.lorem.sentence() });
 }

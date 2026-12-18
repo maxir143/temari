@@ -85,6 +85,7 @@ Structure (relations, state machines) lives in model.md.
 - **Probe** — one row claimed from an open lane after cooldown to test recovery; success closes the lane, failure reopens it with a doubled cooldown.
 - **Subscription** — a consumer of events: webhook, channel sender, notifier or assistant trigger.
 - **Webhook subscription** — an account's registered HTTPS endpoint for a chosen set of public events, with a delivery secret shown once.
+- **Host MCP server** — an account's registered external MCP endpoint (name, URL, optional encrypted bearer key, optional tool allowlist, active or inactive) whose tools the assistant may call.
 - **Source** — where a lead came from: `csv | api | manual` (LeadSource). Connections use `csv | api` only; every vendor source and every conversation channel was removed.
 - **Connection** — one account's provider link (source plus credentials), the tenant boundary for inbound routing and outbound sends.
 - **Simulated channel** — an account connection that lets an operator reply as a reserved test lead, gated by identity rather than by an environment flag.

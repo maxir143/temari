@@ -1,6 +1,7 @@
 import { createFakeSenders } from '@temari/adapters';
 import { createDb, createDefaultHandlers, decodeSecretsKey } from '@temari/core';
 import { createAssistantModelResolver } from './assistant/model.ts';
+import { createHostToolsLoader } from './assistant/host-mcp.ts';
 import { drainOnce } from './drain.ts';
 import { createMailer } from './email.ts';
 import { createMappers } from './mappers.ts';
@@ -57,6 +58,11 @@ async function main(): Promise<void> {
   const assistant = {
     modelFor: createAssistantModelResolver({ db, secretsKey }),
   };
+  const hostTools = createHostToolsLoader({
+    db,
+    secretsKey,
+    allowPrivate: webhookAllowPrivate,
+  });
 
   const subs = createSubscribers({
     db,
@@ -66,7 +72,7 @@ async function main(): Promise<void> {
     // deployment fails delivery honestly instead of marking messages sent.
     senders: process.env.MESSAGE_SENDERS_FAKE === '1' ? createFakeSenders() : undefined,
     secretsKey,
-    assistant: { ...assistant, handlers },
+    assistant: { ...assistant, handlers, hostTools },
     webhook: { allowPrivate: webhookAllowPrivate },
     handlers,
   });

@@ -38,6 +38,7 @@ import {
   tool,
   type LanguageModel,
   type ModelMessage,
+  type Tool,
 } from 'ai';
 import { z } from 'zod';
 import { durableFacts } from './memory.ts';
@@ -70,6 +71,7 @@ export type AssistantRunDeps = {
   provider?: SecretProvider;
   locale?: 'es-MX' | 'es-ES';
   handlers?: Partial<Record<CommandName, Handler>>;
+  hostTools?: (accountId: string) => Promise<{ tools: Record<string, Tool>; close(): Promise<void> }>;
 };
 
 export type AssistantRunJob = {
@@ -161,6 +163,7 @@ export async function runAssistant(
   ) as { run_id: string | null };
   if (!claim.run_id) return { status: 'busy' };
 
+  let openedHostTools: { tools: Record<string, Tool>; close(): Promise<void> } | null = null;
   try {
     // First contact has no session yet: create and pin it so the pinned goal, not the
     // null-pin defaults, governs the first message. Idempotent when it already exists.
@@ -323,6 +326,10 @@ export async function runAssistant(
 
     const optOutPending = context.conversations.some((conversation) =>
       conversation.optOutRequestedAt !== null);
+    const hostSession = optOutPending || !deps.hostTools
+      ? null
+      : await deps.hostTools(job.accountId);
+    openedHostTools = hostSession;
 
     let handedOff = false;
     let optedOut = false;
@@ -558,7 +565,7 @@ export async function runAssistant(
     const goalTools = config.knobs.goal === 'book_visit' ? allTools : nonBookingTools;
     const tools = optOutPending
       ? { opt_out: allTools.opt_out, handoff: allTools.handoff }
-      : goalTools;
+      : { ...(hostSession?.tools ?? {}), ...goalTools };
 
     // The cutover is a view for the model only: dedupe and the reply budget above read
     // the full stored thread, never contextFrom.
@@ -791,12 +798,16 @@ export async function runAssistant(
 
     return { status: 'replied', ...(messageId === undefined ? {} : { messageId }) };
   } finally {
-    await executeCommand(
-      deps.db,
-      'lead.assistant_release',
-      { lead_id: job.leadId, run_id: claim.run_id },
-      systemCtx,
-      deps.handlers,
-    );
+    try {
+      if (openedHostTools) await openedHostTools.close();
+    } finally {
+      await executeCommand(
+        deps.db,
+        'lead.assistant_release',
+        { lead_id: job.leadId, run_id: claim.run_id },
+        systemCtx,
+        deps.handlers,
+      );
+    }
   }
 }
