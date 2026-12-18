@@ -1,6 +1,5 @@
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
-import { LANDING_URL } from '../config';
 import { ApiError, command } from '../lib/api';
 import { queryClient } from '../lib/query';
 import { defaultTimezone, timezones, type CountryCode } from '../lib/timezones';
@@ -23,7 +22,6 @@ type VerifyExtra = { account?: NewAccount };
 const errorMessages: Record<string, string> = {
   invalid_code: 'Código incorrecto o vencido.',
   rate_limited: 'Demasiados intentos. Espera un minuto.',
-  signup_not_approved: 'Tu correo aún no tiene acceso. Únete a la lista de espera.',
 };
 
 const titles: Record<Step, string> = {
@@ -49,22 +47,14 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   // El último pedido de código falló: la tarjeta no puede decir que lo enviamos.
   const [requestFailed, setRequestFailed] = useState(false);
-  const [showWaitlist, setShowWaitlist] = useState(false);
-  const [waitlisted, setWaitlisted] = useState(false);
   const [busy, setBusy] = useState(false);
 
   async function sendCode() {
     setBusy(true);
     setError(null);
-    setShowWaitlist(false);
-    setWaitlisted(false);
     setRequestFailed(false);
     try {
-      const result = await command('auth.otp_request', { email });
-      if (result.waitlisted) {
-        setWaitlisted(true);
-        return;
-      }
+      await command('auth.otp_request', { email });
       setStep('code');
     } catch (cause) {
       setRequestFailed(true);
@@ -77,7 +67,6 @@ export function LoginPage() {
   async function verify(extra: VerifyExtra = {}) {
     setBusy(true);
     setError(null);
-    setShowWaitlist(false);
     try {
       await command('auth.otp_verify', { email, code, session: true, ...extra });
       await queryClient.clear();
@@ -95,7 +84,6 @@ export function LoginPage() {
         setError('Tienes varias cuentas; contacta a soporte.');
         return;
       }
-      setShowWaitlist(cause.code === 'signup_not_approved');
       setError(errorMessages[cause.code] ?? 'No pudimos continuar. Intenta de nuevo.');
     } finally {
       setBusy(false);
@@ -243,20 +231,9 @@ export function LoginPage() {
               </form>
             )}
 
-            {waitlisted && (
-              <p role="status" className="mt-4 text-sm text-muted-foreground">
-                Tu correo aún no tiene acceso. Te agregamos a la lista de espera y te avisaremos.
-              </p>
-            )}
-
             {error && (
               <div className="mt-4 space-y-1">
                 <p role="alert" id="login-error" className="text-sm font-semibold text-destructive">{error}</p>
-                {showWaitlist && (
-                  <a href={LANDING_URL} className="text-sm text-primary underline decoration-brass underline-offset-4">
-                    Ir a la lista de espera
-                  </a>
-                )}
               </div>
             )}
           </CardContent>

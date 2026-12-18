@@ -36,10 +36,6 @@ if [[ ! -f .env ]]; then cp -n .env.example .env; fi
 source ./.env
 : "${POSTGRES_USER:?POSTGRES_USER is required in .env}"
 : "${POSTGRES_DB:?POSTGRES_DB is required in .env}"
-# The allowlist must be non-empty so the login test's denial case actually
-# denies; the flow accounts are fixed because the stack boots on an empty
-# volume each run. e2e-walk8 is omnichannel.e2e.test.ts's account.
-export SIGNUP_ALLOWLIST=e2e-login@ejemplo.test,e2e-inbox@ejemplo.test,e2e-inbox-channel@ejemplo.test,e2e-settings@ejemplo.test,e2e-allowed@ejemplo.test,e2e-simulator@ejemplo.test,e2e-walk8@ejemplo.test
 # The dev-only private-URL permission must not leak in from a local .env.
 export WEBHOOK_ALLOW_PRIVATE=
 # The e2e stack has no vendor clients: the fake senders are the transport under test.

@@ -10,7 +10,7 @@ Structure (relations, state machines) lives in model.md.
 - **User** — a person who logs into an account. One user can belong to several accounts through a membership with a role (`owner | admin | agent`).
 - **API key** — a credential scoped to one account. Its rights are its grants intersected with the creator's current rights.
 - **Session** — a short-lived API key for the panel, held in the `tmr_session` (dev slots suffix the name per port) httpOnly cookie and trusted only with an allowlisted Origin.
-- **Waitlist entry** — an email that records interest, from the landing form or from a login attempt that the signup allowlist refuses; it has no effect on who can create a User.
+- **Waitlist entry** — an email that records interest from the landing form; it has no effect on who can create a User.
 - **Actor** — whoever issued a command: `user | assistant | api_key | system | integration`. It is stamped on every event.
 
 ## CRM

@@ -14,7 +14,7 @@ import {
   waitForUrl,
 } from './lib';
 
-// Fixed account allowlisted in scripts/e2e.sh; OTP verify is IP-rate-limited.
+// Fixed account; OTP verify is IP-rate-limited.
 const email = 'e2e-settings@ejemplo.test';
 // Reserved .invalid TLD: no real outbound traffic can reach this host.
 const webhookUrl = 'https://temari-e2e.invalid/hook';

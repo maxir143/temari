@@ -32,7 +32,7 @@ const baja: Fixture = { name: 'Cristobal Ballesteros Cavazos', phone: '+52 55 45
 // Twilio SIDs are globally unique in connections, and the compose DB volume survives runs.
 const accountSid = `AC${crypto.randomUUID().replaceAll('-', '')}`;
 
-// Fixed accounts allowlisted in scripts/e2e.sh; OTP verify is IP-rate-limited.
+// Fixed accounts; OTP verify is IP-rate-limited.
 const inboxEmail = 'e2e-inbox@ejemplo.test';
 const channelEmail = 'e2e-inbox-channel@ejemplo.test';
 

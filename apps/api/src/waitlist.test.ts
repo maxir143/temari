@@ -1,31 +1,28 @@
 import { authOtpRequestedV1 } from '@temari/contracts';
-import { type Db } from '@temari/core';
+import { createDefaultHandlers, decodeSecretsKey, type Db } from '@temari/core';
 import { outbox, schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from './app.ts';
-import { liveTestHandlers } from './test-handlers.ts';
 
 const json = { 'Content-Type': 'application/json' };
 const account = { name: 'Review broker', country: 'MX', timezone: 'America/Mexico_City' };
 const origins = ['http://localhost:8080'];
 const landingOrigin = 'http://localhost:8081';
-const originalAllowlist = process.env.SIGNUP_ALLOWLIST;
 
 type Signup = { api_key?: string; user_id: string; created: boolean };
 
-describe('waitlist and signup gate over HTTP', () => {
+describe('waitlist over HTTP', () => {
   let db: Db;
   let app: ReturnType<typeof createApp>;
 
   beforeEach(async () => {
     db = await createTestDb();
-    app = createApp({ db, web: { origins }, handlers: liveTestHandlers() });
-  });
-
-  afterEach(() => {
-    if (originalAllowlist === undefined) delete process.env.SIGNUP_ALLOWLIST;
-    else process.env.SIGNUP_ALLOWLIST = originalAllowlist;
+    app = createApp({
+      db,
+      web: { origins },
+      handlers: createDefaultHandlers({ secretsKey: decodeSecretsKey(process.env.SECRETS_KEY) }),
+    });
   });
 
   const post = (path: string, body: Record<string, unknown>, headers: Record<string, string> = {}) =>
@@ -78,57 +75,7 @@ describe('waitlist and signup gate over HTTP', () => {
     expect(valid.status).toBe(200);
   });
 
-  it('only returns signup_not_approved after a valid code is consumed', async () => {
-    const email = 'probe@example.com';
-    process.env.SIGNUP_ALLOWLIST = email;
-    await otpRequest(email);
-    process.env.SIGNUP_ALLOWLIST = 'other@example.com';
-    const code = await otpCode();
-    const wrong = code === '000000' ? '000001' : '000000';
-
-    const badCode = await post('/v1/commands/auth.otp_verify', { email, code: wrong, account });
-    expect(badCode.status).toBe(400);
-    expect(await badCode.json()).toEqual({ error: 'invalid_code' });
-
-    const noRequest = await post('/v1/commands/auth.otp_verify', {
-      email: 'never@example.com', code, account,
-    });
-    expect(noRequest.status).toBe(400);
-    expect(await noRequest.json()).toEqual({ error: 'invalid_code' });
-
-    const gated = await post('/v1/commands/auth.otp_verify', { email, code, account });
-    expect(gated.status).toBe(403);
-    expect(await gated.json()).toEqual({ error: 'signup_not_approved' });
-
-    const replay = await post('/v1/commands/auth.otp_verify', { email, code, account });
-    expect(replay.status).toBe(400);
-    expect(await replay.json()).toEqual({ error: 'invalid_code' });
-    expect(await db.select().from(schema.users)).toEqual([]);
-  });
-
-  it('accepts allowlisted case/whitespace variants and rejects another address', async () => {
-    process.env.SIGNUP_ALLOWLIST = '  CASEY@Example.COM , , other@example.com ';
-    await otpRequest(' CASEY@Example.com ');
-    const created = await post('/v1/commands/auth.otp_verify', {
-      email: 'casey@example.com', code: await otpCode(), account,
-    });
-    expect(created.status).toBe(200);
-    expect((await created.json() as Signup).created).toBe(true);
-
-    const deniedEmail = 'deny@example.com';
-    process.env.SIGNUP_ALLOWLIST = deniedEmail;
-    await otpRequest(deniedEmail);
-    const deniedCode = await otpCode();
-    process.env.SIGNUP_ALLOWLIST = 'different@example.com';
-    const denied = await post('/v1/commands/auth.otp_verify', {
-      email: deniedEmail, code: deniedCode, account,
-    });
-    expect(denied.status).toBe(403);
-    expect(await denied.json()).toEqual({ error: 'signup_not_approved' });
-    expect(await db.select().from(schema.users)).toHaveLength(1);
-  });
-
-  it('keeps an existing user with zero memberships out of the signup gate', async () => {
+  it('returns forbidden for an existing user with zero memberships', async () => {
     const email = 'known@example.com';
     await otpRequest(email);
     const signup = await post('/v1/commands/auth.otp_verify', {
@@ -137,7 +84,6 @@ describe('waitlist and signup gate over HTTP', () => {
     expect(signup.status).toBe(200);
     const { user_id } = await signup.json() as Signup;
 
-    process.env.SIGNUP_ALLOWLIST = 'other@example.com';
     await db.delete(schema.memberships);
     await otpRequest(email);
     const res = await post('/v1/commands/auth.otp_verify', {

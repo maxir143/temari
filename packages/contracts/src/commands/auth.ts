@@ -6,7 +6,6 @@ export const authOtpRequest = {
   input: z.object({ email: Email }),
   output: z.object({
     ok: z.literal(true),
-    waitlisted: z.boolean().optional(),
   }),
 } as const;
 

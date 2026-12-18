@@ -18,16 +18,7 @@ const MAX_ATTEMPTS = 5;
 const MAX_ATTEMPTS_PER_HOUR = 10;
 const HOUR_MS = 60 * 60_000;
 
-export function parseAllowlist(value: string | undefined): Set<string> {
-  return new Set(
-    (value ?? '')
-      .split(',')
-      .map((email) => email.trim().toLowerCase())
-      .filter(Boolean),
-  );
-}
-
-export type AuthOtpVerifyConfig = { signupAllowlist?: string; otpHash: OtpHasher };
+export type AuthOtpVerifyConfig = { otpHash: OtpHasher };
 
 export function createAuthOtpVerifyHandler(config: AuthOtpVerifyConfig): Handler {
   return async (tx, input) => {
@@ -78,15 +69,6 @@ export function createAuthOtpVerifyHandler(config: AuthOtpVerifyConfig): Handler
     let created = false;
 
     if (!user) {
-      const allowlist = parseAllowlist(config.signupAllowlist);
-      if (allowlist.size > 0 && !allowlist.has(parsed.email)) {
-        // Consume the valid code before failing: the gate must not be an OTP oracle.
-        await tx
-          .update(otpCodes)
-          .set({ consumedAt: new Date() })
-          .where(and(eq(otpCodes.id, codeRow.id), isNull(otpCodes.consumedAt)));
-        return { output: null, events: [], fail: new CommandError('signup_not_approved') };
-      }
       if (!parsed.account) throw new CommandError('account_required');
       userId = newId();
       await tx.insert(users).values({ id: userId, email: parsed.email });

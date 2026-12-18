@@ -5,7 +5,6 @@ export type CommandErrorCode =
   | 'idempotency_conflict'
   | 'invalid_code'
   | 'account_required'
-  | 'signup_not_approved'
   | 'account_choice_required'
   | 'not_found';
 
