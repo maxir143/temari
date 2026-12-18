@@ -903,6 +903,27 @@ export const propertyExternalRefs = pgTable(
   ],
 );
 
+/** Registered host MCP servers: optional encrypted bearer key, optional tool allowlist. */
+export const mcpServers = pgTable('mcp_servers', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id')
+    .notNull()
+    .references(() => accounts.id),
+  name: text('name').notNull(),
+  url: text('url').notNull(),
+  keyCiphertext: text('key_ciphertext'),
+  keyLast4: text('key_last4'),
+  tools: text('tools').array(),
+  status: text('status').notNull().default('active'),
+  createdBy: text('created_by').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  tenantIsolation(),
+  check('mcp_servers_status_check', sql`${t.status} in ('active', 'inactive')`),
+  unique('mcp_servers_account_name_key').on(t.accountId, t.name),
+]);
+
 export const webhookSubscriptions = pgTable(
   'webhook_subscriptions',
   {

@@ -4,6 +4,7 @@ import { propertyMerge, propertyUpsert } from './commands/property.ts';
 import { projectUpsert } from './commands/project.ts';
 import { vocabularyReset, vocabularySet } from './commands/vocabulary.ts';
 import { knowledgeDelete, knowledgeUpsert } from './commands/knowledge.ts';
+import { mcpServerCreate, mcpServerDelete, mcpServerUpdate } from './commands/mcp-server.ts';
 import { csvMappingDelete, csvMappingSave } from './commands/csv.ts';
 import {
   csvFileRetag, csvFileRetry, csvFileSettle, csvFileSetStrategy, csvFileStart, csvFileTest,
@@ -34,6 +35,7 @@ import { leadOptIn, leadOptOut, leadOptOutResolve } from './commands/lead-opt-ou
 import { leadIngest, leadReopen, leadTrash } from './commands/lead.ts';
 import { waitlistJoin } from './commands/waitlist.ts';
 import { webhookCreate, webhookDelete, webhookFanout } from './commands/webhook.ts';
+import { mcpServerList } from './queries/mcp-server.ts';
 import { accountMe } from './queries/account-me.ts';
 import { assistantConfigList } from './queries/assistant-config.ts';
 import { setupStatus } from './queries/setup.ts';
@@ -101,6 +103,9 @@ export const commands = {
   [vocabularyReset.name]: vocabularyReset,
   [knowledgeUpsert.name]: knowledgeUpsert,
   [knowledgeDelete.name]: knowledgeDelete,
+  [mcpServerCreate.name]: mcpServerCreate,
+  [mcpServerUpdate.name]: mcpServerUpdate,
+  [mcpServerDelete.name]: mcpServerDelete,
   [availabilitySet.name]: availabilitySet,
   [appointmentBook.name]: appointmentBook,
   [appointmentCancel.name]: appointmentCancel,
@@ -181,6 +186,7 @@ export const queries = {
   [leadGet.name]: leadGet,
   [leadMessages.name]: leadMessages,
   [webhookList.name]: webhookList,
+  [mcpServerList.name]: mcpServerList,
   [laneList.name]: laneList,
   [csvMappingList.name]: csvMappingList,
   [csvFileList.name]: csvFileList,

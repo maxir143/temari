@@ -38,6 +38,7 @@ export type AssistantSubscriberDeps = {
   modelId?: string;
   modelFor?: (accountId: string, slot: ModelSlot) => Promise<AssistantModelSource | null>;
   handlers?: Partial<Record<CommandName, Handler>>;
+  hostTools?: AssistantRunDeps['hostTools'];
   now?: () => Date;
 };
 
@@ -53,6 +54,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
   modelId,
   modelFor,
   handlers,
+  hostTools,
   now = () => new Date(),
 }: T): Partial<Record<EventType, Subscriber[]>> {
   async function resolveRun(
@@ -181,7 +183,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     const run = await resolveRun(accountId, lead_id);
     if (run.kind !== 'ok') return;
 
-    const result = await runAssistant({ db, ...run.resolved, handlers }, {
+    const result = await runAssistant({ db, ...run.resolved, handlers, hostTools }, {
       accountId,
       leadId: lead_id,
       purpose: 'reply',
@@ -204,7 +206,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     const current = now();
     if (await deferIfQuiet(accountId, envelope, lead_id, 'first_contact', 0, {}, run.timezone, current)) return;
 
-    const result = await runAssistant({ db, ...run.resolved, handlers }, {
+    const result = await runAssistant({ db, ...run.resolved, handlers, hostTools }, {
       accountId,
       leadId: lead_id,
       purpose: 'first_contact',
@@ -276,7 +278,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     if (await deferIfQuiet(accountId, envelope, lead_id, purpose, step, { silence_from: silenceFrom.toISOString(), after_message_id }, run.timezone, current)) return;
 
     if (purpose === 'first_contact') {
-      const result = await runAssistant({ db, ...run.resolved, handlers }, {
+      const result = await runAssistant({ db, ...run.resolved, handlers, hostTools }, {
         accountId,
         leadId: lead_id,
         purpose: 'first_contact',
@@ -291,7 +293,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     const preset = FOLLOW_UP_PRESETS[knob];
     const handoffStep = handoffHoursFor(preset, step) !== null;
     if (step < preset.steps_hours.length || handoffStep) {
-      const result = await runAssistant({ db, ...run.resolved, handlers }, {
+      const result = await runAssistant({ db, ...run.resolved, handlers, hostTools }, {
         accountId,
         leadId: lead_id,
         purpose: 'follow_up',

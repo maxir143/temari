@@ -29,6 +29,7 @@ erDiagram
   PROPERTY_SPEC["Spec / Amenity"]
   EXTERNAL_REF["External ref"]
   WEBHOOK_SUBSCRIPTION["Webhook subscription"]
+  MCP_SERVER["Host MCP server"]
   ACCOUNT_SECRET["Account secret"]
   MODEL_SLOT["Model slot"]
   MODEL_CALL["Model call"]
@@ -69,6 +70,7 @@ erDiagram
   PROPERTY ||--o{ PROPERTY_SPEC : describes
   PROPERTY ||--o{ EXTERNAL_REF : identified_by
   ACCOUNT ||--o{ WEBHOOK_SUBSCRIPTION : registers
+  ACCOUNT ||--o{ MCP_SERVER : registers
   ACCOUNT ||--o{ ACCOUNT_SECRET : stores
   ACCOUNT_SECRET ||--o{ MODEL_SLOT : backs
   ACCOUNT ||--o{ MODEL_SLOT : configures

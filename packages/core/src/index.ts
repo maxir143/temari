@@ -6,6 +6,7 @@ export { executeQuery } from './queries/pipeline.ts';
 export { loadAlertRecipients } from './queries/alert-recipients.ts';
 export { CommandError } from './errors.ts';
 export { newId } from './ids.ts';
+export { decryptSecret } from './secrets.ts';
 
 export {
   apiKeyCanConnect,
@@ -68,3 +69,4 @@ export {
   hasActiveWebhookSubscription,
   loadWebhookSubscriptionForDelivery,
 } from './webhooks/index.ts';
+export { loadActiveMcpServers, type ActiveMcpServer } from './mcp-servers/index.ts';

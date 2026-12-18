@@ -445,6 +445,56 @@ describe('api app', () => {
     });
   });
 
+  it('returns a specific reason when an MCP server name is already configured', async () => {
+    vi.stubEnv('SECRETS_KEY', `${'a'.repeat(43)}=`);
+    const key = (await signup()).api_key;
+    const headers = { ...json, Authorization: `Bearer ${key}` };
+    const create = () => app.request('/v1/commands/mcp_server.create', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        name: 'inmobiliaria',
+        url: 'https://mcp.inmobiliaria-ejemplo.mx/mcp',
+      }),
+    });
+
+    expect((await create()).status).toBe(200);
+    const refused = await create();
+
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({
+      error: 'invalid_input',
+      reason: 'already_configured',
+      issues: [],
+    });
+  });
+
+  it('returns a specific reason when the MCP server limit is reached', async () => {
+    vi.stubEnv('SECRETS_KEY', `${'a'.repeat(43)}=`);
+    const key = (await signup()).api_key;
+    const headers = { ...json, Authorization: `Bearer ${key}` };
+    const create = (name: string) => app.request('/v1/commands/mcp_server.create', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        name,
+        url: 'https://mcp.inmobiliaria-ejemplo.mx/mcp',
+      }),
+    });
+
+    for (let i = 0; i < 10; i++) {
+      expect((await create(`host${i}`)).status).toBe(200);
+    }
+    const refused = await create('host-limit');
+
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({
+      error: 'invalid_input',
+      reason: 'mcp_server_limit',
+      issues: [],
+    });
+  });
+
   it('returns 400 with a fixed issue for malformed or empty JSON bodies', async () => {
     for (const body of ['{"email":', '']) {
       const res = await app.request('/v1/commands/auth.otp_request', {

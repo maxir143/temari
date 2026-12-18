@@ -19,6 +19,7 @@ import { propertyBriefHandler } from './property-brief.ts';
 import { propertyGetHandler, propertyListHandler, propertySearchHandler } from './property.ts';
 import { vocabularyGetHandler, vocabularySearchHandler } from './vocabulary.ts';
 import { knowledgeListHandler, knowledgeSearchHandler } from './knowledge.ts';
+import { mcpServerListHandler } from './mcp-server-list.ts';
 import { secretGetHandler, secretListHandler } from './secret.ts';
 import { setupStatusHandler } from './setup-status.ts';
 import { webhookListHandler } from './webhook-list.ts';
@@ -42,6 +43,7 @@ export const defaultQueryHandlers = {
   'vocabulary.search': vocabularySearchHandler,
   'knowledge.list': knowledgeListHandler,
   'knowledge.search': knowledgeSearchHandler,
+  'mcp_server.list': mcpServerListHandler,
   'availability.list': availabilityListHandler,
   'connection.list': connectionListHandler,
   'csv_mapping.list': csvMappingListHandler,

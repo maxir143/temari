@@ -56,6 +56,11 @@ import { propertyUpsertHandler } from './property-upsert.ts';
 import { vocabularyResetHandler } from './vocabulary-reset.ts';
 import { vocabularySetHandler } from './vocabulary-set.ts';
 import { knowledgeDeleteHandler, knowledgeUpsertHandler } from './knowledge.ts';
+import {
+  createMcpServerCreateHandler,
+  createMcpServerUpdateHandler,
+  mcpServerDeleteHandler,
+} from './mcp-server.ts';
 import { availabilitySetHandler } from './availability-set.ts';
 import { apikeyRevokeHandler } from './apikey-revoke.ts';
 import { setupStartHandler } from './setup-start.ts';
@@ -89,6 +94,15 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'vocabulary.reset': vocabularyResetHandler,
     'knowledge.upsert': knowledgeUpsertHandler,
     'knowledge.delete': knowledgeDeleteHandler,
+    'mcp_server.create': createMcpServerCreateHandler({
+      secretsKey: config.secretsKey,
+      allowPrivate: config.allowPrivateWebhook ?? false,
+    }),
+    'mcp_server.update': createMcpServerUpdateHandler({
+      secretsKey: config.secretsKey,
+      allowPrivate: config.allowPrivateWebhook ?? false,
+    }),
+    'mcp_server.delete': mcpServerDeleteHandler,
     'auth.otp_request': createAuthOtpRequestHandler({ ...config, otpHash }),
     'auth.otp_verify': createAuthOtpVerifyHandler({ ...config, otpHash }),
     'auth.logout': authLogoutHandler,

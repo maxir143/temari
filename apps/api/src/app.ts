@@ -36,7 +36,9 @@ export type CreateAppOptions = {
 const RATE_LIMIT = 10;
 const RATE_WINDOW_MS = 60_000;
 const MAX_IDEMPOTENCY_KEY = 200;
-const INPUT_REASONS = ['webhook_limit', 'event_type_invalid', 'url_blocked'] as const;
+const INPUT_REASONS = [
+  'webhook_limit', 'event_type_invalid', 'url_blocked', 'already_configured', 'mcp_server_limit',
+] as const;
 
 // shortcut: per-process memory, move to Postgres or the proxy when the API runs >1 replica
 function createRateLimiter() {
