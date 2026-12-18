@@ -277,7 +277,6 @@ export async function runAssistant(
       }, assistantCtx, deps.handlers);
     }
 
-    // shortcut: follow-ups send free text on every channel; WhatsApp needs an approved template outside the 24h window, add it with the first real WhatsApp sender (G6).
     // Dedupe belongs under the lease: an older event may answer the newest inbound,
     // but that inbound's own event must not produce a second reply.
     if (job.purpose === 'first_contact' && outbound.length > 0) {
@@ -730,7 +729,8 @@ export async function runAssistant(
         lead_id: job.leadId,
         body: reply,
         ...(newestInbound ? { reply_to_message_id: newestInbound.id } : {}),
-      }, assistantCtx, deps.handlers) as { message_id: string };
+      }, assistantCtx, deps.handlers) as { message_id?: string; withheld?: true };
+      if (stored.withheld) return { status: 'skipped', reason: 'window closed' };
       messageId = stored.message_id;
     }
 

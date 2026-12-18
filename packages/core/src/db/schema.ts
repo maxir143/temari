@@ -265,6 +265,8 @@ export const leads = pgTable('leads', {
   assistantState: text('assistant_state').notNull().default('active'),
   assistantRunId: uuid('assistant_run_id'),
   assistantRunUntil: timestamp('assistant_run_until', { withTimezone: true }),
+  // Host send window: past it the assistant sends nothing. Null = no limit.
+  replyUntil: timestamp('reply_until', { withTimezone: true }),
   consent: jsonb('consent').notNull().default({}),
   attributes: jsonb('attributes').notNull().default({}),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

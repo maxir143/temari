@@ -10,7 +10,7 @@ import {
   userActor,
 } from '../conversations/test-support.ts';
 import type { Db } from '../db/client.ts';
-import { connections, conversations, messages, outbox } from '../db/schema.ts';
+import { connections, conversations, leads, messages, outbox } from '../db/schema.ts';
 import { newId } from '../ids.ts';
 import { executeCommand } from '../pipeline.ts';
 
@@ -363,5 +363,74 @@ describe('message.receive external tags', () => {
       external_source: 'marketplace',
       external_channel: 'whatsapp',
     });
+  });
+});
+
+describe('message.receive reply_until', () => {
+  it('stores reply_until on the lead, latest wins, and keeps it when absent', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const first = '2026-01-10T18:30:00-06:00';
+    const second = '2026-01-11T09:00:00-06:00';
+
+    await executeCommand(
+      db, 'message.receive', { lead_id: leadId, body: 'Hola', reply_until: first },
+      context(accountA, userActor),
+    );
+    const afterFirst = await db.select({ replyUntil: leads.replyUntil }).from(leads)
+      .where(eq(leads.id, leadId));
+    expect(afterFirst[0]?.replyUntil).toEqual(new Date(first));
+
+    await executeCommand(
+      db, 'message.receive', { lead_id: leadId, body: 'Otra vez', reply_until: second },
+      context(accountA, userActor),
+    );
+    const afterSecond = await db.select({ replyUntil: leads.replyUntil }).from(leads)
+      .where(eq(leads.id, leadId));
+    expect(afterSecond[0]?.replyUntil).toEqual(new Date(second));
+
+    await executeCommand(
+      db, 'message.receive', { lead_id: leadId, body: 'Sin ventana' },
+      context(accountA, userActor),
+    );
+    const afterAbsent = await db.select({ replyUntil: leads.replyUntil }).from(leads)
+      .where(eq(leads.id, leadId));
+    expect(afterAbsent[0]?.replyUntil).toEqual(new Date(second));
+  });
+
+  it('does not change reply_until on a transport dedupe hit', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const first = '2026-01-10T18:30:00-06:00';
+    const retry = '2026-01-11T09:00:00-06:00';
+
+    await executeCommand(db, 'message.receive', {
+      lead_id: leadId,
+      body: 'Hola',
+      transport_message_id: 'host-1',
+      reply_until: first,
+    }, context(accountA, userActor));
+    await executeCommand(db, 'message.receive', {
+      lead_id: leadId,
+      body: 'Hola',
+      transport_message_id: 'host-1',
+      reply_until: retry,
+    }, context(accountA, userActor));
+
+    expect(await db.select().from(messages)).toHaveLength(1);
+    const [lead] = await db.select({ replyUntil: leads.replyUntil }).from(leads)
+      .where(eq(leads.id, leadId));
+    expect(lead?.replyUntil).toEqual(new Date(first));
+  });
+
+  it('rejects an invalid reply_until', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+
+    await expect(executeCommand(
+      db, 'message.receive', { lead_id: leadId, body: 'Hola', reply_until: 'mañana' },
+      context(accountA, userActor),
+    )).rejects.toMatchObject({ code: 'invalid_input' });
+    expect(await db.select().from(messages)).toEqual([]);
   });
 });

@@ -117,6 +117,12 @@ export async function receiveMessage(
     if (stored) return { output: { message_id: stored.id, conversation_id: session.id }, events: [], created: false };
   }
 
+  if (parsed.reply_until !== undefined) {
+    await tx.update(leads)
+      .set({ replyUntil: new Date(parsed.reply_until) })
+      .where(and(eq(leads.id, lead.id), eq(leads.accountId, accountId)));
+  }
+
   const now = new Date();
   const messageId = newId();
   const requestedOut = OPT_OUT_INTENT.test(parsed.body) && session.optOutRequestedAt === null;

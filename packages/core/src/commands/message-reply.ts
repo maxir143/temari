@@ -18,7 +18,12 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
   const automated = ctx.actor.type === 'assistant';
 
   const [lead] = await tx
-    .select({ id: leads.id, stage: leads.stage, assistantState: leads.assistantState })
+    .select({
+      id: leads.id,
+      stage: leads.stage,
+      assistantState: leads.assistantState,
+      replyUntil: leads.replyUntil,
+    })
     .from(leads)
     .where(and(eq(leads.id, parsed.lead_id), eq(leads.accountId, accountId)))
     .limit(1)
@@ -59,6 +64,24 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
   }
 
   const now = new Date();
+  // shortcut: the model runs before the window gate (one wasted call per due run on a closed window), add an early worker check if cost shows up.
+  if (automated && lead.replyUntil !== null && lead.replyUntil.getTime() <= now.getTime()) {
+    return {
+      output: { conversation_id: session.id, withheld: true },
+      events: [{
+        type: 'temari.message.withheld.v1',
+        accountId,
+        subject: `lead/${lead.id}`,
+        data: {
+          lead_id: lead.id,
+          reason: 'window_closed',
+          reply_until: lead.replyUntil.toISOString(),
+          body: parsed.body,
+        },
+      }],
+    };
+  }
+
   const messageId = newId();
   // The owned channel delivers on write; a transport queues and the worker delivers.
   const status = channel === 'internal' ? 'sent' : 'queued';

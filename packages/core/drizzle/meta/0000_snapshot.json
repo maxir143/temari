@@ -1,5 +1,5 @@
 {
-  "id": "46d4b4fb-4c75-4131-aa98-09fcc35fbda4",
+  "id": "b6d37d26-fd44-4113-b6f4-79f632656b28",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -2473,6 +2473,12 @@
         },
         "assistant_run_until": {
           "name": "assistant_run_until",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "reply_until": {
+          "name": "reply_until",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

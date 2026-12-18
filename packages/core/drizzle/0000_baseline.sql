@@ -307,6 +307,7 @@ CREATE TABLE "leads" (
 	"assistant_state" text DEFAULT 'active' NOT NULL,
 	"assistant_run_id" uuid,
 	"assistant_run_until" timestamp with time zone,
+	"reply_until" timestamp with time zone,
 	"consent" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"attributes" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,

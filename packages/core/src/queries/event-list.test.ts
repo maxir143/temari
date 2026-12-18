@@ -31,6 +31,7 @@ describe('event.list', () => {
       'temari.message.received.v1',
       'temari.message.sent.v1',
       'temari.message.failed.v1',
+      'temari.message.withheld.v1',
     ]);
     expect(result.groups[0]?.events.map((event) => event.value)).toEqual([
       'temari.lead.ingested.v1',
