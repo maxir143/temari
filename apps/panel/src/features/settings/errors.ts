@@ -49,3 +49,17 @@ export function secretErrorMessage(error: unknown, fallback: string): string {
   }
   return saveErrorMessage(error, fallback);
 }
+
+export function knowledgeErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof ApiError) {
+    if (error.code === 'forbidden') return 'No tienes permiso para gestionar el conocimiento.';
+    if (error.code === 'invalid_input') {
+      if (error.reason === 'knowledge_note_limit') {
+        return 'Llegaste al máximo de 500 notas. Elimina una para agregar otra.';
+      }
+      return 'El título debe tener entre 1 y 120 caracteres y el contenido entre 1 y 4000.';
+    }
+    if (error.code === 'not_found') return 'La nota ya no existe. Actualiza la lista.';
+  }
+  return fallback;
+}

@@ -1,11 +1,14 @@
-import { Scope } from '@temari/contracts';
+import { Scope, type SecretProvider } from '@temari/contracts';
 import type { CommandName } from '@temari/contracts';
 import type { Faker } from '@faker-js/faker';
 import { sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { outbox } from '../db/schema.ts';
 import { withSystem } from '../db/scope.ts';
-import { executeCommand } from '../pipeline.ts';
+import { createSecretSetHandler } from '../commands/secret-set.ts';
+import { modelSlotSetHandler } from '../commands/model-slot-set.ts';
+import { executeCommand, type CommandContext } from '../pipeline.ts';
+import type { SecretKey } from '../secrets.ts';
 
 export type Country = 'MX' | 'ES';
 
@@ -26,13 +29,44 @@ const COUNTRY = {
 
 const SCOPES = Scope.options;
 
-function run(ctx: SeedContext, name: CommandName, input: unknown): Promise<any> {
-  return executeCommand(ctx.db, name, input, {
+export type SeedModel = {
+  provider: SecretProvider;
+  apiKey: string;
+  modelId: string;
+  baseUrl?: string;
+};
+
+function commandContext(ctx: SeedContext): CommandContext {
+  return {
     accountId: ctx.accountId,
     actor: { type: 'user', id: ctx.userId },
     correlationId: 'seed',
     scopes: [...SCOPES],
-  });
+  };
+}
+
+function run(ctx: SeedContext, name: CommandName, input: unknown): Promise<any> {
+  return executeCommand(ctx.db, name, input, commandContext(ctx));
+}
+
+/** Binds the seeded account's chat slot to the given provider key through the commands. */
+export async function setChatModel(ctx: SeedContext, model: SeedModel, secretsKey: SecretKey): Promise<void> {
+  const handlers = {
+    'secret.set': createSecretSetHandler({ secretsKey }),
+    'model_slot.set': modelSlotSetHandler,
+  };
+  const commandCtx = commandContext(ctx);
+  const secret = await executeCommand(ctx.db, 'secret.set', {
+    provider: model.provider,
+    label: 'assistant',
+    value: model.apiKey,
+    metadata: model.baseUrl ? { base_url: model.baseUrl } : {},
+  }, commandCtx, handlers) as { secret_id: string };
+  await executeCommand(ctx.db, 'model_slot.set', {
+    slot: 'chat',
+    secret_id: secret.secret_id,
+    model_id: model.modelId,
+  }, commandCtx, handlers);
 }
 
 export type AccountHandle = { accountId: string; userId: string; name: string; email: string; country: Country; timezone: string };
@@ -169,6 +203,18 @@ export async function bookAppointment(ctx: SeedContext, lead: LeadHandle, daysAh
     starts_at: start.toISOString(),
   });
   return { activityId: out.activity_id, startsAt: out.starts_at };
+}
+
+export type KnowledgeNoteHandle = { noteId: string; title: string; body: string };
+
+export async function createKnowledgeNote(
+  ctx: SeedContext,
+  overrides: { title?: string; body?: string } = {},
+): Promise<KnowledgeNoteHandle> {
+  const title = overrides.title ?? ctx.faker.lorem.sentence(4);
+  const body = overrides.body ?? ctx.faker.lorem.sentences(2);
+  const out = await run(ctx, 'knowledge.upsert', { title, body });
+  return { noteId: out.note_id, title, body };
 }
 
 export async function trashLead(ctx: SeedContext, lead: LeadHandle): Promise<void> {

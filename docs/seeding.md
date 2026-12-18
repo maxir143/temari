@@ -12,7 +12,8 @@ Realistic, deterministic data for unit tests, local dev and e2e. Code: `packages
 - A scenario is named after what it lets you test (`mx-broker`, `es-empty`), not who wrote it — the name is how a test finds it.
 - Each scenario fixes its faker seed, locale and ref date (`setDefaultRefDate`) — same scenario, same names, phones and emails on every run.
 - Ids are time-based (`newId()`) and differ per run; never assert on them across runs — only faker values are stable.
-- Each scenario has the login `seed-<scenario>@ejemplo.test`; e2e and dev log in through OTP with it — a fixed email makes the account findable.
+- The seeded login is `SEED_EMAIL` when set, else `seed-<scenario>@ejemplo.test`; log in through OTP (the code prints in the worker output) — a fixed default keeps the account findable, the override lets a developer use their own inbox.
+- The dev seed binds the account's chat model from `LLM_*` when set — why: proving the assistant locally needs a real model without hand setup.
 - Pin `@faker-js/faker` to an exact version — an upgrade changes the output for the same seed.
 - `SEED=<n>` overrides the seed to explore other data; the scenario's own seed stays the default for tests.
 - Do not seed twice into one database — the scenario email would sign into the first account; reset first.
@@ -22,13 +23,13 @@ Realistic, deterministic data for unit tests, local dev and e2e. Code: `packages
 
 | Name | Locale | Contents |
 |------|--------|----------|
-| `mx-broker` | `es_MX`, MX, `America/Mexico_City` | 1 project, 6 properties (3 in the project), 12 leads (6 new, 2 contacted, 2 appointment, 2 trash), 3 conversations |
+| `mx-broker` | `es_MX`, MX, `America/Mexico_City` | 1 project, 6 properties (3 in the project), 12 leads (6 new, 2 contacted, 2 appointment, 2 trash), 3 conversations, 4 knowledge notes |
 | `es-empty` | `es`, ES, `Europe/Madrid` | account only |
 
 ## Use
 
-- Unit / e2e: `const handle = await seedScenario(db, 'mx-broker')` — returns account, projects, properties, leads by stage and conversations.
-- Local dev: `pnpm seed <name>` seeds the dev DB; it prints the handle as JSON. `pnpm seed` lists the scenarios. An unknown name exits 1. No `DATABASE_URL` needed: `scripts/stack.sh` derives it.
+- Unit: `const handle = await seedScenario(db, 'mx-broker')` — returns account, projects, properties, leads by stage and conversations.
+- Local dev: `pnpm seed <name>` seeds the dev DB; it prints the handle as JSON. `pnpm seed` lists the scenarios. An unknown name exits 1. No `DATABASE_URL` needed: `scripts/stack.sh` derives it. It reads `SEED_EMAIL` and `LLM_*` from `.env`; status lines (`model: ...`) go to stderr, the handle JSON to stdout.
 - `pnpm db:reset <scenario>` = reset + seed in one step.
 
 ## Add a scenario

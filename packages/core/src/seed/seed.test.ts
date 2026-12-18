@@ -1,6 +1,7 @@
+import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { executeQuery } from '../queries/pipeline.ts';
-import { createTestDb } from '../testing.ts';
+import { createTestDb, schema } from '../testing.ts';
 import { scenarioEmail, scenarios, seedScenario, type SeedHandle } from './index.ts';
 
 const names = Object.keys(scenarios);
@@ -54,6 +55,9 @@ describe('seed scenarios', () => {
     const contacted = handle.leads.contacted[0]!;
     const messages = await executeQuery(db, 'lead.messages', { lead_id: contacted.leadId }, ctx) as { messages: unknown[] };
     expect(messages.messages).toHaveLength(2);
+
+    const knowledge = await executeQuery(db, 'knowledge.list', {}, ctx) as { notes: unknown[] };
+    expect(knowledge.notes).toHaveLength(4);
   });
 
   it('es-empty leaves the account empty', async () => {
@@ -61,5 +65,45 @@ describe('seed scenarios', () => {
     const handle = await seedScenario(db, 'es-empty');
     const leads = await executeQuery(db, 'lead.list', {}, read(handle)) as { items: unknown[] };
     expect(leads.items).toHaveLength(0);
+  });
+
+  it('uses the email option for the seeded account and user', async () => {
+    const db = await createTestDb();
+    const email = 'valeria.ortega@inmobiliaria-ejemplo.mx';
+    const handle = await seedScenario(db, 'es-empty', { email });
+    expect(handle.account.email).toBe(email);
+    const [user] = await db.select({ email: schema.users.email }).from(schema.users)
+      .where(eq(schema.users.id, handle.account.userId));
+    expect(user?.email).toBe(email);
+  });
+
+  it('binds the chat model when model options are given', async () => {
+    const db = await createTestDb();
+    const handle = await seedScenario(db, 'es-empty', {
+      secretsKey: `${'a'.repeat(43)}=`,
+      model: { provider: 'openai', apiKey: 'sk-test-1234567890', modelId: 'gpt-4.1-mini' },
+    });
+    const slots = await executeQuery(db, 'model_slot.list', {}, {
+      ...read(handle),
+      scopes: ['connections:write'],
+    }) as { items: { slot: string; provider: string | null; model_id: string | null }[] };
+    expect(slots.items.find((item) => item.slot === 'chat')).toMatchObject({
+      provider: 'openai',
+      model_id: 'gpt-4.1-mini',
+    });
+  });
+
+  it('leaves the chat slot unbound without model options', async () => {
+    const db = await createTestDb();
+    const handle = await seedScenario(db, 'es-empty');
+    const slots = await executeQuery(db, 'model_slot.list', {}, {
+      ...read(handle),
+      scopes: ['connections:write'],
+    }) as { items: { slot: string; secret_id: string | null; provider: string | null; model_id: string | null }[] };
+    expect(slots.items.find((item) => item.slot === 'chat')).toMatchObject({
+      secret_id: null,
+      provider: null,
+      model_id: null,
+    });
   });
 });

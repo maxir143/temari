@@ -39,6 +39,7 @@ export const navDomains: NavDomain[] = [
       { to: '/ajustes/bloqueados', label: 'Registros bloqueados' },
       { to: '/ajustes/cuenta', label: 'Cuenta' },
       { to: '/ajustes/vocabulario', label: 'Vocabulario' },
+      { to: '/ajustes/conocimiento', label: 'Conocimiento' },
     ],
   },
 ];

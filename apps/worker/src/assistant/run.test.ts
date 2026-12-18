@@ -1,6 +1,6 @@
 import { DEFAULT_ASSISTANT_KNOBS } from '@temari/contracts';
 import { RetryableError } from '@temari/adapters';
-import { createDefaultHandlers, newId, type Db, type Handler } from '@temari/core';
+import { createDefaultHandlers, executeCommand, newId, type Db, type Handler } from '@temari/core';
 import { eq } from 'drizzle-orm';
 import { schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
@@ -1336,6 +1336,52 @@ describe('runAssistant', () => {
     });
   });
 
+  it('searches the account knowledge notes with knowledge_search', async () => {
+    await executeCommand(seedData.db, 'knowledge.upsert', {
+      title: 'Mantenimiento mensual',
+      body: 'La cuota de mantenimiento es de 2,500 pesos al mes.',
+    }, {
+      accountId: ACCOUNT,
+      actor: { type: 'system', id: 'test' },
+      scopes: ['properties:write', 'properties:read'],
+      correlationId: 'corr_test',
+    });
+
+    const output = await toolOutput(seedData, {
+      name: 'knowledge_search', input: { text: 'mantenimiento' },
+    });
+
+    expect(output).toMatchObject({
+      ok: true,
+      notes: [{
+        title: 'Mantenimiento mensual',
+        body: 'La cuota de mantenimiento es de 2,500 pesos al mes.',
+      }],
+    });
+  });
+
+  it('never returns another account knowledge note from knowledge_search', async () => {
+    const otherAccount = newId();
+    await seedData.db.insert(schema.accounts).values({
+      id: otherAccount, name: 'Otro corredor', country: 'MX', timezone: 'America/Mexico_City',
+    });
+    await executeCommand(seedData.db, 'knowledge.upsert', {
+      title: 'Mantenimiento ajeno',
+      body: 'La cuota de mantenimiento de la otra cuenta es de 9,000 pesos.',
+    }, {
+      accountId: otherAccount,
+      actor: { type: 'system', id: 'test' },
+      scopes: ['properties:write', 'properties:read'],
+      correlationId: 'corr_test',
+    });
+
+    const output = await toolOutput(seedData, {
+      name: 'knowledge_search', input: { text: 'mantenimiento' },
+    });
+
+    expect(output).toEqual({ ok: true, notes: [] });
+  });
+
   it('qualify accepts a subtype key and stores it', async () => {
     const model = modelWith(
       toolStep([toolCall('qualify', { kind: 'unit', subtype: 'apartment' })]),
@@ -1490,6 +1536,9 @@ describe('runAssistant', () => {
         'llama a vocabulary_search antes de qualify; califica con las claves (operation,',
         'kind, subtype, use, bedrooms_min) y guarda las palabras propias del lead en',
         'property_type y zone.',
+        'Si el lead pregunta algo del corredor que no es un dato de inmueble (zona, proceso,',
+        'créditos, mantenimiento), llama a knowledge_search antes de decir que no sabes o de',
+        'llamar a handoff; afirma solo lo que devuelva.',
         '',
         'Cuando estén calificados los cuatro datos o el lead pida una visita, llama a find_slots.',
         'Ofrece como máximo 3 horarios en tu mensaje.',

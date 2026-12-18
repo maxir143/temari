@@ -23,7 +23,7 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **Booking resolves time in code, not in the model** — `book_appointment` takes the lead's `requested_at` (account-local `YYYY-MM-DDTHH:mm`) and probes 0, +15, −15, +30, +45, +60 min in that order (tie goes later: a lead can be late, rarely early); it books the first 1h window that is free, inside availability and past the notice, for the free agent with the fewest visits that day (tie: smallest user id). The core `appointment.book` still receives an exact `starts_at`, so snapping lives in the worker tool layer and panel bookings never snap.
 - **No free window in the snap → `not_available` with the day's (or next day's) offers, and the model asks again** — the lead gets real alternatives instead of a dead end, and a time the availability cannot hold is never invented.
 - **An assistant lease lasts 180 seconds** — an expired lease is available again, so a stuck run does not block the lead forever.
-- **Tools are the four command tools (`qualify`, `book_appointment`, `handoff`, `opt_out`) and the reads `find_slots`, `property_search`, `property_get`, `vocabulary_search`, `list_messages`, `search_messages`** — the model cannot write state outside the command path, while a read needs no command.
+- **Tools are the four command tools (`qualify`, `book_appointment`, `handoff`, `opt_out`) and the reads `find_slots`, `property_search`, `property_get`, `vocabulary_search`, `knowledge_search`, `list_messages`, `search_messages`** — the model cannot write state outside the command path, while a read needs no command.
 - **The message tools read the lead's own session through `lead.messages`, capped at 50 listed and 20 searched, body sliced at 500 characters** — the assistant is an actor with narrower schemas, never a private read of another lead's thread.
 - **Stop tools are `handoff` and `opt_out`; a run takes at most the pace preset's steps (standard: 6)** — the run ends on a terminal decision instead of drifting into more tool calls.
 - **A run replies with its own text through `message.reply`** — `internal` replies store as `sent`, external-channel replies as `queued` for the worker's lane; the model never writes a delivery state itself.
@@ -97,7 +97,7 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 ### Tools map to commands, with reads
 
 - **Problem:** a model that writes state directly bypasses authorization and leaves no audit trail.
-- **Choice:** back four tools with one command each (`qualify`, `book_appointment`, `handoff`, `opt_out`); the reads `find_slots`, `property_search`, `property_get` and `vocabulary_search` call read helpers, and `property_get` returns the core-built `property.brief`. Stop on `handoff` or `opt_out` and cap steps at six.
+- **Choice:** back four tools with one command each (`qualify`, `book_appointment`, `handoff`, `opt_out`); the reads `find_slots`, `property_search`, `property_get`, `vocabulary_search` and `knowledge_search` call read helpers, and `property_get` returns the core-built `property.brief`. `knowledge_search` links [knowledge](knowledge.md). Stop on `handoff` or `opt_out` and cap steps at six.
 - **Keep aligned:** [tool wiring](../../apps/worker/src/assistant/run.ts), [command contracts](../../packages/contracts/src/commands/assistant.ts), [command pipeline](../architecture.md).
 
 ### The owned conversation is the only channel

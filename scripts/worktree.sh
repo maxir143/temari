@@ -25,7 +25,7 @@ fi
 mkdir -p "$(dirname "$DEST")"
 git -C "$ROOT" worktree add -b "$name" "$DEST" main
 
-for item in .env .env.dev .claude .agents skills-lock.json apps/landing/.impeccable; do
+for item in .env .claude .agents skills-lock.json apps/landing/.impeccable; do
   if [[ -e "$SRC/$item" ]]; then
     cp -a "$SRC/$item" "$DEST/$item"
   fi

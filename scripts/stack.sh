@@ -5,7 +5,6 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 STATE="$ROOT/.dev"
 ENV_FILE="$ROOT/.env"
-DEV_OVERRIDES="$ROOT/.env.dev"
 DEV_LOG="$STATE/dev.log"
 PIDFILE="$STATE/dev.pid"
 E2E_PROJECT="temari-e2e"
@@ -25,12 +24,6 @@ load_env() {
   set -a
   # shellcheck disable=SC1090
   . "$ENV_FILE"
-  # Only the dev watchers read these overrides. scripts/e2e.sh reads .env alone,
-  # so a fake provider or relaxed local webhook guard cannot leak into e2e.
-  if [[ -f "$DEV_OVERRIDES" ]]; then
-    # shellcheck disable=SC1090
-    . "$DEV_OVERRIDES"
-  fi
   set +a
   : "${POSTGRES_USER:?POSTGRES_USER is required in .env}"
   : "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in .env}"

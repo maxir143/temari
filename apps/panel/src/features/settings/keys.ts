@@ -12,11 +12,15 @@ export const settingsKeys = {
   assistantConfigs: ['settings', 'assistant-configs'] as const,
   setupStatus: ['settings', 'setup-status'] as const,
   blockedRecords: ['import', 'records', 'blocked'] as const,
+  knowledge: ['knowledge', 'list'] as const,
 };
 
 export const fetchConnections = () => query('connection.list', {});
 export const fetchWebhooks = () => query('webhook.list', {});
 export const fetchEventTypes = () => query('event.list', {});
+export const fetchKnowledge = (cursor?: string) =>
+  query('knowledge.list', cursor ? { cursor } : {});
+
 export const fetchBlockedRecords = (cursor?: { updated_at: string; id: string }) =>
   query('import.records', {
     status: 'blocked',
