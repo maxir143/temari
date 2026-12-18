@@ -31,6 +31,7 @@ export const navDomains: NavDomain[] = [
     label: 'Ajustes',
     icon: Settings2,
     children: [
+      { to: '/ajustes/conectar', label: 'Conectar' },
       { to: '/ajustes/claves', label: 'Claves y modelos' },
       { to: '/ajustes/agente', label: 'Agente' },
       { to: '/ajustes/asistente', label: 'Asistente' },

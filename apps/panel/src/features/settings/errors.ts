@@ -63,3 +63,27 @@ export function knowledgeErrorMessage(error: unknown, fallback: string): string 
   }
   return fallback;
 }
+
+export function mcpServerErrorMessage(error: unknown, fallback: string): string {
+  if (error instanceof ApiError) {
+    if (error.code === 'forbidden') {
+      return 'Solo el dueño o un admin puede gestionar servidores MCP.';
+    }
+    if (error.code === 'invalid_input') {
+      if (error.reason === 'url_blocked') {
+        return 'La URL debe ser https y apuntar a un servidor público.';
+      }
+      if (error.reason === 'already_configured') {
+        return 'Ya existe un servidor MCP con ese nombre.';
+      }
+      if (error.reason === 'mcp_server_limit') {
+        return 'Llegaste al máximo de 10 servidores MCP.';
+      }
+      return 'Revisa el nombre, la URL, la clave y las herramientas.';
+    }
+    if (error.code === 'not_found') {
+      return 'El servidor ya no existe. Actualiza la lista.';
+    }
+  }
+  return fallback;
+}

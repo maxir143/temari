@@ -15,6 +15,9 @@ const SettingsPage = lazy(() =>
 const AvailabilityTab = lazy(() =>
   import('./features/settings/AvailabilityTab').then((m) => ({ default: m.AvailabilityTab })),
 );
+const ConnectTab = lazy(() =>
+  import('./features/settings/ConnectTab').then((m) => ({ default: m.ConnectTab })),
+);
 const SecretsTab = lazy(() =>
   import('./features/settings/SecretsTab').then((m) => ({ default: m.SecretsTab })),
 );
@@ -84,7 +87,8 @@ export function App() {
         <Route path="/inventario/proyectos" element={withLoading(<ProjectsPage />)} />
         <Route path="/inventario/proyectos/:projectId" element={withLoading(<ProjectPage />)} />
         <Route path="/ajustes" element={withLoading(<SettingsPage />)}>
-          <Route index element={<Navigate to="/ajustes/claves" replace />} />
+          <Route index element={<Navigate to="/ajustes/conectar" replace />} />
+          <Route path="conectar" element={withLoading(<ConnectTab />)} />
           <Route path="claves" element={withLoading(<SecretsTab />)} />
           <Route path="agente" element={withLoading(<AgentTab />)} />
           <Route path="asistente" element={withLoading(<AssistantTab />)} />
@@ -94,7 +98,7 @@ export function App() {
           <Route path="cuenta" element={withLoading(<AccountTab />)} />
           <Route path="vocabulario" element={withLoading(<VocabularyPage />)} />
           <Route path="conocimiento" element={withLoading(<KnowledgeTab />)} />
-          <Route path="*" element={<Navigate to="/ajustes/claves" replace />} />
+          <Route path="*" element={<Navigate to="/ajustes/conectar" replace />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/conversaciones" replace />} />
