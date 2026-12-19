@@ -1,11 +1,16 @@
 import { useQuery } from '@tanstack/react-query';
+import { ChevronRight, Plus } from 'lucide-react';
 import { Link, useParams } from 'react-router';
+import { Skeleton } from '../components/loading';
+import { PageHeader } from '../components/page-header';
 import { Button } from '../components/ui/button';
 import { ProjectForm } from '../features/inventory/ProjectForm';
 import { friendlyError } from '../features/settings/keys';
 import { useInventory, type InventoryNode } from '../features/inventory/useInventory';
 import { useVocabulary } from '../features/inventory/useVocabulary';
 import { query } from '../lib/api';
+
+const cap = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
 function MemberRow({ node, label }: { node: InventoryNode; label: (key: string) => string }) {
   return (
@@ -16,8 +21,8 @@ function MemberRow({ node, label }: { node: InventoryNode; label: (key: string) 
       >
         <span className="font-medium">{node.name}</span>
         <span className="text-xs text-muted-foreground">
-          {label(`kind.${node.kind}`)}
-          {node.subtype ? ` · ${label(`subtype.${node.kind}.${node.subtype}`)}` : ''}
+          {cap(label(`kind.${node.kind}`))}
+          {node.subtype ? ` · ${cap(label(`subtype.${node.kind}.${node.subtype}`))}` : ''}
         </span>
       </Link>
       {node.children.map((child) => (
@@ -43,31 +48,43 @@ export function ProjectPage() {
   const isPending = project.isPending || inventoryPending || (vocabularyPending && !inventoryError && !project.isError);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
-      <div className="shrink-0 space-y-1 border-b border-border bg-card p-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h1 className="font-display text-2xl font-normal">
-            {project.data?.name ?? 'Proyecto'}
-          </h1>
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-6xl flex-col bg-background">
+      <PageHeader
+        title={project.data?.name ?? 'Proyecto'}
+        description={
+          <span className="flex flex-wrap items-center gap-2 text-sm">
+            <Link to="/inventario" className="text-primary underline underline-offset-4">
+              Inventario
+            </Link>
+            <ChevronRight aria-hidden="true" className="size-3 text-muted-foreground" />
+            <Link to="/inventario/proyectos" className="text-primary underline underline-offset-4">
+              Proyectos
+            </Link>
+            <ChevronRight aria-hidden="true" className="size-3 text-muted-foreground" />
+            <span aria-current="page" className="text-muted-foreground">
+              {project.data?.name ?? 'Proyecto'}
+            </span>
+          </span>
+        }
+        actions={
           <Button asChild>
-            <Link to={`/inventario/nueva?project_id=${projectId ?? ''}`}>Añadir propiedad</Link>
+            <Link to={`/inventario/nueva?project_id=${projectId ?? ''}`}>
+              <Plus aria-hidden />
+              Nueva propiedad
+            </Link>
           </Button>
-        </div>
-        <p className="text-xs text-muted-foreground">
-          <Link to="/inventario/proyectos" className="text-primary underline underline-offset-4">
-            Proyectos
-          </Link>
-          {' · '}
-          <Link to="/inventario" className="text-primary underline underline-offset-4">
-            Inventario
-          </Link>
-        </p>
-      </div>
+        }
+      />
 
       <div className="min-h-0 flex-1 overflow-y-auto p-4">
-        <div className="max-w-xl space-y-6">
+        <div className="mx-auto max-w-6xl space-y-6">
           {isPending && (
-            <p role="status" className="text-sm text-muted-foreground">Cargando proyecto…</p>
+            <Skeleton label="Cargando proyecto…" className="space-y-4">
+              <div className="h-6 w-48 bg-foreground/10" />
+              <div className="h-4 w-full bg-foreground/10" />
+              <div className="h-4 w-2/3 bg-foreground/10" />
+              <div className="h-24 w-full bg-foreground/10" />
+            </Skeleton>
           )}
           {(project.isError || inventoryError) && (
             <div className="space-y-2 text-sm">

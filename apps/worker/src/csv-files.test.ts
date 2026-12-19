@@ -11,7 +11,8 @@ const csv = [
   'Nombre,Correo,Clase',
   'Marta Escobar,marta@example.test,casa',
   'Casa Roma,casa@example.test,casa',
-  'Casa Sin Correo,,casa',
+  // The mapping gate checks a contact is non-empty; only the load rejects a malformed email.
+  'Casa Correo Invalido,sin-correo,casa',
 ].join('\n');
 
 const leadMapping = {
@@ -84,7 +85,7 @@ describe('CSV file load through the worker', () => {
     const rows = await db.select().from(schema.inboundRecords);
     const failed = rows.filter((row) => row.loadState === 'failed');
     expect(failed).toHaveLength(1);
-    expect(failed[0]?.loadErrors).toEqual(['sin teléfono ni correo']);
+    expect(failed[0]?.loadErrors).toEqual(['no valid contact']);
     expect(rows.filter((row) => row.loadState === 'loaded')).toHaveLength(2);
   });
 

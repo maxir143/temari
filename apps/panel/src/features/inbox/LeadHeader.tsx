@@ -1,21 +1,23 @@
 import { useMutation } from '@tanstack/react-query';
 import { CalendarDays, Check, Copy } from 'lucide-react';
-import { useState } from 'react';
-import { command } from '../../lib/api';
+import { useEffect, useState } from 'react';
+import { ApiError, command } from '../../lib/api';
 import { Button } from '../../components/ui/button';
 import { AssistantBadge, StageBadge } from './badges';
 import { AssistantControls } from './AssistantControls';
+import { LeadStageActions } from './LeadStageActions';
 import { ConfirmDialog } from '../../components/confirm-dialog';
-import { appointmentTime } from './labels';
+import { useVocabulary } from '../inventory/useVocabulary';
+import { appointmentTime, propertyTypeLabel, visitOutcomeLabels } from './labels';
 import { invalidateLead } from './keys';
 import type { Lead } from './types';
 
-function text(value: unknown): string {
+function text(value: unknown): string | null {
   if (typeof value === 'string' && value.trim()) return value.trim();
   if (typeof value === 'number' && Number.isFinite(value)) {
     return new Intl.NumberFormat('es', { maximumFractionDigits: 0 }).format(value);
   }
-  return '—';
+  return null;
 }
 
 function amount(value: number, currency: string | undefined): string {
@@ -33,7 +35,7 @@ function amount(value: number, currency: string | undefined): string {
   return new Intl.NumberFormat('es', { maximumFractionDigits: 0 }).format(value);
 }
 
-function budget(qualification: Record<string, unknown> | null): string {
+function budget(qualification: Record<string, unknown> | null): string | null {
   const min = qualification?.budget_min;
   const max = qualification?.budget_max;
   const currency = typeof qualification?.currency === 'string' ? qualification.currency : undefined;
@@ -42,7 +44,7 @@ function budget(qualification: Record<string, unknown> | null): string {
   }
   if (typeof min === 'number') return `desde ${amount(min, currency)}`;
   if (typeof max === 'number') return `hasta ${amount(max, currency)}`;
-  return '—';
+  return null;
 }
 
 function title(lead: Lead): string {
@@ -50,12 +52,15 @@ function title(lead: Lead): string {
 }
 
 export function LeadHeader({ lead }: { lead: Lead }) {
+  const { label: vocabularyLabel } = useVocabulary();
   const [copied, setCopied] = useState<string | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
-  const appointment = lead.appointments.find((item) => new Date(item.starts_at).getTime() >= Date.now());
+  const now = Date.now();
+  const upcoming = lead.appointments.find((item) => new Date(item.starts_at).getTime() >= now);
+  const past = lead.appointments.filter((item) => new Date(item.starts_at).getTime() < now);
   const cancel = useMutation({
     mutationFn: () => command('appointment.cancel', {
-      activity_id: appointment?.id ?? '',
+      activity_id: upcoming?.id ?? '',
       reason: 'Cancelada desde el panel',
     }),
     onSuccess: async () => {
@@ -63,6 +68,31 @@ export function LeadHeader({ lead }: { lead: Lead }) {
       await invalidateLead(lead.id);
     },
   });
+
+  useEffect(() => {
+    if (!copied) return;
+    const timer = window.setTimeout(() => setCopied(null), 1500);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+
+  const outcome = useMutation({
+    mutationFn: (input: { activity_id: string; outcome: 'held' | 'no_show' }) =>
+      command('appointment.outcome', input),
+    onSuccess: () => invalidateLead(lead.id),
+  });
+
+  const propertyType = text(lead.qualification?.property_type);
+  const qualification = [
+    { label: 'Presupuesto', value: budget(lead.qualification) },
+    { label: 'Zona', value: text(lead.qualification?.zone) },
+    { label: 'Plazo', value: text(lead.qualification?.timing) },
+    {
+      label: 'Tipo de propiedad',
+      value: propertyType ? propertyTypeLabel(propertyType, vocabularyLabel) : null,
+    },
+  ];
+  const filledQualification = qualification.filter((item) => item.value !== null);
+  const hasQualification = filledQualification.length > 0;
 
   function copy(value: string) {
     void navigator.clipboard?.writeText(value).then(() => setCopied(value));
@@ -72,13 +102,19 @@ export function LeadHeader({ lead }: { lead: Lead }) {
     <header className="shrink-0 space-y-3 border-b border-foreground bg-background p-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-2">
-          <h2 className="font-display text-2xl font-normal leading-tight">{title(lead)}</h2>
+          <h2 className="font-display text-2xl font-extrabold leading-tight tracking-[-0.02em]">
+            {title(lead)}
+          </h2>
           <div className="flex flex-wrap gap-1.5">
             <StageBadge stage={lead.stage} />
             <AssistantBadge state={lead.assistant_state} />
           </div>
         </div>
-        <AssistantControls lead={lead} />
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          <AssistantControls lead={lead} />
+          <span aria-hidden="true" className="h-5 w-px bg-hairline" />
+          <LeadStageActions lead={lead} hasUpcoming={Boolean(upcoming)} />
+        </div>
       </div>
 
       {lead.contacts.length > 0 ? (
@@ -101,47 +137,92 @@ export function LeadHeader({ lead }: { lead: Lead }) {
         <p className="text-sm text-muted-foreground">Sin contactos</p>
       )}
 
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">
-        <div>
-          <dt className="text-xs text-muted-foreground">Presupuesto</dt>
-          <dd className="font-medium">{budget(lead.qualification)}</dd>
-        </div>
-        <div>
-          <dt className="text-xs text-muted-foreground">Zona</dt>
-          <dd className="font-medium">{text(lead.qualification?.zone)}</dd>
-        </div>
-        <div>
-          <dt className="text-xs text-muted-foreground">Plazo</dt>
-          <dd className="font-medium">{text(lead.qualification?.timing)}</dd>
-        </div>
-        <div>
-          <dt className="text-xs text-muted-foreground">Tipo de propiedad</dt>
-          <dd className="font-medium">{text(lead.qualification?.property_type)}</dd>
-        </div>
-      </dl>
+      {hasQualification ? (
+        <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm sm:grid-cols-4">
+          {filledQualification.map((item) => (
+            <div key={item.label}>
+              <dt className="text-xs text-muted-foreground">{item.label}</dt>
+              <dd className="font-medium">{item.value}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p className="text-sm text-muted-foreground">Sin datos de calificación aún</p>
+      )}
 
-      {appointment && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border border-border bg-background px-3 py-2 text-sm">
-          <span className="inline-flex items-center gap-2">
-            <CalendarDays className="size-4 text-muted-foreground" aria-hidden="true" />
-            <span>
-              Cita: {appointmentTime(appointment.starts_at)}
-              {appointment.note ? ` · ${appointment.note}` : ''}
-            </span>
-          </span>
-          <Button variant="outline" size="sm" onClick={() => setCancelOpen(true)}>
-            Cancelar cita
-          </Button>
+      {(upcoming || past.length > 0) && (
+        <div className="divide-y divide-hairline border border-hairline bg-background">
+          {upcoming && (
+            <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm">
+              <span className="inline-flex items-center gap-2">
+                <CalendarDays className="size-4 text-muted-foreground" aria-hidden="true" />
+                <span>
+                  Cita: {appointmentTime(upcoming.starts_at)}
+                  {upcoming.note ? ` · ${upcoming.note}` : ''}
+                </span>
+              </span>
+              <Button variant="outline" size="sm" onClick={() => setCancelOpen(true)}>
+                Cancelar cita
+              </Button>
+            </div>
+          )}
+          {past.map((item) => {
+            const pending = outcome.isPending && outcome.variables?.activity_id === item.id;
+            return (
+              <div
+                key={item.id}
+                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
+              >
+                <span className="inline-flex items-center gap-2">
+                  <CalendarDays className="size-4 text-muted-foreground" aria-hidden="true" />
+                  <span>
+                    Cita: {appointmentTime(item.starts_at)}
+                    {item.note ? ` · ${item.note}` : ''}
+                  </span>
+                </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm text-muted-foreground">¿Cómo fue la visita?</span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={outcome.isPending}
+                    onClick={() => outcome.mutate({ activity_id: item.id, outcome: 'held' })}
+                  >
+                    {pending && outcome.variables?.outcome === 'held'
+                      ? 'Guardando…'
+                      : visitOutcomeLabels.held}
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={outcome.isPending}
+                    onClick={() => outcome.mutate({ activity_id: item.id, outcome: 'no_show' })}
+                  >
+                    {pending && outcome.variables?.outcome === 'no_show'
+                      ? 'Guardando…'
+                      : visitOutcomeLabels.no_show}
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
         </div>
       )}
       {cancel.isError && <p role="alert" className="text-xs text-destructive">No se pudo cancelar la cita.</p>}
+      {outcome.isError && (
+        <p role="alert" className="text-xs text-destructive">
+          {outcome.error instanceof ApiError && outcome.error.code === 'forbidden'
+            ? 'No tienes permiso para registrar el resultado de la visita.'
+            : 'No se pudo registrar el resultado de la visita.'}
+        </p>
+      )}
 
       <ConfirmDialog
         open={cancelOpen}
         onOpenChange={setCancelOpen}
         title="Cancelar cita"
         description="La cita se cancelará y el lead dejará de verla como próxima."
-        confirmLabel="Cancelar cita"
+        confirmLabel="Sí, cancelar cita"
         destructive
         onConfirm={() => cancel.mutate()}
       />

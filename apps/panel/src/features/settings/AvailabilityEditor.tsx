@@ -23,6 +23,44 @@ type DayState = { value: number; label: string; enabled: boolean; start: number;
 
 const END_ERROR = 'La hora de fin debe ser posterior a la de inicio.';
 
+function summaryTime(minute: number): string {
+  if (minute === 1440) return '24:00';
+  return `${Math.floor(minute / 60)}:${String(minute % 60).padStart(2, '0')}`;
+}
+
+/** Plain-language digest of the current weekly rows; display only. */
+function availabilitySummary(days: DayState[]): string {
+  const runs: { first: number; last: number; start: number; end: number }[] = [];
+  days.forEach((day, index) => {
+    if (!day.enabled || day.start >= day.end) return;
+    const prev = runs.at(-1);
+    if (prev && prev.last === index - 1 && prev.start === day.start && prev.end === day.end) {
+      prev.last = index;
+      return;
+    }
+    runs.push({ first: index, last: index, start: day.start, end: day.end });
+  });
+  const onlyRun = runs[0];
+  if (!onlyRun) return 'Sin días abiertos.';
+  if (runs.length === 1 && onlyRun.first === 0 && onlyRun.last === days.length - 1) {
+    const { start, end } = onlyRun;
+    return start === 0 && end === 1440
+      ? 'Abierto todos los días, 24 h'
+      : `Abierto todos los días, ${summaryTime(start)}–${summaryTime(end)}`;
+  }
+  return runs.map((run) => {
+    const first = days[run.first]!;
+    const last = days[run.last]!;
+    const dayPart = run.first === run.last
+      ? first.label.slice(0, 3)
+      : `${first.label.slice(0, 3)}–${last.label.slice(0, 3)}`;
+    const range = run.start === 0 && run.end === 1440
+      ? '24 h'
+      : `${summaryTime(run.start)}–${summaryTime(run.end)}`;
+    return `${dayPart} ${range}`;
+  }).join(', ');
+}
+
 function initialDays(items: Slot[]): DayState[] {
   return weekdays.map(({ value, label }) => {
     const saved = items.find((item) => item.weekday === value);
@@ -117,9 +155,11 @@ export function AvailabilityEditor({
         </Select>
       </div>
 
+      <p className="text-sm font-medium">{availabilitySummary(days)}</p>
+
       <ul className="space-y-2" aria-label="Disponibilidad semanal">
         {days.map((day) => (
-          <li key={day.value} className="grid gap-2 border-b border-border p-3 sm:grid-cols-[1fr_7rem_7rem] sm:items-center">
+          <li key={day.value} className="grid gap-2 border-b border-hairline p-3 sm:grid-cols-[1fr_7rem_7rem] sm:items-center">
             <div className="flex items-center gap-2">
               <Switch
                 id={`day-${day.value}`}

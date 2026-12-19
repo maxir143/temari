@@ -1,3 +1,5 @@
+import { vocabularyLookup } from '@temari/contracts';
+import { formatDateTime, formatTime } from '../../lib/dates';
 import type { AssistantState, LeadMessage, Stage } from './types';
 
 export const stageLabels: Record<Stage, string> = {
@@ -14,15 +16,27 @@ export const assistantLabels: Record<AssistantState, string> = {
   opted_out: 'Dio de baja',
 };
 
+const takeoverBase = 'Tomaste el control';
+
+export const takeoverLeadCopy = `${takeoverBase}: responde desde tu sistema conectado. El asistente no enviará mensajes hasta que lo reactives.`;
+
+export const takeoverChatCopy = `${takeoverBase} de este lead: el asistente no responderá hasta que lo reactives desde Conversaciones.`;
+
+export const stageActionLabels = {
+  discard: 'Descartar lead',
+  reopen: 'Reabrir lead',
+  book: 'Agendar visita',
+  trashed: 'Lead descartado',
+} as const;
+
+export const appointmentDurationOptions = [30, 60, 90, 120] as const;
+
+export const visitOutcomeLabels: Record<'held' | 'no_show', string> = {
+  held: 'Asistió',
+  no_show: 'No asistió',
+};
+
 const relativeFormatter = new Intl.RelativeTimeFormat('es', { numeric: 'auto', style: 'short' });
-const timeFormatter = new Intl.DateTimeFormat('es', { hour: '2-digit', minute: '2-digit' });
-const dateFormatter = new Intl.DateTimeFormat('es', {
-  weekday: 'long',
-  day: 'numeric',
-  month: 'long',
-  hour: '2-digit',
-  minute: '2-digit',
-});
 
 const units: [Intl.RelativeTimeFormatUnit, number][] = [
   ['year', 365 * 24 * 60 * 60],
@@ -41,19 +55,19 @@ export function relativeTime(iso: string): string {
 }
 
 export function messageTime(iso: string): string {
-  return timeFormatter.format(new Date(iso));
+  return formatTime(iso);
 }
 
 export function appointmentTime(iso: string): string {
-  return dateFormatter.format(new Date(iso));
+  return formatDateTime(iso);
 }
 
-export function channelLabel(channel: string): string {
+export function channelLabel(channel: string): string | null {
   if (channel === 'internal') return 'Conversación interna';
   if (channel === 'whatsapp') return 'WhatsApp';
   if (channel === 'sms') return 'SMS';
   if (channel === 'email') return 'Correo';
-  return channel;
+  return null;
 }
 
 const statusLabels: Record<string, string> = {
@@ -73,9 +87,21 @@ export function statusLabel(message: LeadMessage): string | null {
 export function whoLabel(actorType: string | undefined): string | null {
   if (!actorType) return null;
   if (actorType === 'assistant') return 'Asistente';
-  if (actorType === 'user') return 'Tú';
-  if (actorType === 'system') return 'sistema';
-  if (actorType === 'integration') return 'integración';
-  if (actorType === 'api_key') return 'API';
+  if (actorType === 'user') return 'Usuario';
+  if (actorType === 'system' || actorType === 'api_key') return 'Sistema';
+  if (actorType === 'integration') return 'Integración';
   return null;
+}
+
+export function leadMessageLabel(leadName: string | null | undefined): string {
+  const first = leadName?.trim().split(/\s+/)[0];
+  return first || 'Lead';
+}
+
+export function propertyTypeLabel(value: string, label: (key: string) => string): string {
+  const keys = /^(kind|subtype)\./.test(value) ? [value] : vocabularyLookup(value);
+  const key = keys.find((item) => item.startsWith('subtype.'))
+    ?? keys.find((item) => item.startsWith('kind.'));
+  const resolved = key && label(key) !== key ? label(key) : value;
+  return resolved.charAt(0).toLocaleUpperCase('es') + resolved.slice(1);
 }

@@ -445,6 +445,41 @@ describe('api app', () => {
     });
   });
 
+  it('returns a specific reason when an appointment is booked too soon', async () => {
+    vi.stubEnv('SECRETS_KEY', `${'a'.repeat(43)}=`);
+    const { api_key: key, user_id: userId } = await signup();
+    const headers = { ...json, Authorization: `Bearer ${key}` };
+    const ingested = await app.request('/v1/commands/lead.ingest', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        name: 'Ana',
+        contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+        source: 'api',
+      }),
+    });
+    expect(ingested.status).toBe(200);
+    const lead = (await ingested.json()) as { lead_id: string };
+    const startsAt = new Date(Date.now() + 30 * 60_000).toISOString();
+
+    const res = await app.request('/v1/commands/appointment.book', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        lead_id: lead.lead_id,
+        user_id: userId,
+        starts_at: startsAt,
+      }),
+    });
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: 'invalid_input',
+      reason: 'too soon',
+      issues: [],
+    });
+  });
+
   it('returns a specific reason when an MCP server name is already configured', async () => {
     vi.stubEnv('SECRETS_KEY', `${'a'.repeat(43)}=`);
     const key = (await signup()).api_key;

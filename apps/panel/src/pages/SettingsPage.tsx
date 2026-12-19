@@ -1,17 +1,17 @@
 import { Outlet } from 'react-router';
+import { PageHeader } from '../components/page-header';
 import { SettingsTabs } from '../features/settings/SettingsTabs';
 
 export function SettingsPage() {
   return (
-    <div className="mx-auto max-w-4xl space-y-6">
-      <div className="space-y-1">
-        <h1 className="font-display text-2xl font-normal">Ajustes</h1>
-        <p className="text-sm text-muted-foreground">
-          Conecta tus fuentes, gestiona claves y modelos, define tu disponibilidad y recibe eventos.
-        </p>
+    <div className="mx-auto max-w-6xl space-y-6">
+      <PageHeader title="Ajustes" />
+      <div className="grid grid-cols-[13rem_minmax(0,1fr)] items-start gap-8">
+        <SettingsTabs />
+        <div className="min-w-0">
+          <Outlet />
+        </div>
       </div>
-      <SettingsTabs />
-      <Outlet />
     </div>
   );
 }

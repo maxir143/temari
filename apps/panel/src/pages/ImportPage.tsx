@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { type CsvTarget, type CsvDuplicateStrategy } from '@temari/contracts';
+import { Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { Skeleton } from '../components/loading';
+import { PageHeader } from '../components/page-header';
 import { Badge } from '../components/ui/badge';
 import { Button } from '../components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../components/ui/card';
-import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import {
   Select,
@@ -13,7 +15,6 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../components/ui/select';
-import { cn } from '../lib/utils';
 import {
   fetchCsvFile,
   fetchCsvFiles,
@@ -119,6 +120,7 @@ export function ImportPage() {
   // `undefined` = aún no se pidió otra página; `null` = no hay más filas.
   const [cursor, setCursor] = useState<string | null | undefined>(undefined);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     headingRef.current?.focus();
@@ -372,28 +374,22 @@ export function ImportPage() {
       : null);
 
   const trackedFile = fileQuery.data?.file;
+  const stepIndex = step === 'nothing' ? 1 : STEPS.findIndex((entry) => entry.id === step);
 
   return (
-    <div className="mx-auto max-w-5xl space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="space-y-1">
-          <h1 className="font-display text-2xl font-normal">Importaciones</h1>
-          <p className="text-sm text-muted-foreground">
-            Sube un CSV de leads o propiedades, revisa el mapeo y carga las filas en segundo plano.
-          </p>
-        </div>
-        {view !== 'wizard' && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="outline" size="sm" onClick={() => downloadTemplate('lead')}>
-              Descargar plantilla leads
+    <div className="mx-auto max-w-6xl space-y-6">
+      <PageHeader
+        title="Importaciones"
+        description="Sube un CSV de leads o propiedades, revisa el mapeo y carga las filas en segundo plano."
+        actions={
+          view !== 'wizard' && (
+            <Button onClick={resetWizard}>
+              <Plus aria-hidden />
+              Nueva importación
             </Button>
-            <Button variant="outline" size="sm" onClick={() => downloadTemplate('property')}>
-              Descargar plantilla propiedades
-            </Button>
-            <Button onClick={resetWizard}>Nueva importación</Button>
-          </div>
-        )}
-      </div>
+          )
+        }
+      />
 
       {errorBanner && (
         <p role="alert" className="border border-destructive p-3 text-sm text-destructive">
@@ -418,9 +414,7 @@ export function ImportPage() {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            {filesQuery.isPending && (
-              <div aria-busy="true" aria-label="Cargando importaciones" className="h-16 animate-pulse bg-muted" />
-            )}
+            {filesQuery.isPending && <Skeleton label="Cargando importaciones…" className="h-16" />}
             {filesQuery.isError && (
               <div role="alert" className="space-y-2 text-sm">
                 <p>{importErrorMessage(filesQuery.error, 'No pudimos cargar tus importaciones.')}</p>
@@ -435,30 +429,32 @@ export function ImportPage() {
       )}
 
       {view === 'wizard' && (
-        <ol aria-label="Pasos de la importación" className="flex flex-wrap gap-2 text-sm">
-          {STEPS.map((item, index) => {
-            const active = item.id === step;
-            return (
-              <li
-                key={item.id}
-                aria-current={active ? 'step' : undefined}
-                className={cn(
-                  'flex items-center gap-2 border border-border px-2 py-1 text-muted-foreground',
-                  active && 'border-foreground bg-background font-semibold text-foreground',
-                )}
-              >
-                <span aria-hidden="true" className="font-mono text-xs">{index + 1}</span>
-                {item.label}
-              </li>
-            );
-          })}
-        </ol>
+        <div className="space-y-2">
+          <p className="text-sm font-medium">
+            Paso {stepIndex + 1} de {STEPS.length} ·{' '}
+            {STEPS.find((item) => item.id === step)?.label ?? 'Nada por importar'}
+          </p>
+          <div
+            role="progressbar"
+            aria-valuemin={1}
+            aria-valuemax={STEPS.length}
+            aria-valuenow={stepIndex + 1}
+            aria-valuetext={`Paso ${stepIndex + 1} de ${STEPS.length}: ${STEPS.find((item) => item.id === step)?.label ?? 'Nada por importar'}`}
+            aria-label="Progreso de la importación"
+            className="h-1 w-full bg-muted"
+          >
+            <div
+              className="h-full bg-primary"
+              style={{ width: `${((stepIndex + 1) / STEPS.length) * 100}%` }}
+            />
+          </div>
+        </div>
       )}
 
       {view === 'wizard' && step === 'upload' && (
         <Card className="gap-4">
           <CardHeader>
-            <CardTitle>1. Sube tu archivo</CardTitle>
+            <CardTitle>Sube tu archivo</CardTitle>
             <CardDescription>
               CSV con encabezados en la primera fila. Hasta 5 MB. Las columnas se detectan al subirlo.
             </CardDescription>
@@ -466,20 +462,33 @@ export function ImportPage() {
           <CardContent className="space-y-4">
             <div className="space-y-1">
               <Label htmlFor="csv-file">Archivo CSV</Label>
-              <Input
-                id="csv-file"
-                type="file"
-                accept=".csv,text/csv"
-                disabled={uploadMutation.isPending}
-                aria-invalid={Boolean(fileError)}
-                onChange={(event) => void onFileChange(event)}
-              />
-              {uploadMutation.isPending && (
-                <p className="text-xs text-muted-foreground">Subiendo {fileName || 'el archivo'}…</p>
-              )}
-              {fileName && !uploadMutation.isPending && (
-                <p className="text-xs text-muted-foreground">{fileName}</p>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  ref={fileInputRef}
+                  id="csv-file"
+                  type="file"
+                  accept=".csv,text/csv"
+                  disabled={uploadMutation.isPending}
+                  aria-invalid={Boolean(fileError)}
+                  aria-describedby="csv-file-name"
+                  className="sr-only"
+                  tabIndex={-1}
+                  onChange={(event) => void onFileChange(event)}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={uploadMutation.isPending}
+                  onClick={() => fileInputRef.current?.click()}
+                >
+                  Elegir archivo
+                </Button>
+                <p id="csv-file-name" className="text-xs text-muted-foreground">
+                  {uploadMutation.isPending
+                    ? `Subiendo ${fileName || 'el archivo'}…`
+                    : (fileName || 'Ningún archivo elegido')}
+                </p>
+              </div>
             </div>
 
             <div className="space-y-1">
@@ -498,8 +507,8 @@ export function ImportPage() {
               </p>
             </div>
 
-            <div className="space-y-2 border-t border-border pt-3">
-              <p className="text-sm">¿No tienes archivo? Descarga una plantilla vacía con los campos canónicos.</p>
+            <div className="space-y-2 border-t border-hairline pt-3">
+              <p className="text-sm">¿No tienes archivo? Descarga una plantilla vacía con las columnas que Temari reconoce.</p>
               <div className="flex flex-wrap gap-2">
                 <Button variant="outline" size="sm" onClick={() => downloadTemplate('lead')}>
                   Descargar plantilla leads
@@ -509,6 +518,18 @@ export function ImportPage() {
                 </Button>
               </div>
             </div>
+
+            <div className="flex flex-wrap gap-2 border-t border-hairline pt-3">
+              <Button
+                variant="outline"
+                onClick={() => {
+                  resetWizard();
+                  setView('list');
+                }}
+              >
+                Ver historial
+              </Button>
+            </div>
           </CardContent>
         </Card>
       )}
@@ -516,7 +537,7 @@ export function ImportPage() {
       {view === 'wizard' && step === 'mapping' && (
         <Card className="gap-4">
           <CardHeader>
-            <CardTitle>2. Mapeo de columnas</CardTitle>
+            <CardTitle>Mapeo de columnas</CardTitle>
             <CardDescription>
               {fileName || 'Tu archivo'} · {CATEGORY_LABELS[category].toLowerCase()} ·{' '}
               {columns.length} {columns.length === 1 ? 'columna' : 'columnas'}
@@ -524,7 +545,7 @@ export function ImportPage() {
           </CardHeader>
           <CardContent className="space-y-4">
             {uploaded && uploaded.duplicate_count > 0 && (
-              <p role="status" className="border border-border bg-card p-3 text-sm">
+              <p role="status" className="border border-hairline bg-card p-3 text-sm">
                 {duplicatesLabel(uploaded.duplicate_count)}. Se{' '}
                 {uploaded.row_count === 1
                   ? 'cargará 1 fila nueva'
@@ -533,7 +554,7 @@ export function ImportPage() {
               </p>
             )}
             {provenTemplate ? (
-              <p role="status" className="border border-border bg-card p-3 text-sm">
+              <p role="status" className="border border-hairline bg-card p-3 text-sm">
                 Plantilla probada aplicada: <span className="font-semibold">{provenTemplate}</span>. Las
                 columnas de este archivo coinciden con una plantilla que ya funcionó, así que no hace
                 falta volver a mapear.
@@ -550,7 +571,7 @@ export function ImportPage() {
                     <summary className="cursor-pointer">Ver columnas</summary>
                     <ul className="mt-1 flex flex-wrap gap-1">
                       {unmappedColumns.map((column) => (
-                        <li key={column} className="border border-border px-1 font-mono">
+                        <li key={column} className="border border-hairline px-1 font-mono">
                           {column.trim() === '' ? '(columna sin nombre)' : column}
                         </li>
                       ))}
@@ -634,7 +655,7 @@ export function ImportPage() {
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
-            <p role="status" className="border border-border bg-card p-3 text-sm">
+            <p role="status" className="border border-hairline bg-card p-3 text-sm">
               {duplicatesLabel(uploaded.duplicate_count)}. No hay nada que mapear ni cargar.
             </p>
             <div className="flex flex-wrap gap-2">
@@ -650,7 +671,7 @@ export function ImportPage() {
       {view === 'wizard' && step === 'preview' && (
         <Card className="gap-4">
           <CardHeader>
-            <CardTitle>3. Vista previa</CardTitle>
+            <CardTitle>Vista previa</CardTitle>
             <CardDescription>
               Muestra aleatoria reproducible de {PREVIEW_SIZE} filas. Barajar cambia la semilla;
               desplazar avanza por el archivo.
@@ -719,7 +740,7 @@ export function ImportPage() {
       {view === 'wizard' && step === 'test' && (
         <Card className="gap-4">
           <CardHeader>
-            <CardTitle>4. Prueba la importación</CardTitle>
+            <CardTitle>Prueba la importación</CardTitle>
             <CardDescription>
               El servidor prueba el mapeo completo y guarda el resultado. Sin prueba superada no se
               puede cargar el archivo.
@@ -741,7 +762,7 @@ export function ImportPage() {
 
             {test &&
               (test.duplicates.in_file.length > 0 || test.duplicates.existing.length > 0) && (
-                <div className="space-y-2 border border-border bg-card p-3 text-sm">
+                <div className="space-y-2 border border-hairline bg-card p-3 text-sm">
                   <p role="status">
                     {[
                       test.duplicates.in_file.length > 0
@@ -810,18 +831,18 @@ export function ImportPage() {
                   {test.error_rows.length === 1 ? 'fila con errores' : 'filas con errores'} de mapeo.
                 </p>
                 {test.error_rows.length > 0 && (
-                  <div className="overflow-x-auto border border-border">
+                  <div className="overflow-x-auto border border-hairline">
                     <table className="w-full text-left text-xs">
                       <caption className="sr-only">Filas con errores en la prueba</caption>
                       <thead>
-                        <tr className="border-b border-border">
+                        <tr className="border-b border-hairline">
                           <th scope="col" className="px-2 py-1 font-mono text-[11px] uppercase text-muted-foreground">Fila</th>
                           <th scope="col" className="px-2 py-1 font-mono text-[11px] uppercase text-muted-foreground">Errores</th>
                         </tr>
                       </thead>
                       <tbody>
                         {test.error_rows.slice(0, 20).map((row) => (
-                          <tr key={row.row_index} className="border-b border-border last:border-b-0 align-top">
+                          <tr key={row.row_index} className="border-b border-hairline last:border-b-0 align-top">
                             <th scope="row" className="px-2 py-1 font-mono font-normal text-muted-foreground">
                               {row.row_index}
                             </th>
@@ -865,7 +886,7 @@ export function ImportPage() {
       {view === 'wizard' && step === 'confirm' && (
         <Card className="gap-4">
           <CardHeader>
-            <CardTitle>5. Confirma la carga</CardTitle>
+            <CardTitle>Confirma la carga</CardTitle>
             <CardDescription>
               Las filas se cargan en segundo plano. Las que fallen quedan marcadas y se pueden
               reintentar sin volver a subir el archivo.
@@ -921,7 +942,7 @@ export function ImportPage() {
       {view === 'wizard' && (step === 'progress' || step === 'results') && trackedFile && (
         <Card className="gap-4">
           <CardHeader>
-            <CardTitle>{step === 'progress' ? '6. Cargando filas' : 'Resultado de la carga'}</CardTitle>
+            <CardTitle>{step === 'progress' ? 'Cargando filas' : 'Resultado de la carga'}</CardTitle>
             <CardDescription>
               {trackedFile.name} · <Badge variant={FILE_STATUS_VARIANTS[trackedFile.status]}>
                 {FILE_STATUS_LABELS[trackedFile.status]}
@@ -985,7 +1006,7 @@ export function ImportPage() {
             <CardTitle>{step === 'progress' ? 'Cargando filas' : 'Resultado de la carga'}</CardTitle>
           </CardHeader>
           <CardContent>
-            <p className="text-sm text-muted-foreground">Consultando el estado del archivo…</p>
+            <Skeleton label="Consultando el estado del archivo…" className="h-16" />
           </CardContent>
         </Card>
       )}
@@ -994,16 +1015,14 @@ export function ImportPage() {
         <Card className="gap-4">
           <CardHeader>
             <CardTitle>Detalle del archivo</CardTitle>
-            <CardDescription>
-              {fileQuery.data
-                ? <>{fileQuery.data.file.name} · {CATEGORY_LABELS[fileQuery.data.file.category]}</>
-                : 'Cargando…'}
-            </CardDescription>
+            {fileQuery.data && (
+              <CardDescription>
+                {fileQuery.data.file.name} · {CATEGORY_LABELS[fileQuery.data.file.category]}
+              </CardDescription>
+            )}
           </CardHeader>
           <CardContent className="space-y-4">
-            {fileQuery.isPending && (
-              <div aria-busy="true" aria-label="Cargando el archivo" className="h-16 animate-pulse bg-muted" />
-            )}
+            {fileQuery.isPending && <Skeleton label="Cargando el archivo…" className="h-16" />}
             {fileQuery.isError && (
               <div role="alert" className="space-y-2 text-sm">
                 <p>{importErrorMessage(fileQuery.error, 'No pudimos cargar el archivo.')}</p>

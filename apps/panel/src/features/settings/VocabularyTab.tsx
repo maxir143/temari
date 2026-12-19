@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { localeForCountry, type VocabularyLocale } from '@temari/contracts';
 import { ConfirmDialog } from '../../components/confirm-dialog';
+import { Skeleton } from '../../components/loading';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -44,6 +45,49 @@ function domainOf(key: string): string {
     return `${first}.${parts[1] ?? ''}`;
   }
   return first;
+}
+
+const domainLabels: Record<string, string> = {
+  kind: 'Tipo',
+  use: 'Uso',
+  scope: 'Alcance',
+  spec: 'Especificaciones',
+  charge: 'Cargos',
+  charge_period: 'Periodo de cargo',
+  operation: 'Operación',
+  price_basis: 'Base de precio',
+  rental_period: 'Periodo de renta',
+  includes: 'Incluye',
+  financing: 'Financiamiento',
+  delivery_stage: 'Etapa de entrega',
+  date_precision: 'Precisión de fecha',
+  finish: 'Acabado',
+  entity: 'Entidad',
+};
+
+const subtypeLabels: Record<string, string> = {
+  terrain: 'Terreno',
+  house: 'Casa',
+  building: 'Edificio',
+  unit: 'Unidad',
+};
+
+const specGroupLabels: Record<string, string> = {
+  condition: 'Estado',
+  furnishing: 'Mobiliario',
+  exposure: 'Exposición',
+  energy_rating: 'Certificación energética',
+  emissions_rating: 'Calificación de emisiones',
+  land_tenure: 'Régimen del terreno',
+};
+
+/** Raw key prefix → Spanish heading for the group. */
+function domainLabel(domain: string): string {
+  if (domainLabels[domain]) return domainLabels[domain];
+  const [first, second] = domain.split('.');
+  if (first === 'subtype' && second) return `Subtipo · ${subtypeLabels[second] ?? second}`;
+  if (first === 'spec' && second) return `Especificaciones · ${specGroupLabels[second] ?? second}`;
+  return domain;
 }
 
 function parseAliases(raw: string): string[] {
@@ -101,7 +145,7 @@ export function VocabularyTab() {
   });
 
   if (account.isPending) {
-    return <div aria-busy="true" className="h-48 animate-pulse bg-muted" />;
+    return <Skeleton label="Cargando tu cuenta…" className="h-48" />;
   }
   if (account.isError) {
     return (
@@ -128,12 +172,15 @@ export function VocabularyTab() {
   const error = save.error ?? reset.error;
 
   return (
-    <div className="space-y-4">
-      <p className="max-w-prose text-sm text-muted-foreground">
-        Las llaves son estables: solo cambias las palabras (etiqueta, plural y alias), nunca las llaves.
-      </p>
+    <section aria-labelledby="vocabulario-title" className="border-t border-foreground pt-4 space-y-4">
+      <div>
+        <h2 id="vocabulario-title" className="text-base font-semibold">Vocabulario</h2>
+        <p className="max-w-prose text-sm text-muted-foreground">
+          Puedes cambiar las palabras (etiqueta, plural y alias). Las claves internas no cambian.
+        </p>
+      </div>
 
-      <div className="flex flex-wrap items-end gap-3">
+      <div className="sticky top-0 z-10 flex flex-wrap items-end gap-3 border-b border-hairline bg-card pb-3 pt-1">
         <div className="grid gap-1.5">
           <Label htmlFor="vocabulary-locale">Idioma</Label>
           <Select
@@ -156,14 +203,14 @@ export function VocabularyTab() {
             id="vocabulary-search"
             className="w-64"
             autoComplete="off"
-            placeholder="Llave, etiqueta o alias"
+            placeholder="Etiqueta o alias"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
           />
         </div>
       </div>
 
-      {vocabulary.isPending && <div aria-busy="true" className="h-64 animate-pulse bg-muted" />}
+      {vocabulary.isPending && <Skeleton label="Cargando el vocabulario…" className="h-64" />}
       {vocabulary.isError && (
         <p role="alert" className="text-sm text-destructive">
           {friendlyError(vocabulary.error, 'No pudimos cargar el vocabulario.')}
@@ -177,11 +224,11 @@ export function VocabularyTab() {
       )}
 
       {vocabulary.data && [...groups.entries()].map(([domain, items]) => (
-        <section key={domain} aria-label={domain} className="space-y-1">
-          <h3 className="font-mono text-xs uppercase tracking-[0.06em] text-muted-foreground">
-            {domain}
+        <section key={domain} aria-label={domainLabel(domain)} className="space-y-1">
+          <h3 className="text-sm font-semibold">
+            {domainLabel(domain)}
           </h3>
-          <div className="divide-y divide-border border border-border">
+          <div className="divide-y divide-hairline border border-hairline">
             {items.map((entry) => (
               <VocabularyRow
                 key={entry.key}
@@ -211,7 +258,7 @@ export function VocabularyTab() {
         destructive
         onConfirm={() => resetTarget && reset.mutate(resetTarget.key)}
       />
-    </div>
+    </section>
   );
 }
 
@@ -235,6 +282,7 @@ function VocabularyRow({
   if (draft) {
     return (
       <div className="space-y-2 bg-muted/40 p-3">
+        <p className="font-mono text-xs text-muted-foreground">{entry.key}</p>
         <div className="grid gap-2 sm:grid-cols-3">
           <div className="grid gap-1.5">
             <Label htmlFor={`label-${entry.key}`}>Etiqueta</Label>
@@ -284,7 +332,6 @@ function VocabularyRow({
 
   return (
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 p-3">
-      <code className="font-mono text-xs text-muted-foreground">{entry.key}</code>
       <div className="min-w-0 flex-1">
         <span className="text-sm font-medium">{entry.label}</span>
         {entry.plural && (

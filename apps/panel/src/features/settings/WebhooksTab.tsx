@@ -1,10 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
+import { Skeleton } from '../../components/loading';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
 import { Dialog } from '../../components/ui/dialog';
 import { command } from '../../lib/api';
+import { formatDate } from '../../lib/dates';
 import { ConfirmDialog } from '../../components/confirm-dialog';
 import { CopyButton } from './CopyButton';
 import { WEBHOOK_FORBIDDEN, webhookErrorMessage } from './errors';
@@ -27,16 +29,19 @@ export function WebhooksTab() {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsKeys.webhooks }),
   });
 
-  if (isPending) return <div aria-busy="true" className="h-48 animate-pulse bg-muted" />;
+  if (isPending) return <Skeleton label="Cargando webhooks…" className="h-48" />;
 
   if (isForbidden(error)) {
     return (
-      <div className="space-y-4">
-        <p className="text-sm text-muted-foreground">
-          Recibe copias firmadas de los eventos de tu cuenta en tu propio sistema.
-        </p>
+      <section aria-labelledby="webhooks-title" className="border-t border-foreground pt-4 space-y-4">
+        <div>
+          <h2 id="webhooks-title" className="text-base font-semibold">Webhooks</h2>
+          <p className="text-sm text-muted-foreground">
+            Recibe copias firmadas de los eventos de tu cuenta en tu propio sistema.
+          </p>
+        </div>
         <p role="alert" className="text-sm text-destructive">{WEBHOOK_FORBIDDEN}</p>
-      </div>
+      </section>
     );
   }
 
@@ -46,17 +51,20 @@ export function WebhooksTab() {
     : null;
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
-          Recibe copias firmadas de los eventos de tu cuenta en tu propio sistema.
-        </p>
+    <section aria-labelledby="webhooks-title" className="border-t border-foreground pt-4 space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 id="webhooks-title" className="text-base font-semibold">Webhooks</h2>
+          <p className="text-sm text-muted-foreground">
+            Recibe copias firmadas de los eventos de tu cuenta en tu propio sistema.
+          </p>
+        </div>
         <Button size="sm" onClick={() => setDialogOpen(true)}>Nuevo webhook</Button>
       </div>
 
       {forbidden && <p role="alert" className="text-sm text-destructive">{WEBHOOK_FORBIDDEN}</p>}
       {!forbidden && loadError && (
-        <div role="alert" className="space-y-3 border border-border p-6 text-sm">
+        <div role="alert" className="space-y-3 border border-hairline p-6 text-sm">
           <p>{loadError}</p>
           <Button variant="outline" size="sm" onClick={() => void refetch()}>Reintentar</Button>
         </div>
@@ -71,7 +79,7 @@ export function WebhooksTab() {
       )}
 
       {secret && (
-        <Card className="gap-3 border border-border bg-card">
+        <Card className="gap-3 border border-hairline bg-card">
           <CardHeader>
             <CardTitle className="text-sm font-semibold">Tu webhook está listo</CardTitle>
             <CardDescription>Guarda este secreto: no lo volverás a ver.</CardDescription>
@@ -80,7 +88,7 @@ export function WebhooksTab() {
             <div className="space-y-1">
               <p className="text-xs font-medium text-muted-foreground">Secreto</p>
               <div className="flex flex-wrap items-center gap-2">
-                <code className="min-w-0 flex-1 break-all border border-border bg-card px-1 font-mono text-xs">{secret}</code>
+                <code className="min-w-0 flex-1 break-all border border-hairline bg-card px-1 font-mono text-xs">{secret}</code>
                 <CopyButton value={secret} label="secreto" />
               </div>
             </div>
@@ -89,9 +97,9 @@ export function WebhooksTab() {
                 Cómo verificar la firma
               </summary>
               <p className="mt-2 text-muted-foreground">
-                Temari usa Standard Webhooks. Envía las cabeceras <code className="border border-border bg-card px-1 font-mono text-xs">webhook-id</code>,
-                {' '}<code className="border border-border bg-card px-1 font-mono text-xs">webhook-timestamp</code> y <code className="border border-border bg-card px-1 font-mono text-xs">webhook-signature: v1,&lt;firma&gt;</code>.
-                La firma es un HMAC-SHA256 aplicado a <code className="border border-border bg-card px-1 font-mono text-xs">id.timestamp.cuerpo</code>. Verifícala antes de procesar el evento.
+                Temari usa Standard Webhooks. Envía las cabeceras <code className="border border-hairline bg-card px-1 font-mono text-xs">webhook-id</code>,
+                {' '}<code className="border border-hairline bg-card px-1 font-mono text-xs">webhook-timestamp</code> y <code className="border border-hairline bg-card px-1 font-mono text-xs">webhook-signature: v1,&lt;firma&gt;</code>.
+                La firma es un HMAC-SHA256 aplicado a <code className="border border-hairline bg-card px-1 font-mono text-xs">id.timestamp.cuerpo</code>. Verifícala antes de procesar el evento.
               </p>
             </details>
             <Button variant="outline" size="sm" onClick={() => { resetCreate.current(); setSecret(null); }}>Listo</Button>
@@ -100,9 +108,10 @@ export function WebhooksTab() {
       )}
 
       {data && data.items.length === 0 && !loadError && (
-        <Card className="gap-2 py-10 text-center">
-          <CardDescription>Aún no tienes webhooks. Crea uno para empezar a recibir eventos.</CardDescription>
-        </Card>
+        <p className="text-sm text-muted-foreground">
+          Aún no tienes webhooks. Crea uno para recibir eventos firmados de leads, citas,
+          mensajes, bajas, propiedades, proyectos y del sistema.
+        </p>
       )}
       {data && data.items.length > 0 && (
         <ul className="space-y-3" aria-label="Webhooks">
@@ -114,7 +123,7 @@ export function WebhooksTab() {
                     <div className="min-w-0 space-y-1">
                       <CardTitle className="break-all font-mono text-xs">{item.url}</CardTitle>
                       <CardDescription>
-                        Creado el {new Date(item.created_at).toLocaleDateString('es')}
+                        Creado el {formatDate(item.created_at)}
                       </CardDescription>
                     </div>
                     <Badge variant={item.status === 'active' ? 'default' : 'secondary'} className={item.status === 'active' ? 'text-green' : undefined}>
@@ -169,6 +178,6 @@ export function WebhooksTab() {
         destructive
         onConfirm={() => { if (target) remove.mutate(target.id); }}
       />
-    </div>
+    </section>
   );
 }

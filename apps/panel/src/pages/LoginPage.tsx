@@ -90,9 +90,40 @@ export function LoginPage() {
     }
   }
 
-  function submit(event: FormEvent, action: () => void) {
+  function submitEmail(event: FormEvent) {
     event.preventDefault();
-    action();
+    const trimmed = email.trim();
+    if (!trimmed) {
+      setError('Escribe tu correo.');
+      return;
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+      setError('Revisa el formato del correo.');
+      return;
+    }
+    void sendCode();
+  }
+
+  function submitCode(event: FormEvent) {
+    event.preventDefault();
+    if (!code.trim()) {
+      setError('Escribe el código.');
+      return;
+    }
+    if (!/^\d{6}$/.test(code)) {
+      setError('El código debe tener 6 dígitos.');
+      return;
+    }
+    void verify();
+  }
+
+  function submitAccount(event: FormEvent) {
+    event.preventDefault();
+    if (!name.trim()) {
+      setError('Escribe el nombre de la inmobiliaria.');
+      return;
+    }
+    void verify({ account: { name, country, timezone } });
   }
 
   return (
@@ -105,7 +136,7 @@ export function LoginPage() {
           </h1>
           <p className="text-sm text-muted-foreground">Tu bandeja de leads</p>
         </div>
-        <Card className="gap-4 border border-foreground bg-card py-5 outline outline-1 outline-border -outline-offset-[5px]">
+        <Card className="gap-4 border border-foreground bg-card py-5 outline outline-1 outline-hairline -outline-offset-[5px]">
           <CardHeader className="px-5">
             <CardTitle className="text-lg">{titles[step]}</CardTitle>
             <CardDescription>
@@ -118,7 +149,7 @@ export function LoginPage() {
           </CardHeader>
           <CardContent className="px-5">
             {step === 'email' && (
-              <form className="space-y-4" onSubmit={(event) => submit(event, () => void sendCode())}>
+              <form className="space-y-4" onSubmit={submitEmail} noValidate>
                 <div className="space-y-2">
                   <Label htmlFor="email">Correo electrónico</Label>
                   <Input
@@ -140,7 +171,7 @@ export function LoginPage() {
             )}
 
             {step === 'code' && (
-              <form className="space-y-4" onSubmit={(event) => submit(event, () => void verify())}>
+              <form className="space-y-4" onSubmit={submitCode} noValidate>
                 <div className="space-y-2">
                   <Label htmlFor="code">Código de 6 dígitos</Label>
                   <Input
@@ -152,30 +183,45 @@ export function LoginPage() {
                     required
                     value={code}
                     onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))}
-                    placeholder="000000"
-                    className="font-mono tracking-[0.3em]"
+                    placeholder="••••••"
+                    className="font-mono tracking-[0.3em] placeholder:text-muted-foreground/60"
                     aria-invalid={Boolean(error)}
                     aria-describedby={error ? 'login-error' : undefined}
                   />
+                  {code.length !== 6 && (
+                    <p className="text-xs text-muted-foreground">Escribe los 6 dígitos del código.</p>
+                  )}
+                  <p className="text-xs text-muted-foreground">
+                    ¿No llegó? Revisa spam. Máximo 3 códigos cada 10 min.
+                  </p>
                 </div>
                 <Button type="submit" className="w-full" disabled={busy || code.length !== 6}>
                   {busy ? 'Verificando…' : 'Entrar'}
                 </Button>
-                <Button type="button" variant="link" className="w-full" disabled={busy} onClick={() => void sendCode()}>
-                  Reenviar código
-                </Button>
+                <div className="flex items-center gap-2">
+                  <Button type="button" variant="link" className="flex-1" disabled={busy} onClick={() => void sendCode()}>
+                    Reenviar código
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="link"
+                    className="flex-1"
+                    disabled={busy}
+                    onClick={() => {
+                      setStep('email');
+                      setCode('');
+                      setError(null);
+                      setRequestFailed(false);
+                    }}
+                  >
+                    Usar otro correo
+                  </Button>
+                </div>
               </form>
             )}
 
             {step === 'account' && (
-              <form
-                className="space-y-4"
-                onSubmit={(event) =>
-                  submit(event, () =>
-                    void verify({ account: { name, country, timezone } }),
-                  )
-                }
-              >
+              <form className="space-y-4" onSubmit={submitAccount} noValidate>
                 <div className="space-y-2">
                   <Label htmlFor="account-name">Nombre de la inmobiliaria</Label>
                   <Input

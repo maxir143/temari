@@ -1,26 +1,38 @@
 import { NavLink } from 'react-router';
-import { navDomains } from '../../lib/nav';
+import { settingsGroups } from '../../lib/nav';
 import { cn } from '../../lib/utils';
-
-const tabs = navDomains.find((d) => d.to === '/ajustes')?.children ?? [];
 
 export function SettingsTabs() {
   return (
-    <nav aria-label="Secciones de ajustes" className="flex gap-1 overflow-x-auto overflow-y-hidden border-b border-border">
-      {tabs.map(({ to, label }) => (
-        <NavLink
-          key={to}
-          to={to}
-          className={({ isActive }) => cn(
-            '-mb-px shrink-0 border-b-2 px-3 py-2 text-sm text-muted-foreground transition-colors duration-[120ms] ease-out hover:text-foreground',
-            isActive
-              ? 'border-brass font-semibold text-foreground'
-              : 'border-transparent',
-          )}
-        >
-          {label}
-        </NavLink>
-      ))}
+    <nav aria-label="Secciones de ajustes" className="sticky top-0 flex flex-col gap-4 self-start">
+      {settingsGroups.map((group) => {
+        const labelId = `grupo-${group.label.toLowerCase()}`;
+        return (
+          <div key={group.label} className="flex flex-col gap-1">
+            <h2
+              id={labelId}
+              className="px-3 font-mono text-[11px] uppercase tracking-[0.06em] text-muted-foreground"
+            >
+              {group.label}
+            </h2>
+            <ul aria-labelledby={labelId} className="flex flex-col gap-0.5">
+              {group.tabs.map(({ to, label }) => (
+                <li key={to}>
+                  <NavLink
+                    to={to}
+                    className={({ isActive }) => cn(
+                      'block border border-transparent px-3 py-2 text-sm text-muted-foreground transition-colors duration-[120ms] ease-out hover:bg-accent hover:text-foreground',
+                      isActive && 'border-hairline bg-background font-semibold text-foreground hover:bg-background',
+                    )}
+                  >
+                    {label}
+                  </NavLink>
+                </li>
+              ))}
+            </ul>
+          </div>
+        );
+      })}
     </nav>
   );
 }

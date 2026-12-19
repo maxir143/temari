@@ -45,6 +45,22 @@ export const navDomains: NavDomain[] = [
   },
 ];
 
+// Grupos de Ajustes: única definición compartida por la nav de Ajustes y el drawer.
+const ajustesChildren = navDomains.find((d) => d.to === '/ajustes')?.children ?? [];
+
+export const settingsGroups = [
+  { label: 'Conexión', items: ['Conectar', 'Claves y modelos', 'Agente', 'Webhooks'] },
+  { label: 'Asistente', items: ['Asistente', 'Disponibilidad', 'Conocimiento', 'Vocabulario'] },
+  { label: 'Cuenta', items: ['Cuenta', 'Registros bloqueados'] },
+].map((group) => ({
+  ...group,
+  tabs: group.items.map((label) => {
+    const tab = ajustesChildren.find((item) => item.label === label);
+    if (!tab) throw new Error(`Unknown settings section: ${label}`);
+    return tab;
+  }),
+}));
+
 export function isDomainPath(domain: string, pathname: string): boolean {
   return pathname === domain || pathname.startsWith(`${domain}/`);
 }

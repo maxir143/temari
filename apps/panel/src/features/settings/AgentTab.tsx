@@ -1,15 +1,16 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { apikeyList } from '@temari/contracts';
-import { Check, Circle } from 'lucide-react';
 import { useState } from 'react';
 import type { z } from 'zod';
 import { Link } from 'react-router';
 import { ConfirmDialog } from '../../components/confirm-dialog';
+import { Skeleton } from '../../components/loading';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
 import { API_URL } from '../../config';
 import { command, query } from '../../lib/api';
+import { formatDate } from '../../lib/dates';
 import { CopyButton } from './CopyButton';
 import { isForbidden, settingsKeys } from './keys';
 
@@ -20,10 +21,6 @@ function connectCommand(apiKey: string): string {
   return `claude mcp add temari --transport http ${API_URL}/v1/mcp --header "Authorization: Bearer ${apiKey}"`;
 }
 
-function formatDate(value: string | null): string {
-  return value ? new Date(value).toLocaleDateString('es') : '—';
-}
-
 function keyState(key: AgentKey): { label: string; variant: 'default' | 'secondary' | 'destructive' } {
   if (key.revoked_at) return { label: 'Revocada', variant: 'destructive' };
   if (key.expires_at && new Date(key.expires_at).getTime() < Date.now()) {
@@ -32,10 +29,26 @@ function keyState(key: AgentKey): { label: string; variant: 'default' | 'seconda
   return { label: 'Activa', variant: 'default' };
 }
 
-function kindLabel(kind: AgentKey['kind']): { title: string; hint: string } {
-  return kind === 'setup'
-    ? { title: 'Temporal (configuración)', hint: 'Temporal: 24 h, para configuración inicial' }
-    : { title: 'Permanente', hint: 'Permanente: para uso continuo de tu agente' };
+function isPanelSession(key: AgentKey): boolean {
+  return key.kind === 'permanent' && key.expires_at !== null;
+}
+
+function isActiveSession(key: AgentKey): boolean {
+  return isPanelSession(key) && !key.revoked_at
+    && !(key.expires_at && new Date(key.expires_at).getTime() < Date.now());
+}
+
+function keyLabel(key: AgentKey): { title: string; hint: string } {
+  if (key.kind === 'setup') {
+    return { title: 'Temporal (configuración)', hint: '24 h, para configuración inicial' };
+  }
+  if (isPanelSession(key)) {
+    return {
+      title: 'Sesión del panel',
+      hint: 'Se crea al iniciar sesión en el panel y caduca sola.',
+    };
+  }
+  return { title: key.name || 'Clave permanente', hint: 'Para uso continuo de tu agente' };
 }
 
 /** One-time key reveal: the secret plus the copy-paste connect command. */
@@ -52,7 +65,7 @@ function KeyReveal({
 }) {
   const line = connectCommand(apiKey);
   return (
-    <Card className="gap-3 border border-border bg-card">
+    <Card className="gap-3 border border-hairline bg-card">
       <CardHeader>
         <CardTitle className="text-sm font-semibold">{title}</CardTitle>
         <CardDescription>{description}</CardDescription>
@@ -64,13 +77,13 @@ function KeyReveal({
         <div className="space-y-1">
           <p className="text-xs font-medium text-muted-foreground">Clave</p>
           <div className="flex flex-wrap items-center gap-2">
-            <code className="min-w-0 flex-1 break-all border border-border bg-card px-1 font-mono text-xs">{apiKey}</code>
+            <code className="min-w-0 flex-1 break-all border border-hairline bg-card px-1 font-mono text-xs">{apiKey}</code>
             <CopyButton value={apiKey} label="clave" />
           </div>
         </div>
         <div className="space-y-1">
           <p className="text-xs font-medium text-muted-foreground">Conecta tu agente</p>
-          <pre className="overflow-x-auto border border-border bg-card p-2 font-mono text-xs">{line}</pre>
+          <pre className="overflow-x-auto border border-hairline bg-card p-2 font-mono text-xs">{line}</pre>
           <CopyButton value={line} label="comando" />
         </div>
         <Button variant="outline" size="sm" onClick={onDone}>Listo</Button>
@@ -85,18 +98,11 @@ export function AgentTab() {
     queryKey: settingsKeys.agentKeys,
     queryFn: () => query('apikey.list', {}),
   });
-  const status = useQuery({
-    queryKey: settingsKeys.setupStatus,
-    queryFn: () => query('setup.status', {}),
-  });
   const [issued, setIssued] = useState<{ api_key: string; expires_at: string } | null>(null);
   const [exchanged, setExchanged] = useState<string | null>(null);
   const [target, setTarget] = useState<AgentKey | null>(null);
 
-  const refresh = () => Promise.all([
-    queryClient.invalidateQueries({ queryKey: settingsKeys.agentKeys }),
-    queryClient.invalidateQueries({ queryKey: settingsKeys.setupStatus }),
-  ]);
+  const refresh = () => queryClient.invalidateQueries({ queryKey: settingsKeys.agentKeys });
 
   const issue = useMutation({
     mutationFn: () => command('apikey.setup_issue', {}),
@@ -116,32 +122,87 @@ export function AgentTab() {
     },
   });
 
-  if (keys.isPending) return <div aria-busy="true" className="h-48 animate-pulse bg-muted" />;
+  if (keys.isPending) return <Skeleton label="Cargando claves de agente…" className="h-48" />;
 
-  const items = (keys.data?.items ?? []).slice().sort(
+  const allItems = (keys.data?.items ?? []).slice().sort(
     (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime(),
   );
+  const items = allItems.filter((key) => !isPanelSession(key));
+  const panelSessions = allItems.filter(isPanelSession);
+  const activeSessions = panelSessions.filter(isActiveSession);
   const error = issue.error ?? exchange.error;
+
+  const renderKey = (key: AgentKey) => {
+    const state = keyState(key);
+    const kind = keyLabel(key);
+    return (
+      <li key={key.api_key_id} className="p-3">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-semibold">{kind.title}</h3>
+              <Badge variant={state.variant} className={state.variant === 'default' ? 'text-green' : undefined}>
+                {state.label}
+              </Badge>
+            </div>
+            <p className="text-xs text-muted-foreground">{kind.hint}</p>
+            <dl className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-muted-foreground">
+              <div className="flex gap-1">
+                <dt>Prefijo</dt>
+                <dd className="font-mono text-foreground">{key.prefix}…</dd>
+              </div>
+              <div className="flex gap-1">
+                <dt>Creada</dt>
+                <dd className="text-foreground">{key.created_at ? formatDate(key.created_at) : '—'}</dd>
+              </div>
+              <div className="flex gap-1">
+                <dt>Caduca:</dt>
+                <dd className="text-foreground">{key.expires_at ? formatDate(key.expires_at) : 'nunca'}</dd>
+              </div>
+              <div className="flex gap-1">
+                <dt>Nombre</dt>
+                <dd className="text-foreground">{key.name}</dd>
+              </div>
+            </dl>
+          </div>
+          {key.kind === 'setup' && !key.revoked_at && (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={exchange.isPending}
+              onClick={() => setTarget(key)}
+            >
+              Canjear
+            </Button>
+          )}
+        </div>
+      </li>
+    );
+  };
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <p className="max-w-prose text-sm text-muted-foreground">
-          Tu agente se conecta a Temari por MCP con una clave de agente. Genera una temporal,
-          conéctalo y luego canjéala aquí por una permanente.
-        </p>
-        <Button size="sm" disabled={issue.isPending} onClick={() => issue.mutate()}>
-          {issue.isPending ? 'Generando…' : 'Generar clave de agente (temporal)'}
-        </Button>
-      </div>
+      <section aria-labelledby="agente-claves-title" className="border-t border-foreground pt-4 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 id="agente-claves-title" className="text-base font-semibold">Claves de agente</h2>
+            <p className="max-w-prose text-sm text-muted-foreground">
+              Tu agente se conecta a Temari por MCP con una clave de agente. La clave nueva es
+              temporal (24 h): conéctalo y luego canjéala aquí por una permanente.
+            </p>
+          </div>
+          <Button size="sm" disabled={issue.isPending} onClick={() => issue.mutate()}>
+            {issue.isPending ? 'Generando…' : 'Nueva clave de agente'}
+          </Button>
+        </div>
 
-      {error && (
+        {error && (
         <p role="alert" className="text-sm text-destructive">
           No pudimos completar la operación. Inténtalo de nuevo.
         </p>
       )}
       {keys.isError && (
-        <div role="alert" className="space-y-3 border border-border p-6 text-sm">
+        <div role="alert" className="space-y-3 border border-hairline p-6 text-sm">
           <p>
             {isForbidden(keys.error)
               ? 'Solo el dueño o un admin puede gestionar claves de agente.'
@@ -169,98 +230,42 @@ export function AgentTab() {
         />
       )}
 
-      {status.data && status.data.steps.length > 0 && (
-        <section aria-labelledby="pasos-title" className="border-t border-border pt-4">
-          <h2 id="pasos-title" className="text-base font-semibold">Pasos de configuración</h2>
-          <ul className="mt-3 space-y-2">
-            {status.data.steps.map((step) => (
-              <li key={step.key} className="flex items-start gap-2 text-sm">
-                {step.done
-                  ? <Check aria-label="Completado" className="mt-0.5 size-4 shrink-0 text-green" />
-                  : <Circle aria-label="Pendiente" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />}
-                <span className="min-w-0 flex-1">
-                  <span className={step.done ? 'text-muted-foreground line-through' : undefined}>
-                    {step.hint}
-                  </span>
-                  {!step.done && step.human_action && (
-                    <>
-                      {' '}
-                      <Link to={step.human_action} className="text-primary underline underline-offset-4">
-                        Ir al panel
-                      </Link>
-                    </>
-                  )}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <p className="text-sm text-muted-foreground">
+        ¿Primera vez?{' '}
+        <Link to="/ajustes/conectar" className="text-primary underline underline-offset-4">
+          Ver pasos en Conectar
+        </Link>
+      </p>
 
       {items.length === 0 && !keys.isError && (
         <Card className="gap-2 py-10 text-center">
           <CardDescription>
-            Genera una clave temporal, conecta tu agente por MCP y canjéala aquí por una clave
+            Crea una nueva clave temporal, conecta tu agente por MCP y canjéala aquí por una clave
             permanente. Mientras tanto tu agente solo puede completar la configuración inicial.
           </CardDescription>
         </Card>
       )}
 
       {items.length > 0 && (
-        <ul className="space-y-3" aria-label="Claves de agente">
-          {items.map((key) => {
-            const state = keyState(key);
-            const kind = kindLabel(key.kind);
-            return (
-              <li key={key.api_key_id}>
-                <Card className="gap-3">
-                  <CardHeader>
-                    <div className="flex flex-wrap items-start justify-between gap-3">
-                      <div className="min-w-0 space-y-1">
-                        <CardTitle className="text-sm font-semibold">{kind.title}</CardTitle>
-                        <CardDescription>{kind.hint}</CardDescription>
-                      </div>
-                      <Badge variant={state.variant} className={state.variant === 'default' ? 'text-green' : undefined}>
-                        {state.label}
-                      </Badge>
-                    </div>
-                  </CardHeader>
-                  <CardContent className="flex flex-wrap items-end justify-between gap-3">
-                    <dl className="flex flex-wrap gap-x-6 gap-y-1 text-xs text-muted-foreground">
-                      <div className="flex gap-1">
-                        <dt>Prefijo</dt>
-                        <dd className="font-mono text-foreground">{key.prefix}…</dd>
-                      </div>
-                      <div className="flex gap-1">
-                        <dt>Creada</dt>
-                        <dd className="text-foreground">{formatDate(key.created_at)}</dd>
-                      </div>
-                      <div className="flex gap-1">
-                        <dt>Caduca</dt>
-                        <dd className="text-foreground">{formatDate(key.expires_at)}</dd>
-                      </div>
-                      <div className="flex gap-1">
-                        <dt>Nombre</dt>
-                        <dd className="text-foreground">{key.name}</dd>
-                      </div>
-                    </dl>
-                    {key.kind === 'setup' && !key.revoked_at && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={exchange.isPending}
-                        onClick={() => setTarget(key)}
-                      >
-                        Canjear
-                      </Button>
-                    )}
-                  </CardContent>
-                </Card>
-              </li>
-            );
-          })}
+        <ul className="divide-y divide-hairline border border-hairline" aria-label="Claves de agente">
+          {items.map(renderKey)}
         </ul>
       )}
+
+      {panelSessions.length > 0 && (
+        <details className="border-t border-hairline pt-4">
+          <summary className="cursor-pointer text-sm font-semibold">
+            Sesiones del panel ({activeSessions.length} {activeSessions.length === 1 ? 'activa' : 'activas'})
+          </summary>
+          <p className="mt-2 text-xs text-muted-foreground">
+            Cada inicio de sesión en el panel crea una. Caducan solas.
+          </p>
+          <ul className="mt-3 divide-y divide-hairline border border-hairline" aria-label="Sesiones del panel">
+            {activeSessions.map(renderKey)}
+          </ul>
+        </details>
+      )}
+      </section>
 
       <ConfirmDialog
         open={target !== null}

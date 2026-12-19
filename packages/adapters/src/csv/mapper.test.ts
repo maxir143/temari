@@ -265,7 +265,7 @@ describe('csvSourceMapper', () => {
     // MX feeds list "Bodega" as a warehouse: the bare word resolves to building/warehouse only.
     expect(kindOf('bodega')).toBe('building');
     expect(() => csvSourceMapper({ row_index: 1, target: 'property', values: { name: 'X', kind: 'zeppelin' } }))
-      .toThrow('unknown property kind');
+      .toThrow('Tipo de propiedad desconocido: "zeppelin"');
   });
 
   it('resolves Bodega to building/warehouse and Bodega individual to unit/storage', () => {
@@ -348,8 +348,21 @@ describe('csvSourceMapper', () => {
 
   it('throws only for a structurally impossible property row', () => {
     expect(() => csvSourceMapper({ row_index: 1, target: 'property', values: { name: 'X' } }))
-      .toThrow('unknown property kind');
+      .toThrow('Tipo de propiedad desconocido: ""');
     expect(() => csvSourceMapper({ row_index: 1, target: 'property', values: { kind: 'casa' } }))
-      .toThrow('no property name');
+      .toThrow('Falta el nombre de la propiedad');
+  });
+
+  it('names the Spanish operation label when the currency is missing', () => {
+    expect(() => csvSourceMapper({
+      row_index: 1,
+      target: 'property',
+      values: { name: 'X', kind: 'casa', financials: { sale: { price: 100, currency: 'MX' } } },
+    })).toThrow('La operación venta necesita una moneda de 3 letras (por ejemplo MXN)');
+    expect(() => csvSourceMapper({
+      row_index: 1,
+      target: 'property',
+      values: { name: 'X', kind: 'casa', financials: { rental: { price: 100 } } },
+    })).toThrow('La operación renta necesita una moneda de 3 letras (por ejemplo MXN)');
   });
 });

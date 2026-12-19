@@ -7,6 +7,7 @@ import {
   csvFileStart,
   csvFileTest,
   csvFileUpload,
+  csvRowRefusals,
   csvTransformPreview,
   suggestCsvMapping,
   type CsvFileStatus,
@@ -311,6 +312,13 @@ async function testRows(
   for (const { row, row_index: rowIndex } of picked) {
     const result = applyMapping(row, mapping, category);
     const errors = [...missing, ...result.errors];
+    for (const refusal of csvRowRefusals(category, result.values)) {
+      if (refusal === 'sin teléfono ni correo'
+        && !mapped.has('contacts.phone') && !mapped.has('contacts.email')) continue;
+      if (refusal === 'Falta el nombre de la propiedad' && !mapped.has('name')) continue;
+      if (refusal.startsWith('Tipo de propiedad') && !mapped.has('kind')) continue;
+      errors.push(refusal);
+    }
     if (errors.length > 0) errorRows.push({ row_index: rowIndex, errors });
     values.push({ row_index: rowIndex, values: result.values });
     for (const field of mapping.fields) {

@@ -1,6 +1,5 @@
-import { Mail, MessageCircle, MessageSquare } from 'lucide-react';
 import { AssistantAvatar, type AvatarMood } from './AssistantAvatar';
-import { channelLabel, messageTime, statusLabel, whoLabel } from './labels';
+import { leadMessageLabel, messageTime, statusLabel, whoLabel } from './labels';
 import type { LeadMessage } from './types';
 
 function messageMood(message: LeadMessage): AvatarMood {
@@ -9,20 +8,17 @@ function messageMood(message: LeadMessage): AvatarMood {
   return 'ready';
 }
 
-function ChannelIcon({ channel }: { channel: string }) {
-  const Icon = channel === 'email' ? Mail : channel === 'sms' ? MessageSquare : MessageCircle;
-  return <Icon className="size-3" aria-hidden="true" />;
-}
-
 export function MessageBubble({
   message,
-  channel,
+  leadName,
+  showStatus = true,
 }: {
   message: LeadMessage;
-  channel: string;
+  leadName?: string | null;
+  showStatus?: boolean;
 }) {
   const outbound = message.direction === 'outbound';
-  const who = whoLabel(message.actor_type);
+  const who = outbound ? whoLabel(message.actor_type) : leadMessageLabel(leadName);
   const status = statusLabel(message);
 
   return (
@@ -31,18 +27,16 @@ export function MessageBubble({
         className={`max-w-[85%] border px-3 py-2 text-sm ${
           outbound
             ? message.actor_type === 'assistant'
-              ? 'border-border bg-green-wash'
+              ? 'border-hairline bg-green-wash'
               : 'border-input bg-card'
-            : 'border-border bg-background'
+            : 'border-hairline bg-background'
         }`}
       >
         <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 font-mono text-[11px] uppercase tracking-[0.06em] text-muted-foreground">
           {outbound && message.actor_type === 'assistant' && (
             <AssistantAvatar mood={messageMood(message)} className="size-4" />
           )}
-          <ChannelIcon channel={channel} />
-          <span>{channel ? channelLabel(channel) : 'Canal desconocido'}</span>
-          {who && <span>· {who}</span>}
+          {who && <span>{who}</span>}
           <time dateTime={message.created_at}>{messageTime(message.created_at)}</time>
         </div>
         {message.body ? (
@@ -50,7 +44,9 @@ export function MessageBubble({
         ) : (
           <p className="mt-1 text-xs italic text-muted-foreground">Mensaje sin texto</p>
         )}
-        {status && <p className="mt-1 text-right font-mono text-[11px] uppercase tracking-[0.06em] text-muted-foreground">{status}</p>}
+        {showStatus && status && (
+          <p className="mt-1 text-right font-mono text-[11px] uppercase tracking-[0.06em] text-muted-foreground">{status}</p>
+        )}
       </div>
     </article>
   );

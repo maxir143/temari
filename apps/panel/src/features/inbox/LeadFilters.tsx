@@ -54,7 +54,8 @@ export function LeadFilters({
           type="search"
           className="min-w-0 flex-1"
           aria-label="Buscar leads"
-          placeholder="Buscar por nombre, teléfono o correo"
+          title="Buscar por nombre, teléfono o correo"
+          placeholder="Buscar lead"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
@@ -62,8 +63,10 @@ export function LeadFilters({
           value={filters.stage ?? 'all'}
           onValueChange={(value) => onPatch({ stage: value === 'all' ? undefined : value as Stage })}
         >
-          <SelectTrigger aria-label="Etapa" className="w-36">
-            <SelectValue />
+          <SelectTrigger aria-label="Etapa" className="w-44">
+            <SelectValue>
+              Etapa: {filters.stage ? stageLabels[filters.stage] : 'Todas'}
+            </SelectValue>
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">Todas</SelectItem>

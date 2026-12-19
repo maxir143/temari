@@ -22,7 +22,7 @@ import type { ChargeForm, OperationForm } from './propertyFormModel';
 
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="space-y-4 border border-border bg-card p-4">
+    <section className="space-y-4 border-t border-foreground pt-4">
       <h2 className="text-base font-semibold">{title}</h2>
       {children}
     </section>
@@ -66,7 +66,7 @@ export function FinancialsEditor({ operations, charges, currency, label, errors,
     <Section title="Operaciones financieras">
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       {operations.map((operation, index) => (
-        <div key={index} className="space-y-3 border border-border p-3">
+        <div key={index} className="space-y-3 border border-hairline p-3">
           <div className="grid gap-3 sm:grid-cols-2">
             <RowField label="Tipo" htmlFor={`pf-fin-${index}-type`} error={errors[`fin${index}-type`]}>
               <Select
@@ -222,7 +222,7 @@ export function FinancialsEditor({ operations, charges, currency, label, errors,
         <p className="text-xs text-muted-foreground">Sin cargos. Agrega cuota de mantenimiento, predial, depósito o comisión.</p>
       )}
       {charges.map((charge, index) => (
-        <div key={index} className="space-y-3 border border-border p-3">
+        <div key={index} className="space-y-3 border border-hairline p-3">
           <div className="grid gap-3 sm:grid-cols-2">
           <RowField label="Tipo" htmlFor={`pf-charge-${index}-kind`} error={errors[`charge${index}-kind`]}>
             <Select

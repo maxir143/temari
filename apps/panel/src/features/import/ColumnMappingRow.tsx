@@ -78,7 +78,7 @@ export function ColumnMappingRow({
   }
 
   return (
-    <li className="grid gap-3 border border-border p-3 lg:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]">
+    <li className="grid gap-3 border border-hairline p-3 lg:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]">
       <div className="space-y-1">
         <p className="text-sm font-semibold">{fieldLabel(target, field.target)}</p>
         <p className="font-mono text-[11px] text-muted-foreground break-all">{field.target}</p>
@@ -140,7 +140,7 @@ export function ColumnMappingRow({
                 onChange={(event) => setSearch(event.target.value)}
               />
               {!addDisabled && (
-                <ul aria-label="Columnas disponibles" className="max-h-40 w-56 overflow-y-auto border border-border">
+                <ul aria-label="Columnas disponibles" className="max-h-40 w-56 overflow-y-auto border border-hairline">
                   {matches.length === 0 ? (
                     <li className="px-2 py-1 text-xs text-muted-foreground">Sin coincidencias</li>
                   ) : (
@@ -170,7 +170,7 @@ export function ColumnMappingRow({
               {field.columns.map((column, index) => (
                 <li
                   key={column}
-                  className="flex items-center gap-1 border border-border bg-card py-0.5 pl-2 pr-1"
+                  className="flex items-center gap-1 border border-hairline bg-card py-0.5 pl-2 pr-1"
                 >
                   <span aria-hidden="true" className="font-mono text-[11px] text-muted-foreground">
                     {index + 1}

@@ -38,6 +38,8 @@ const RATE_WINDOW_MS = 60_000;
 const MAX_IDEMPOTENCY_KEY = 200;
 const INPUT_REASONS = [
   'webhook_limit', 'event_type_invalid', 'url_blocked', 'already_configured', 'mcp_server_limit',
+  'too soon', 'outside availability', 'slot taken', 'lead already has an appointment',
+  'lead is trashed', 'user not a member', 'lead not found',
 ] as const;
 
 // shortcut: per-process memory, move to Postgres or the proxy when the API runs >1 replica

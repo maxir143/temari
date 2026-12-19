@@ -16,13 +16,7 @@ export function StageBadge({ stage }: { stage: Stage }) {
 }
 
 export function AssistantBadge({ state }: { state: AssistantState }) {
-  const variant = state === 'opted_out'
-    ? 'destructive'
-    : state === 'handoff'
-      ? 'default'
-      : state === 'active'
-        ? 'default'
-        : 'outline';
+  const variant = state === 'opted_out' ? 'destructive' : state === 'active' ? 'default' : 'outline';
   return (
     <Badge variant={variant}>
       <AssistantAvatar mood={assistantMoods[state]} className="size-3.5" />

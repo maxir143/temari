@@ -43,6 +43,7 @@
   --color-accent-foreground: #201b2d;
   --color-destructive: #f07f4f;
   --color-border: #3d314a;
+  --color-hairline: rgba(32, 27, 45, 0.18);
   --color-input: #201b2d;
   --color-ring: #201b2d;
 
@@ -88,6 +89,10 @@
   time,
   [data-numeric] {
     font-variant-numeric: tabular-nums;
+  }
+
+  main.overflow-y-auto {
+    scrollbar-gutter: stable;
   }
 
   a {

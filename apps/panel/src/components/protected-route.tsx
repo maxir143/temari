@@ -1,12 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
 import { LogOut, Menu } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
-import { Link, Navigate, Outlet, useLocation, useNavigate } from 'react-router';
-import { ApiError, command, query } from '../lib/api';
+import { Link, Navigate, Outlet, useLocation } from 'react-router';
+import { ApiError, query } from '../lib/api';
 import { humanizeEmail } from '../lib/humanize-email';
 import { isDomainPath, navDomains } from '../lib/nav';
-import { queryClient } from '../lib/query';
 import { cn } from '../lib/utils';
+import { useLogout } from '../lib/useLogout';
 import { NavDrawer } from './nav-drawer';
 import { Button } from './ui/button';
 
@@ -23,7 +23,7 @@ function NavItems({ label }: { label: string }) {
             aria-current={active ? 'page' : undefined}
             className={cn(
               'flex items-center gap-2 px-3 py-2 text-sm text-muted-foreground transition-colors duration-[120ms] ease-out hover:bg-background hover:text-foreground',
-              active && 'border border-border bg-background font-semibold text-foreground',
+              active && 'border border-hairline bg-background font-semibold text-foreground',
             )}
           >
             <Icon className="size-4 shrink-0" aria-hidden="true" />
@@ -36,23 +36,10 @@ function NavItems({ label }: { label: string }) {
 }
 
 function AccountActions({ accountName, email }: { accountName: string; email: string | null }) {
-  const navigate = useNavigate();
-  const [busy, setBusy] = useState(false);
-
-  async function logout() {
-    setBusy(true);
-    try {
-      await command('auth.logout', {});
-    } catch {
-      // An expired session is already logged out on the server.
-    } finally {
-      await queryClient.clear();
-      navigate('/login', { replace: true });
-    }
-  }
+  const { logout, pending } = useLogout();
 
   return (
-    <div className="ml-auto flex min-w-0 items-center gap-2 sm:gap-4">
+    <div className="ml-auto hidden min-w-0 items-center gap-2 sm:gap-4 xl:flex">
       <span className="hidden min-w-0 max-w-52 truncate text-sm text-muted-foreground sm:block" title={accountName}>
         {accountName}
       </span>
@@ -69,7 +56,7 @@ function AccountActions({ accountName, email }: { accountName: string; email: st
         size="sm"
         className="shrink-0"
         aria-label="Cerrar sesión"
-        disabled={busy}
+        disabled={pending}
         onClick={() => void logout()}
       >
         <LogOut aria-hidden="true" />
@@ -81,14 +68,15 @@ function AccountActions({ accountName, email }: { accountName: string; email: st
 
 function LoadingShell() {
   return (
-    <div className="flex h-screen flex-col" aria-busy="true" aria-label="Cargando">
-      <div className="flex h-14 shrink-0 items-center gap-6 border-b border-border px-6">
-        <div className="h-6 w-24 animate-pulse bg-muted" />
-        <div className="h-6 w-40 animate-pulse bg-muted" />
+    <div role="status" aria-busy="true" className="flex h-screen flex-col">
+      <span className="sr-only">Cargando…</span>
+      <div aria-hidden="true" className="flex h-14 shrink-0 items-center gap-6 border-b border-hairline px-6">
+        <div className="h-6 w-24 animate-pulse bg-foreground/10" />
+        <div className="h-6 w-40 animate-pulse bg-foreground/10" />
       </div>
-      <div className="flex-1 p-6">
-        <div className="h-7 w-40 animate-pulse bg-muted" />
-        <div className="mt-6 h-40 w-full max-w-xl animate-pulse bg-muted" />
+      <div aria-hidden="true" className="flex-1 p-6">
+        <div className="h-7 w-40 animate-pulse bg-foreground/10" />
+        <div className="mt-6 h-40 w-full max-w-xl animate-pulse bg-foreground/10" />
       </div>
     </div>
   );
@@ -126,8 +114,9 @@ function Shell({ accountName, email, children }: { accountName: string; email: s
         <Button
           variant="ghost"
           size="icon"
-          className="shrink-0"
-          aria-label="Abrir menú de navegación"
+          className="ml-auto shrink-0 xl:hidden"
+          aria-label="Abrir navegación"
+          title="Abrir navegación"
           onClick={() => setDrawerOpen(true)}
         >
           <Menu aria-hidden="true" />

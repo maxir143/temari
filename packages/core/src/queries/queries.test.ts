@@ -85,6 +85,7 @@ async function seedListLead(
     assistantState?: string;
     attributes?: Record<string, unknown>;
     message?: string;
+    sentBy?: typeof apiKeyActor;
     optOut?: boolean;
     accountId?: string;
   } = {},
@@ -122,7 +123,7 @@ async function seedListLead(
       direction: 'outbound',
       body: options.message,
       status: 'sent',
-      sentBy: apiKeyActor,
+      sentBy: options.sentBy ?? apiKeyActor,
       createdAt: updatedAt,
       updatedAt,
     });
@@ -175,6 +176,7 @@ describe('query pipeline and lead queries', () => {
     for (let i = 0; i < 5; i += 1) {
       const { leadId } = await seedListLead(db, people[i]!, {
         message: i === 0 ? 'Hola'.padEnd(250, '!') : undefined,
+        ...(i === 0 ? { sentBy: { type: 'assistant' as const, id: 'assistant_01' } } : {}),
       });
       ids.push(leadId);
     }
@@ -182,13 +184,13 @@ describe('query pipeline and lead queries', () => {
     const seen: string[] = [];
     const allItems: Array<{
       id: string;
-      last_message: { body: string } | null;
+      last_message: { body: string; actor_type?: string } | null;
       primary_phone: string | null;
     }> = [];
     let cursor: string | undefined;
     do {
       const result = await executeQuery(db, 'lead.list', { limit: 2, cursor }, queryCtx(accountA)) as {
-        items: Array<{ id: string; last_message: { body: string } | null; primary_phone: string | null }>;
+        items: Array<{ id: string; last_message: { body: string; actor_type?: string } | null; primary_phone: string | null }>;
         next_cursor: string | null;
       };
       allItems.push(...result.items);
@@ -201,6 +203,7 @@ describe('query pipeline and lead queries', () => {
     expect(seen).toEqual([...ids].sort().reverse());
     const withMessage = allItems.find((item) => item.last_message !== null);
     expect(withMessage?.last_message?.body).toHaveLength(200);
+    expect(withMessage?.last_message?.actor_type).toBe('assistant');
     expect(withMessage?.primary_phone).toBe(people[0]!.phone);
   });
 

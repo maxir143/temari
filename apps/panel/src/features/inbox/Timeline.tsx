@@ -1,4 +1,3 @@
-import { useLayoutEffect, useRef } from 'react';
 import type { MessageChannel } from '@temari/contracts';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
@@ -11,18 +10,21 @@ import {
 } from '../../components/ui/select';
 import { MessageBubble } from './MessageBubble';
 import { channelLabel } from './labels';
+import { useMessageScroll } from './useMessageScroll';
 import type { useLeadMessages } from './useLeadMessages';
 
 const channels: MessageChannel[] = ['whatsapp', 'sms', 'email', 'internal'];
 
 export function Timeline({
   result,
+  leadName,
   channel,
   search,
   onChannelChange,
   onSearchChange,
 }: {
   result: ReturnType<typeof useLeadMessages>;
+  leadName?: string | null;
   channel: MessageChannel | undefined;
   search: string;
   onChannelChange: (channel: MessageChannel | undefined) => void;
@@ -38,34 +40,13 @@ export function Timeline({
     refetch,
   } = result;
   const filtered = channel !== undefined || search.trim() !== '';
+  const lastOutboundId = [...messages].reverse().find((message) => message.direction === 'outbound')?.id;
 
-  const scroller = useRef<HTMLDivElement>(null);
-  const atBottom = useRef(true);
-  const previous = useRef<{ first?: string; last?: string; height: number }>({ height: 0 });
-
-  useLayoutEffect(() => {
-    const element = scroller.current;
-    if (!element) return;
-    if (messages.length === 0) {
-      previous.current = { height: element.scrollHeight };
-      return;
-    }
-    const first = messages[0]!.id;
-    const last = messages[messages.length - 1]!.id;
-    if (!previous.current.last) {
-      element.scrollTop = element.scrollHeight;
-    } else if (first !== previous.current.first && last === previous.current.last) {
-      // Older messages were prepended: keep the reader where they were.
-      element.scrollTop += element.scrollHeight - previous.current.height;
-    } else if (last !== previous.current.last && atBottom.current) {
-      element.scrollTop = element.scrollHeight;
-    }
-    previous.current = { first, last, height: element.scrollHeight };
-  }, [messages]);
+  const { scroller, onScroll } = useMessageScroll(messages);
 
   return (
     <section className="flex min-h-0 flex-1 flex-col" aria-label="Conversación">
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-1 py-2">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-hairline px-1 py-2">
         <h3 className="text-sm font-medium">Conversación</h3>
         <div className="flex flex-wrap items-center gap-2">
           <Input
@@ -86,7 +67,7 @@ export function Timeline({
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
-              <SelectItem value="all">Todos</SelectItem>
+              <SelectItem value="all">Todos los canales</SelectItem>
               {channels.map((item) => (
                 <SelectItem key={item} value={item}>{channelLabel(item)}</SelectItem>
               ))}
@@ -107,13 +88,21 @@ export function Timeline({
 
       <div
         ref={scroller}
-        onScroll={(event) => {
-          const element = event.currentTarget;
-          atBottom.current = element.scrollHeight - element.scrollTop - element.clientHeight < 80;
-        }}
+        onScroll={onScroll}
         className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3"
       >
-        {isPending && <p role="status" className="p-4 text-center text-sm text-muted-foreground">Cargando mensajes…</p>}
+        {isPending && (
+          <div role="status" aria-busy="true">
+            <span className="sr-only">Cargando mensajes…</span>
+            <div aria-hidden="true" className="animate-pulse space-y-3">
+              {[0, 1, 2].map((i) => (
+                <div key={i} className={i % 2 === 0 ? 'flex justify-start' : 'flex justify-end'}>
+                  <div className="h-16 w-2/3 max-w-[85%] bg-foreground/10" />
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
         {isError && (
           <div className="space-y-2 p-4 text-center">
             <p role="alert" className="text-sm text-muted-foreground">No pudimos cargar la conversación.</p>
@@ -130,7 +119,8 @@ export function Timeline({
             <div role="listitem" key={message.id}>
               <MessageBubble
                 message={message}
-                channel={message.channel}
+                leadName={leadName}
+                showStatus={message.status === 'failed' || message.id === lastOutboundId}
               />
             </div>
           ))}

@@ -2,8 +2,10 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { assistantConfigList } from '@temari/contracts';
 import { DEFAULT_ASSISTANT_KNOBS, type AssistantKnobs as Knobs } from '@temari/contracts';
 import { useRef, useState } from 'react';
+import { Check } from 'lucide-react';
 import type { z } from 'zod';
 import { ConfirmDialog } from '../../components/confirm-dialog';
+import { Skeleton } from '../../components/loading';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Label } from '../../components/ui/label';
@@ -16,6 +18,7 @@ import {
 } from '../../components/ui/select';
 import { Switch } from '../../components/ui/switch';
 import { ApiError, command, query } from '../../lib/api';
+import { formatDate } from '../../lib/dates';
 import { cn } from '../../lib/utils';
 import { friendlyError, isForbidden, settingsKeys } from './keys';
 import {
@@ -39,10 +42,6 @@ const paceOptions = Object.keys(pacePresetLabels) as (keyof typeof pacePresetLab
 const followUpOptions = Object.keys(followUpPresetLabels) as (keyof typeof followUpPresetLabels)[];
 const schedulingOptions = Object.keys(schedulingPresetLabels) as (keyof typeof schedulingPresetLabels)[];
 const offersOptions = Object.keys(offersLabels) as (keyof typeof offersLabels)[];
-
-function formatDate(value: string): string {
-  return new Date(value).toLocaleDateString('es');
-}
 
 /** One active version is live; several active ones are a test split. */
 function activeBadge(item: VersionItem, activeCount: number) {
@@ -73,7 +72,7 @@ function PresetRadioGroup({
     refs.current[next]?.focus();
   };
   return (
-    <div role="radiogroup" aria-label={label} className="flex flex-wrap gap-2">
+    <div role="radiogroup" aria-label={label} className="grid gap-2 sm:grid-cols-3">
       {options.map((option, index) => {
         const [name, detail] = labels[option]!.split(' — ');
         const selected = value === option;
@@ -92,10 +91,13 @@ function PresetRadioGroup({
             }}
             className={cn(
               'border px-3 py-2 text-left text-sm transition-colors',
-              selected ? 'border-brass' : 'border-border hover:border-muted-foreground',
+              selected ? 'border-foreground bg-card' : 'border-hairline hover:border-muted-foreground',
             )}
           >
-            <span className="block font-medium">{name}</span>
+            <span className="flex items-center gap-1.5 font-medium">
+              {name}
+              {selected && <Check aria-hidden="true" className="size-3.5 shrink-0" />}
+            </span>
             {detail && <span className="block text-xs text-muted-foreground">{detail}</span>}
           </button>
         );
@@ -147,18 +149,18 @@ export function AssistantTab() {
   });
 
   if (versions.isPending) {
-    return <div aria-busy="true" className="h-48 animate-pulse bg-muted" />;
+    return <Skeleton label="Cargando el asistente…" className="h-48" />;
   }
   if (versions.error instanceof ApiError && versions.error.code === 'forbidden') {
     return (
-      <p role="alert" className="border border-border p-6 text-sm text-muted-foreground">
+      <p role="alert" className="border border-hairline p-6 text-sm text-muted-foreground">
         Solo el dueño o un admin puede configurar el asistente.
       </p>
     );
   }
   if (versions.isError) {
     return (
-      <div role="alert" className="space-y-3 border border-border p-6 text-sm">
+      <div role="alert" className="space-y-3 border border-hairline p-6 text-sm">
         <p>{friendlyError(versions.error, 'No pudimos cargar las versiones del asistente.')}</p>
         <Button variant="outline" size="sm" onClick={() => void versions.refetch()}>Reintentar</Button>
       </div>
@@ -221,7 +223,7 @@ export function AssistantTab() {
             Todavía no hay versiones: el asistente usa su configuración base.
           </p>
         )}
-        <ul className="divide-y divide-border">
+        <ul className="divide-y divide-hairline">
           {items.map((item) => {
             const badge = activeBadge(item, activeCount);
             return (
@@ -310,146 +312,154 @@ export function AssistantTab() {
           )}
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-2">
-          <div className="space-y-1.5">
-            <Label htmlFor="asistente-objetivo">Objetivo</Label>
-            <Select
-              value={knobs.goal}
-              onValueChange={(value) => setKnobs((prev) => ({ ...prev, goal: value as Knobs['goal'] }))}
-            >
-              <SelectTrigger id="asistente-objetivo" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {goalOptions.map((goal) => (
-                  <SelectItem key={goal} value={goal}>{goalLabels[goal]}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-          <div className="space-y-1.5">
-            <Label htmlFor="asistente-tono">Tono</Label>
-            <Select
-              value={knobs.tone ?? 'country'}
-              onValueChange={(value) => setKnobs((prev) => ({ ...prev, tone: value === 'country' ? null : value as Knobs['tone'] }))}
-            >
-              <SelectTrigger id="asistente-tono" className="w-full">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="country">Según país</SelectItem>
-                {toneOptions.map((tone) => (
-                  <SelectItem key={tone} value={tone}>{toneLabels[tone]}</SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        </div>
-
-        <fieldset className="space-y-3">
-          <legend className="text-sm font-semibold">Datos a calificar</legend>
-          <p className="text-sm text-muted-foreground">
-            El asistente pide estos datos antes de ofrecer horarios o pasar a un agente. Necesita al menos uno.
-          </p>
-          <div className="space-y-2">
-            {requiredFields.map((field) => (
-              <div key={field} className="flex items-center gap-2">
-                <Switch
-                  id={`asistente-campo-${field}`}
-                  checked={knobs.required_fields.includes(field)}
-                  onCheckedChange={(checked) => toggleField(field, checked)}
-                />
-                <Label htmlFor={`asistente-campo-${field}`}>{requiredFieldLabels[field]}</Label>
+        <div className="space-y-8 pb-24">
+          <div className="space-y-3">
+            <h3 className="text-sm font-semibold">Objetivo y tono</h3>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="asistente-objetivo">Objetivo</Label>
+                <Select
+                  value={knobs.goal}
+                  onValueChange={(value) => setKnobs((prev) => ({ ...prev, goal: value as Knobs['goal'] }))}
+                >
+                  <SelectTrigger id="asistente-objetivo" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {goalOptions.map((goal) => (
+                      <SelectItem key={goal} value={goal}>{goalLabels[goal]}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
-            ))}
-          </div>
-        </fieldset>
-
-        <fieldset className="space-y-3">
-          <legend className="text-sm font-semibold">Pasar a un agente también si</legend>
-          <div className="space-y-2">
-            {handoffTriggers.map((trigger) => (
-              <div key={trigger} className="flex items-center gap-2">
-                <Switch
-                  id={`asistente-handoff-${trigger}`}
-                  checked={knobs.handoff_on.includes(trigger)}
-                  onCheckedChange={(checked) => toggleHandoff(trigger, checked)}
-                />
-                <Label htmlFor={`asistente-handoff-${trigger}`}>{handoffLabels[trigger]}</Label>
+              <div className="space-y-1.5">
+                <Label htmlFor="asistente-tono">Tono</Label>
+                <Select
+                  value={knobs.tone ?? 'country'}
+                  onValueChange={(value) => setKnobs((prev) => ({ ...prev, tone: value === 'country' ? null : value as Knobs['tone'] }))}
+                >
+                  <SelectTrigger id="asistente-tono" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="country">Según país</SelectItem>
+                    {toneOptions.map((tone) => (
+                      <SelectItem key={tone} value={tone}>{toneLabels[tone]}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
-            ))}
+            </div>
           </div>
-          <p className="text-xs text-muted-foreground">
-            Siempre pasa a un agente ante temas legales o quejas.
-          </p>
-        </fieldset>
 
-        <fieldset className="space-y-3">
-          <legend className="text-sm font-semibold">Ritmo</legend>
-          <PresetRadioGroup
-            label="Ritmo"
-            options={paceOptions}
-            value={knobs.pace}
-            onChange={(pace) => setKnobs((prev) => ({ ...prev, pace: pace as Knobs['pace'] }))}
-            labels={pacePresetLabels}
-          />
-          <p className="text-xs text-muted-foreground">
-            Límite de respuestas del asistente por lead cada 24 h. Más respuestas, más tokens.
-          </p>
-        </fieldset>
-
-        <fieldset className="space-y-3">
-          <legend className="text-sm font-semibold">Seguimiento</legend>
-          <PresetRadioGroup
-            label="Seguimiento"
-            options={followUpOptions}
-            value={knobs.follow_up}
-            onChange={(followUp) => setKnobs((prev) => ({ ...prev, follow_up: followUp as Knobs['follow_up'] }))}
-            labels={followUpPresetLabels}
-          />
-          <p className="text-xs text-muted-foreground">
-            Si el lead deja de responder, el asistente le escribe de nuevo. Nunca entre las 21:00 y las 9:00 (hora de la cuenta).
-          </p>
-        </fieldset>
-
-        <fieldset className="space-y-3">
-          <legend className="text-sm font-semibold">Agenda</legend>
-          <PresetRadioGroup
-            label="Agenda"
-            options={schedulingOptions}
-            value={knobs.scheduling}
-            onChange={(scheduling) => setKnobs((prev) => ({ ...prev, scheduling: scheduling as Knobs['scheduling'] }))}
-            labels={schedulingPresetLabels}
-          />
-          <p className="text-xs text-muted-foreground">
-            Lo más pronto que el asistente ofrece una visita.
-          </p>
-          {knobs.goal !== 'book_visit' && (
-            <p className="text-xs text-muted-foreground">No aplica: este objetivo no agenda visitas.</p>
-          )}
-        </fieldset>
-
-        <div className="space-y-1.5">
-          <Label htmlFor="asistente-ofertas">Horarios ofrecidos</Label>
-          <Select
-            value={knobs.offers}
-            onValueChange={(value) => setKnobs((prev) => ({ ...prev, offers: value as Knobs['offers'] }))}
-          >
-            <SelectTrigger id="asistente-ofertas" className="w-full max-w-sm">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {offersOptions.map((offers) => (
-                <SelectItem key={offers} value={offers}>{offersLabels[offers]}</SelectItem>
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <h3 className="text-sm font-semibold">Datos a calificar</h3>
+              <p className="text-sm text-muted-foreground">
+                El asistente pide estos datos antes de ofrecer horarios o pasar a un agente. Necesita al menos uno.
+              </p>
+            </div>
+            <div className="grid grid-cols-2 gap-x-6 gap-y-2">
+              {requiredFields.map((field) => (
+                <div key={field} className="flex items-center gap-2">
+                  <Switch
+                    id={`asistente-campo-${field}`}
+                    checked={knobs.required_fields.includes(field)}
+                    onCheckedChange={(checked) => toggleField(field, checked)}
+                  />
+                  <Label htmlFor={`asistente-campo-${field}`}>{requiredFieldLabels[field]}</Label>
+                </div>
               ))}
-            </SelectContent>
-          </Select>
-          {knobs.goal !== 'book_visit' && (
-            <p className="text-xs text-muted-foreground">No aplica: este objetivo no agenda visitas.</p>
-          )}
-        </div>
+            </div>
+          </div>
 
-        <div className="space-y-3">
+          <div className="space-y-3">
+            <h3 className="text-sm font-semibold">Traspaso a humano</h3>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {handoffTriggers.map((trigger) => (
+                <div key={trigger} className="flex items-center gap-2">
+                  <Switch
+                    id={`asistente-handoff-${trigger}`}
+                    checked={knobs.handoff_on.includes(trigger)}
+                    onCheckedChange={(checked) => toggleHandoff(trigger, checked)}
+                  />
+                  <Label htmlFor={`asistente-handoff-${trigger}`}>{handoffLabels[trigger]}</Label>
+                </div>
+              ))}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Siempre pasa a un agente ante temas legales o quejas.
+            </p>
+          </div>
+
+          <div className="space-y-5">
+            <h3 className="text-sm font-semibold">Ritmo y seguimiento</h3>
+            <fieldset className="space-y-3">
+              <legend className="text-sm font-semibold">Ritmo</legend>
+              <PresetRadioGroup
+                label="Ritmo"
+                options={paceOptions}
+                value={knobs.pace}
+                onChange={(pace) => setKnobs((prev) => ({ ...prev, pace: pace as Knobs['pace'] }))}
+                labels={pacePresetLabels}
+              />
+              <p className="text-xs text-muted-foreground">
+                Límite de respuestas del asistente por lead cada 24 h. Más respuestas, más tokens.
+              </p>
+            </fieldset>
+
+            <fieldset className="space-y-3">
+              <legend className="text-sm font-semibold">Seguimiento</legend>
+              <PresetRadioGroup
+                label="Seguimiento"
+                options={followUpOptions}
+                value={knobs.follow_up}
+                onChange={(followUp) => setKnobs((prev) => ({ ...prev, follow_up: followUp as Knobs['follow_up'] }))}
+                labels={followUpPresetLabels}
+              />
+              <p className="text-xs text-muted-foreground">
+                Si el lead deja de responder, el asistente le escribe de nuevo. Nunca entre las 21:00 y las 9:00 (hora de la cuenta).
+              </p>
+            </fieldset>
+
+            <fieldset className="space-y-3">
+              <legend className="text-sm font-semibold">Agenda</legend>
+              <PresetRadioGroup
+                label="Agenda"
+                options={schedulingOptions}
+                value={knobs.scheduling}
+                onChange={(scheduling) => setKnobs((prev) => ({ ...prev, scheduling: scheduling as Knobs['scheduling'] }))}
+                labels={schedulingPresetLabels}
+              />
+              <p className="text-xs text-muted-foreground">
+                Lo más pronto que el asistente ofrece una visita.
+              </p>
+              {knobs.goal !== 'book_visit' && (
+                <p className="text-xs text-muted-foreground">No aplica: este objetivo no agenda visitas.</p>
+              )}
+            </fieldset>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="asistente-ofertas">Horarios ofrecidos</Label>
+              <Select
+                value={knobs.offers}
+                onValueChange={(value) => setKnobs((prev) => ({ ...prev, offers: value as Knobs['offers'] }))}
+              >
+                <SelectTrigger id="asistente-ofertas" className="w-full max-w-sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {offersOptions.map((offers) => (
+                    <SelectItem key={offers} value={offers}>{offersLabels[offers]}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {knobs.goal !== 'book_visit' && (
+                <p className="text-xs text-muted-foreground">No aplica: este objetivo no agenda visitas.</p>
+              )}
+            </div>
+          </div>
+
           {!overwrite && items.length > 0 && (
             <fieldset className="space-y-1">
               <legend className="text-sm font-semibold">Al guardar</legend>
@@ -475,31 +485,32 @@ export function AssistantTab() {
               </label>
             </fieldset>
           )}
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            {overwrite ? (
-              <Button
-                variant="destructive"
-                disabled={!canSave}
-                onClick={() => setConfirmOpen(true)}
-              >
-                {overwriteConfig.isPending ? 'Sobrescribiendo…' : `Sobrescribir versión ${overwrite.version}`}
-              </Button>
-            ) : (
-              <Button disabled={!canSave} onClick={() => create.mutate()}>
-                {create.isPending ? 'Guardando…' : 'Guardar como nueva versión'}
-              </Button>
-            )}
-            {saveError && (
-              <p role="alert" className="text-sm text-destructive">
-                {friendlyError(saveError, 'No pudimos guardar la configuración. Inténtalo de nuevo.')}
-              </p>
-            )}
-            {saved && (
-              <p role="status" className="text-sm text-muted-foreground">
-                {saved.kind === 'created' ? `Versión ${saved.version} guardada.` : `Versión ${saved.version} sobrescrita.`}
-              </p>
-            )}
-          </div>
+        </div>
+
+        <div className="sticky bottom-0 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-hairline bg-card py-3">
+          {overwrite ? (
+            <Button
+              variant="destructive"
+              disabled={!canSave}
+              onClick={() => setConfirmOpen(true)}
+            >
+              {overwriteConfig.isPending ? 'Sobrescribiendo…' : `Sobrescribir versión ${overwrite.version}`}
+            </Button>
+          ) : (
+            <Button disabled={!canSave} onClick={() => create.mutate()}>
+              {create.isPending ? 'Guardando…' : 'Guardar como nueva versión'}
+            </Button>
+          )}
+          {saveError && (
+            <p role="alert" className="text-sm text-destructive">
+              {friendlyError(saveError, 'No pudimos guardar la configuración. Inténtalo de nuevo.')}
+            </p>
+          )}
+          {saved && (
+            <p role="status" className="text-sm text-muted-foreground">
+              {saved.kind === 'created' ? `Versión ${saved.version} guardada.` : `Versión ${saved.version} sobrescrita.`}
+            </p>
+          )}
         </div>
       </section>
 
