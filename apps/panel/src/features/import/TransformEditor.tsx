@@ -324,7 +324,7 @@ export function TransformEditor({
       ) : (
         <ul className="space-y-2">
           {transforms.map((transform, index) => (
-            <li key={`${transform.op}-${index}`} className="space-y-2 border border-border bg-card px-2 py-1.5">
+            <li key={`${transform.op}-${index}`} className="space-y-2 border border-hairline bg-card px-2 py-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-[11px] uppercase tracking-[0.06em]">
                   {TRANSFORM_OP_META[transform.op].label}

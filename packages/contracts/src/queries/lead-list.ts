@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { Actor } from '../actor.ts';
 
 export const MessageDirection = z.enum(['inbound', 'outbound']);
 export const LeadStage = z.enum(['new', 'contacted', 'appointment', 'trash']);
@@ -36,6 +37,7 @@ export const leadList = {
       last_message: z.object({
         body: z.string().max(200),
         direction: MessageDirection,
+        actor_type: Actor.shape.type,
         created_at: z.iso.datetime(),
       }).nullable(),
     })),

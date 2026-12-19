@@ -1,4 +1,5 @@
 import type { VocabularyEntry, VocabularyKey, VocabularyLocale } from './keys.ts';
+import type { PropertyKind } from '../property-shape.ts';
 import { vocabularyKeys } from './keys.ts';
 import { VOCABULARY_LOCALES } from './keys.ts';
 import { EN_VOCABULARY } from './en.ts';
@@ -60,4 +61,81 @@ export function vocabularyLookup(
     }
   }
   return matches;
+}
+
+/**
+ * `terreno`/`casa` resolve as kind labels; `departamento` only as a unit subtype → unit.
+ * A subtype word shared by two kinds infers nothing and is refused.
+ */
+export function resolvePropertyKind(
+  text: string | undefined,
+): { kind: PropertyKind } | { error: string } {
+  const value = text ?? '';
+  const exact = vocabularyLookup(value, { domain: 'kind' });
+  const keys = exact.length > 0
+    ? exact
+    : vocabularyLookup(value).filter((key) => key.startsWith('subtype.'));
+  const kinds = [...new Set(keys.map((key) => key.split('.')[1]))];
+  if (kinds.length === 0) return { error: `Tipo de propiedad desconocido: "${value}"` };
+  if (kinds.length > 1) return { error: `Tipo de propiedad ambiguo: "${value}"` };
+  return { kind: kinds[0] as PropertyKind };
+}
+
+/** A price cell saying the price is on request maps to the flag, never an invented number. */
+export const PRICE_ON_REQUEST = /^(a consultar|consultar|precio a consultar|on request|poa)$/i;
+
+function csvText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const trimmed = value.trim();
+  return trimmed === '' ? undefined : trimmed;
+}
+
+function csvNumber(value: unknown): number | undefined {
+  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined;
+  const parsed = Number(csvText(value));
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function csvHasContact(value: unknown): boolean {
+  return Array.isArray(value)
+    ? value.some(csvHasContact)
+    : csvText(value) !== undefined;
+}
+
+function csvRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+/** Per-row refusals the CSV mappers throw; shared by the gate preview and the worker mapper. */
+export function csvRowRefusals(
+  target: 'lead' | 'property',
+  values: Record<string, unknown>,
+): string[] {
+  if (target === 'lead') {
+    const contacts = csvRecord(values.contacts);
+    return csvHasContact(contacts?.phone) || csvHasContact(contacts?.email)
+      ? []
+      : ['sin teléfono ni correo'];
+  }
+
+  const refusals: string[] = [];
+  if (!csvText(values.name)) refusals.push('Falta el nombre de la propiedad');
+  const resolved = resolvePropertyKind(csvText(values.kind));
+  if ('error' in resolved) refusals.push(resolved.error);
+
+  const financials = csvRecord(values.financials);
+  for (const type of ['sale', 'rental'] as const) {
+    const operation = csvRecord(financials?.[type]);
+    const priceText = csvText(operation?.price);
+    if (csvNumber(operation?.price) === undefined
+      && !(priceText && PRICE_ON_REQUEST.test(priceText))) continue;
+    const currency = csvText(operation?.currency)?.toUpperCase();
+    if (!currency || currency.length !== 3) {
+      const label = vocabularyEntry('es-MX', `operation.${type}`).label;
+      refusals.push(`La operación ${label} necesita una moneda de 3 letras (por ejemplo MXN)`);
+    }
+  }
+  return refusals;
 }

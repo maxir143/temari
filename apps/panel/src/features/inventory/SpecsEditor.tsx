@@ -24,9 +24,20 @@ const SPEC_GROUP_LABELS: Record<SpecScope, string> = {
   group: 'Amenidades',
 };
 
+const UNIT_DISPLAY: Record<string, string> = {
+  m2: 'm²',
+  'kWh/m2/year': 'kWh/m²·año',
+  'kgCO2/m2/year': 'kg CO₂/m²·año',
+};
+
+const formatUnit = (unit: string): string => UNIT_DISPLAY[unit] ?? unit;
+
+/** El vocabulario da minúsculas; las etiquetas de campo van en mayúscula inicial. */
+const cap = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
+
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="space-y-4 border border-border bg-card p-4">
+    <section className="space-y-4 border-t border-foreground pt-4">
       <h2 className="text-base font-semibold">{title}</h2>
       {children}
     </section>
@@ -39,13 +50,13 @@ function formatSpec(spec: InheritedSpec, label: (key: string) => string): string
     const entry = SPEC_CATALOG[spec.key as SpecKey];
     return entry?.type === 'enum' ? label(`spec.${spec.key}.${spec.value}`) : spec.value;
   }
-  return `${spec.value}${spec.unit ? ` ${spec.unit}` : ''}`;
+  return `${spec.value}${spec.unit ? ` ${formatUnit(spec.unit)}` : ''}`;
 }
 
 function InheritedRow({ spec, label }: { spec: InheritedSpec; label: (key: string) => string }) {
   return (
     <div className="flex items-center justify-between gap-2 text-sm">
-      <span>{label(`spec.${spec.key}`)}: {formatSpec(spec, label)}</span>
+      <span>{cap(label(`spec.${spec.key}`))}: {formatSpec(spec, label)}</span>
       <Badge variant="secondary">Heredado</Badge>
     </div>
   );
@@ -69,7 +80,7 @@ export function SpecsEditor({ kind, specs, inherited, currency, label, error, on
   const renderKey = (key: SpecKey): ReactNode => {
     const entry = SPEC_CATALOG[key];
     const raw = specs[key] ?? '';
-    const fieldLabel = label(`spec.${key}`);
+    const fieldLabel = cap(label(`spec.${key}`));
     if (entry.type === 'bool') {
       return (
         <label key={key} className="flex items-center gap-2 text-sm">
@@ -86,10 +97,10 @@ export function SpecsEditor({ kind, specs, inherited, currency, label, error, on
       return (
         <div key={key} className="space-y-1">
           <Label htmlFor={`pf-spec-${key}`}>{fieldLabel}</Label>
-          <Select value={raw || NONE} onValueChange={(value) => setSpec(key, value === NONE ? '' : value)}>
-            <SelectTrigger id={`pf-spec-${key}`}><SelectValue /></SelectTrigger>
+          <Select value={raw || undefined} onValueChange={(value) => setSpec(key, value === NONE ? '' : value)}>
+            <SelectTrigger id={`pf-spec-${key}`} className="w-full"><SelectValue placeholder="Elegir" /></SelectTrigger>
             <SelectContent>
-              <SelectItem value={NONE}>Sin respuesta</SelectItem>
+              <SelectItem value={NONE}>Sin especificar</SelectItem>
               {entry.values.map((value) => (
                 <SelectItem key={value} value={value}>{label(`spec.${key}.${value}`)}</SelectItem>
               ))}
@@ -109,14 +120,20 @@ export function SpecsEditor({ kind, specs, inherited, currency, label, error, on
             value={raw}
             onChange={(event) => setSpec(key, event.target.value)}
           />
-          {'unit' in entry && <span className="text-xs text-muted-foreground">{entry.unit}</span>}
+          {'unit' in entry && (
+            <span className="shrink-0 text-xs text-muted-foreground">{formatUnit(entry.unit)}</span>
+          )}
         </div>
       </div>
     );
   };
 
   const boolKeys = keys.filter((key) => SPEC_CATALOG[key].type === 'bool');
-  const valueKeys = keys.filter((key) => SPEC_CATALOG[key].type !== 'bool');
+  const enumKeys = keys.filter((key) => SPEC_CATALOG[key].type === 'enum');
+  const numericKeys = keys.filter((key) => {
+    const type = SPEC_CATALOG[key].type;
+    return type !== 'bool' && type !== 'enum';
+  });
   const inheritedScopes: SpecScope[] = ['unit', 'group'];
   const inheritedSpecs = (target: SpecScope) => inherited.filter((spec) => spec.scope === target);
 
@@ -125,15 +142,24 @@ export function SpecsEditor({ kind, specs, inherited, currency, label, error, on
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <h3 className="text-sm font-medium">{SPEC_GROUP_LABELS[scope]}</h3>
       <div className="space-y-4">
-        {valueKeys.map(renderKey)}
+        {numericKeys.length > 0 && (
+          <div className="grid gap-x-4 gap-y-3 sm:grid-cols-3">
+            {numericKeys.map(renderKey)}
+          </div>
+        )}
+        {enumKeys.length > 0 && (
+          <div className="grid gap-x-4 gap-y-3 sm:grid-cols-3">
+            {enumKeys.map(renderKey)}
+          </div>
+        )}
         {boolKeys.length > 0 && (
-          <div className="grid gap-x-4 gap-y-2 sm:grid-cols-2">
+          <div className="grid gap-x-4 gap-y-3 sm:grid-cols-3">
             {boolKeys.map(renderKey)}
           </div>
         )}
       </div>
       {inherited.length > 0 && (
-        <div className="space-y-2 border-t border-border pt-4">
+        <div className="space-y-2 border-t border-hairline pt-4">
           {inheritedScopes.map((target) => {
             const rows = inheritedSpecs(target);
             if (rows.length === 0) return null;

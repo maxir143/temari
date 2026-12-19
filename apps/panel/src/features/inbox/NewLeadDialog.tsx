@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Plus } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router';
 import { Button } from '../../components/ui/button';
@@ -80,7 +81,10 @@ export function NewLeadDialog() {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogTrigger asChild>
-        <Button size="sm">Nuevo lead</Button>
+        <Button size="sm">
+          <Plus aria-hidden />
+          Nuevo lead
+        </Button>
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>

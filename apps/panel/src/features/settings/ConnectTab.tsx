@@ -1,10 +1,12 @@
 import { useQuery } from '@tanstack/react-query';
-import { Check, Circle } from 'lucide-react';
+import { Check } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { Link } from 'react-router';
+import { Skeleton } from '../../components/loading';
 import { Badge } from '../../components/ui/badge';
 import { API_URL } from '../../config';
 import { query } from '../../lib/api';
+import { cn } from '../../lib/utils';
 import { fetchMcpServers, fetchWebhooks, isForbidden, settingsKeys } from './keys';
 import { McpServersSection } from './McpServersSection';
 
@@ -17,43 +19,52 @@ type StepState = { isPending: boolean; error: unknown };
 
 type StepProps = {
   done: boolean;
+  number?: number;
   title: string;
   badge?: string;
+  optional?: boolean;
   state?: StepState;
   errorFallback?: string;
   contentClassName?: string;
   children: ReactNode;
 };
 
-function stepIcon(done: boolean) {
-  return done
-    ? <Check aria-label="Completado" className="mt-0.5 size-4 shrink-0 text-green" />
-    : <Circle aria-label="Pendiente" className="mt-0.5 size-4 shrink-0 text-muted-foreground" />;
+function stepMarker(done: boolean, number?: number, optional = false) {
+  if (done) return <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-green" />;
+  if (optional) return <span aria-hidden="true" className="mt-0.5 size-4 shrink-0" />;
+  return (
+    <span aria-hidden="true" className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-md border border-hairline font-mono text-[11px] leading-none text-muted-foreground">
+      {number}
+    </span>
+  );
 }
 
 function Step({
   done,
+  number,
   title,
   badge,
+  optional = false,
   state,
   errorFallback,
   contentClassName = 'min-w-0 flex-1 space-y-1',
   children,
 }: StepProps) {
   return (
-    <li className="flex items-start gap-3">
-      {stepIcon(done)}
+    <li className={cn('flex items-start gap-3', optional && 'border-t border-hairline pt-5')}>
+      {stepMarker(done, number, optional)}
+      <span className="sr-only">{done ? 'Completado' : 'Pendiente'}</span>
       <div className={contentClassName}>
         {badge ? (
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="text-sm font-semibold">{title}</h2>
+            <h3 className="text-sm font-semibold">{title}</h3>
             <Badge variant="outline">{badge}</Badge>
           </div>
         ) : (
-          <h2 className="text-sm font-semibold">{title}</h2>
+          <h3 className="text-sm font-semibold">{title}</h3>
         )}
         {state?.isPending ? (
-          <p role="status" className="text-xs text-muted-foreground">Cargando…</p>
+          <Skeleton label="Cargando…" className="h-4 w-24" />
         ) : state?.error ? (
           <p role="alert" className="text-sm text-destructive">
             {stepErrorMessage(state.error, errorFallback ?? '')}
@@ -87,14 +98,17 @@ export function ConnectTab() {
   const connectionQueries = [keys, webhooks, servers];
   if (connectionQueries.every((item) => isForbidden(item.error))) {
     return (
-      <div className="space-y-4">
-        <p className="text-sm text-muted-foreground">
-          Conecta tu sistema (host) a Temari en cuatro pasos.
-        </p>
+      <section aria-labelledby="conectar-title" className="border-t border-foreground pt-4 space-y-4">
+        <div>
+          <h2 id="conectar-title" className="text-base font-semibold">Conectar tu host</h2>
+          <p className="text-sm text-muted-foreground">
+            Tres pasos para conectar tu sistema, y uno opcional.
+          </p>
+        </div>
         <p role="alert" className="text-sm text-destructive">
           Solo el dueño o un admin puede conectar un host.
         </p>
-      </div>
+      </section>
     );
   }
 
@@ -107,14 +121,18 @@ export function ConnectTab() {
   const propertiesDone = (properties.data?.items.length ?? 0) > 0;
 
   return (
-    <div className="space-y-6">
-      <p className="text-sm text-muted-foreground">
-        Conecta tu sistema (host) a Temari en cuatro pasos.
-      </p>
+    <section aria-labelledby="conectar-title" className="border-t border-foreground pt-4 space-y-4">
+      <div>
+        <h2 id="conectar-title" className="text-base font-semibold">Conectar tu host</h2>
+        <p className="text-sm text-muted-foreground">
+          Tres pasos para conectar tu sistema, y uno opcional.
+        </p>
+      </div>
 
       <ol aria-label="Pasos para conectar tu host" className="space-y-5">
         <Step
           done={keysDone}
+          number={1}
           title="Clave de API"
           state={keys}
           errorFallback="No pudimos cargar las claves de API."
@@ -134,6 +152,7 @@ export function ConnectTab() {
 
         <Step
           done={webhooksDone}
+          number={2}
           title="Webhooks"
           state={webhooks}
           errorFallback="No pudimos cargar tus webhooks."
@@ -152,19 +171,8 @@ export function ConnectTab() {
         </Step>
 
         <Step
-          done={serversDone}
-          title="Servidores MCP del host"
-          badge="Opcional"
-          contentClassName="min-w-0 flex-1 space-y-2"
-        >
-          <p className="text-sm text-muted-foreground">
-            Conecta las herramientas de tu sistema para que el asistente las use.
-          </p>
-          <McpServersSection />
-        </Step>
-
-        <Step
           done={propertiesDone}
+          number={3}
           title="Inventario"
           state={properties}
           errorFallback="No pudimos cargar tu inventario."
@@ -191,7 +199,20 @@ export function ConnectTab() {
             </div>
           )}
         </Step>
+
+        <Step
+          done={serversDone}
+          title="Servidores MCP del host"
+          badge="Opcional"
+          optional
+          contentClassName="min-w-0 flex-1 space-y-2"
+        >
+          <p className="text-sm text-muted-foreground">
+            Conecta las herramientas de tu sistema para que el asistente las use.
+          </p>
+          <McpServersSection />
+        </Step>
       </ol>
-    </div>
+    </section>
   );
 }

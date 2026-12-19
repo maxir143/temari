@@ -166,7 +166,7 @@ export function McpServerForm({ server, onDone, onCancel }: {
   return (
     <DialogContent>
       <DialogHeader>
-        <DialogTitle>{server ? 'Editar servidor MCP' : 'Agregar servidor MCP'}</DialogTitle>
+        <DialogTitle>{server ? 'Editar servidor MCP' : 'Nuevo servidor MCP'}</DialogTitle>
         <DialogDescription>
           Conecta tu servidor MCP para que el asistente use sus herramientas.
         </DialogDescription>
@@ -270,7 +270,7 @@ export function McpServerForm({ server, onDone, onCancel }: {
           <Button type="submit" disabled={pending}>
             {pending
               ? (server ? 'Guardando…' : 'Creando…')
-              : (server ? 'Guardar cambios' : 'Agregar servidor')}
+              : (server ? 'Guardar cambios' : 'Crear servidor')}
           </Button>
         </DialogFooter>
       </form>

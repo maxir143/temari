@@ -10,6 +10,15 @@ export const FILE_STATUS_LABELS: Record<CsvFileStatus, string> = {
   failed: 'Fallida',
 };
 
+/** Texto de ayuda bajo el estado del archivo; `null` cuando el estado se explica solo. */
+export const FILE_STATUS_HELP: Record<CsvFileStatus, string | null> = {
+  pending_mapping: 'Falta asignar columnas. Abre el archivo para mapearlas.',
+  loading: 'En cola: empieza a cargarse en unos segundos.',
+  loaded: null,
+  partial: 'Se cargaron algunas filas. Revisa el motivo de las fallidas.',
+  failed: 'Ninguna fila se cargó. Revisa el motivo de cada fila.',
+};
+
 export const FILE_STATUS_VARIANTS: Record<CsvFileStatus, ChipVariant> = {
   pending_mapping: 'outline',
   loading: 'outline',
@@ -49,9 +58,10 @@ export function startBlockedReason(test: CsvTestResult | null): string | null {
 export function testSummaryLabel(file: CsvFile): string | null {
   if (file.test_state === 'untested' || !file.test_summary) return null;
   const { tested, error_rows } = file.test_summary;
-  const rows = `${tested} ${tested === 1 ? 'fila probada' : 'filas probadas'}`;
-  if (error_rows.length === 0) return `Prueba: sin errores de mapeo en ${rows}.`;
-  return `Errores de mapeo en la prueba: ${error_rows.length} de ${rows}.`;
+  if (error_rows.length === 0) {
+    return `Sin errores de mapeo en la prueba (${tested} ${tested === 1 ? 'fila' : 'filas'}).`;
+  }
+  return `La prueba encontró ${error_rows.length} ${error_rows.length === 1 ? 'error' : 'errores'} de mapeo.`;
 }
 
 /** Filas que ya existían de una importación anterior: el servidor las omite al subir. */
@@ -61,11 +71,15 @@ export function duplicatesLabel(count: number): string {
     : `${count} filas ya estaban importadas antes y se omitieron`;
 }
 
-/** Celda de filas del historial: nunca "0 cargadas de 0" cuando todo vino duplicado. */
+/** Celda de filas del historial: sin conteos aún dice "Sin procesar", nunca "0 cargadas de 0". */
 export function fileRowsLabel(file: CsvFile): string {
+  const unprocessed = file.status === 'pending_mapping'
+    || (file.loaded_count === 0 && file.failed_count === 0);
   const counts = file.row_count === 0 && file.duplicate_count > 0
     ? null
-    : `${countsLabel(file.loaded_count, file.failed_count)} de ${file.row_count}`;
+    : unprocessed
+      ? `Sin procesar · ${file.row_count} ${file.row_count === 1 ? 'fila' : 'filas'}`
+      : `${countsLabel(file.loaded_count, file.failed_count)} de ${file.row_count}`;
   const duplicates = file.duplicate_count > 0 ? duplicatesLabel(file.duplicate_count) : null;
   return [counts, duplicates].filter(Boolean).join(' · ');
 }
@@ -76,9 +90,3 @@ export function countsLabel(loaded: number, failed: number): string {
   return parts.join(' · ');
 }
 
-/** Fecha corta y estable para la lista; el formato largo vive en el detalle. */
-export function shortDate(value: string): string {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return '—';
-  return date.toLocaleDateString('es-ES', { day: '2-digit', month: 'short', year: 'numeric' });
-}

@@ -1,7 +1,10 @@
 import {
+  csvRowRefusals,
   leadCsvMapping,
   leadIngest,
+  PRICE_ON_REQUEST,
   propertyUpsert,
+  resolvePropertyKind,
   vocabularyLookup,
   type VocabularyKey,
 } from '@temari/contracts';
@@ -84,6 +87,9 @@ function contactValues(value: unknown): string[] {
 export function csvLeadMapper(payload: unknown): LeadInput {
   const { values } = valuesPayloadSchema.parse(payload);
 
+  const [refusal] = csvRowRefusals('lead', values);
+  if (refusal) throw new Error(refusal);
+
   const contacts: Contact[] = [];
   for (const [kind, value] of [
     ['phone', values.contacts && record(values.contacts)?.phone],
@@ -91,7 +97,6 @@ export function csvLeadMapper(payload: unknown): LeadInput {
   ] as const) {
     for (const entry of contactValues(value)) contacts.push({ kind, value: entry });
   }
-  if (contacts.length === 0) throw new Error('sin teléfono ni correo');
 
   const consent = record(values.consent);
   return {
@@ -115,9 +120,6 @@ const ACTIVE_WORDS = new Set([
   'active', 'activo', 'activa', 'available', 'disponible', 'true', 'si', 'sí', '1', 'yes',
 ]);
 
-/** A price cell saying the price is on request maps to the flag, never an invented number. */
-const PRICE_ON_REQUEST = /^(a consultar|consultar|precio a consultar|on request|poa)$/i;
-
 /** An explicit private word makes the address private, an explicit public word publishes it;
   * anything else omits the flag so a feed never changes the panel-managed choice. */
 const PRIVATE_TRUE = new Set(['true', 'si', 'sí', '1', 'yes', 'privada', 'private']);
@@ -127,22 +129,6 @@ const SPEC_PATHS = [
   'bedrooms', 'bathrooms', 'half_bathrooms', 'parking_spaces',
   'built_area', 'lot_area', 'year_built',
 ] as const;
-
-/**
- * `terreno`/`casa` resolve as kind labels; `departamento` only as a unit subtype → unit.
- * A subtype word shared by two kinds (`residencial`) infers nothing and is refused.
- */
-function propertyKind(value: string | undefined): PropertyInput['kind'] {
-  const text = value ?? '';
-  const exact = vocabularyLookup(text, { domain: 'kind' });
-  const keys = exact.length > 0
-    ? exact
-    : vocabularyLookup(text).filter((key) => key.startsWith('subtype.'));
-  const kinds = [...new Set(keys.map((key) => key.split('.')[1]))];
-  if (kinds.length === 0) throw new Error(`unknown property kind: ${text}`);
-  if (kinds.length > 1) throw new Error(`ambiguous property kind: ${text}`);
-  return kinds[0] as PropertyInput['kind'];
-}
 
 function vocabularyDomainValue(key: VocabularyKey | undefined): string | undefined {
   return key?.split('.').at(-1);
@@ -160,9 +146,12 @@ function numberValue(value: unknown): number | undefined {
 export function csvPropertyMapper(payload: unknown): PropertyInput {
   const { values, row_index } = valuesPayloadSchema.parse(payload);
 
-  const name = textValue(values.name);
-  if (!name) throw new Error('no property name');
-  const kind = propertyKind(textValue(values.kind));
+  const [refusal] = csvRowRefusals('property', values);
+  if (refusal) throw new Error(refusal);
+
+  const name = textValue(values.name)!;
+  // csvRowRefusals already proved the kind resolves; the cast only narrows the union.
+  const kind = (resolvePropertyKind(textValue(values.kind)) as { kind: PropertyInput['kind'] }).kind;
 
   // Unknown subtype/use wording never refuses a row: it lands in the description.
   const extras: string[] = [];
@@ -189,8 +178,7 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
     const priceText = textValue(operation?.price);
     const price = numberValue(operation?.price);
     if (price === undefined && !(priceText && PRICE_ON_REQUEST.test(priceText))) continue;
-    const currency = textValue(operation?.currency)?.toUpperCase();
-    if (!currency || currency.length !== 3) throw new Error(`${type} needs a 3-letter currency`);
+    const currency = textValue(operation?.currency)!.toUpperCase();
     operations.push(
       price !== undefined
         ? { type, price, price_on_request: false, currency, price_basis: 'total' as const }

@@ -1,8 +1,9 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { ConfirmDialog } from '../../components/confirm-dialog';
+import { Skeleton } from '../../components/loading';
 import { Button } from '../../components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
+import { Card, CardDescription } from '../../components/ui/card';
 import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
 import { Textarea } from '../../components/ui/textarea';
@@ -67,27 +68,30 @@ export function KnowledgeTab() {
     save.mutate(draft);
   };
 
-  if (knowledge.isPending) return <div aria-busy="true" className="h-48 animate-pulse bg-muted" />;
+  if (knowledge.isPending) return <Skeleton label="Cargando las notas…" className="h-48" />;
 
   const loadError = knowledge.error
     ? friendlyError(knowledge.error, 'No pudimos cargar tus notas.')
     : null;
 
   return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted-foreground">
-          El asistente lee estas notas para responder preguntas sobre zonas, proceso de compra,
-          créditos y gastos.
-        </p>
-        {!draft && <Button size="sm" onClick={openCreate}>Agregar nota</Button>}
+    <section aria-labelledby="conocimiento-title" className="border-t border-foreground pt-4 space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 id="conocimiento-title" className="text-base font-semibold">Notas</h2>
+          <p className="text-sm text-muted-foreground">
+            El asistente lee estas notas para responder preguntas sobre zonas, proceso de compra,
+            créditos y gastos.
+          </p>
+        </div>
+        {!draft && <Button size="sm" onClick={openCreate}>Nueva nota</Button>}
       </div>
 
       {draft && (
-        <form className="space-y-3 border border-border p-4" onSubmit={submit} noValidate>
-          <h2 className="text-sm font-semibold">
+        <form className="space-y-3 border border-hairline p-4" onSubmit={submit} noValidate>
+          <h3 className="text-sm font-semibold">
             {draft.noteId ? 'Editar nota' : 'Nueva nota'}
-          </h2>
+          </h3>
           <div className="grid gap-1.5">
             <Label htmlFor="knowledge-title">Título</Label>
             <Input
@@ -142,7 +146,7 @@ export function KnowledgeTab() {
       )}
 
       {loadError && (
-        <div role="alert" className="space-y-3 border border-border p-6 text-sm">
+        <div role="alert" className="space-y-3 border border-hairline p-6 text-sm">
           <p>{loadError}</p>
           <Button variant="outline" size="sm" onClick={() => void knowledge.refetch()}>
             Reintentar
@@ -153,51 +157,43 @@ export function KnowledgeTab() {
       {knowledge.data && notes.length === 0 && !loadError && (
         <Card className="gap-2 py-10 text-center">
           <CardDescription>
-            Aún no tienes notas. Agrega una para que el asistente responda con tus datos.
+            Aún no tienes notas. Crea la primera con «Nueva nota».
           </CardDescription>
         </Card>
       )}
 
       {notes.length > 0 && (
-        <ul className="space-y-3" aria-label="Notas">
+        <ul className="divide-y divide-hairline border border-hairline" aria-label="Notas">
           {notes.map((note) => (
-            <li key={note.note_id}>
-              <Card className="gap-3">
-                <CardHeader>
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <CardTitle className="min-w-0 break-words text-sm font-semibold">
-                      {note.title}
-                    </CardTitle>
-                    <div className="flex gap-2">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        aria-label={`Editar nota "${note.title}"`}
-                        onClick={() => openEdit(note)}
-                      >
-                        Editar
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        aria-label={`Eliminar nota "${note.title}"`}
-                        disabled={remove.isPending}
-                        onClick={() => {
-                          remove.reset();
-                          setDeleteTarget({ note_id: note.note_id, title: note.title });
-                        }}
-                      >
-                        Eliminar
-                      </Button>
-                    </div>
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  <CardDescription className="line-clamp-2 whitespace-pre-line">
-                    {note.body}
-                  </CardDescription>
-                </CardContent>
-              </Card>
+            <li key={note.note_id} className="p-3">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <h3 className="min-w-0 break-words text-sm font-semibold">{note.title}</h3>
+                <div className="flex gap-2">
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    aria-label={`Editar nota "${note.title}"`}
+                    onClick={() => openEdit(note)}
+                  >
+                    Editar
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    aria-label={`Eliminar nota "${note.title}"`}
+                    disabled={remove.isPending}
+                    onClick={() => {
+                      remove.reset();
+                      setDeleteTarget({ note_id: note.note_id, title: note.title });
+                    }}
+                  >
+                    Eliminar
+                  </Button>
+                </div>
+              </div>
+              <p className="mt-1 line-clamp-2 whitespace-pre-line text-sm text-muted-foreground">
+                {note.body}
+              </p>
             </li>
           ))}
         </ul>
@@ -227,6 +223,6 @@ export function KnowledgeTab() {
         destructive
         onConfirm={() => deleteTarget && remove.mutate(deleteTarget.note_id)}
       />
-    </div>
+    </section>
   );
 }

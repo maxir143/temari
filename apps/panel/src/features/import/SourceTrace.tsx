@@ -1,4 +1,5 @@
 import type { CsvFieldTrace, CsvSourceMode } from '@temari/contracts';
+import { Skeleton } from '../../components/loading';
 
 function formatValue(value: unknown): string {
   if (value === undefined || value === null) return 'null';
@@ -40,13 +41,7 @@ export function SourceTrace({
     return <p role="alert" className="text-xs text-destructive">{error}</p>;
   }
   if (loading) {
-    return (
-      <div
-        aria-busy="true"
-        aria-label="Calculando el valor de ejemplo"
-        className="h-6 w-full animate-pulse bg-muted"
-      />
-    );
+    return <Skeleton label="Calculando el valor de ejemplo…" className="h-6 w-full" />;
   }
   if (!trace?.source) {
     return <p className="text-xs text-muted-foreground">Sin ejemplo todavía.</p>;
@@ -60,7 +55,7 @@ export function SourceTrace({
           {source.columns.map((entry, index) => (
             <span
               key={`${entry.column}-${index}`}
-              className="border border-border px-1 font-mono text-[11px] text-muted-foreground"
+              className="border border-hairline px-1 font-mono text-[11px] text-muted-foreground"
             >
               {entry.column}: {formatValue(entry.value)}
             </span>
@@ -72,7 +67,7 @@ export function SourceTrace({
       {(steps ?? []).map((step, index) => (
         <span
           key={`${step.op}-${index}`}
-          className="border border-border px-1 font-mono text-[11px] text-muted-foreground"
+          className="border border-hairline px-1 font-mono text-[11px] text-muted-foreground"
         >
           {OP_LABELS[step.op] ?? step.op}: {formatValue(step.before)} → {formatValue(step.after)}
         </span>

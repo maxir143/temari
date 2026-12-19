@@ -1,5 +1,7 @@
 import { Inbox } from 'lucide-react';
 import { Link, useMatch } from 'react-router';
+import { PageHeader } from '../../components/page-header';
+import { Skeleton } from '../../components/loading';
 import { Button } from '../../components/ui/button';
 import { LeadFilters } from './LeadFilters';
 import { LeadRow } from './LeadRow';
@@ -19,17 +21,27 @@ export function LeadList({
 
   return (
     <div className="flex h-full min-h-0 flex-col bg-background">
-      <div className="shrink-0 space-y-3 border-b border-border bg-card p-4">
-        <div className="flex items-center justify-between gap-2">
-          <h1 className="font-display text-2xl font-normal">Conversaciones</h1>
-          <NewLeadDialog />
-        </div>
+      <PageHeader title="Conversaciones" actions={<NewLeadDialog />}>
         <LeadFilters filters={filters} onPatch={onPatch} />
-      </div>
+      </PageHeader>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {isPending && (
-          <p role="status" className="p-4 text-sm text-muted-foreground">Cargando leads…</p>
+          <Skeleton label="Cargando leads…">
+            {Array.from({ length: 6 }, (_, i) => (
+              <div key={i} className="space-y-2 border-b border-hairline px-3 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="h-4 w-2/5 bg-foreground/10" />
+                  <div className="h-3 w-10 bg-foreground/10" />
+                </div>
+                <div className="h-4 w-4/5 bg-foreground/10" />
+                <div className="flex gap-1">
+                  <div className="h-5 w-20 bg-foreground/10" />
+                  <div className="h-5 w-28 bg-foreground/10" />
+                </div>
+              </div>
+            ))}
+          </Skeleton>
         )}
         {isError && (
           <div className="space-y-2 p-4 text-center">

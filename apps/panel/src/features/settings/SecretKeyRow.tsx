@@ -1,6 +1,7 @@
 import type { KeyboardEvent } from 'react';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
+import { formatDate, formatDateTime } from '../../lib/dates';
 
 export type SecretItem = {
   secret_id: string;
@@ -43,15 +44,6 @@ export type SecretKeyRowProps = {
   onFocusSlot: (slot: SlotItem['slot']) => void;
 };
 
-function formatDate(value: string): string {
-  return new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium' }).format(new Date(value));
-}
-
-function formatDateTime(value: string): string {
-  return new Intl.DateTimeFormat('es-MX', { dateStyle: 'medium', timeStyle: 'short' })
-    .format(new Date(value));
-}
-
 export function invalidKey(value: string): boolean {
   return value.trim().length < 8 || /\s/.test(value.trim());
 }
@@ -75,7 +67,7 @@ export function SecretKeyRow({
 }: SecretKeyRowProps) {
   return (
     <li
-      className="grid grid-cols-[12rem_minmax(0,1fr)_12.5rem] items-center gap-x-2 gap-y-1 border-b border-border py-3 last:border-b-0"
+      className="grid grid-cols-[12rem_minmax(0,1fr)_12.5rem] items-center gap-x-2 gap-y-1 border-b border-hairline py-3 last:border-b-0"
     >
       <span className="truncate text-sm font-semibold" title={secret.label}>
         {secret.label}
@@ -118,12 +110,13 @@ export function SecretKeyRow({
           </>
         ) : (
           <>
-            <Button variant="ghost" onClick={onStartRotate}>
+            <Button variant="outline" onClick={onStartRotate}>
               Rotar
             </Button>
             <Button
-              variant="ghost"
+              variant="outline"
               disabled={removingPending || blocked}
+              title={blocked ? 'Quítala primero del modelo que la usa.' : undefined}
               aria-describedby={blocked ? noteId : undefined}
               onClick={onRemove}
             >
@@ -159,6 +152,7 @@ export function SecretKeyRow({
                 </a>
               </span>
             ))}
+            <span className="sr-only"> Quítala primero del modelo que la usa.</span>
           </span>
         )}
       </p>

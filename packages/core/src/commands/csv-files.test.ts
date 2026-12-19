@@ -476,6 +476,71 @@ describe('csv_file.test', () => {
     expect(result.duplicates.existing).toEqual([{ row_index: 1, lead_count: 1 }]);
   });
 
+  it('reports a property row whose kind the mapper would refuse', async () => {
+    const { file_id } = await upload(db, 'property', [
+      'Nombre,Tipo',
+      'Casa Roma,zeppelin',
+      'Casa Sol,casa',
+    ].join('\n'));
+
+    const result = await executeCommand(db, 'csv_file.test', {
+      file_id,
+      mapping: {
+        fields: [
+          { target: 'name', columns: ['Nombre'], mode: 'single' },
+          { target: 'kind', columns: ['Tipo'], mode: 'single' },
+        ],
+      },
+    }, propertyCtx) as TestResult;
+
+    expect(result).toMatchObject({
+      tested: 2,
+      passed: false,
+      error_rows: [{ row_index: 1, errors: ['Tipo de propiedad desconocido: "zeppelin"'] }],
+    });
+  });
+
+  it('reports the other refusals the load mapper would throw per row', async () => {
+    const property = await upload(db, 'property', [
+      'Nombre,Tipo,Precio,Moneda',
+      ',casa,100,MXN',
+      'Casa Sol,casa,100,',
+      'Casa Luna,casa,200,MX',
+      'Casa Este,casa,300,MXN',
+    ].join('\n'));
+
+    const result = await executeCommand(db, 'csv_file.test', {
+      file_id: property.file_id,
+      mapping: {
+        fields: [
+          { target: 'name', columns: ['Nombre'], mode: 'single' },
+          { target: 'kind', columns: ['Tipo'], mode: 'single' },
+          { target: 'financials.sale.price', columns: ['Precio'], mode: 'single' },
+          { target: 'financials.sale.currency', columns: ['Moneda'], mode: 'single' },
+        ],
+      },
+    }, propertyCtx) as TestResult;
+
+    expect(result.error_rows).toEqual([
+      { row_index: 1, errors: ['Falta el nombre de la propiedad'] },
+      { row_index: 2, errors: ['La operación venta necesita una moneda de 3 letras (por ejemplo MXN)'] },
+      { row_index: 3, errors: ['La operación venta necesita una moneda de 3 letras (por ejemplo MXN)'] },
+    ]);
+
+    const lead = await upload(db, 'lead', [
+      'Nombre,Correo',
+      'Casa Sin Correo,',
+      'Casa Con Correo,casa@example.test',
+    ].join('\n'));
+
+    const leadResult = await executeCommand(db, 'csv_file.test', {
+      file_id: lead.file_id,
+      mapping,
+    }, writeCtx) as TestResult;
+
+    expect(leadResult.error_rows).toEqual([{ row_index: 1, errors: ['sin teléfono ni correo'] }]);
+  });
+
   it('reports no duplicates when every row was already stored', async () => {
     await upload(db);
     const { file_id, row_count: rowCount } = await upload(db);

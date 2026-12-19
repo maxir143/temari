@@ -449,7 +449,7 @@ test('walk 9 · whatsapp: entrante → un solo hilo → respuesta del asistente 
       from: address,
       body: `Hola, ¿sigue disponible el departamento de la colonia Roma? Ref ${runTag()}`,
     });
-    return { leadId, address, inbound };
+    return { leadId, name, address, inbound };
   });
 
   const conversation = await openLeadThread(view, lead.leadId, 'walk9');
@@ -480,16 +480,17 @@ test('walk 9 · whatsapp: entrante → un solo hilo → respuesta del asistente 
 
   const rendered = await step(view, 'walk9-thread-inbound', async () => {
     const seen = await waitForBody(view, conversation, lead.inbound.body);
-    const text = await view.evaluate(
-      `(document.querySelector(${JSON.stringify(conversation)})?.innerText ?? '')`,
-    ) as string;
+    const bubbles = await threadBubbles(view, conversation);
     await saveScreenshot(view, 'walk9-thread');
-    return { seen, text };
+    return { seen, bubbles };
   });
   check(walk, 'UI: el entrante de whatsapp aparece en el hilo del lead',
     rendered.seen.ok, rendered.seen.ok ? '' : rendered.seen.body.slice(0, 200));
-  check(walk, 'UI: la burbuja entrante se rotula WhatsApp',
-    rendered.text.toLowerCase().includes('whatsapp'));
+  const firstName = lead.name.trim().split(/\s+/)[0] ?? 'Lead';
+  check(walk, 'UI: la burbuja entrante se rotula con el nombre del lead',
+    rendered.bubbles.some((bubble) => bubble.toLowerCase().includes(firstName.toLowerCase())
+      && bubble.toLowerCase().includes(lead.inbound.body.toLowerCase())),
+    `bubbles=${JSON.stringify(rendered.bubbles.map((text) => text.slice(0, 60)))}`);
 
   const reply = await step(view, 'walk9-reply-db', async () => {
     const delivered = await waitForDb(
@@ -630,16 +631,20 @@ test('walk 10 · hilo: filtro por canal y búsqueda en el cuerpo', async () => {
   const conversation = await openLeadThread(view, seeded.leadId, 'walk10');
   const thread = await step(view, 'walk10-thread', async () => {
     const seen = await waitForBody(view, conversation, seeded.internalBody);
-    const text = await view.evaluate(
-      `(document.querySelector(${JSON.stringify(conversation)})?.innerText ?? '')`,
-    ) as string;
+    const whatsappSeen = await waitForBody(view, conversation, body);
+    await click(view, 'combobox', 'Canal');
+    const options = await view.evaluate(
+      `Array.from(document.querySelectorAll('[role="option"]')).map((node) => (node.textContent ?? '').trim())`,
+    ) as string[];
+    await view.press('Escape');
     await saveScreenshot(view, 'walk10-thread');
-    return { seen, text };
+    return { seen, whatsappSeen, options };
   });
   check(walk, 'UI: el hilo muestra el mensaje interno', thread.seen.ok);
-  check(walk, 'UI: el hilo rotula ambos canales',
-    thread.text.toLowerCase().includes('whatsapp')
-      && thread.text.toLowerCase().includes('conversación interna'));
+  check(walk, 'UI: el hilo muestra el mensaje de whatsapp', thread.whatsappSeen.ok);
+  check(walk, 'UI: el filtro de canal rotula ambos canales',
+    thread.options.includes('WhatsApp') && thread.options.includes('Conversación interna'),
+    `options=${JSON.stringify(thread.options)}`);
 
   const filtered = await step(view, 'walk10-channel-query', async () => {
     const response = await api(view, '/v1/queries/lead.messages', {
@@ -690,7 +695,8 @@ test('walk 10 · hilo: filtro por canal y búsqueda en el cuerpo', async () => {
     await click(view, 'combobox', 'Canal');
     await click(view, 'option', 'WhatsApp');
     const onlyWhatsapp = await waitForBubbles(view, conversation, (texts) =>
-      texts.length > 0 && texts.every((text) => text.toLowerCase().includes('whatsapp')));
+      texts.length > 0 && texts.some((text) => text.includes(body))
+        && texts.every((text) => !text.includes(seeded.internalBody)));
     await saveScreenshot(view, 'walk10-ui-channel');
     return { cleared, onlyWhatsapp };
   });
@@ -701,7 +707,7 @@ test('walk 10 · hilo: filtro por canal y búsqueda en el cuerpo', async () => {
     `bubbles=${uiChannel.onlyWhatsapp.texts.length} ${JSON.stringify(uiChannel.onlyWhatsapp.texts.map((text) => text.slice(0, 60)))}`);
   check(walk, 'UI: el filtro de canal oculta el mensaje interno',
     uiChannel.onlyWhatsapp.ok
-      && !uiChannel.onlyWhatsapp.texts.some((text) => text.toLowerCase().includes('conversación interna')),
+      && !uiChannel.onlyWhatsapp.texts.some((text) => text.includes(seeded.internalBody)),
     `bubbles=${uiChannel.onlyWhatsapp.texts.length}`);
 
   await step(view, 'walk10-a11y', () => checkAccessible(view, walk, 'walk10 hilo'));

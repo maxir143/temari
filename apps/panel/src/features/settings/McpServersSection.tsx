@@ -3,6 +3,7 @@ import type { mcpServerList } from '@temari/contracts';
 import { useState } from 'react';
 import type { z } from 'zod';
 import { ConfirmDialog } from '../../components/confirm-dialog';
+import { Skeleton } from '../../components/loading';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '../../components/ui/card';
@@ -39,7 +40,7 @@ export function McpServersSection() {
     onSuccess: () => invalidate(),
   });
 
-  if (isPending) return <div aria-busy="true" className="h-32 animate-pulse bg-muted" />;
+  if (isPending) return <Skeleton label="Cargando servidores MCP…" className="h-32" />;
 
   if (isForbidden(error)) {
     return (
@@ -71,7 +72,7 @@ export function McpServersSection() {
   return (
     <div className="space-y-3">
       {loadError && (
-        <div role="alert" className="space-y-3 border border-border p-6 text-sm">
+        <div role="alert" className="space-y-3 border border-hairline p-6 text-sm">
           <p>{loadError}</p>
           <Button variant="outline" size="sm" onClick={() => void refetch()}>Reintentar</Button>
         </div>
@@ -88,20 +89,18 @@ export function McpServersSection() {
       )}
 
       {data && servers.length === 0 && !loadError && (
-        <Card className="gap-3 py-10 text-center">
-          <CardDescription>
-            Aún no tienes servidores MCP. Agrega uno para que el asistente use las herramientas de tu sistema.
-          </CardDescription>
-          <div>
-            <Button size="sm" onClick={openCreate}>Agregar servidor MCP</Button>
-          </div>
-        </Card>
+        <div className="space-y-2">
+          <p className="text-sm text-muted-foreground">
+            Aún no tienes servidores MCP. Crea uno para que el asistente use las herramientas de tu sistema.
+          </p>
+          <Button size="sm" onClick={openCreate}>Nuevo servidor MCP</Button>
+        </div>
       )}
 
       {servers.length > 0 && (
         <>
           <div className="flex justify-end">
-            <Button size="sm" onClick={openCreate}>Agregar servidor MCP</Button>
+            <Button size="sm" onClick={openCreate}>Nuevo servidor MCP</Button>
           </div>
           <ul className="space-y-3" aria-label="Servidores MCP del host">
             {servers.map((server) => {

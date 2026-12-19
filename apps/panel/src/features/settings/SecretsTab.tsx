@@ -2,8 +2,17 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ConfirmDialog } from '../../components/confirm-dialog';
+import { Skeleton } from '../../components/loading';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
+import { Label } from '../../components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../components/ui/select';
 import { ApiError, command, query } from '../../lib/api';
 import { saveErrorMessage, secretErrorMessage } from './errors';
 import { settingsKeys } from './keys';
@@ -41,6 +50,7 @@ export function SecretsTab() {
   const [rotating, setRotating] = useState<{ id: string; value: string } | null>(null);
   const [drafts, setDrafts] = useState<Record<string, { secret_id: string; model_id: string }>>({});
   const [target, setTarget] = useState<string | null>(null);
+  const [clearSlotTarget, setClearSlotTarget] = useState<SlotItem['slot'] | null>(null);
   const [showMore, setShowMore] = useState<boolean | null>(null);
 
   const secretItems = (secrets.data?.items ?? []) as SecretItem[];
@@ -112,11 +122,11 @@ export function SecretsTab() {
     && (provider !== 'openai_compatible' || baseUrl.trim() !== '');
   const loadError = secrets.error ?? slots.error;
   if (secrets.isPending || slots.isPending) {
-    return <div aria-busy="true" className="h-48 animate-pulse bg-muted" />;
+    return <Skeleton label="Cargando claves y modelos…" className="h-48" />;
   }
   if (loadError instanceof ApiError && loadError.code === 'forbidden') {
     return (
-      <p role="alert" className="border border-border p-6 text-sm text-muted-foreground">
+      <p role="alert" className="border border-hairline p-6 text-sm text-muted-foreground">
         Solo el dueño o un admin puede gestionar claves y modelos.
       </p>
     );
@@ -141,26 +151,30 @@ export function SecretsTab() {
       : draft.model_id.trim() !== '';
 
     return (
-      <li key={slot.slot} id={`modelo-${slot.slot}`} tabIndex={-1} className="grid grid-cols-[12rem_14rem_minmax(0,1fr)_12.5rem] items-center gap-x-2 gap-y-1 border-b border-border py-3">
+      <li key={slot.slot} id={`modelo-${slot.slot}`} tabIndex={-1} className="grid grid-cols-[12rem_14rem_minmax(0,1fr)_12.5rem] items-center gap-x-2 gap-y-1 border-b border-hairline py-3">
         <div className="min-w-0">
           <p className="text-sm font-semibold">{meta.title}</p>
           {withHint && <p className="text-xs text-muted-foreground">{meta.hint}</p>}
         </div>
-        <select
-          className="h-8 w-full border border-input bg-transparent px-2 font-mono text-xs"
-          aria-label={`Clave para ${meta.title}`}
-          value={draft.secret_id}
-          onChange={(event) => setDrafts((prev) => ({
-            ...prev, [slot.slot]: { ...draft, secret_id: event.target.value },
+        <Select
+          value={draft.secret_id || '__none__'}
+          onValueChange={(value) => setDrafts((prev) => ({
+            ...prev,
+            [slot.slot]: { ...draft, secret_id: value === '__none__' ? '' : value },
           }))}
         >
-          <option value="">Sin clave</option>
-          {secretItems.map((secret) => (
-            <option key={secret.secret_id} value={secret.secret_id}>
-              {secret.label}
-            </option>
-          ))}
-        </select>
+          <SelectTrigger className="w-full font-mono text-xs" aria-label={`Clave para ${meta.title}`}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="__none__">Sin clave</SelectItem>
+            {secretItems.map((secret) => (
+              <SelectItem key={secret.secret_id} value={secret.secret_id}>
+                {secret.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         <Input
           className="font-mono text-xs"
           value={draft.model_id}
@@ -185,7 +199,7 @@ export function SecretsTab() {
               variant="outline"
               className="col-span-2"
               disabled={clearSlot.isPending}
-              onClick={() => clearSlot.mutate(slot.slot)}
+              onClick={() => setClearSlotTarget(slot.slot)}
             >
               Quitar
             </Button>
@@ -203,7 +217,7 @@ export function SecretsTab() {
         </p>
         {message && <p role="alert" className="text-sm text-destructive">{message}</p>}
         {(secrets.isError || slots.isError) && !error && (
-          <div role="alert" className="space-y-3 border border-border p-6 text-sm">
+          <div role="alert" className="space-y-3 border border-hairline p-6 text-sm">
             <p>No pudimos cargar tus claves y modelos.</p>
             <Button variant="outline" size="sm" onClick={() => {
               void secrets.refetch(); void slots.refetch();
@@ -222,25 +236,33 @@ export function SecretsTab() {
         </div>
 
         <form
-          className="grid grid-cols-[12rem_minmax(0,1fr)_12.5rem] items-center gap-x-2 gap-y-1 border-b border-border pb-4"
+          className="grid grid-cols-[12rem_minmax(0,1fr)_12.5rem] items-end gap-x-2 gap-y-3 border-b border-hairline pb-4"
           onSubmit={addSecret}
         >
-          <Input
-            value={label}
-            maxLength={40}
-            placeholder="Nombre"
-            aria-label="Nombre de la clave"
-            aria-describedby={showLabelError ? 'clave-nombre-ayuda' : undefined}
-            onChange={(event) => setLabel(event.target.value)}
-          />
-          <Input
-            type="password"
-            className="font-mono text-xs"
-            value={value}
-            placeholder="Pega la clave"
-            aria-label="Valor de la clave"
-            onChange={(event) => setValue(event.target.value)}
-          />
+          <div className="grid gap-1.5">
+            <Label htmlFor="clave-nombre">Nombre</Label>
+            <Input
+              id="clave-nombre"
+              value={label}
+              maxLength={40}
+              placeholder="Ej. OpenAI producción"
+              aria-label="Nombre de la clave"
+              aria-describedby={showLabelError ? 'clave-nombre-ayuda' : undefined}
+              onChange={(event) => setLabel(event.target.value)}
+            />
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="clave-valor">Clave</Label>
+            <Input
+              id="clave-valor"
+              type="password"
+              className="font-mono text-xs"
+              value={value}
+              placeholder="sk-…"
+              aria-label="Valor de la clave"
+              onChange={(event) => setValue(event.target.value)}
+            />
+          </div>
           <div className="grid grid-cols-2 gap-2">
             <Button
               type="submit"
@@ -251,23 +273,30 @@ export function SecretsTab() {
               {add.isPending ? 'Guardando…' : 'Guardar'}
             </Button>
           </div>
-          <select
-            className="h-8 w-full border border-input bg-transparent px-2 text-xs"
-            aria-label="Proveedor de la clave"
-            value={provider}
-            onChange={(event) => setProvider(event.target.value as typeof provider)}
-          >
-            <option value="openai">OpenAI</option>
-            <option value="anthropic">Anthropic</option>
-            <option value="openai_compatible">Compatible con OpenAI</option>
-          </select>
-          <Input
-            className="font-mono text-xs"
-            value={baseUrl}
-            placeholder="URL base (solo endpoints compatibles)"
-            aria-label="URL base del endpoint"
-            onChange={(event) => setBaseUrl(event.target.value)}
-          />
+          <div className="grid gap-1.5">
+            <Label htmlFor="clave-proveedor">Proveedor</Label>
+            <Select value={provider} onValueChange={(value) => setProvider(value as typeof provider)}>
+              <SelectTrigger id="clave-proveedor" className="w-full text-xs" aria-label="Proveedor de la clave">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="openai">OpenAI</SelectItem>
+                <SelectItem value="anthropic">Anthropic</SelectItem>
+                <SelectItem value="openai_compatible">Compatible con OpenAI</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="grid gap-1.5">
+            <Label htmlFor="clave-url-base">URL base (solo compatibles con OpenAI)</Label>
+            <Input
+              id="clave-url-base"
+              className="font-mono text-xs"
+              value={baseUrl}
+              placeholder="https://api.openai.com/v1"
+              aria-label="URL base del endpoint"
+              onChange={(event) => setBaseUrl(event.target.value)}
+            />
+          </div>
           <span />
           {showLabelError && (
             <p id="clave-nombre-ayuda" className="col-span-3 text-xs text-destructive">
@@ -357,6 +386,18 @@ export function SecretsTab() {
         confirmLabel="Quitar"
         destructive
         onConfirm={() => { if (target) remove.mutate(target); }}
+      />
+
+      <ConfirmDialog
+        open={clearSlotTarget !== null}
+        onOpenChange={(open) => { if (!open) setClearSlotTarget(null); }}
+        title="Quitar modelo"
+        description={clearSlotTarget === 'chat'
+          ? 'El asistente dejará de responder a tus leads hasta que asignes otro modelo.'
+          : 'Este uso quedará sin modelo hasta que asignes otro.'}
+        confirmLabel="Quitar"
+        destructive
+        onConfirm={() => { if (clearSlotTarget) clearSlot.mutate(clearSlotTarget); }}
       />
     </div>
   );

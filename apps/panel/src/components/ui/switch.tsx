@@ -17,7 +17,7 @@ function Switch({
     >
       <SwitchPrimitive.Thumb
         data-slot="switch-thumb"
-        className="pointer-events-none block size-3 bg-foreground transition-colors duration-[120ms] ease-out data-[state=checked]:translate-x-3.5 data-[state=checked]:bg-background data-[state=unchecked]:translate-x-0"
+        className="pointer-events-none block size-3 bg-foreground transition-colors duration-[120ms] ease-out data-[state=checked]:translate-x-3.5 data-[state=checked]:bg-card data-[state=unchecked]:translate-x-0"
       />
     </SwitchPrimitive.Root>
   );

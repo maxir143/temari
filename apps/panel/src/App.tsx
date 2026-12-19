@@ -1,5 +1,6 @@
 import { lazy, Suspense, type ReactNode } from 'react';
 import { Navigate, Route, Routes, useParams } from 'react-router';
+import { Skeleton } from './components/loading';
 import { ProtectedRoute } from './components/protected-route';
 
 const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
@@ -63,7 +64,14 @@ function LeadRedirect() {
 
 function withLoading(element: ReactNode) {
   return (
-    <Suspense fallback={<p className="p-6 text-sm text-muted-foreground">Cargando…</p>}>
+    <Suspense
+      fallback={
+        <Skeleton label="Cargando…" className="space-y-4 p-6">
+          <div className="h-7 w-40 bg-foreground/10" />
+          <div className="h-40 w-full max-w-xl bg-foreground/10" />
+        </Skeleton>
+      }
+    >
       {element}
     </Suspense>
   );

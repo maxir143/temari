@@ -1,4 +1,5 @@
 import type { CsvTarget } from '@temari/contracts';
+import { Skeleton } from '../../components/loading';
 import { Button } from '../../components/ui/button';
 import type { CsvPreviewResult } from './api';
 import { previewErrorMessage } from './errors';
@@ -38,11 +39,11 @@ export function MappedPreview({
   onRetry: () => void;
 }) {
   if (isPending) {
-    return <div aria-busy="true" aria-label="Revisando el archivo" className="h-24 animate-pulse bg-muted" />;
+    return <Skeleton label="Revisando el archivo…" className="h-24" />;
   }
   if (isError) {
     return (
-      <div role="alert" className="space-y-2 border border-border p-3 text-sm">
+      <div role="alert" className="space-y-2 border border-hairline p-3 text-sm">
         <p>{previewErrorMessage(error)}</p>
         <Button variant="outline" size="sm" onClick={onRetry}>Reintentar</Button>
       </div>
@@ -83,11 +84,11 @@ export function MappedPreview({
       {mapped.length === 0 || data.rows.length === 0 ? (
         <p className="text-sm text-muted-foreground">No hay filas para mostrar.</p>
       ) : (
-        <div className="overflow-x-auto border border-border">
+        <div className="overflow-x-auto border border-hairline">
           <table className="w-full text-left text-xs">
             <caption className="sr-only">Vista previa de los valores mapeados</caption>
             <thead>
-              <tr className="border-b border-border">
+              <tr className="border-b border-hairline">
                 <th scope="col" className="px-2 py-1 font-mono text-[11px] uppercase text-muted-foreground">#</th>
                 {mapped.map((field) => (
                   <th key={field.target} scope="col" className="px-2 py-1 font-mono text-[11px] uppercase text-muted-foreground">
@@ -99,7 +100,7 @@ export function MappedPreview({
             </thead>
             <tbody>
               {data.rows.map((row) => (
-                <tr key={row.row_index} className="border-b border-border last:border-b-0 align-top">
+                <tr key={row.row_index} className="border-b border-hairline last:border-b-0 align-top">
                   <th scope="row" className="px-2 py-1 font-mono text-muted-foreground">{row.row_index}</th>
                   {mapped.map((field) => {
                     const value = readPath(row.values, field.target);

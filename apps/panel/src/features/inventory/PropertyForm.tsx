@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, useNavigate } from 'react-router';
+import { Link, useLocation, useNavigate } from 'react-router';
+import { ChevronRight } from 'lucide-react';
 import {
   CANONICAL_PROPERTY_KINDS,
   CanonicalSpecInput,
@@ -16,6 +17,8 @@ import {
   propertyUpsert,
   type PropertyKind,
 } from '@temari/contracts';
+import { Skeleton } from '../../components/loading';
+import { PageHeader } from '../../components/page-header';
 import { Button } from '../../components/ui/button';
 import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
@@ -60,9 +63,59 @@ const NONE = 'none';
 /** El vocabulario da minúsculas; los títulos de campo van en mayúscula inicial. */
 const cap = (text: string): string => text.charAt(0).toUpperCase() + text.slice(1);
 
+const ERROR_FIELD_IDS: Record<string, string> = {
+  name: 'pf-name',
+  parent_id: 'pf-parent',
+  project_id: 'pf-project',
+  use: 'pf-use',
+  subtype: 'pf-subtype',
+  description: 'pf-description',
+  latitude: 'pf-latitude',
+  longitude: 'pf-longitude',
+  address: 'pf-address',
+  delivery_stage: 'pf-delivery-stage',
+  delivery_date_precision: 'pf-delivery-date-precision',
+  delivery_finish: 'pf-delivery-finish',
+};
+
+function focusFirstInvalidField(
+  form: HTMLFormElement | null,
+  errors: Record<string, string>,
+): void {
+  if (!form) return;
+  const candidates: HTMLElement[] = [];
+  for (const key of Object.keys(errors)) {
+    if (key === 'financials') {
+      const element = form.querySelector<HTMLElement>('[id^="pf-fin-"], [id^="pf-charge-"]');
+      if (element) candidates.push(element);
+      continue;
+    }
+    if (key === 'specs') {
+      const element = form.querySelector<HTMLElement>('[id^="pf-spec-"]');
+      if (element) candidates.push(element);
+      continue;
+    }
+    if (key === 'delivery_date') {
+      const element = form.querySelector<HTMLElement>('#pf-delivery-date, #pf-delivery-year');
+      if (element) candidates.push(element);
+      continue;
+    }
+    const row = /^(fin|charge)(\d+)-(.+)$/.exec(key);
+    const id = ERROR_FIELD_IDS[key] ?? (row ? `pf-${row[1]}-${row[2]}-${row[3]}` : undefined);
+    const element = id ? form.querySelector<HTMLElement>(`#${id}`) : null;
+    if (element) candidates.push(element);
+  }
+  candidates.sort((a, b) =>
+    (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+  const first = candidates[0];
+  if (!first) return;
+  first.focus();
+  first.scrollIntoView({ block: 'center' });
+}
+
 function Section({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <section className="space-y-4 border border-border bg-card p-4">
+    <section className="space-y-4 border-t border-foreground pt-4">
       <h2 className="text-base font-semibold">{title}</h2>
       {children}
     </section>
@@ -82,7 +135,7 @@ function Field({ label, htmlFor, error, hint, children }: {
   children: ReactNode;
 }) {
   return (
-    <div className="space-y-1">
+    <div className="min-w-0 space-y-1">
       <Label htmlFor={htmlFor}>{label}</Label>
       {children}
       {hint && <p className="text-xs text-muted-foreground">{hint}</p>}
@@ -97,6 +150,7 @@ export function PropertyForm({ mode, propertyId, prefill }: {
   prefill?: { parent_id?: string; project_id?: string };
 }) {
   const navigate = useNavigate();
+  const location = useLocation();
   const queryClient = useQueryClient();
   const { label, isPending: vocabularyPending } = useVocabulary();
   // Moneda por defecto de la cuenta (misma consulta que useVocabulary: caché compartida).
@@ -123,6 +177,9 @@ export function PropertyForm({ mode, propertyId, prefill }: {
   const [meta, setMeta] = useState<PropertyFormMeta>(CREATE_META);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [saved, setSaved] = useState(false);
+  const [created, setCreated] = useState(() =>
+    mode === 'edit' && Boolean((location.state as { justCreated?: boolean } | null)?.justCreated));
+  const formRef = useRef<HTMLFormElement>(null);
   const valuesRef = useRef(values);
   valuesRef.current = values;
   const initialized = useRef(false);
@@ -158,7 +215,7 @@ export function PropertyForm({ mode, propertyId, prefill }: {
     onSuccess: async (result, vars) => {
       await queryClient.invalidateQueries({ queryKey: inventoryKeys.list });
       if (mode === 'create') {
-        navigate(`/inventario/${result.property_id}`, { replace: true });
+        navigate(`/inventario/${result.property_id}`, { replace: true, state: { justCreated: true } });
         return;
       }
       await queryClient.invalidateQueries({ queryKey: ['property.get', propertyId] });
@@ -171,12 +228,14 @@ export function PropertyForm({ mode, propertyId, prefill }: {
       }));
       // Solo si nada cambió durante el guardado: si no, el formulario sigue sucio.
       setSaved(valuesRef.current === vars.snapshot);
+      setCreated(false);
     },
   });
 
   const update = (patch: Partial<PropertyFormValues>): void => {
     setValues((current) => ({ ...current, ...patch }));
     setSaved(false);
+    setCreated(false);
   };
 
   const onKindChange = (kind: PropertyKind): void => {
@@ -193,12 +252,17 @@ export function PropertyForm({ mode, propertyId, prefill }: {
     update({ [which]: text } as Partial<PropertyFormValues>);
   };
 
+  function showFieldErrors(errors: Record<string, string>): void {
+    setFieldErrors(errors);
+    focusFirstInvalidField(formRef.current, errors);
+  }
+
   function submit(event: FormEvent): void {
     event.preventDefault();
     if (!initial) return;
     const errors = validateForm(values, initial, meta);
     if (Object.keys(errors).length > 0) {
-      setFieldErrors(errors);
+      showFieldErrors(errors);
       return;
     }
     const input = mode === 'create'
@@ -213,12 +277,12 @@ export function PropertyForm({ mode, propertyId, prefill }: {
       sectionErrors.specs = SPECS_SECTION_ERROR;
     }
     if (Object.keys(sectionErrors).length > 0) {
-      setFieldErrors(sectionErrors);
+      showFieldErrors(sectionErrors);
       return;
     }
     const parsed = propertyUpsert.input.safeParse(input);
     if (!parsed.success) {
-      setFieldErrors(issueMessages(parsed.error));
+      showFieldErrors(issueMessages(parsed.error));
       return;
     }
     setFieldErrors({});
@@ -229,8 +293,8 @@ export function PropertyForm({ mode, propertyId, prefill }: {
     const error = mode === 'create' ? inventory.error : propertyQuery.error;
     const retry = mode === 'create' ? inventory.refetch : propertyQuery.refetch;
     return (
-      <div className="h-full overflow-y-auto bg-background">
-        <div className="mx-auto max-w-2xl space-y-2 p-6">
+      <div className="h-full bg-background">
+        <div className="mx-auto max-w-4xl space-y-2 p-6">
           <p className="text-sm text-muted-foreground">{friendlyError(error, 'No pudimos cargar la propiedad.')}</p>
           <Button variant="outline" onClick={() => void retry()}>Reintentar</Button>
         </div>
@@ -239,8 +303,18 @@ export function PropertyForm({ mode, propertyId, prefill }: {
   }
   if (loading || !initial) {
     return (
-      <div className="h-full overflow-y-auto bg-background">
-        <p role="status" className="p-6 text-sm text-muted-foreground">Cargando propiedad…</p>
+      <div className="h-full bg-background">
+        <Skeleton label="Cargando propiedad…" className="mx-auto max-w-4xl space-y-6 p-6">
+          <div className="h-7 w-48 bg-foreground/10" />
+          <div className="space-y-2">
+            <div className="h-4 w-32 bg-foreground/10" />
+            <div className="h-8 w-full bg-foreground/10" />
+          </div>
+          <div className="space-y-2">
+            <div className="h-4 w-40 bg-foreground/10" />
+            <div className="h-24 w-full bg-foreground/10" />
+          </div>
+        </Skeleton>
       </div>
     );
   }
@@ -256,47 +330,39 @@ export function PropertyForm({ mode, propertyId, prefill }: {
   const parent = values.parent_id ? catalogById.get(values.parent_id) : undefined;
 
   return (
-    <div className="h-full overflow-y-auto bg-background">
-      <form className="mx-auto max-w-2xl space-y-6 p-6" onSubmit={submit} noValidate>
-        <div className="space-y-1">
-          <h1 className="font-display text-2xl font-normal">
-            {mode === 'create' ? 'Nueva propiedad' : 'Editar propiedad'}
-          </h1>
-          <Link to="/inventario" className="text-primary text-sm underline underline-offset-4">
-            Volver a Inventario
-          </Link>
-        </div>
+    <div className="bg-background">
+      <PageHeader
+        title={mode === 'create' ? 'Nueva propiedad' : 'Editar propiedad'}
+        description={
+          <span className="flex flex-wrap items-center gap-2">
+            <Link to="/inventario" className="text-primary underline underline-offset-4">
+              Inventario
+            </Link>
+            <ChevronRight aria-hidden="true" className="size-3 text-muted-foreground" />
+            <span aria-current="page" className="text-muted-foreground">
+              {mode === 'create' ? 'Nueva propiedad' : (values.name || 'Editar propiedad')}
+            </span>
+          </span>
+        }
+      />
+      <form ref={formRef} className="mx-auto max-w-4xl" onSubmit={submit} noValidate>
+        <div className="space-y-6 px-6 pt-6">
+        {created && <p role="status" className="text-sm text-foreground">Propiedad creada.</p>}
 
         <Section title="Datos generales">
-          <Field label="Nombre" htmlFor="pf-name" error={fieldErrors.name}>
-            <Input
-              id="pf-name"
-              value={values.name}
-              maxLength={200}
-              onChange={(event) => update({ name: event.target.value })}
-              aria-invalid={Boolean(fieldErrors.name)}
-              aria-describedby={fieldErrors.name ? 'pf-name-error' : undefined}
-            />
-          </Field>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <Field
-              label="Tipo"
-              htmlFor="pf-kind"
-              hint={mode === 'edit' ? 'El tipo no se puede cambiar después de crear la propiedad.' : undefined}
-            >
-              <Select
-                value={values.kind}
-                disabled={mode === 'edit'}
-                onValueChange={(value) => onKindChange(value as PropertyKind)}
-              >
-                <SelectTrigger id="pf-kind"><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {CANONICAL_PROPERTY_KINDS.map((kind) => (
-                    <SelectItem key={kind} value={kind}>{label(`kind.${kind}`)}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </Field>
+          <div className="grid gap-4 sm:grid-cols-4">
+            <div className="sm:col-span-3">
+              <Field label="Nombre" htmlFor="pf-name" error={fieldErrors.name}>
+                <Input
+                  id="pf-name"
+                  value={values.name}
+                  maxLength={200}
+                  onChange={(event) => update({ name: event.target.value })}
+                  aria-invalid={Boolean(fieldErrors.name)}
+                  aria-describedby={fieldErrors.name ? 'pf-name-error' : undefined}
+                />
+              </Field>
+            </div>
             <Field
               label="Activa"
               htmlFor="pf-active"
@@ -309,62 +375,63 @@ export function PropertyForm({ mode, propertyId, prefill }: {
               />
             </Field>
           </div>
-          {showParent && (
+          <div className="grid gap-4 sm:grid-cols-4">
             <Field
-              label="Parte de"
-              htmlFor="pf-parent"
-              error={fieldErrors.parent_id}
-              hint={mode === 'edit' && values.parent_id ? undefined : 'Opcional: la ubicación y la entrega se heredan del padre.'}
+              label="Tipo"
+              htmlFor="pf-kind"
+              hint={mode === 'edit' ? 'El tipo no se puede cambiar después de crear la propiedad.' : undefined}
             >
-              {mode === 'edit' ? (
-                <p className="text-sm text-muted-foreground">
-                  {parent ? `${parent.name} · ${label(`kind.${parent.kind}`)}` : 'Sin padre'}
-                </p>
-              ) : (
-                <Select
-                  value={values.parent_id || NONE}
-                  onValueChange={(value) => update({ parent_id: value === NONE ? '' : value, project_id: '' })}
-                >
-                  <SelectTrigger id="pf-parent"><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={NONE}>Sin padre</SelectItem>
-                    {parentOptions.map((item) => (
-                      <SelectItem key={item.id} value={item.id}>
-                        {item.name} · {label(`kind.${item.kind}`)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </Field>
-          )}
-          {showProject && (
-            <Field label="Proyecto" htmlFor="pf-project" error={fieldErrors.project_id}>
               <Select
-                value={values.project_id || NONE}
-                onValueChange={(value) => update({ project_id: value === NONE ? '' : value })}
+                value={values.kind}
+                disabled={mode === 'edit'}
+                onValueChange={(value) => onKindChange(value as PropertyKind)}
               >
-                <SelectTrigger id="pf-project"><SelectValue /></SelectTrigger>
+                <SelectTrigger id="pf-kind" className="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value={NONE}>Sin proyecto</SelectItem>
-                  {inventory.projects.map((project) => (
-                    <SelectItem key={project.id} value={project.id}>{project.name}</SelectItem>
+                  {CANONICAL_PROPERTY_KINDS.map((kind) => (
+                    <SelectItem key={kind} value={kind}>{cap(label(`kind.${kind}`))}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
             </Field>
-          )}
-          <div className="grid gap-4 sm:grid-cols-2">
+            {showParent && (
+              <Field
+                label="Parte de"
+                htmlFor="pf-parent"
+                error={fieldErrors.parent_id}
+              >
+                {mode === 'edit' ? (
+                  <p className="text-sm text-muted-foreground">
+                    {parent ? `${parent.name} · ${cap(label(`kind.${parent.kind}`))}` : 'Ninguna (raíz)'}
+                  </p>
+                ) : (
+                  <Select
+                    value={values.parent_id || NONE}
+                    onValueChange={(value) => update({ parent_id: value === NONE ? '' : value, project_id: '' })}
+                  >
+                    <SelectTrigger id="pf-parent" className="w-full"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NONE}>Ninguna (raíz)</SelectItem>
+                      {parentOptions.map((item) => (
+                        <SelectItem key={item.id} value={item.id}>
+                          {item.name} · {cap(label(`kind.${item.kind}`))}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </Field>
+            )}
             <Field label="Uso" htmlFor="pf-use" error={fieldErrors.use}>
               <Select
                 value={values.use || NONE}
                 onValueChange={(value) => update({ use: value === NONE ? '' : value })}
               >
-                <SelectTrigger id="pf-use"><SelectValue /></SelectTrigger>
+                <SelectTrigger id="pf-use" className="w-full"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value={NONE}>Sin uso</SelectItem>
                   {PROPERTY_USES.map((use) => (
-                    <SelectItem key={use} value={use}>{label(`use.${use}`)}</SelectItem>
+                    <SelectItem key={use} value={use}>{cap(label(`use.${use}`))}</SelectItem>
                   ))}
                 </SelectContent>
               </Select>
@@ -375,12 +442,12 @@ export function PropertyForm({ mode, propertyId, prefill }: {
                   value={values.subtype || NONE}
                   onValueChange={(value) => update({ subtype: value === NONE ? '' : value })}
                 >
-                  <SelectTrigger id="pf-subtype"><SelectValue /></SelectTrigger>
+                  <SelectTrigger id="pf-subtype" className="w-full"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value={NONE}>Sin subtipo</SelectItem>
                     {PROPERTY_SUBTYPES[values.kind].map((subtype) => (
                       <SelectItem key={subtype} value={subtype}>
-                        {label(`subtype.${values.kind}.${subtype}`)}
+                        {cap(label(`subtype.${values.kind}.${subtype}`))}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -388,6 +455,27 @@ export function PropertyForm({ mode, propertyId, prefill }: {
               </Field>
             )}
           </div>
+          {showParent && (mode === 'create' ? parentOptions.length > 0 : Boolean(values.parent_id)) && (
+            <p className="text-xs text-muted-foreground">
+              Opcional: la ubicación y la entrega se heredan del padre.
+            </p>
+          )}
+          {showProject && (
+            <Field label="Proyecto" htmlFor="pf-project" error={fieldErrors.project_id}>
+              <Select
+                value={values.project_id || NONE}
+                onValueChange={(value) => update({ project_id: value === NONE ? '' : value })}
+              >
+                <SelectTrigger id="pf-project" className="w-full"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NONE}>Sin proyecto</SelectItem>
+                  {inventory.projects.map((project) => (
+                    <SelectItem key={project.id} value={project.id}>{project.name}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
           <Field label="Descripción" htmlFor="pf-description" error={fieldErrors.description}>
             <Textarea
               id="pf-description"
@@ -438,7 +526,7 @@ export function PropertyForm({ mode, propertyId, prefill }: {
             label="Dirección"
             htmlFor="pf-address"
             error={fieldErrors.address}
-            hint="Incluye torre, piso o interior si aplica. Si la marcas pública, el asistente la comparte tal cual."
+            hint="Incluye torre, piso o interior si aplica."
           >
             <Textarea
               id="pf-address"
@@ -478,11 +566,11 @@ export function PropertyForm({ mode, propertyId, prefill }: {
                   disabled={deliveryInherited}
                   onValueChange={(value) => update({ delivery_stage: value === NONE ? '' : value })}
                 >
-                  <SelectTrigger id="pf-delivery-stage"><SelectValue /></SelectTrigger>
+                  <SelectTrigger id="pf-delivery-stage" className="w-full"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value={NONE}>Elegir etapa</SelectItem>
                     {DELIVERY_STAGES.map((stage) => (
-                      <SelectItem key={stage} value={stage}>{label(`delivery_stage.${stage}`)}</SelectItem>
+                      <SelectItem key={stage} value={stage}>{cap(label(`delivery_stage.${stage}`))}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -503,7 +591,7 @@ export function PropertyForm({ mode, propertyId, prefill }: {
                     delivery_quarter: '',
                   })}
                 >
-                  <SelectTrigger id="pf-delivery-date-precision"><SelectValue /></SelectTrigger>
+                  <SelectTrigger id="pf-delivery-date-precision" className="w-full"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value={NONE}>Elegir precisión</SelectItem>
                     {DELIVERY_DATE_PRECISIONS.map((precision) => (
@@ -571,7 +659,7 @@ export function PropertyForm({ mode, propertyId, prefill }: {
                         });
                       }}
                     >
-                      <SelectTrigger id="pf-delivery-quarter"><SelectValue /></SelectTrigger>
+                      <SelectTrigger id="pf-delivery-quarter" className="w-full"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value={NONE}>Elegir trimestre</SelectItem>
                         {['T1', 'T2', 'T3', 'T4'].map((quarter) => (
@@ -605,11 +693,11 @@ export function PropertyForm({ mode, propertyId, prefill }: {
                   disabled={deliveryInherited}
                   onValueChange={(value) => update({ delivery_finish: value === NONE ? '' : value })}
                 >
-                  <SelectTrigger id="pf-delivery-finish"><SelectValue /></SelectTrigger>
+                  <SelectTrigger id="pf-delivery-finish" className="w-full"><SelectValue /></SelectTrigger>
                   <SelectContent>
                     <SelectItem value={NONE}>Sin acabado</SelectItem>
                     {DELIVERY_FINISHES.map((finish) => (
-                      <SelectItem key={finish} value={finish}>{label(`finish.${finish}`)}</SelectItem>
+                      <SelectItem key={finish} value={finish}>{cap(label(`finish.${finish}`))}</SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
@@ -637,22 +725,24 @@ export function PropertyForm({ mode, propertyId, prefill }: {
           error={fieldErrors.specs}
           onSpecChange={(specs) => update({ specs })}
         />
+        </div>
 
-        {(mutation.isError || saved) && (
-          <p
-            role={mutation.isError ? 'alert' : 'status'}
-            className={mutation.isError ? 'text-sm text-destructive' : 'text-sm text-green'}
-          >
-            {mutation.isError ? saveErrorMessage(mutation.error) : 'Cambios guardados.'}
-          </p>
-        )}
-        <div className="flex items-center gap-3">
+        {/* main tiene p-6: la barra baja 1.5rem para quedar pegada al borde real del viewport. */}
+        <div className="sticky -bottom-6 mx-6 mt-6 -mb-6 flex items-center gap-3 border-t border-hairline bg-card py-3">
           <Button type="submit" disabled={mutation.isPending}>
             {mode === 'create' ? 'Crear propiedad' : 'Guardar cambios'}
           </Button>
           <Button type="button" variant="outline" asChild>
             <Link to="/inventario">Cancelar</Link>
           </Button>
+          {(mutation.isError || saved) && (
+            <p
+              role={mutation.isError ? 'alert' : 'status'}
+              className={mutation.isError ? 'text-sm text-destructive' : 'text-sm text-foreground'}
+            >
+              {mutation.isError ? saveErrorMessage(mutation.error) : 'Cambios guardados.'}
+            </p>
+          )}
         </div>
       </form>
     </div>

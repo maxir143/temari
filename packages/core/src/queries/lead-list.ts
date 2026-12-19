@@ -29,11 +29,13 @@ function primaryContact(kind: 'phone' | 'email', alias: string) {
 const lastMessage = sql<{
   body: string;
   direction: 'inbound' | 'outbound';
+  actor_type: 'user' | 'assistant' | 'api_key' | 'system' | 'integration';
   created_at: string;
 } | null>`
   (select jsonb_build_object(
       'body', left(m.body, 200),
       'direction', m.direction,
+      'actor_type', m.sent_by->>'type',
       'created_at', to_char(m.created_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')
     )
     from "messages" m

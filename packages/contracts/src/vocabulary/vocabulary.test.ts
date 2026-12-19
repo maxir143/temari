@@ -8,6 +8,7 @@ import {
   vocabularyEntry,
   vocabularyKeys,
   vocabularyLookup,
+  resolvePropertyKind,
 } from './index.ts';
 import type { VocabularyKey } from './index.ts';
 
@@ -78,5 +79,13 @@ describe('vocabulary', () => {
 
   it('returns nothing for an unknown word', () => {
     expect(vocabularyLookup('zeppelin', { domain: 'spec' })).toEqual([]);
+  });
+
+  it('resolves a property kind from its label or a subtype word, refusing unknown ones', () => {
+    expect(resolvePropertyKind('casa')).toEqual({ kind: 'house' });
+    expect(resolvePropertyKind('bodega')).toEqual({ kind: 'building' });
+    expect(resolvePropertyKind('Departamento')).toEqual({ kind: 'unit' });
+    expect(resolvePropertyKind('zeppelin')).toEqual({ error: 'Tipo de propiedad desconocido: "zeppelin"' });
+    expect(resolvePropertyKind(undefined)).toEqual({ error: 'Tipo de propiedad desconocido: ""' });
   });
 });

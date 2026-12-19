@@ -1,6 +1,8 @@
 import { useState } from 'react';
-import { Plus } from 'lucide-react';
+import { ChevronRight, Plus } from 'lucide-react';
 import { Link, useNavigate } from 'react-router';
+import { Skeleton } from '../components/loading';
+import { PageHeader } from '../components/page-header';
 import { Button } from '../components/ui/button';
 import {
   Dialog,
@@ -21,18 +23,28 @@ export function ProjectsPage() {
   const close = () => setOpen(false);
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card p-4">
-        <h1 className="font-display text-2xl font-normal">Proyectos</h1>
-        <Button onClick={() => setOpen(true)}>
-          <Plus aria-hidden />
-          Nuevo proyecto
-        </Button>
-      </div>
+    <div className="mx-auto flex h-full min-h-0 w-full max-w-6xl flex-col bg-background">
+      <PageHeader
+        title="Proyectos"
+        actions={
+          <Button onClick={() => setOpen(true)}>
+            <Plus aria-hidden />
+            Nuevo proyecto
+          </Button>
+        }
+      />
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2">
         {isPending && (
-          <p role="status" className="p-4 text-sm text-muted-foreground">Cargando proyectos…</p>
+          <Skeleton label="Cargando proyectos…" className="space-y-3 p-4">
+            {Array.from({ length: 4 }, (_, i) => (
+              <div key={i} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <div className="h-5 w-48 bg-foreground/10" />
+                <div className="h-4 w-24 bg-foreground/10" />
+                <div className="h-4 w-20 bg-foreground/10" />
+              </div>
+            ))}
+          </Skeleton>
         )}
         {isError && (
           <div className="space-y-2 p-4 text-center">
@@ -51,15 +63,19 @@ export function ProjectsPage() {
               <li key={project.id}>
                 <Link
                   to={`/inventario/proyectos/${project.id}`}
-                  className="flex flex-wrap items-baseline gap-x-3 rounded px-2 py-1.5 hover:bg-card"
+                  className="group flex flex-wrap items-baseline gap-x-3 rounded px-2 py-1.5 hover:bg-card"
                 >
-                  <span className="font-medium">{project.name}</span>
+                  <span className="font-medium decoration-brass underline-offset-4 group-hover:underline">{project.name}</span>
                   {project.developer_name && (
                     <span className="text-xs text-muted-foreground">{project.developer_name}</span>
                   )}
                   <span className="text-xs text-muted-foreground">
                     {groups.find((group) => group.project?.id === project.id)?.roots.length ?? 0} propiedades
                   </span>
+                  <ChevronRight
+                    aria-hidden="true"
+                    className="ml-auto size-4 shrink-0 self-center text-muted-foreground"
+                  />
                 </Link>
               </li>
             ))}

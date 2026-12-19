@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Fragment, useState, type FormEvent } from 'react';
+import { Skeleton } from '../../components/loading';
 import { Button } from '../../components/ui/button';
 import {
   DialogContent,
@@ -81,7 +82,7 @@ export function WebhookForm({ onCreated, onCancel }: {
         <fieldset className="space-y-2" aria-describedby={errors.types ? 'webhook-types-error' : undefined}>
           <legend className="text-sm font-semibold">Eventos que recibirás</legend>
           <div className="max-h-80 space-y-3 overflow-y-auto pr-1">
-            {eventTypes.isPending && <p role="status" className="text-sm text-muted-foreground">Cargando eventos…</p>}
+            {eventTypes.isPending && <Skeleton label="Cargando eventos…" className="h-4 w-40" />}
             {eventTypes.isError && (
               <div role="alert" className="space-y-2 text-sm">
                 <p className="text-destructive">{friendlyError(eventTypes.error, 'No pudimos cargar los eventos.')}</p>
@@ -113,7 +114,7 @@ export function WebhookForm({ onCreated, onCancel }: {
                           />
                           <span className="flex min-w-0 flex-col items-start gap-0.5">
                             <span className="text-sm leading-5">{entry.label}</span>
-                            <code className="break-all border border-border bg-card px-1 font-mono text-xs text-muted-foreground">{entry.value}</code>
+                            <code className="break-all border border-hairline bg-card px-1 font-mono text-xs text-muted-foreground">{entry.value}</code>
                           </span>
                         </Label>
                       );
