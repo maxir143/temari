@@ -5,18 +5,18 @@ Realistic, deterministic data for unit tests, local dev and e2e. Code: `packages
 ## Rules
 
 - Seed only through `executeCommand` (D1) — a raw insert skips validation, events and RLS, so the data would lie about what the product can produce.
-- Account sign-up goes through `auth.otp_request` + `auth.otp_verify`; the code is read from the outbox — it is the same path a person takes.
+- Account creation goes through `account.create` as the operator and returns the owner key once — it is the same bootstrap path a host takes.
 - One factory per entity, returning a typed handle (ids plus the values a test asserts on) — tests assert on handles, never on re-queried guesses.
 - A factory takes `(ctx, overrides?)`, builds input with the scenario's faker, and calls one contract command — the contract is the only shape that stays valid.
 - A new entity that has a command gets a factory in the same change — otherwise scenarios silently omit it.
 - A scenario is named after what it lets you test (`mx-broker`, `es-empty`), not who wrote it — the name is how a test finds it.
 - Each scenario fixes its faker seed, locale and ref date (`setDefaultRefDate`) — same scenario, same names, phones and emails on every run.
 - Ids are time-based (`newId()`) and differ per run; never assert on them across runs — only faker values are stable.
-- The seeded login is `SEED_EMAIL` when set, else `seed-<scenario>@ejemplo.test`; log in through OTP (the code prints in the worker output) — a fixed default keeps the account findable, the override lets a developer use their own inbox.
+- The seeded account email is `SEED_EMAIL` when set, else `seed-<scenario>@ejemplo.test`; the seed prints the account email and API key — a fixed default keeps the account findable, the override lets a developer use their own inbox.
 - The dev seed binds the account's chat model from `LLM_*` when set — why: proving the assistant locally needs a real model without hand setup.
 - Pin `@faker-js/faker` to an exact version — an upgrade changes the output for the same seed.
 - `SEED=<n>` overrides the seed to explore other data; the scenario's own seed stays the default for tests.
-- Do not seed twice into one database — the scenario email would sign into the first account; reset first.
+- Do not seed twice into one database — the scenario email is unique to the first account; reset first.
 - Appointments are booked relative to the real clock (the command refuses the past); they are the one non-faker time value.
 
 ## Scenarios
@@ -29,7 +29,7 @@ Realistic, deterministic data for unit tests, local dev and e2e. Code: `packages
 ## Use
 
 - Unit: `const handle = await seedScenario(db, 'mx-broker')` — returns account, projects, properties, leads by stage and conversations.
-- Local dev: `pnpm seed <name>` seeds the dev DB; it prints the handle as JSON. `pnpm seed` lists the scenarios. An unknown name exits 1. No `DATABASE_URL` needed: `scripts/stack.sh` derives it. It reads `SEED_EMAIL` and `LLM_*` from `.env`; status lines (`model: ...`) go to stderr, the handle JSON to stdout.
+- Local dev: `pnpm seed <name>` seeds the dev DB; it prints the handle as JSON. `pnpm seed` lists the scenarios. An unknown name exits 1. No `DATABASE_URL` needed: `scripts/stack.sh` derives it. It reads `SEED_EMAIL` and `LLM_*` from `.env`; status lines (`model: ...`) go to stderr, the account email, API key and handle JSON to stdout.
 - `pnpm db:reset <scenario>` = reset + seed in one step.
 
 ## Add a scenario

@@ -1,5 +1,6 @@
 import {
   CSV_SEPARATOR_OPTIONS,
+  CSV_TARGET_FIELDS,
   type CsvFieldTrace,
   type CsvSeparator,
   type CsvSourceMode,
@@ -18,11 +19,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../../components/ui/select';
+import { Switch } from '../../components/ui/switch';
 import { SourceTrace } from './SourceTrace';
 import { TransformEditor } from './TransformEditor';
-import { columnLabel, fieldLabel, MODE_LABELS, type FieldDraft } from './mapping';
+import { columnLabel, fieldLabel, isMapped, MODE_LABELS, type FieldDraft } from './mapping';
 
-const MODES: CsvSourceMode[] = ['single', 'chain', 'concat'];
+const MODES: CsvSourceMode[] = ['single', 'chain', 'concat', 'constant'];
 
 /** Buscar columnas sin importar mayúsculas ni acentos. */
 function normalize(value: string): string {
@@ -47,6 +49,7 @@ export function ColumnMappingRow({
   onChange: (next: FieldDraft) => void;
 }) {
   const id = `csv-target-${field.target.replaceAll('.', '-')}`;
+  const booleanTarget = CSV_TARGET_FIELDS[target].find((entry) => entry.path === field.target)?.type === 'boolean';
   const available = columns.filter((column) => !field.columns.includes(column));
   const [search, setSearch] = useState('');
   const matches = available.filter((column) => normalize(column).includes(normalize(search.trim())));
@@ -55,11 +58,14 @@ export function ColumnMappingRow({
   const addDisabled = available.length === 0 || field.columns.length >= 5;
 
   function setMode(mode: CsvSourceMode) {
-    // Cambiar a una sola columna deja la primera: el resto deja de leerse.
+    // Cambiar a una sola columna deja la primera; valor fijo deja de leer columnas.
     onChange({
       ...field,
       mode,
-      columns: mode === 'single' ? field.columns.slice(0, 1) : field.columns,
+      columns: mode === 'constant' ? [] : mode === 'single' ? field.columns.slice(0, 1) : field.columns,
+      value: mode === 'constant'
+        ? field.value !== '' ? field.value : booleanTarget ? 'false' : ''
+        : '',
     });
   }
 
@@ -82,10 +88,10 @@ export function ColumnMappingRow({
       <div className="space-y-1">
         <p className="text-sm font-semibold">{fieldLabel(target, field.target)}</p>
         <p className="font-mono text-[11px] text-muted-foreground break-all">{field.target}</p>
-        {field.columns.length === 0 ? (
-          <Badge variant="outline">Sin mapear</Badge>
-        ) : (
+        {isMapped(field) ? (
           <Badge variant="secondary">{MODE_LABELS[field.mode]}</Badge>
+        ) : (
+          <Badge variant="outline">Sin mapear</Badge>
         )}
       </div>
 
@@ -129,39 +135,72 @@ export function ColumnMappingRow({
               </div>
             )}
 
-            <div className="space-y-1">
-              <Label htmlFor={`${id}-search`}>Añadir columna</Label>
-              <Input
-                id={`${id}-search`}
-                value={search}
-                placeholder="Buscar columna"
-                disabled={addDisabled}
-                className="h-7 w-48 text-xs"
-                onChange={(event) => setSearch(event.target.value)}
-              />
-              {!addDisabled && (
-                <ul aria-label="Columnas disponibles" className="max-h-40 w-56 overflow-y-auto border border-hairline">
-                  {matches.length === 0 ? (
-                    <li className="px-2 py-1 text-xs text-muted-foreground">Sin coincidencias</li>
-                  ) : (
-                    shown.map((column) => (
-                      <li key={column}>
-                        <button
-                          type="button"
-                          className="w-full truncate px-2 py-1 text-left font-mono text-xs hover:bg-muted"
-                          onClick={() => addColumn(column)}
-                        >
-                          {columnLabel(column)}
-                        </button>
-                      </li>
-                    ))
-                  )}
-                </ul>
-              )}
-            </div>
+            {field.mode === 'constant' ? (
+              <div className="space-y-1">
+                <Label htmlFor={`${id}-constant`}>Valor fijo</Label>
+                {booleanTarget ? (
+                  <div className="flex items-center gap-2">
+                    <Switch
+                      id={`${id}-constant`}
+                      checked={field.value === 'true'}
+                      onCheckedChange={(checked) =>
+                        onChange({ ...field, value: checked ? 'true' : 'false' })
+                      }
+                    />
+                    <span className="text-xs text-muted-foreground">
+                      {field.value === 'true' ? 'Sí' : 'No'}
+                    </span>
+                  </div>
+                ) : (
+                  <Input
+                    id={`${id}-constant`}
+                    value={field.value}
+                    placeholder="Valor para todas las filas"
+                    maxLength={500}
+                    className="h-7 w-48 text-xs"
+                    onChange={(event) => onChange({ ...field, value: event.target.value })}
+                  />
+                )}
+              </div>
+            ) : (
+              <div className="space-y-1">
+                <Label htmlFor={`${id}-search`}>Añadir columna</Label>
+                <Input
+                  id={`${id}-search`}
+                  value={search}
+                  placeholder="Buscar columna"
+                  disabled={addDisabled}
+                  className="h-7 w-48 text-xs"
+                  onChange={(event) => setSearch(event.target.value)}
+                />
+                {!addDisabled && (
+                  <ul aria-label="Columnas disponibles" className="max-h-40 w-56 overflow-y-auto border border-hairline">
+                    {matches.length === 0 ? (
+                      <li className="px-2 py-1 text-xs text-muted-foreground">Sin coincidencias</li>
+                    ) : (
+                      shown.map((column) => (
+                        <li key={column}>
+                          <button
+                            type="button"
+                            className="w-full truncate px-2 py-1 text-left font-mono text-xs hover:bg-muted"
+                            onClick={() => addColumn(column)}
+                          >
+                            {columnLabel(column)}
+                          </button>
+                        </li>
+                      ))
+                    )}
+                  </ul>
+                )}
+              </div>
+            )}
           </div>
 
-          {field.columns.length === 0 ? (
+          {field.mode === 'constant' ? (
+            <p className="text-xs text-muted-foreground">
+              Sin columna: este valor se aplica a todas las filas.
+            </p>
+          ) : field.columns.length === 0 ? (
             <p className="text-xs text-muted-foreground">
               Sin columna: este campo queda sin mapear.
             </p>
@@ -209,7 +248,7 @@ export function ColumnMappingRow({
             </ol>
           )}
 
-          {field.columns.length > 0 && (
+          {isMapped(field) && (
             <SourceTrace
               trace={trace}
               mode={field.mode}

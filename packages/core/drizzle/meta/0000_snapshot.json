@@ -1,5 +1,5 @@
 {
-  "id": "42513286-fd33-4c4e-80a2-2d9bb4a3d211",
+  "id": "17214eda-109e-490c-bb03-74a5efface1e",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -254,6 +254,12 @@
           "primaryKey": true,
           "notNull": true
         },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "name": {
           "name": "name",
           "type": "text",
@@ -272,12 +278,52 @@
           "primaryKey": false,
           "notNull": true
         },
+        "first_contact": {
+          "name": "first_contact",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'off'"
+        },
+        "lead_ref_policy": {
+          "name": "lead_ref_policy",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'first'"
+        },
+        "visit_capacity": {
+          "name": "visit_capacity",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
         "assistant_rr_cursor": {
           "name": "assistant_rr_cursor",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "default": 0
+        },
+        "metadata": {
+          "name": "metadata",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "ref_source": {
+          "name": "ref_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ref_id": {
+          "name": "ref_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -297,12 +343,44 @@
       "indexes": {},
       "foreignKeys": {},
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "accounts_email_unique": {
+          "name": "accounts_email_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "email"
+          ]
+        },
+        "accounts_ref_key": {
+          "name": "accounts_ref_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "ref_source",
+            "ref_id"
+          ]
+        }
+      },
       "policies": {},
       "checkConstraints": {
         "accounts_country_check": {
           "name": "accounts_country_check",
           "value": "\"accounts\".\"country\" in ('MX', 'ES')"
+        },
+        "accounts_first_contact_check": {
+          "name": "accounts_first_contact_check",
+          "value": "\"accounts\".\"first_contact\" in ('auto', 'off')"
+        },
+        "accounts_lead_ref_policy_check": {
+          "name": "accounts_lead_ref_policy_check",
+          "value": "\"accounts\".\"lead_ref_policy\" in ('first', 'latest')"
+        },
+        "accounts_visit_capacity_check": {
+          "name": "accounts_visit_capacity_check",
+          "value": "\"accounts\".\"visit_capacity\" between 1 and 50"
+        },
+        "accounts_ref_pair_check": {
+          "name": "accounts_ref_pair_check",
+          "value": "(\"accounts\".\"ref_source\" is null) = (\"accounts\".\"ref_id\" is null)"
         }
       },
       "isRLSEnabled": false
@@ -328,12 +406,6 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
         },
         "kind": {
           "name": "kind",
@@ -371,6 +443,25 @@
           "primaryKey": false,
           "notNull": false
         },
+        "metadata": {
+          "name": "metadata",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "ref_source": {
+          "name": "ref_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ref_id": {
+          "name": "ref_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_by": {
           "name": "created_by",
           "type": "jsonb",
@@ -392,35 +483,7 @@
           "default": "now()"
         }
       },
-      "indexes": {
-        "activities_account_user_starts_at_idx": {
-          "name": "activities_account_user_starts_at_idx",
-          "columns": [
-            {
-              "expression": "account_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "starts_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "activities_account_id_accounts_id_fk": {
           "name": "activities_account_id_accounts_id_fk",
@@ -447,23 +510,20 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
-        },
-        "activities_user_id_users_id_fk": {
-          "name": "activities_user_id_users_id_fk",
-          "tableFrom": "activities",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "activities_account_ref_key": {
+          "name": "activities_account_ref_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "account_id",
+            "ref_source",
+            "ref_id"
+          ]
+        }
+      },
       "policies": {
         "tenant_isolation": {
           "name": "tenant_isolation",
@@ -496,6 +556,10 @@
         "activities_ends_at_check": {
           "name": "activities_ends_at_check",
           "value": "\"activities\".\"ends_at\" is null or \"activities\".\"ends_at\" > \"activities\".\"starts_at\""
+        },
+        "activities_ref_pair_check": {
+          "name": "activities_ref_pair_check",
+          "value": "(\"activities\".\"ref_source\" is null) = (\"activities\".\"ref_id\" is null)"
         }
       },
       "isRLSEnabled": false
@@ -512,12 +576,6 @@
         },
         "account_id": {
           "name": "account_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
@@ -568,29 +626,15 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
-        },
-        "agent_availability_user_id_users_id_fk": {
-          "name": "agent_availability_user_id_users_id_fk",
-          "tableFrom": "agent_availability",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "agent_availability_account_user_weekday_start_key": {
-          "name": "agent_availability_account_user_weekday_start_key",
+        "agent_availability_account_weekday_start_key": {
+          "name": "agent_availability_account_weekday_start_key",
           "nullsNotDistinct": false,
           "columns": [
             "account_id",
-            "user_id",
             "weekday",
             "start_minute"
           ]
@@ -644,12 +688,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "created_by_user_id": {
-          "name": "created_by_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
         "name": {
           "name": "name",
           "type": "text",
@@ -673,13 +711,6 @@
           "type": "text[]",
           "primaryKey": false,
           "notNull": true
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'permanent'"
         },
         "last_used_at": {
           "name": "last_used_at",
@@ -721,19 +752,6 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
-        },
-        "api_keys_created_by_user_id_users_id_fk": {
-          "name": "api_keys_created_by_user_id_users_id_fk",
-          "tableFrom": "api_keys",
-          "tableTo": "users",
-          "columnsFrom": [
-            "created_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -747,12 +765,7 @@
         }
       },
       "policies": {},
-      "checkConstraints": {
-        "api_keys_kind_check": {
-          "name": "api_keys_kind_check",
-          "value": "\"api_keys\".\"kind\" in ('permanent', 'setup')"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.assistant_configs": {
@@ -1465,7 +1478,7 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'merge'"
+          "default": "'append'"
         },
         "mapping": {
           "name": "mapping",
@@ -1594,7 +1607,7 @@
         },
         "csv_files_duplicate_strategy_check": {
           "name": "csv_files_duplicate_strategy_check",
-          "value": "\"csv_files\".\"duplicate_strategy\" in ('merge', 'fill_blanks', 'overwrite')"
+          "value": "\"csv_files\".\"duplicate_strategy\" in ('append', 'fill_blanks', 'overwrite')"
         }
       },
       "isRLSEnabled": false
@@ -2482,8 +2495,14 @@
           "primaryKey": false,
           "notNull": true
         },
-        "source_ref": {
-          "name": "source_ref",
+        "ref_source": {
+          "name": "ref_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ref_id": {
+          "name": "ref_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -2494,8 +2513,8 @@
           "primaryKey": false,
           "notNull": false
         },
-        "attributes": {
-          "name": "attributes",
+        "metadata": {
+          "name": "metadata",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true,
@@ -2651,12 +2670,31 @@
           "notNull": true,
           "default": "'{}'::jsonb"
         },
-        "attributes": {
-          "name": "attributes",
+        "qualification": {
+          "name": "qualification",
           "type": "jsonb",
           "primaryKey": false,
           "notNull": true,
           "default": "'{}'::jsonb"
+        },
+        "metadata": {
+          "name": "metadata",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "ref_source": {
+          "name": "ref_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ref_id": {
+          "name": "ref_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -2754,6 +2792,10 @@
         "leads_assistant_state_check": {
           "name": "leads_assistant_state_check",
           "value": "\"leads\".\"assistant_state\" in ('active', 'paused', 'handoff', 'opted_out')"
+        },
+        "leads_ref_pair_check": {
+          "name": "leads_ref_pair_check",
+          "value": "(\"leads\".\"ref_source\" is null) = (\"leads\".\"ref_id\" is null)"
         }
       },
       "isRLSEnabled": false
@@ -2879,84 +2921,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.memberships": {
-      "name": "memberships",
-      "schema": "",
-      "columns": {
-        "account_id": {
-          "name": "account_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "role": {
-          "name": "role",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "memberships_account_id_accounts_id_fk": {
-          "name": "memberships_account_id_accounts_id_fk",
-          "tableFrom": "memberships",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "memberships_user_id_users_id_fk": {
-          "name": "memberships_user_id_users_id_fk",
-          "tableFrom": "memberships",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "memberships_account_id_user_id_pk": {
-          "name": "memberships_account_id_user_id_pk",
-          "columns": [
-            "account_id",
-            "user_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "memberships_role_check": {
-          "name": "memberships_role_check",
-          "value": "\"memberships\".\"role\" in ('owner', 'admin', 'agent')"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.messages": {
       "name": "messages",
       "schema": "",
@@ -3011,17 +2975,30 @@
           "notNull": true,
           "default": "'{}'::jsonb"
         },
+        "metadata": {
+          "name": "metadata",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "ref_source": {
+          "name": "ref_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ref_id": {
+          "name": "ref_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "status": {
           "name": "status",
           "type": "text",
           "primaryKey": false,
           "notNull": true
-        },
-        "transport_message_id": {
-          "name": "transport_message_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
         },
         "error": {
           "name": "error",
@@ -3118,13 +3095,13 @@
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "messages_conversation_transport_message_id_key": {
-          "name": "messages_conversation_transport_message_id_key",
+        "messages_account_ref_key": {
+          "name": "messages_account_ref_key",
           "nullsNotDistinct": false,
           "columns": [
-            "conversation_id",
-            "channel",
-            "transport_message_id"
+            "account_id",
+            "ref_source",
+            "ref_id"
           ]
         }
       },
@@ -3152,6 +3129,10 @@
         "messages_status_check": {
           "name": "messages_status_check",
           "value": "\"messages\".\"status\" in ('queued', 'sending', 'sent', 'delivered', 'read', 'failed', 'received')"
+        },
+        "messages_ref_pair_check": {
+          "name": "messages_ref_pair_check",
+          "value": "(\"messages\".\"ref_source\" is null) = (\"messages\".\"ref_id\" is null)"
         }
       },
       "isRLSEnabled": false
@@ -3253,117 +3234,6 @@
           "value": "length(\"model_slots\".\"model_id\") between 1 and 200"
         }
       },
-      "isRLSEnabled": false
-    },
-    "public.oauth_nonces": {
-      "name": "oauth_nonces",
-      "schema": "",
-      "columns": {
-        "nonce": {
-          "name": "nonce",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.otp_codes": {
-      "name": "otp_codes",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "code_hash": {
-          "name": "code_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "attempts": {
-          "name": "attempts",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "consumed_at": {
-          "name": "consumed_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "otp_codes_email_created_at_idx": {
-          "name": "otp_codes_email_created_at_idx",
-          "columns": [
-            {
-              "expression": "email",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.outbox": {
@@ -3668,6 +3538,25 @@
           "primaryKey": false,
           "notNull": false
         },
+        "metadata": {
+          "name": "metadata",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "ref_source": {
+          "name": "ref_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ref_id": {
+          "name": "ref_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -3716,7 +3605,17 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "projects_account_ref_key": {
+          "name": "projects_account_ref_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "account_id",
+            "ref_source",
+            "ref_id"
+          ]
+        }
+      },
       "policies": {
         "tenant_isolation": {
           "name": "tenant_isolation",
@@ -3729,7 +3628,12 @@
           "withCheck": "account_id = nullif(current_setting('app.account_id', true), '')::uuid"
         }
       },
-      "checkConstraints": {},
+      "checkConstraints": {
+        "projects_ref_pair_check": {
+          "name": "projects_ref_pair_check",
+          "value": "(\"projects\".\"ref_source\" is null) = (\"projects\".\"ref_id\" is null)"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.properties": {
@@ -3853,8 +3757,26 @@
           "notNull": true,
           "default": "'{}'::jsonb"
         },
-        "last_source_update_at": {
-          "name": "last_source_update_at",
+        "ref_source": {
+          "name": "ref_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ref_id": {
+          "name": "ref_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "detail_observed_at": {
+          "name": "detail_observed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "lifecycle_observed_at": {
+          "name": "lifecycle_observed_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -3969,7 +3891,17 @@
         }
       },
       "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
+      "uniqueConstraints": {
+        "properties_account_ref_key": {
+          "name": "properties_account_ref_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "account_id",
+            "ref_source",
+            "ref_id"
+          ]
+        }
+      },
       "policies": {
         "tenant_isolation": {
           "name": "tenant_isolation",
@@ -4018,6 +3950,10 @@
         "properties_project_member_check": {
           "name": "properties_project_member_check",
           "value": "\"properties\".\"project_id\" is null or (\"properties\".\"parent_id\" is null and \"properties\".\"kind\" <> 'unit')"
+        },
+        "properties_ref_pair_check": {
+          "name": "properties_ref_pair_check",
+          "value": "(\"properties\".\"ref_source\" is null) = (\"properties\".\"ref_id\" is null)"
         }
       },
       "isRLSEnabled": false
@@ -4162,151 +4098,6 @@
         "property_charges_currency_check": {
           "name": "property_charges_currency_check",
           "value": "length(\"property_charges\".\"currency\") = 3"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.property_external_refs": {
-      "name": "property_external_refs",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "account_id": {
-          "name": "account_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "property_id": {
-          "name": "property_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "external_id": {
-          "name": "external_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "observed_at": {
-          "name": "observed_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "payload_hash": {
-          "name": "payload_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "metadata": {
-          "name": "metadata",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::jsonb"
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "property_external_refs_property_id_idx": {
-          "name": "property_external_refs_property_id_idx",
-          "columns": [
-            {
-              "expression": "property_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "property_external_refs_account_id_accounts_id_fk": {
-          "name": "property_external_refs_account_id_accounts_id_fk",
-          "tableFrom": "property_external_refs",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "property_external_refs_property_id_properties_id_fk": {
-          "name": "property_external_refs_property_id_properties_id_fk",
-          "tableFrom": "property_external_refs",
-          "tableTo": "properties",
-          "columnsFrom": [
-            "property_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "property_external_refs_account_source_external_key": {
-          "name": "property_external_refs_account_source_external_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "account_id",
-            "source",
-            "external_id"
-          ]
-        }
-      },
-      "policies": {
-        "tenant_isolation": {
-          "name": "tenant_isolation",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "temari_app"
-          ],
-          "using": "account_id = nullif(current_setting('app.account_id', true), '')::uuid",
-          "withCheck": "account_id = nullif(current_setting('app.account_id', true), '')::uuid"
-        }
-      },
-      "checkConstraints": {
-        "property_external_refs_source_check": {
-          "name": "property_external_refs_source_check",
-          "value": "\"property_external_refs\".\"source\" in ('manual', 'api', 'csv')"
         }
       },
       "isRLSEnabled": false
@@ -4629,76 +4420,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.setup_state": {
-      "name": "setup_state",
-      "schema": "",
-      "columns": {
-        "account_id": {
-          "name": "account_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "guide_started_at": {
-          "name": "guide_started_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "exchanged_at": {
-          "name": "exchanged_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "setup_state_account_id_accounts_id_fk": {
-          "name": "setup_state_account_id_accounts_id_fk",
-          "tableFrom": "setup_state",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {
-        "tenant_isolation": {
-          "name": "tenant_isolation",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "temari_app"
-          ],
-          "using": "account_id = nullif(current_setting('app.account_id', true), '')::uuid",
-          "withCheck": "account_id = nullif(current_setting('app.account_id', true), '')::uuid"
-        }
-      },
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
     "public.token_usage": {
       "name": "token_usage",
       "schema": "",
@@ -4773,86 +4494,6 @@
           "withCheck": "account_id = nullif(current_setting('app.account_id', true), '')::uuid"
         }
       },
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.users": {
-      "name": "users",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "users_email_unique": {
-          "name": "users_email_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "email"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.waitlist_entries": {
-      "name": "waitlist_entries",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "waitlist_entries_email_unique": {
-          "name": "waitlist_entries_email_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "email"
-          ]
-        }
-      },
-      "policies": {},
       "checkConstraints": {},
       "isRLSEnabled": false
     },

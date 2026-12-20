@@ -32,7 +32,6 @@ const baja: Fixture = { name: 'Cristobal Ballesteros Cavazos', phone: '+52 55 45
 // Twilio SIDs are globally unique in connections, and the compose DB volume survives runs.
 const accountSid = `AC${crypto.randomUUID().replaceAll('-', '')}`;
 
-// Fixed accounts; OTP verify is IP-rate-limited.
 const inboxEmail = 'e2e-inbox@ejemplo.test';
 const channelEmail = 'e2e-inbox-channel@ejemplo.test';
 
@@ -56,7 +55,8 @@ async function seedLead(view: Bun.WebView, lead: Fixture): Promise<string> {
     name: lead.name,
     contacts: [{ kind: 'phone', value: lead.phone }],
     source: 'api',
-    source_ref: `e2e-inbox-${crypto.randomUUID()}`,
+    ref_source: 'e2e',
+    ref_id: `e2e-inbox-${crypto.randomUUID()}`,
   });
   expect(status).toBe(200);
   const leadId = (body as { lead_id?: string }).lead_id;

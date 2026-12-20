@@ -1,34 +1,29 @@
-import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { Scope, type CommandName, type QueryName } from '@temari/contracts';
-import { and, eq, gt, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, gt, isNull, or, sql, type SQL } from 'drizzle-orm';
 import type { Db } from './db/client.ts';
-import { apiKeys, memberships, oauthNonces } from './db/schema.ts';
+import { accounts, apiKeys } from './db/schema.ts';
 import { CommandError } from './errors.ts';
 import { newId } from './ids.ts';
 import type { CommandContext, Tx } from './pipeline.ts';
-import { decodeSecretsKey, type SecretKey } from './secrets.ts';
 
 export type { Scope };
-export type Role = 'owner' | 'admin' | 'agent';
 
-const ALL_SCOPES: Scope[] = [...Scope.options];
+export const ALL_SCOPES: Scope[] = [...Scope.options];
 
-export const ROLE_SCOPES: Record<Role, Scope[]> = {
-  owner: [...ALL_SCOPES],
-  admin: [...ALL_SCOPES],
-  agent: ['leads:read', 'leads:write', 'properties:read'],
-};
-
-export type CommandAccess = Scope | 'public' | 'system' | 'internal';
+export type CommandAccess = Scope | 'system' | 'internal' | 'operator';
 
 export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
+  'account.create': 'operator',
+  'account.first_contact_set': 'connections:write',
+  'account.lead_ref_policy_set': 'connections:write',
+  'account.visit_capacity_set': 'connections:write',
   'secret.set': 'connections:write',
   'secret.rotate': 'connections:write',
   'secret.remove': 'connections:write',
   'model_slot.set': 'connections:write',
   'model_slot.clear': 'connections:write',
   'property.upsert': 'properties:write',
-  'property.merge': 'properties:write',
   'project.upsert': 'properties:write',
   'vocabulary.set': 'properties:write',
   'vocabulary.reset': 'properties:write',
@@ -37,14 +32,8 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'mcp_server.create': 'connections:write',
   'mcp_server.update': 'connections:write',
   'mcp_server.delete': 'connections:write',
-  'auth.otp_request': 'public',
-  'auth.otp_verify': 'public',
-  'auth.logout': 'leads:read',
   'apikey.issue': 'apikeys:write',
   'apikey.revoke': 'apikeys:write',
-  'apikey.setup_issue': 'leads:read',
-  'apikey.exchange': 'leads:read',
-  'setup.start': 'leads:read',
   'availability.set': 'leads:write',
   'appointment.book': 'leads:write',
   'appointment.cancel': 'leads:write',
@@ -67,6 +56,7 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'lead.opt_in': 'leads:write',
   'lead.opt_out_resolve': 'leads:write',
   'lead.qualify': 'leads:write',
+  'metadata.set': 'leads:write',
   'message.receive': 'leads:write',
   'message.reply': 'leads:write',
   // Internal receipts by leads:write (host or worker); the handler keeps transports system-only.
@@ -85,7 +75,6 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'inbound.transform': 'internal',
   'inbound.load': 'internal',
   'inbound.replay': 'connections:write',
-  'waitlist.join': 'public',
   'webhook.create': 'webhooks:write',
   'webhook.delete': 'webhooks:write',
   'webhook.fanout': 'internal',
@@ -124,15 +113,19 @@ export const QUERY_ACCESS: Record<QueryName, Scope> = {
   'event.list': 'webhooks:write',
   'lead.list': 'leads:read',
   'lead.get': 'leads:read',
+  'metadata.get': 'leads:read',
   'lead.messages': 'leads:read',
   'webhook.list': 'webhooks:write',
   'lane.list': 'connections:write',
+  'usage.summary': 'leads:read',
+  'reference.get': 'leads:read',
 };
 
 export function authorize(ctx: CommandContext, name: CommandName): void {
   const access = COMMAND_ACCESS[name];
-  if (access === 'public') return;
-  if (access === 'system') {
+  if (access === 'operator') {
+    if (ctx.actor.type === 'operator') return;
+  } else if (access === 'system') {
     if (ctx.actor.type === 'system') return;
   } else if (access === 'internal') {
     // Cross-account system jobs (mailbox leasing) have no tenant to scope to.
@@ -147,6 +140,8 @@ export function authorize(ctx: CommandContext, name: CommandName): void {
     name === 'message.delivery' && ctx.accountId && ctx.actor.type === 'system'
   ) {
     // The worker writes transport receipts with a scopeless system actor.
+    return;
+  } else if (ctx.accountId && ctx.actor.type === 'operator') {
     return;
   } else if (ctx.accountId && ctx.scopes?.includes(access)) {
     return;
@@ -168,31 +163,18 @@ type ActiveApiKey = {
 
 /** One lookup for both raw-key authentication and a known key id. */
 async function findActiveApiKey(db: Db, where: SQL): Promise<ActiveApiKey | null> {
-  const [row] = await db
-    .select({ key: apiKeys, role: memberships.role })
+  const [key] = await db
+    .select()
     .from(apiKeys)
-    .innerJoin(
-      memberships,
-      and(
-        eq(memberships.accountId, apiKeys.accountId),
-        eq(memberships.userId, apiKeys.createdByUserId),
-      ),
-    )
     .where(
-      and(
-        where,
-        or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, sql`now()`)),
-      ),
+      and(where, or(isNull(apiKeys.expiresAt), gt(apiKeys.expiresAt, sql`now()`))),
     )
     .limit(1);
-  if (!row || row.key.revokedAt !== null) return null;
-  if (!Object.hasOwn(ROLE_SCOPES, row.role)) return null;
-
-  const allowed = ROLE_SCOPES[row.role as Role];
+  if (!key || key.revokedAt !== null) return null;
   return {
-    id: row.key.id,
-    accountId: row.key.accountId,
-    scopes: row.key.scopes.filter((scope): scope is Scope => allowed.includes(scope as Scope)),
+    id: key.id,
+    accountId: key.accountId,
+    scopes: key.scopes.filter((scope): scope is Scope => ALL_SCOPES.includes(scope as Scope)),
   };
 }
 
@@ -222,35 +204,8 @@ export async function apiKeyCanConnect(
   return key?.scopes.includes('connections:write') ?? false;
 }
 
-/** Inserts a nonce once; expired nonces are pruned in the same transaction. */
-export async function consumeOAuthNonce(
-  db: Db,
-  nonce: string,
-  expiresAt: number,
-): Promise<boolean> {
-  return db.transaction(async (tx) => {
-    const inserted = await tx
-      .insert(oauthNonces)
-      .values({ nonce, expiresAt: new Date(expiresAt) })
-      .onConflictDoNothing()
-      .returning({ nonce: oauthNonces.nonce });
-    await tx.delete(oauthNonces).where(lt(oauthNonces.expiresAt, sql`now()`));
-    return inserted.length === 1;
-  });
-}
-
 export function sha256Hex(value: string): string {
   return createHash('sha256').update(value).digest('hex');
-}
-
-export type OtpHasher = (id: string, code: string) => string;
-
-/** A database leak must not let someone brute-force a six-digit code offline. */
-export function createOtpHasher(secretsKey: SecretKey): OtpHasher {
-  const key = typeof secretsKey === 'string' ? decodeSecretsKey(secretsKey) : secretsKey;
-  return (id, code) => createHmac('sha256', key)
-    .update(`${id}:${code}`)
-    .digest('hex');
 }
 
 /** Constant-time comparison of two hex digests of the same length. */
@@ -260,14 +215,26 @@ export function hashesMatch(left: string, right: string): boolean {
   return a.length === b.length && a.length > 0 && timingSafeEqual(a, b);
 }
 
+export async function resolveAccount(db: Db, emailOrId: string): Promise<string | null> {
+  const isId = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(emailOrId);
+  const [row] = await db
+    .select({ id: accounts.id })
+    .from(accounts)
+    .where(
+      isId
+        ? eq(accounts.id, emailOrId)
+        : eq(accounts.email, emailOrId.trim().toLowerCase()),
+    )
+    .limit(1);
+  return row?.id ?? null;
+}
+
 export async function insertApiKey(
   tx: Tx,
   input: {
     accountId: string;
-    userId: string;
     name: string;
     scopes: Scope[];
-    kind?: 'permanent' | 'setup';
     expiresAt?: Date;
   },
 ): Promise<{ api_key_id: string; api_key: string; prefix: string }> {
@@ -276,12 +243,10 @@ export async function insertApiKey(
   await tx.insert(apiKeys).values({
     id,
     accountId: input.accountId,
-    createdByUserId: input.userId,
     name: input.name,
     prefix: apiKey.slice(0, 12),
     keyHash: sha256Hex(apiKey),
     scopes: input.scopes,
-    kind: input.kind ?? 'permanent',
     expiresAt: input.expiresAt,
   });
   return { api_key_id: id, api_key: apiKey, prefix: apiKey.slice(0, 12) };

@@ -2,11 +2,17 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
 import { pg_trgm } from '@electric-sql/pglite/contrib/pg_trgm';
+import type { Scope } from '@temari/contracts';
 import { drizzle } from 'drizzle-orm/pglite';
 import { migrate } from 'drizzle-orm/pglite/migrator';
 import { afterEach, beforeAll } from 'vitest';
+import { createAccount } from './commands/account-create.ts';
 import type { Db } from './db/client.ts';
 import * as schema from './db/schema.ts';
+import { withSystem } from './db/scope.ts';
+import { ALL_SCOPES, insertApiKey } from './identity.ts';
+import { newId } from './ids.ts';
+import type { CommandContext } from './pipeline.ts';
 
 // Migrating costs ~2 s per database; loading a dump of a migrated one costs ~0.4 s.
 // Cached per test file (vitest isolates modules per file).
@@ -33,6 +39,49 @@ export async function createTestDb(): Promise<Db> {
   const client = await PGlite.create({ loadDataDir: await template, extensions: { pg_trgm } });
   open.push(client);
   return drizzle(client, { schema });
+}
+
+export async function createTestAccount(
+  db: Db,
+  overrides: {
+    email?: string;
+    name?: string;
+    country?: 'MX' | 'ES';
+    timezone?: string;
+    scopes?: Scope[];
+  } = {},
+): Promise<{
+  accountId: string;
+  apiKey: string;
+  keyId: string;
+  ctx: CommandContext;
+}> {
+  const email = overrides.email ?? `test-${newId()}@example.test`;
+  const scopes = overrides.scopes ?? [...ALL_SCOPES];
+  return withSystem(db, async (tx) => {
+    const { accountId } = await createAccount(tx, {
+      email,
+      name: overrides.name ?? 'Test broker',
+      country: overrides.country ?? 'MX',
+      timezone: overrides.timezone ?? 'America/Mexico_City',
+    });
+    const key = await insertApiKey(tx, {
+      accountId,
+      name: 'test',
+      scopes,
+    });
+    return {
+      accountId,
+      apiKey: key.api_key,
+      keyId: key.api_key_id,
+      ctx: {
+        accountId,
+        actor: { type: 'api_key', id: key.api_key_id },
+        correlationId: 'test_correlation',
+        scopes,
+      },
+    };
+  });
 }
 
 // Migrate under the hook timeout, not inside the first test's timeout.

@@ -42,7 +42,7 @@ const bigCsv = [
 
 const priceMapping: CsvMapping = {
   fields: [{
-    target: 'source_ref',
+    target: 'ref_id',
     columns: ['Precio'],
     mode: 'single',
     transforms: [{ op: 'parse_number' }],
@@ -108,7 +108,7 @@ describe('csv_files gate columns', () => {
   it('defaults the test state to untested and rejects an unknown state', async () => {
     const db = await createTestDb();
     await db.insert(accounts).values({
-      id: accountId, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+      id: accountId, email: `${accountId}@example.test`, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
     });
     await db.insert(csvFiles).values({
       id: crypto.randomUUID(),
@@ -144,7 +144,7 @@ describe('csv_file.upload', () => {
   beforeEach(async () => {
     db = await createTestDb();
     await db.insert(accounts).values({
-      id: accountId, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+      id: accountId, email: `${accountId}@example.test`, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
     });
   });
 
@@ -265,7 +265,7 @@ describe('csv_file.upload', () => {
   it('keeps a proven template from auto-loading when its inline test fails', async () => {
     const failing: CsvMapping = {
       fields: [{
-        target: 'source_ref',
+        target: 'ref_id',
         columns: ['Nombre'],
         mode: 'single',
         transforms: [{ op: 'parse_number' }],
@@ -338,7 +338,7 @@ describe('csv_file.test', () => {
   beforeEach(async () => {
     db = await createTestDb();
     await db.insert(accounts).values({
-      id: accountId, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+      id: accountId, email: `${accountId}@example.test`, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
     });
   });
 
@@ -383,7 +383,7 @@ describe('csv_file.test', () => {
       fields: [
         { target: 'contacts.email', columns: ['Correo'], mode: 'single' },
         {
-          target: 'source_ref',
+          target: 'ref_id',
           columns: ['Recámaras'],
           mode: 'single',
           transforms: [{ op: 'parse_number' }],
@@ -395,7 +395,7 @@ describe('csv_file.test', () => {
     expect(result).toMatchObject({ tested: 5, passed: true, error_rows: [] });
     expect(result.column_summary).toEqual([
       { target: 'contacts.email', count: 5 },
-      { target: 'source_ref', count: 4 },
+      { target: 'ref_id', count: 4 },
     ]);
     const [file] = await db.select().from(csvFiles);
     expect(file?.testState).toBe('passed');
@@ -562,7 +562,7 @@ describe('csv_file.set_strategy', () => {
   beforeEach(async () => {
     db = await createTestDb();
     await db.insert(accounts).values({
-      id: accountId, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+      id: accountId, email: `${accountId}@example.test`, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
     });
   });
 
@@ -571,7 +571,7 @@ describe('csv_file.set_strategy', () => {
     const listed = await executeQuery(db, 'csv_file.list', {}, readCtx) as {
       items: { duplicate_strategy: string }[];
     };
-    expect(listed.items[0]?.duplicate_strategy).toBe('merge');
+    expect(listed.items[0]?.duplicate_strategy).toBe('append');
 
     const result = await executeCommand(db, 'csv_file.set_strategy', {
       file_id, duplicate_strategy: 'fill_blanks',
@@ -597,7 +597,7 @@ describe('csv.transform_preview', () => {
   beforeEach(async () => {
     db = await createTestDb();
     await db.insert(accounts).values({
-      id: accountId, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+      id: accountId, email: `${accountId}@example.test`, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
     });
   });
 
@@ -688,7 +688,7 @@ describe('csv_file start, retag and retry', () => {
   beforeEach(async () => {
     db = await createTestDb();
     await db.insert(accounts).values({
-      id: accountId, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+      id: accountId, email: `${accountId}@example.test`, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
     });
   });
 
@@ -706,7 +706,7 @@ describe('csv_file start, retag and retry', () => {
     const { file_id } = await upload(db);
     await runTest(db, file_id, {
       fields: [{
-        target: 'source_ref',
+        target: 'ref_id',
         columns: ['Nombre'],
         mode: 'single',
         transforms: [{ op: 'parse_number' }],
@@ -790,7 +790,7 @@ describe('csv_file start, retag and retry', () => {
     const { file_id } = await upload(db);
     await runTest(db, file_id, {
       fields: [{
-        target: 'source_ref',
+        target: 'ref_id',
         columns: ['Nombre'],
         mode: 'single',
         transforms: [{ op: 'parse_number' }],

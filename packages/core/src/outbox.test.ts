@@ -23,6 +23,7 @@ const envelope = EventEnvelope.parse({
 async function insertEvent(db: Db) {
   await db.insert(accounts).values({
     id: accountId,
+    email: `${accountId}@example.test`,
     name: 'Test',
     country: 'MX',
     timezone: 'America/Mexico_City',
@@ -187,11 +188,11 @@ describe('outbox', () => {
     const internal = EventEnvelope.parse({
       specversion: '1.0',
       id: eventId,
-      type: 'temari.auth.otp_requested.v1',
-      source: 'temari/system',
-      subject: `otp/${eventId}`,
+      type: 'temari.csv.file_load.v1',
+      source: `temari/accounts/${accountId}`,
+      subject: `csv_file/${eventId}`,
       time: '2026-12-03T18:00:00Z',
-      data: { email: 'broker@temari.local', code: '123456' },
+      data: { file_id: eventId },
       temariactor: { type: 'system', id: 'test_runner' },
       temaricorrelation: 'cmd_test_correlation',
     });
@@ -215,11 +216,11 @@ describe('outbox', () => {
     const internal = EventEnvelope.parse({
       specversion: '1.0',
       id: eventId,
-      type: 'temari.auth.otp_requested.v1',
-      source: 'temari/system',
-      subject: `otp/${eventId}`,
+      type: 'temari.csv.file_load.v1',
+      source: `temari/accounts/${accountId}`,
+      subject: `csv_file/${eventId}`,
       time: '2026-12-03T18:00:00Z',
-      data: { email: 'broker@temari.local', code: '123456', expires_at: '2026-12-03T18:10:00Z' },
+      data: { file_id: eventId },
       temariactor: { type: 'system', id: 'test_runner' },
       temaricorrelation: 'cmd_test_correlation',
     });
@@ -356,11 +357,11 @@ describe('outbox', () => {
   it('claims a null-lane row of a non-laned internal type', async () => {
     await db.update(outbox).set({ status: 'done' }).where(eq(outbox.id, eventId));
     const id = crypto.randomUUID();
-    const type = 'temari.auth.otp_requested.v1';
+    const type = 'temari.csv.file_load.v1';
 
     const claimed = await claimWithLateRow(db, (tx) => tx.insert(outbox).values({
       id, accountId, type, subject: 'internal',
-      envelope: { ...envelope, id, type, data: { email: 'broker@temari.local', code: '123456' } } as never,
+      envelope: { ...envelope, id, type, data: { file_id: id } } as never,
     }));
     expect(claimed.map((row) => row.id)).toEqual([id]);
   });

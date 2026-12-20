@@ -6,6 +6,8 @@ export const projectCreatedV1 = {
   group: 'Proyectos',
   data: z.object({
     project_id: z.uuid(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
   }),
 } as const;
 
@@ -15,6 +17,8 @@ export const projectUpdatedV1 = {
   group: 'Proyectos',
   data: z.object({
     project_id: z.uuid(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
     fields: z.array(z.string().max(40)).max(20),
   }),
 } as const;

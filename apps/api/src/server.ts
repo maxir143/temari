@@ -1,17 +1,8 @@
 import { serve } from '@hono/node-server';
 import { createDb, createDefaultHandlers, decodeSecretsKey } from '@temari/core';
 import { createApp } from './app.ts';
-import { DEFAULT_ORIGINS } from './auth.ts';
 
 const port = Number(process.env.PORT ?? '3100');
-
-function webOrigins(value: string | undefined): string[] {
-  const origins = (value ?? DEFAULT_ORIGINS.join(','))
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-  return origins.length > 0 ? origins : [...DEFAULT_ORIGINS];
-}
 
 const databaseUrl = process.env.DATABASE_URL;
 
@@ -19,10 +10,6 @@ if (process.env.NODE_ENV === 'production' && process.env.WEBHOOK_ALLOW_PRIVATE =
   console.error('WEBHOOK_ALLOW_PRIVATE=1 is forbidden in production');
   process.exit(1);
 }
-if (process.env.NODE_ENV === 'production' && !process.env.PUBLIC_URL?.startsWith('https://')) {
-  console.warn('PUBLIC_URL must be https in production; session cookies will not be Secure');
-}
-
 if (!databaseUrl) {
   console.error('DATABASE_URL is required');
   process.exit(1);
@@ -44,10 +31,7 @@ try {
 const db = createDb(databaseUrl);
 const app = createApp({
   db,
-  web: {
-    origins: webOrigins(process.env.CORS_ORIGINS),
-    secureCookie: Boolean(process.env.PUBLIC_URL?.startsWith('https://')),
-  },
+  operatorKey: process.env.OPERATOR_KEY,
   handlers: createDefaultHandlers({
     secretsKey,
     allowPrivateWebhook: process.env.WEBHOOK_ALLOW_PRIVATE === '1',

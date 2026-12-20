@@ -1,24 +1,28 @@
 import { z } from 'zod';
+import { Metadata, RefId, RefSource } from '../common.ts';
 import { LeadFields } from './lead-list.ts';
 
 export const leadGet = {
   name: 'lead.get',
+  description: 'Call to inspect one lead by id or by Ref. Includes contacts, external refs, the 20 newest inquiries and scheduled visits from one day back; opt_out_requested flags an open baja intent.',
   input: z.object({
     lead_id: z.uuid().optional(),
-    external: z.object({
-      source: z.string().trim().min(1).max(60),
-      external_id: z.string().trim().min(1).max(200),
-    }).optional(),
-  }).refine(
-    (value) => Boolean(value.lead_id) !== Boolean(value.external),
-    { message: 'exactly one of lead_id or external is required' },
-  ),
+    ref_source: RefSource.optional(),
+    ref_id: RefId.optional(),
+    include_metadata: z.boolean().optional(),
+  }).refine((value) => {
+    const hasRef = value.ref_source !== undefined || value.ref_id !== undefined;
+    return (value.lead_id !== undefined) !== hasRef
+      && (value.ref_source !== undefined) === (value.ref_id !== undefined);
+  }, { message: 'exactly one of lead_id or ref_source + ref_id is required' }),
   output: z.object({
     ...LeadFields.shape,
+    metadata: Metadata.optional(),
     opt_out_requested: z.boolean(),
     external_refs: z.array(z.object({
-      source: z.string(),
-      external_id: z.string(),
+      ref_source: z.string(),
+      ref_id: z.string(),
+      created_at: z.iso.datetime(),
     })),
     contacts: z.array(z.object({
       id: z.uuid(),
@@ -32,8 +36,10 @@ export const leadGet = {
     inquiries: z.array(z.object({
       id: z.uuid(),
       source: z.string(),
+      ref_source: z.string().nullable(),
+      ref_id: z.string().nullable(),
+      metadata: Metadata.optional(),
       created_at: z.iso.datetime(),
-      property_ref: z.string().nullable(),
     })),
     appointments: z.array(z.object({
       id: z.uuid(),
@@ -41,7 +47,8 @@ export const leadGet = {
       starts_at: z.iso.datetime(),
       ends_at: z.iso.datetime().nullable(),
       note: z.string().nullable(),
-      user_id: z.uuid().nullable(),
+      ref_source: z.string().nullable(),
+      ref_id: z.string().nullable(),
     })),
   }),
 } as const;

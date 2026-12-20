@@ -1,10 +1,5 @@
 import { z } from 'zod';
-import {
-  OperationType,
-  PropertySource,
-  PropertyMetadata,
-  SpecScope,
-} from '../common.ts';
+import { Metadata, OperationType, RefSource, SpecScope } from '../common.ts';
 import {
   CHARGE_KINDS,
   CHARGE_PERIODS,
@@ -75,6 +70,8 @@ export const PropertyFields = z.object({
   name: z.string(),
   description: z.string().nullable(),
   active: z.boolean(),
+  ref_source: z.string().nullable(),
+  ref_id: z.string().nullable(),
   location: z.object({
     latitude: z.number().nullable(),
     longitude: z.number().nullable(),
@@ -87,8 +84,13 @@ export const PropertyFields = z.object({
 
 export const propertyGet = {
   name: 'property.get',
-  input: z.object({ property_id: z.uuid() }),
+  description: 'Call to inspect one stored Property with its financials, specs and delivery. Inherited values are marked and metadata is optional; a container\'s rollup counts all direct children but prices only active ones.',
+  input: z.object({
+    property_id: z.uuid(),
+    include_metadata: z.boolean().optional(),
+  }),
   output: PropertyFields.extend({
+    metadata: Metadata.optional(),
     rollup: Rollup.nullable(),
     location_inherited: z.boolean(),
     delivery: z.object({
@@ -125,12 +127,6 @@ export const propertyGet = {
       unit: z.string().nullable(),
       inherited: z.boolean(),
     })),
-    external_refs: z.array(z.object({
-      source: PropertySource,
-      external_id: z.string(),
-      observed_at: z.iso.datetime().nullable(),
-      metadata: PropertyMetadata,
-    })),
   }),
 } as const;
 
@@ -138,6 +134,7 @@ export const propertyGet = {
   * external refs, coordinates, active flag, timestamps or parent/project ids. */
 export const propertyBrief = {
   name: 'property.brief',
+  description: 'Call when answering a lead about a specific property. Returns labeled detail with privacy applied: private addresses are hidden and coordinates absent; inactive properties are not found.',
   input: z.object({ property_id: z.uuid() }),
   output: z.object({
     id: z.uuid(),
@@ -195,6 +192,7 @@ export const propertyBrief = {
 
 export const propertySearch = {
   name: 'property.search',
+  description: 'Call to find active inventory to show a buyer. Returns at most ten labeled property cards; a container can match offer filters through its active children and private addresses are hidden.',
   input: z.object({
     operation: OperationType.optional(),
     rental_period: z.enum(RENTAL_PERIODS).optional(),
@@ -216,19 +214,21 @@ export const propertySearch = {
 
 export const propertyList = {
   name: 'property.list',
+  description: 'Call to inventory the account\'s properties by kind, use, subtype, project or active flag. Newest-updated first with a cursor; a container\'s rollup counts all direct children but prices only active ones.',
   input: z.object({
     kind: PropertyKind.optional(),
     use: PropertyUse.optional(),
     subtype: z.string().max(60).optional(),
     project_id: z.uuid().optional(),
     active: z.boolean().optional(),
-    source: PropertySource.optional(),
+    ref_source: RefSource.optional(),
+    include_metadata: z.boolean().optional(),
     cursor: z.string().max(1000).optional(),
     limit: z.number().int().min(1).max(100).default(50),
   }),
   output: z.object({
     items: z.array(PropertyFields.extend({
-      sources: z.array(PropertySource),
+      metadata: Metadata.optional(),
       rollup: Rollup.nullable(),
     })),
     next_cursor: z.string().nullable(),

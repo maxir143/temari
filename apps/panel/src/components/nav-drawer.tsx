@@ -17,9 +17,9 @@ export function NavDrawer({ open, onClose }: { open: boolean; onClose: () => voi
     queryKey: ['account', 'me'],
     queryFn: () => query('account.me', {}),
   });
-  const email = data?.user?.email ?? null;
+  const email = data?.account.email ?? null;
   const accountName = data?.account?.name;
-  const { logout, pending } = useLogout();
+  const { logout } = useLogout();
   const panelRef = useRef<HTMLElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -168,11 +168,10 @@ export function NavDrawer({ open, onClose }: { open: boolean; onClose: () => voi
             variant="outline"
             size="sm"
             className="shrink-0"
-            disabled={pending}
-            onClick={() => void logout()}
+            onClick={logout}
           >
             <LogOut aria-hidden="true" />
-            {pending ? 'Cerrando…' : 'Cerrar sesión'}
+            Cambiar cuenta
           </Button>
         </div>
       </aside>

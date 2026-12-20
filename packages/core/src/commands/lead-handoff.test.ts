@@ -141,6 +141,8 @@ describe('lead.handoff', () => {
     expect(withheld[0]).toMatchObject({ subject: `lead/${closed}` });
     expect(withheld[0]?.envelope.data).toEqual({
       lead_id: closed,
+      ref_source: null,
+      ref_id: null,
       reason: 'window_closed',
       reply_until: replyUntil,
       body: 'Texto bloqueado por ventana.',

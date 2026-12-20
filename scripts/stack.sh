@@ -29,6 +29,7 @@ load_env() {
   : "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required in .env}"
   : "${POSTGRES_DB:?POSTGRES_DB is required in .env}"
   : "${APP_DB_PASSWORD:?APP_DB_PASSWORD is required in .env}"
+  : "${OPERATOR_KEY:?OPERATOR_KEY is required in .env (generate: openssl rand -hex 32)}"
 }
 
 # Slot registry lives in the git common dir, shared by all worktrees.
@@ -106,12 +107,9 @@ slot_env() {
   PUBLIC_URL="http://localhost:$PORT"
   PUBLIC_API_URL="$PUBLIC_URL"
   VITE_API_URL="$PUBLIC_URL"
-  CORS_ORIGINS="http://localhost:$PANEL_PORT"
-  PUBLIC_PANEL_URL="http://localhost:$PANEL_PORT"
-  TMR_SESSION_COOKIE="tmr_session_${PORT}"
   VITE_LANDING_URL="http://localhost:$LANDING_PORT"
   export DEV_PROJECT PORT PANEL_PORT LANDING_PORT POSTGRES_PORT PUBLIC_URL PUBLIC_API_URL \
-    VITE_API_URL CORS_ORIGINS PUBLIC_PANEL_URL VITE_LANDING_URL TMR_SESSION_COOKIE
+    VITE_API_URL VITE_LANDING_URL
 }
 
 # Astro dev daemonizes itself, so pnpm cannot stop it with the watcher group.
@@ -181,7 +179,6 @@ start_dev() {
   # Crashed or interrupted dev run must not leave orphan watchers.
   trap 'stop_watchers' EXIT INT TERM
 
-  # Keep a log so e2e tests can read console OTP codes without a tty.
   pnpm -r --parallel \
     --filter @temari/api --filter @temari/worker \
     --filter @temari/panel --filter @temari/landing dev \
@@ -190,7 +187,7 @@ start_dev() {
   printf '%s\n' "$pid" > "$PIDFILE"
 
   echo "dev: slot $slot | api :$PORT | panel :$PANEL_PORT | landing :$LANDING_PORT | postgres :$POSTGRES_PORT"
-  echo "dev: OTP codes print in the worker output; stop with pnpm down"
+  echo "dev: stop with pnpm down"
   wait "$pid"
 }
 

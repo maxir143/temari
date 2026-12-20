@@ -9,6 +9,8 @@ export const messageReceivedV1 = {
     lead_id: z.uuid(),
     conversation_id: z.uuid(),
     message_id: z.uuid(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
   }),
 } as const;
 
@@ -20,6 +22,8 @@ export const messageOutboundRequestedV1 = {
     conversation_id: z.uuid(),
     message_id: z.uuid(),
     channel: MessageChannel,
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
     /** Drives the `send:<connection_id>` lane; null when the channel has no connection. */
     connection_id: z.uuid().nullable(),
     /**
@@ -32,6 +36,22 @@ export const messageOutboundRequestedV1 = {
   internal: true,
 } as const;
 
+/** Asks the host to deliver an internal reply: the owned channel has no sender. */
+export const messageDeliveryRequestedV1 = {
+  type: 'temari.message.delivery_requested.v1',
+  label: 'Mensaje por entregar',
+  group: 'Mensajes',
+  data: z.object({
+    lead_id: z.uuid(),
+    conversation_id: z.uuid(),
+    message_id: z.uuid(),
+    channel: MessageChannel,
+    body: z.string(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
+  }),
+} as const;
+
 export const messageSentV1 = {
   type: 'temari.message.sent.v1',
   label: 'Mensaje enviado',
@@ -42,10 +62,8 @@ export const messageSentV1 = {
     message_id: z.uuid(),
     channel: MessageChannel,
     status: z.enum(['sent', 'delivered']),
-    // Filled only for the owned channel: a host has no other copy of the reply.
-    body: z.string().optional(),
-    external_source: z.string().max(60).optional(),
-    external_channel: z.enum(['whatsapp', 'sms', 'email']).optional(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
   }),
 } as const;
 
@@ -58,6 +76,8 @@ export const messageWithheldV1 = {
     reason: z.literal('window_closed'),
     reply_until: z.iso.datetime(),
     body: z.string(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
   }),
 } as const;
 
@@ -70,6 +90,8 @@ export const messageFailedV1 = {
     conversation_id: z.uuid(),
     message_id: z.uuid(),
     channel: MessageChannel,
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
     error: z.string().max(500).optional(),
   }),
 } as const;

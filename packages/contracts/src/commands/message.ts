@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MetadataPatch, RefId, RefSource, withRefPair } from '../common.ts';
 import { MessageChannel } from '../message.ts';
 
 // A transport may cap the body harder; the session's ConversationMeta owns that cap.
@@ -7,12 +8,14 @@ const body = z.string().trim().min(1).max(4000);
 /** Inbound on the owned conversation. A transport resolves the lead before calling it. */
 export const messageReceive = {
   name: 'message.receive',
-  input: z.object({
+  description: "Call when a lead or transport sends an inbound message. Stores it on the lead's session and ignores a retry with the same ref; opt-out words record a pending baja intent, not an opt-out.",
+  input: withRefPair(z.object({
     lead_id: z.uuid(),
     body,
     channel: MessageChannel.default('internal'),
-    /** Transport id: a retried delivery with the same id stores nothing twice. */
-    transport_message_id: z.string().trim().min(1).max(300).optional(),
+    /** Host or transport id; a retried delivery with the same ref stores nothing twice. */
+    ref_source: RefSource.optional(),
+    ref_id: RefId.optional(),
     /** The connection that carried it; the session keeps the first one it saw. */
     connection_id: z.uuid().optional(),
     /** The address the transport replies to; the session keeps the first one it saw. */
@@ -21,27 +24,20 @@ export const messageReceive = {
     transport_ref: z.string().trim().min(1).max(300).optional(),
     /** Host send window; absent leaves the stored value unchanged. */
     reply_until: z.iso.datetime({ offset: true }).optional(),
-    /** Host-app origin tags; stored only on the owned channel for now. */
-    external: z.object({
-      source: z.string().trim().min(1).max(60).optional(),
-      channel: z.enum(['whatsapp', 'sms', 'email']).optional(),
-    }).optional(),
-  }).superRefine((input, ctx) => {
+    metadata: MetadataPatch.optional(),
+  })).superRefine((input, ctx) => {
     // The owned channel has no transport: a thread ref only fits an external channel.
     if (input.channel === 'internal' && input.transport_ref !== undefined) {
       ctx.addIssue({ code: 'custom', path: ['transport_ref'], message: 'the owned channel carries no transport_ref' });
     }
-    // Host-app tags describe an internal conversation; the transport channels own theirs.
-    if (input.channel !== 'internal' && input.external !== undefined) {
-      ctx.addIssue({ code: 'custom', path: ['external'], message: 'external tags only fit the owned channel' });
-    }
   }),
-  output: z.object({ message_id: z.uuid(), conversation_id: z.uuid() }),
+  output: z.object({ message_id: z.uuid(), conversation_id: z.uuid(), created: z.boolean() }),
 } as const;
 
-/** Outbound answer on the owned conversation. It is the delivered reply, not a queue row. */
+/** Outbound reply on the lead's session. Every channel queues it; delivery confirms it. */
 export const messageReply = {
   name: 'message.reply',
+  description: "Call to send an outbound reply to a lead. It is queued on the lead's last inbound channel and nothing is sent here; automated replies are withheld when the send window has closed.",
   input: z.object({
     lead_id: z.uuid(),
     body,
@@ -57,14 +53,16 @@ export const messageReply = {
   }),
 } as const;
 
-/** A transport receipt or a worker dispatch result. Only the delivery state machine writes it. */
+/** A transport receipt, worker dispatch result or host receipt for an internal reply. */
 export const messageDelivery = {
   name: 'message.delivery',
-  input: z.object({
+  description: 'Call with a transport receipt or a host result for an internal message. Status only moves forward and failed is terminal; the first sent or delivered receipt moves a new lead to contacted.',
+  input: withRefPair(z.object({
     message_id: z.uuid(),
     status: z.enum(['sent', 'delivered', 'read', 'failed']),
-    transport_message_id: z.string().trim().min(1).max(300).optional(),
+    ref_source: RefSource.optional(),
+    ref_id: RefId.optional(),
     error: z.string().trim().min(1).max(500).optional(),
-  }),
+  })),
   output: z.object({ message_id: z.uuid(), status: z.string() }),
 } as const;

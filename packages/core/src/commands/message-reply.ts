@@ -5,10 +5,9 @@ import { readChannelRoute } from '../conversations/route.ts';
 import { leads, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
-import { moveLeadStage, type Stage } from '../leads/stage.ts';
 import type { EmittedEvent, Handler } from '../pipeline.ts';
 
-const ACTOR_TYPES = ['user', 'api_key', 'assistant'];
+const ACTOR_TYPES = ['api_key', 'operator', 'assistant'];
 
 export const messageReplyHandler: Handler = async (tx, input, ctx) => {
   const parsed = messageReply.input.parse(input);
@@ -48,7 +47,7 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
   });
   // The reply leaves on the channel the lead last wrote on: one session per lead.
   const [lastInbound] = await tx
-    .select({ channel: messages.channel, meta: messages.meta })
+    .select({ channel: messages.channel })
     .from(messages)
     .where(and(
       eq(messages.accountId, accountId),
@@ -82,25 +81,16 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
           reason: 'window_closed',
           reply_until: lead.replyUntil.toISOString(),
           body: parsed.body,
+          ref_source: null,
+          ref_id: null,
         },
       }],
     };
   }
 
   const messageId = newId();
-  // The owned channel delivers on write; a transport queues and the worker delivers.
-  const status = channel === 'internal' ? 'sent' : 'queued';
-  // Host tags ride the latest inbound of the owned channel; a transport brings its own.
-  const externalMeta = channel === 'internal'
-    ? {
-      ...(lastInbound?.meta.external_source !== undefined
-        ? { external_source: lastInbound.meta.external_source }
-        : {}),
-      ...(lastInbound?.meta.external_channel !== undefined
-        ? { external_channel: lastInbound.meta.external_channel }
-        : {}),
-    }
-    : {};
+  // Nothing is sent on write: the host delivers internal and the worker delivers transports.
+  const status = 'queued';
   await tx.insert(messages).values({
     id: messageId,
     accountId,
@@ -113,28 +103,17 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
       ...(parsed.reply_to_message_id
         ? { reply_to_message_id: parsed.reply_to_message_id }
         : {}),
-      ...externalMeta,
     },
     sentBy: ctx.actor,
     createdAt: now,
     updatedAt: now,
   });
 
-  // A delivered first contact is what moves the funnel, so only the owned channel
-  // (delivered on write) moves it here; an external reply waits for `message.delivery`.
-  const events: EmittedEvent[] = channel === 'internal' && lead.stage === 'new'
-    ? await moveLeadStage(tx, {
-      accountId,
-      leadId: lead.id,
-      from: lead.stage as Stage,
-      to: 'contacted',
-      now,
-    })
-    : [];
-
+  const events: EmittedEvent[] = [];
   if (channel === 'internal') {
+    // The host delivers the owned channel; its receipt is what marks it sent.
     events.push({
-      type: 'temari.message.sent.v1',
+      type: 'temari.message.delivery_requested.v1',
       accountId,
       subject: `lead/${lead.id}`,
       data: {
@@ -142,9 +121,9 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
         conversation_id: session.id,
         message_id: messageId,
         channel,
-        status: 'sent',
         body: parsed.body,
-        ...externalMeta,
+        ref_source: null,
+        ref_id: null,
       },
     });
   } else {
@@ -168,6 +147,8 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
         conversation_id: session.id,
         message_id: messageId,
         channel,
+        ref_source: null,
+        ref_id: null,
         connection_id: route.connection_id,
         address: route.address,
         transport_ref: route.transport_ref,

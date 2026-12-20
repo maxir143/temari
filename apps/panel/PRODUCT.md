@@ -10,12 +10,10 @@ web
 
 ## Users
 
-Staff of independent agents and small brokerages (1–30 seats) in Mexico and Spain, working at a desk.
+Developers and internal operators of an independent agency or brokerage (1–30 seats) in Mexico and Spain, working at a desk. The panel is a private dev helper, not a public product: it has no authentication and must never be exposed.
 
-- **Agents** work the lead inbox: scan new leads, read the assistant's conversation, take over when a human is needed, and log the outcome.
-- **Owners / admins** also configure the account: lead sources (Meta Lead Ads, Google Ads, Twilio, Gmail, Outlook), API keys, availability for bookings, and outbound webhooks.
-
-Memberships already carry `owner | admin | agent` (`packages/core/src/db/schema.ts`). The panel does not gate settings by role yet. Open decision: when agents lose access to `/ajustes`.
+- They work the lead inbox: scan new leads, read the assistant's conversation, take over when a human is needed, and log the outcome.
+- They also configure the account: connections, API keys, availability for bookings and outbound webhooks.
 
 ## Product Purpose
 
@@ -27,9 +25,9 @@ The assistant does the first contact. The panel is the control room over it, not
 
 ## Operating Context
 
-Spanish UI (`lang="es"`), session-cookie login with emailed OTP. Desktop only; phone layouts are out of scope for now.
+Spanish UI (`lang="es"`), private dev helper with no auth: the entry page asks for the account email and sends it as `X-Account`; the Vite dev/preview proxy injects the operator key server-side, so the browser never holds a key. Desktop only; phone layouts are out of scope for now.
 
-Routes: `/login`; `/conversaciones` inbox with lead list, filters and new-lead dialog; `/conversaciones/:leadId` lead detail (old `/leads/:leadId` links redirect here) with header, timeline, message bubbles, composer, assistant controls (pause/resume/takeover) and opt-out actions; `/inventario` property tree (project → root → units, with rollups), `/inventario/nueva` and `/inventario/:propertyId` property form, `/inventario/proyectos` and `/inventario/proyectos/:projectId`; `/ajustes` with tabs `claves`, `agente`, `disponibilidad`, `webhooks`, `cuenta`, `vocabulario`.
+Routes: `/cuenta` email entry (creates the account if missing); `/conversaciones` inbox with lead list, filters and new-lead dialog; `/conversaciones/:leadId` lead detail (old `/leads/:leadId` links redirect here) with header, timeline, message bubbles, composer, assistant controls (pause/resume/takeover) and opt-out actions; `/inventario` property tree (project → root → units, with rollups), `/inventario/nueva` and `/inventario/:propertyId` property form, `/inventario/proyectos` and `/inventario/proyectos/:projectId`; `/ajustes` with tabs `conectar`, `claves`, `agente`, `asistente`, `disponibilidad`, `webhooks`, `bloqueados`, `cuenta`, `uso`, `vocabulario`, `conocimiento`.
 
 Terms come from `docs/glossary.md`. Lead stage and assistant state are separate fields (D4) and must stay visibly separate. Calls, appointments and notifications are **activities**, not events.
 
@@ -39,7 +37,7 @@ Every write goes through a `core` command (D1). Side effects run from the outbox
 
 Legal constraints visible in the panel: the assistant discloses that it is a virtual assistant; STOP / BAJA opt-outs apply immediately and must be visible on the lead; WhatsApp needs opt-in and approved templates outside the 24h window.
 
-Undecided: role-based access to settings; mobile support.
+Undecided: mobile support.
 
 ## Brand Commitments
 
@@ -47,7 +45,7 @@ Name: Temari. Spanish voice, plain and factual. The panel shares the landing's b
 
 ## Evidence on Hand
 
-Behavior is covered by `apps/panel/e2e/` (inbox, login, settings) and core/API tests. No real customer data, screenshots or usage metrics exist yet. Do not fabricate them in empty states or demos.
+Behavior is covered by `apps/panel/e2e/` (inbox, account entry, settings) and core/API tests. No real customer data, screenshots or usage metrics exist yet. Do not fabricate them in empty states or demos.
 
 ## Product Principles
 

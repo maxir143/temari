@@ -13,8 +13,8 @@ async function seed(): Promise<Seed> {
   const leadId = newId();
   const conversationId = newId();
   await db.insert(schema.accounts).values([
-    { id: ACCOUNT, name: 'Broker', country: 'MX', timezone: 'America/Mexico_City' },
-    { id: OTHER_ACCOUNT, name: 'Otro', country: 'MX', timezone: 'America/Mexico_City' },
+    { id: ACCOUNT, email: 'broker@example.test', name: 'Broker', country: 'MX', timezone: 'America/Mexico_City' },
+    { id: OTHER_ACCOUNT, email: 'otro@example.test', name: 'Otro', country: 'MX', timezone: 'America/Mexico_City' },
   ]);
   await db.insert(schema.leads).values({ id: leadId, accountId: ACCOUNT, stage: 'contacted' });
   await db.insert(schema.conversations).values({

@@ -33,12 +33,14 @@ services:
       context: .
       target: api
     environment:
-      DATABASE_URL: postgres://temari_app:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
       NODE_ENV: ${NODE_ENV:-production}
+      DATABASE_URL: postgres://temari_app:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
       SECRETS_KEY: ${SECRETS_KEY:-}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3100}
-      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
+      # generate: openssl rand -hex 32; root credential: creates accounts and acts on any account
+      OPERATOR_KEY: ${OPERATOR_KEY:-}
       WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE:-}
+      TRUST_PROXY: ${TRUST_PROXY:-}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -50,8 +52,8 @@ services:
       context: .
       target: worker
     environment:
-      DATABASE_URL: postgres://temari_app:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
       NODE_ENV: ${NODE_ENV:-production}
+      DATABASE_URL: postgres://temari_app:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
       SECRETS_KEY: ${SECRETS_KEY:-}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3100}
       WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE:-}
@@ -67,6 +69,12 @@ services:
     build:
       context: .
       target: panel
+    # private dev helper: proxy holds OPERATOR_KEY, bind to localhost only
+    environment:
+      OPERATOR_KEY: ${OPERATOR_KEY:-}
+      PANEL_API_UPSTREAM: http://api:3100
+    depends_on:
+      - api
     ports:
       - "127.0.0.1:8080:80"
 

@@ -202,9 +202,10 @@ export function applyTransform(
 /**
  * The raw value a field reads before its transforms, per its source mode:
  * `single` the one column, `chain` the first non-empty one, `concat` the
- * non-empty ones joined with the separator.
+ * non-empty ones joined with the separator, `constant` the fixed value.
  */
 function resolveSource(row: Record<string, string>, field: CsvFieldMapping): string {
+  if (field.mode === 'constant') return field.value ?? '';
   if ((field.mode ?? 'single') === 'single') return row[field.columns[0]!] ?? '';
   const values = field.columns.map((column) => (row[column] ?? '').trim());
   if (field.mode === 'chain') return values.find((value) => value !== '') ?? '';

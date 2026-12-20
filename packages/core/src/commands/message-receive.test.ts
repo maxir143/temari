@@ -197,46 +197,101 @@ describe('message.receive connection', () => {
   });
 });
 
-describe('message.receive transport dedup', () => {
-  it('stores the same provider id on two channels instead of swallowing the second', async () => {
+describe('message.receive ref dedup', () => {
+  it('stores a retried inbound once, returning the stored message and no new event', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
-    const whatsappConnection = await addConnection(db, accountA, 'whatsapp');
-    const emailConnection = await addConnection(db, accountA, 'email');
+    const input = {
+      lead_id: leadId,
+      body: 'Hola',
+      channel: 'internal' as const,
+      ref_source: 'host-app',
+      ref_id: 'm-1',
+    };
 
-    const whatsapp = await executeCommand(
-      db,
-      'message.receive',
-      {
-        lead_id: leadId,
-        body: 'Hola',
-        channel: 'whatsapp',
-        connection_id: whatsappConnection,
-        transport_message_id: '1',
-      },
-      context(accountA, userActor),
-    ) as { message_id: string; conversation_id: string };
-    const mail = await executeCommand(
-      db,
-      'message.receive',
-      {
-        lead_id: leadId,
-        body: 'Hola por correo',
-        channel: 'email',
-        connection_id: emailConnection,
-        transport_message_id: '1',
-      },
-      context(accountA, userActor),
-    ) as { message_id: string; conversation_id: string };
+    const first = await executeCommand(
+      db, 'message.receive', input, context(accountA, userActor),
+    ) as { message_id: string; conversation_id: string; created: boolean };
+    const second = await executeCommand(
+      db, 'message.receive', input, context(accountA, userActor),
+    ) as { message_id: string; conversation_id: string; created: boolean };
 
-    expect(mail.message_id).not.toBe(whatsapp.message_id);
-    expect(mail.conversation_id).toBe(whatsapp.conversation_id);
+    expect(first.created).toBe(true);
+    expect(second).toEqual({
+      message_id: first.message_id,
+      conversation_id: first.conversation_id,
+      created: false,
+    });
+    expect(await db.select().from(messages)).toHaveLength(1);
+    const received = await db
+      .select()
+      .from(outbox)
+      .where(eq(outbox.type, 'temari.message.received.v1'));
+    expect(received).toHaveLength(1);
+    expect(received[0]?.envelope.data).toMatchObject({
+      message_id: first.message_id,
+      ref_source: 'host-app',
+      ref_id: 'm-1',
+    });
+  });
+
+  it('stores a refless inbound twice', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const input = { lead_id: leadId, body: 'Hola', channel: 'internal' as const };
+
+    const first = await executeCommand(
+      db, 'message.receive', input, context(accountA, userActor),
+    ) as { message_id: string };
+    const second = await executeCommand(
+      db, 'message.receive', input, context(accountA, userActor),
+    ) as { message_id: string };
+
+    expect(second.message_id).not.toBe(first.message_id);
     expect(await db.select().from(messages)).toHaveLength(2);
     const received = await db
       .select()
       .from(outbox)
       .where(eq(outbox.type, 'temari.message.received.v1'));
     expect(received).toHaveLength(2);
+  });
+
+  it('stores the same ref separately in another account', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const { leadId: otherLeadId } = await seedLead(db, { accountId: accountB });
+    const input = {
+      body: 'Hola',
+      channel: 'internal' as const,
+      ref_source: 'host-app',
+      ref_id: 'm-1',
+    };
+
+    const first = await executeCommand(
+      db, 'message.receive', { ...input, lead_id: leadId }, context(accountA, userActor),
+    ) as { message_id: string };
+    const second = await executeCommand(
+      db, 'message.receive', { ...input, lead_id: otherLeadId }, context(accountB, userActor),
+    ) as { message_id: string };
+
+    expect(second.message_id).not.toBe(first.message_id);
+    expect(await db.select().from(messages)).toHaveLength(2);
+  });
+
+  it('rejects a half ref', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+
+    await expect(executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', ref_source: 'host-app' },
+      context(accountA, userActor),
+    )).rejects.toMatchObject({
+      code: 'invalid_input',
+      issues: expect.arrayContaining([expect.objectContaining({ path: ['ref_id'] })]),
+    });
+    expect(await db.select().from(messages)).toEqual([]);
   });
 });
 
@@ -332,8 +387,8 @@ describe('message.receive external route guard', () => {
   });
 });
 
-describe('message.receive external tags', () => {
-  it('carries host tags from an internal inbound onto the reply message.sent event', async () => {
+describe('message.receive metadata', () => {
+  it('stores create metadata and drops null keys', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
 
@@ -344,73 +399,37 @@ describe('message.receive external tags', () => {
         lead_id: leadId,
         body: 'Hola desde el marketplace',
         channel: 'internal',
-        external: { source: 'marketplace', channel: 'whatsapp' },
+        metadata: { origin: 'marketplace', stale: null },
       },
       context(accountA, userActor),
     );
-    const reply = await executeCommand(
-      db,
-      'message.reply',
-      { lead_id: leadId, body: 'Te atiendo por aquí' },
-      context(accountA, userActor),
-    ) as { message_id: string };
-
-    const sent = await db.select().from(outbox).where(eq(outbox.type, 'temari.message.sent.v1'));
-    expect(sent).toHaveLength(1);
-    expect(sent[0]?.envelope.data).toMatchObject({
-      message_id: reply.message_id,
-      channel: 'internal',
-      external_source: 'marketplace',
-      external_channel: 'whatsapp',
-    });
-  });
-
-  it('rejects host tags on an external channel', async () => {
-    const db = await freshDb();
-    const { leadId } = await seedLead(db);
-
-    const error = await executeCommand(
-      db,
-      'message.receive',
-      {
-        lead_id: leadId,
-        body: 'Hola',
-        channel: 'whatsapp',
-        external: { source: 'marketplace' },
-      },
-      context(accountA, userActor),
-    ).catch((err: unknown) => err);
-    expect(error).toMatchObject({
-      code: 'invalid_input',
-      issues: expect.arrayContaining([expect.objectContaining({ path: ['external'] })]),
-    });
-    expect(await db.select().from(messages)).toEqual([]);
-  });
-
-  it('keeps the stored host tags when a retry carries different ones', async () => {
-    const db = await freshDb();
-    const { leadId } = await seedLead(db);
-    const inbound = {
-      lead_id: leadId,
-      body: 'Hola desde el marketplace',
-      channel: 'internal',
-      transport_message_id: 'host-1',
-    };
-
-    await executeCommand(db, 'message.receive', {
-      ...inbound,
-      external: { source: 'marketplace', channel: 'whatsapp' },
-    }, context(accountA, userActor));
-    await executeCommand(db, 'message.receive', {
-      ...inbound,
-      external: { source: 'crm', channel: 'email' },
-    }, context(accountA, userActor));
 
     const stored = await db.select().from(messages);
     expect(stored).toHaveLength(1);
-    expect(stored[0]?.meta).toMatchObject({
-      external_source: 'marketplace',
-      external_channel: 'whatsapp',
+    expect(stored[0]?.metadata).toEqual({ origin: 'marketplace' });
+  });
+});
+
+describe('message.receive opt-out refs', () => {
+  it('emits lead.opt_out_requested with the lead refs', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db, { ref_source: 'host-app', ref_id: 'lead-1' });
+
+    await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'baja', channel: 'internal' },
+      context(accountA, userActor),
+    );
+
+    const [event] = await db
+      .select()
+      .from(outbox)
+      .where(eq(outbox.type, 'temari.lead.opt_out_requested.v1'));
+    expect(event?.envelope.data).toMatchObject({
+      lead_id: leadId,
+      ref_source: 'host-app',
+      ref_id: 'lead-1',
     });
   });
 });
@@ -456,13 +475,15 @@ describe('message.receive reply_until', () => {
     await executeCommand(db, 'message.receive', {
       lead_id: leadId,
       body: 'Hola',
-      transport_message_id: 'host-1',
+      ref_source: 'host-app',
+      ref_id: 'host-1',
       reply_until: first,
     }, context(accountA, userActor));
     await executeCommand(db, 'message.receive', {
       lead_id: leadId,
       body: 'Hola',
-      transport_message_id: 'host-1',
+      ref_source: 'host-app',
+      ref_id: 'host-1',
       reply_until: retry,
     }, context(accountA, userActor));
 

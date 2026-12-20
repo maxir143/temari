@@ -3,7 +3,7 @@ import { Navigate, Route, Routes, useParams } from 'react-router';
 import { Skeleton } from './components/loading';
 import { ProtectedRoute } from './components/protected-route';
 
-const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
+const CuentaPage = lazy(() => import('./pages/CuentaPage').then((m) => ({ default: m.CuentaPage })));
 const InboxPage = lazy(() => import('./pages/InboxPage').then((m) => ({ default: m.InboxPage })));
 const ChatPage = lazy(() => import('./pages/ChatPage').then((m) => ({ default: m.ChatPage })));
 const ImportPage = lazy(() =>
@@ -27,6 +27,9 @@ const WebhooksTab = lazy(() =>
 );
 const AccountTab = lazy(() =>
   import('./features/settings/AccountTab').then((m) => ({ default: m.AccountTab })),
+);
+const UsageTab = lazy(() =>
+  import('./features/settings/UsageTab').then((m) => ({ default: m.UsageTab })),
 );
 const AgentTab = lazy(() =>
   import('./features/settings/AgentTab').then((m) => ({ default: m.AgentTab })),
@@ -80,7 +83,7 @@ function withLoading(element: ReactNode) {
 export function App() {
   return (
     <Routes>
-      <Route path="/login" element={withLoading(<LoginPage />)} />
+      <Route path="/cuenta" element={withLoading(<CuentaPage />)} />
       <Route element={<ProtectedRoute />}>
         <Route path="/" element={<Navigate to="/conversaciones" replace />} />
         <Route path="/conversaciones" element={withLoading(<InboxPage />)}>
@@ -104,6 +107,7 @@ export function App() {
           <Route path="webhooks" element={withLoading(<WebhooksTab />)} />
           <Route path="bloqueados" element={withLoading(<BlockedRecordsTab />)} />
           <Route path="cuenta" element={withLoading(<AccountTab />)} />
+          <Route path="uso" element={withLoading(<UsageTab />)} />
           <Route path="vocabulario" element={withLoading(<VocabularyPage />)} />
           <Route path="conocimiento" element={withLoading(<KnowledgeTab />)} />
           <Route path="*" element={<Navigate to="/ajustes/conectar" replace />} />

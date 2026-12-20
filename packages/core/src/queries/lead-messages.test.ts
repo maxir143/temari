@@ -15,8 +15,8 @@ async function seed(): Promise<Seed> {
   const leadId = newId();
   const conversationId = newId();
   await db.insert(accounts).values([
-    { id: ACCOUNT, name: 'Broker', country: 'MX', timezone: 'America/Mexico_City' },
-    { id: OTHER_ACCOUNT, name: 'Otro', country: 'MX', timezone: 'America/Mexico_City' },
+    { id: ACCOUNT, email: 'broker@example.test', name: 'Broker', country: 'MX', timezone: 'America/Mexico_City' },
+    { id: OTHER_ACCOUNT, email: 'otro@example.test', name: 'Otro', country: 'MX', timezone: 'America/Mexico_City' },
   ]);
   await db.insert(leads).values({ id: leadId, accountId: ACCOUNT, stage: 'new' });
   await db.insert(conversations).values({
@@ -169,18 +169,20 @@ describe('lead.messages', () => {
     expect(bodies(output)).toEqual(['despues']);
   });
 
-  it('returns external tags on tagged messages and omits them otherwise', async () => {
+  it('returns refs and omits metadata unless include_metadata is true', async () => {
     const seeded = await seed();
     const hostCtx: CommandContext = {
       ...ctx(),
-      actor: { type: 'user', id: 'host-user' },
+      actor: { type: 'api_key', id: 'host-user' },
       scopes: ['leads:read', 'leads:write'],
     };
     await executeCommand(seeded.db, 'message.receive', {
       lead_id: seeded.leadId,
       body: 'Hola desde el marketplace',
       channel: 'internal',
-      external: { source: 'marketplace', channel: 'whatsapp' },
+      ref_source: 'marketplace',
+      ref_id: 'm-1',
+      metadata: { origin: 'web' },
     }, hostCtx);
     await executeCommand(seeded.db, 'message.reply', {
       lead_id: seeded.leadId,
@@ -188,7 +190,7 @@ describe('lead.messages', () => {
     }, hostCtx);
     await executeCommand(seeded.db, 'message.receive', {
       lead_id: seeded.leadId,
-      body: 'Mensaje sin etiqueta',
+      body: 'Mensaje sin ref',
       channel: 'internal',
     }, hostCtx);
 
@@ -196,18 +198,29 @@ describe('lead.messages', () => {
       lead_id: seeded.leadId,
     }, ctx()) as { messages: Array<Record<string, unknown>> };
     const [plain, reply, inbound] = output.messages;
-    expect(plain?.body).toBe('Mensaje sin etiqueta');
-    expect(plain).not.toHaveProperty('external_source');
-    expect(plain).not.toHaveProperty('external_channel');
+    expect(plain).toMatchObject({ body: 'Mensaje sin ref', ref_source: null, ref_id: null });
+    expect(plain).not.toHaveProperty('metadata');
     expect(reply).toMatchObject({
       body: 'Te atiendo por aquí',
-      external_source: 'marketplace',
-      external_channel: 'whatsapp',
+      ref_source: null,
+      ref_id: null,
     });
     expect(inbound).toMatchObject({
       body: 'Hola desde el marketplace',
-      external_source: 'marketplace',
-      external_channel: 'whatsapp',
+      ref_source: 'marketplace',
+      ref_id: 'm-1',
+    });
+    expect(inbound).not.toHaveProperty('metadata');
+
+    const withMetadata = await executeQuery(seeded.db, 'lead.messages', {
+      lead_id: seeded.leadId,
+      include_metadata: true,
+    }, ctx()) as { messages: Array<Record<string, unknown>> };
+    expect(withMetadata.messages[2]).toMatchObject({
+      body: 'Hola desde el marketplace',
+      ref_source: 'marketplace',
+      ref_id: 'm-1',
+      metadata: { origin: 'web' },
     });
   });
 

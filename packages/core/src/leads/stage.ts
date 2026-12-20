@@ -29,9 +29,10 @@ export async function moveLeadStage(tx: Tx, input: {
     throw new CommandError('invalid_input', `invalid stage transition: ${input.from} -> ${input.to}`);
   }
   // A same-stage call still touches updated_at: active conversations lead lead.list.
-  await tx.update(leads)
+  const [updated] = await tx.update(leads)
     .set({ stage: input.to, updatedAt: input.now ?? new Date() })
-    .where(and(eq(leads.id, input.leadId), eq(leads.accountId, input.accountId)));
+    .where(and(eq(leads.id, input.leadId), eq(leads.accountId, input.accountId)))
+    .returning({ refSource: leads.refSource, refId: leads.refId });
   if (input.from === input.to) return [];
 
   return [{
@@ -40,6 +41,8 @@ export async function moveLeadStage(tx: Tx, input: {
     subject: `lead/${input.leadId}`,
     data: {
       lead_id: input.leadId,
+      ref_source: updated?.refSource ?? null,
+      ref_id: updated?.refId ?? null,
       from: input.from,
       to: input.to,
       ...(input.reason ? { reason: input.reason } : {}),

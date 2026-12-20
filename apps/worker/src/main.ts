@@ -35,9 +35,6 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  // Console is the only mailer: there is no transactional email vendor any more.
-  console.log(JSON.stringify({ event: 'mailer.configured', provider: 'console' }));
-
   const configured = process.env.POLL_MS;
   const pollMs = configured === undefined ? 1000 : Number(configured);
   if (!Number.isInteger(pollMs) || pollMs <= 0) {

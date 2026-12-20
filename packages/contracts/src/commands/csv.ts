@@ -157,8 +157,8 @@ export const TRANSFORM_OP_META: Record<TransformOpName, CsvTransformMeta> = {
   },
 };
 
-/** How the origin columns become one value before the transforms run. */
-export const csvSourceMode = z.enum(['single', 'chain', 'concat']);
+/** How the origin value is resolved before the transforms run. */
+export const csvSourceMode = z.enum(['single', 'chain', 'concat', 'constant']);
 export type CsvSourceMode = z.infer<typeof csvSourceMode>;
 
 /** The separators a `concat` mapping may use; `''` joins with nothing. */
@@ -177,17 +177,35 @@ export const CSV_SEPARATOR_OPTIONS: { value: CsvSeparator; label: string }[] = [
 
 /**
  * `single` reads one column; `chain` the first non-empty column in order;
- * `concat` joins the non-empty columns with `separator`.
+ * `concat` joins the non-empty columns with `separator`; `constant` ignores
+ * columns and uses `value` on every row.
  */
 export const csvFieldMapping = z.object({
   /** Dotted target path, one of `CSV_TARGET_FIELDS[target]`. */
   target: z.string().trim().min(1).max(120),
-  /** Origin header names, in priority order; stays flat. */
-  columns: z.array(z.string().trim().min(1).max(120)).min(1).max(5),
+  /** Origin header names, in priority order; stays flat. Empty only in `constant` mode. */
+  columns: z.array(z.string().trim().min(1).max(120)).max(5),
   mode: csvSourceMode.default('single'),
+  /** Constant value applied to every row, with no origin column. */
+  value: z.string().min(1).max(500).optional(),
   separator: csvSeparator.optional(),
   transforms: z.array(csvTransform).max(10).optional(),
 }).superRefine((value, ctx) => {
+  if (value.mode === 'constant') {
+    if (value.columns.length > 0) {
+      ctx.addIssue({ code: 'custom', path: ['columns'], message: 'constant mode takes no columns' });
+    }
+    if (value.value === undefined) {
+      ctx.addIssue({ code: 'custom', path: ['value'], message: 'constant mode needs a value' });
+    }
+    return;
+  }
+  if (value.columns.length === 0) {
+    ctx.addIssue({ code: 'custom', path: ['columns'], message: 'at least one column is required' });
+  }
+  if (value.value !== undefined) {
+    ctx.addIssue({ code: 'custom', path: ['value'], message: 'value is only allowed in constant mode' });
+  }
   if (value.mode === 'single' && value.columns.length !== 1) {
     ctx.addIssue({ code: 'custom', path: ['columns'], message: 'single mode takes exactly one column' });
   }
@@ -225,14 +243,14 @@ export type CsvTargetField = {
 export const CSV_TARGET_FIELDS: Record<CsvTarget, CsvTargetField[]> = {
   lead: [
     { path: 'name', label: 'Nombre', type: 'string' },
-    { path: 'source_ref', label: 'Referencia de origen', type: 'string' },
+    { path: 'ref_id', label: 'ID externo', type: 'string' },
     { path: 'contacts.phone', label: 'Teléfono', type: 'string' },
     { path: 'contacts.email', label: 'Correo', type: 'string' },
     { path: 'consent.marketing', label: 'Consentimiento marketing', type: 'boolean' },
     { path: 'consent.whatsapp', label: 'Consentimiento WhatsApp', type: 'boolean' },
   ],
   property: [
-    { path: 'external.external_id', label: 'ID externo', type: 'string' },
+    { path: 'ref_id', label: 'ID externo', type: 'string' },
     { path: 'kind', label: 'Tipo', type: 'string' },
     { path: 'subtype', label: 'Subtipo', type: 'string' },
     { path: 'use', label: 'Uso', type: 'string' },
@@ -296,6 +314,7 @@ export type CsvTrace = z.infer<typeof csvTrace>;
  */
 export const csvMappingSave = {
   name: 'csv_mapping.save',
+  description: 'Call to define how CSV columns fill lead or property fields. Without an id it upserts by name, or by columns_hash when one is given.',
   input: z.object({
     mapping_id: z.uuid().optional(),
     target: CsvTarget,
@@ -309,6 +328,7 @@ export const csvMappingSave = {
 
 export const csvMappingDelete = {
   name: 'csv_mapping.delete',
+  description: 'Call to drop a CSV template that is no longer used. Already loaded rows are untouched.',
   input: z.object({ mapping_id: z.uuid() }),
   output: z.object({ deleted: z.literal(true) }),
 } as const;

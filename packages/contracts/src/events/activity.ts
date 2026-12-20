@@ -8,9 +8,10 @@ export const appointmentBookedV1 = {
   data: z.object({
     activity_id: z.uuid(),
     lead_id: z.uuid(),
-    user_id: z.uuid(),
     starts_at: z.iso.datetime({ offset: true }),
     ends_at: z.iso.datetime({ offset: true }),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
   }),
 } as const;
 
@@ -18,7 +19,12 @@ export const appointmentCancelledV1 = {
   type: 'temari.appointment.cancelled.v1',
   label: 'Cita cancelada',
   group: 'Citas',
-  data: z.object({ activity_id: z.uuid(), lead_id: z.uuid() }),
+  data: z.object({
+    activity_id: z.uuid(),
+    lead_id: z.uuid(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
+  }),
 } as const;
 
 export const appointmentCompletedV1 = {
@@ -28,7 +34,8 @@ export const appointmentCompletedV1 = {
   data: z.object({
     activity_id: z.uuid(),
     lead_id: z.uuid(),
-    user_id: z.uuid().nullable(),
     outcome: VisitOutcome,
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
   }),
 } as const;

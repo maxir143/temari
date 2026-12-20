@@ -3,7 +3,7 @@ import { ApiError, query } from '../../lib/api';
 export const settingsKeys = {
   account: ['account', 'me'] as const,
   connections: ['settings', 'connections'] as const,
-  availability: (userId?: string) => ['settings', 'availability', userId ?? 'none'] as const,
+  availability: ['settings', 'availability'] as const,
   secrets: ['settings', 'secrets'] as const,
   modelSlots: ['settings', 'model-slots'] as const,
   webhooks: ['settings', 'webhooks'] as const,
@@ -15,6 +15,7 @@ export const settingsKeys = {
   setupStatus: ['settings', 'setup-status'] as const,
   blockedRecords: ['import', 'records', 'blocked'] as const,
   knowledge: ['knowledge', 'list'] as const,
+  usage: (from: string, to: string) => ['settings', 'usage', from, to] as const,
 };
 
 export const fetchConnections = () => query('connection.list', {});

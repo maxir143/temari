@@ -1,0 +1,71 @@
+# Deploy
+
+Temari ships no TLS. A self-hoster puts their own reverse proxy (Caddy, Traefik, nginx) in front and follows this checklist.
+
+## Proxy and ports
+
+- Proxy terminates TLS and routes the API domain to `127.0.0.1:3100` — Temari terminates no TLS itself and compose publishes only loopback.
+- Compose binds every published port to `127.0.0.1` — keep it so, so the proxy is the only public entry point.
+- The panel is an optional private dev helper: never expose it, never route a domain to `127.0.0.1:8080`, and never rely on it for auth. It has no authentication and its proxy injects `OPERATOR_KEY` server-side. Auth, sign-up and people management are the host's layer.
+- The panel container's nginx proxies `/v1` to `PANEL_API_UPSTREAM` with `OPERATOR_KEY` in `Authorization`; keep it on localhost/private network, never internet-facing.
+
+## Headless bootstrap
+
+1. Generate the operator key (`openssl rand -hex 32`) and set `OPERATOR_KEY` in the API environment. An unset value disables the operator surface.
+2. Create an account and capture its owner key (all scopes, shown once):
+
+```sh
+curl -sS -X POST https://api.example.com/v1/commands/account.create \
+  -H "Authorization: Bearer $OPERATOR_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"email":"operaciones@inmobiliaria.mx","name":"Inmobiliaria Sierra","country":"MX","timezone":"America/Mexico_City"}'
+```
+
+The response carries `account_id`, `api_key_id` and `api_key`. Store `api_key` in the host's secret store; the API never shows it again.
+
+3. Act on an account as the operator by sending `X-Account` (email or account id):
+
+```sh
+curl -sS -X POST https://api.example.com/v1/queries/account.me \
+  -H "Authorization: Bearer $OPERATOR_KEY" \
+  -H "X-Account: operaciones@inmobiliaria.mx" \
+  -H "Content-Type: application/json" \
+  -d '{}'
+```
+
+4. Issue narrower integration keys over HTTP with the owner key (or the operator plus `X-Account`):
+
+```sh
+curl -sS -X POST https://api.example.com/v1/commands/apikey.issue \
+  -H "Authorization: Bearer $OWNER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"crm-integration","scopes":["leads:read","leads:write"]}'
+```
+
+Rotate by issuing the new key, deploying it, then revoking the old one:
+
+```sh
+curl -sS -X POST https://api.example.com/v1/commands/apikey.revoke \
+  -H "Authorization: Bearer $OWNER_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{"api_key_id":"<old key id>"}'
+```
+
+5. Connect an MCP client with a `tmr_` key in its client config; the operator key is rejected on `/v1/mcp`:
+
+```sh
+claude mcp add temari --transport http https://api.example.com/v1/mcp \
+  --header "Authorization: Bearer tmr_..."
+```
+
+MCP never exposes key lifecycle commands, so key secrets never enter the model session.
+
+## Secrets and production safety
+
+- `OPERATOR_KEY`, `SECRETS_KEY`, `POSTGRES_PASSWORD` and `APP_DB_PASSWORD` are fresh per instance — the operator key is the root credential, and the API and worker encrypt account secrets (model keys, provider tokens, webhook secrets, MCP bearer keys, connection credentials) and quarantined inbound bodies with `SECRETS_KEY`.
+- `NODE_ENV=production` is the image default — keep it, so production guards stay on.
+- `WEBHOOK_ALLOW_PRIVATE` must stay empty — the API and worker refuse to start in production when it is `1`, and setting it would allow private and http webhook targets.
+
+## Static builds
+
+- Landing image build arg `VITE_LANDING_URL` is baked into the static build at build time, and its default is localhost. The landing is a public static page with no forms, no login, no link to the panel, no API calls and no public commands.

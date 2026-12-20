@@ -68,7 +68,7 @@ logs. Rotate by creating a new subscription and deleting the old one.
 - DNS resolution is capped at 3s and the POST at 10s (at most 15s per
   delivery) so a hostile endpoint cannot hold the shared outbox batch past its
   five-minute lease. A timed-out delivery is retried like a failed one.
-- Internal events (OTP codes, outbox commands, delivery requests) are never
+- Internal events (outbox commands, webhook delivery requests) are never
   subscribable. The subscribable types are the non-internal types in the event
   catalog (`packages/contracts/src/catalog.ts`, also served as command/event
   schemas by `/openapi.json`). Read them from the catalog; do not hand-copy a

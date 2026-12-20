@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { accountA, freshDb } from '../conversations/test-support.ts';
-import type { CommandContext } from '../pipeline.ts';
+import { createTestAccount, createTestDb } from '../testing.ts';
 import { executeQuery } from './pipeline.ts';
 
 type EventList = {
@@ -9,13 +8,8 @@ type EventList = {
 
 describe('event.list', () => {
   it('derives public event choices from the contract catalog', async () => {
-    const db = await freshDb();
-    const ctx = {
-      accountId: accountA,
-      actor: { type: 'api_key', id: 'test_key' },
-      correlationId: 'test_event_list',
-      scopes: ['webhooks:write'],
-    } satisfies CommandContext;
+    const db = await createTestDb();
+    const { ctx } = await createTestAccount(db);
 
     const result = await executeQuery(db, 'event.list', {}, ctx) as EventList;
     const values = result.groups.flatMap((group) => group.events.map((event) => event.value));
@@ -29,6 +23,7 @@ describe('event.list', () => {
     ]);
     expect(result.groups[2]?.events.map((event) => event.value)).toEqual([
       'temari.message.received.v1',
+      'temari.message.delivery_requested.v1',
       'temari.message.sent.v1',
       'temari.message.failed.v1',
       'temari.message.withheld.v1',

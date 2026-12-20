@@ -26,6 +26,7 @@ export const csvFileFields = z.object({
 
 export const csvFileList = {
   name: 'csv_file.list',
+  description: 'Call to find uploaded CSV files by status before loading or inspecting one. Most recently updated first; the saved mapping and test summary are included when a test ran.',
   input: z.object({ status: CsvFileStatus.optional() }),
   output: z.object({ items: z.array(csvFileFields) }),
 } as const;
@@ -33,6 +34,7 @@ export const csvFileList = {
 /** One file plus its rows, optionally filtered by load state and paged by row id. */
 export const csvFileGet = {
   name: 'csv_file.get',
+  description: 'Call to inspect one CSV file and its inbound records. Filter rows by load state and page by row id; raw row payloads are not returned.',
   input: z.object({
     file_id: z.uuid(),
     state: CsvLoadState.optional(),

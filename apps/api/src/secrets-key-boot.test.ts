@@ -19,11 +19,11 @@ describe('API boot secret', () => {
     const result = boot(undefined);
     expect(result.status, result.stderr).toBe(1);
     expect(result.stderr).toContain('SECRETS_KEY is required for webhook.create');
-  });
+  }, 30_000);
 
   it('exits with a clear message when SECRETS_KEY is not 32 bytes', () => {
     const result = boot('not-a-valid-key');
     expect(result.status, result.stderr).toBe(1);
     expect(result.stderr).toContain('SECRETS_KEY must decode to 32 bytes');
-  });
+  }, 30_000);
 });

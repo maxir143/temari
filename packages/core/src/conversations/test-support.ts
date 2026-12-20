@@ -11,7 +11,8 @@ export const phone = '+525512345678';
 export const email = 'ana@example.com';
 
 export const apiKeyActor: Actor = { type: 'api_key', id: 'test_key' };
-export const userActor: Actor = { type: 'user', id: 'test_user' };
+export const userActor: Actor = { type: 'api_key', id: 'test_user' };
+export const operatorActor: Actor = { type: 'operator', id: 'test_operator' };
 export const assistantActor: Actor = { type: 'assistant', id: 'test_assistant' };
 export const integrationActor: Actor = { type: 'integration', id: 'test_webhook' };
 export const systemActor: Actor = { type: 'system', id: 'test_system' };
@@ -29,6 +30,7 @@ export async function freshDb(): Promise<Db> {
   const db = await createTestDb();
   await db.insert(accounts).values([accountA, accountB].map((id) => ({
     id,
+    email: `${id}@example.test`,
     name: 'Test broker',
     country: 'MX',
     timezone: 'America/Mexico_City',
@@ -43,6 +45,8 @@ export async function seedLead(
     leadPhone?: string;
     leadEmail?: string | null;
     assistantState?: string;
+    ref_source?: string;
+    ref_id?: string;
     connectionSource?: 'csv' | 'api' | 'whatsapp' | 'sms' | 'email';
     connectionStatus?: 'active' | 'disabled';
   } = {},
@@ -54,6 +58,8 @@ export async function seedLead(
     id: leadId,
     accountId,
     assistantState: input.assistantState ?? 'active',
+    refSource: input.ref_source ?? null,
+    refId: input.ref_id ?? null,
   });
   await db.insert(leadContacts).values([
     {

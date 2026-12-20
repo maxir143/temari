@@ -12,7 +12,6 @@ import {
   step,
 } from './lib';
 
-// Fixed account; OTP verify is IP-rate-limited.
 const simulatorEmail = 'e2e-simulator@ejemplo.test';
 
 function escaped(value: string): string {
@@ -45,7 +44,8 @@ describe('simulador de lead', () => {
         name: 'Lead Simulado',
         contacts: [{ kind: 'email', value: email }],
         source: 'api',
-        source_ref: `e2e-sim-${crypto.randomUUID()}`,
+        ref_source: 'e2e',
+        ref_id: `e2e-sim-${crypto.randomUUID()}`,
       });
       expect(status).toBe(200);
       const id = (body as { lead_id?: string }).lead_id;

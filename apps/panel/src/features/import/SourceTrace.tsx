@@ -50,7 +50,7 @@ export function SourceTrace({
   const { source, steps } = trace;
   return (
     <div className="flex flex-wrap items-center gap-1.5 text-xs">
-      {mode !== 'single' && (
+      {mode !== 'single' && mode !== 'constant' && (
         <span className="flex flex-wrap items-center gap-1">
           {source.columns.map((entry, index) => (
             <span

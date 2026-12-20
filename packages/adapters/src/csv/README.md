@@ -4,7 +4,7 @@
 row; the worker maps them to `lead.ingest` / `property.upsert` with
 `csvSourceMapper`, which reads the already-mapped `values` of the payload. The
 mapping targets are `CSV_TARGET_FIELDS` (contracts): for a property row that is
-`external.external_id`, `kind`, `subtype`, `use`, `name`, `description`,
+`ref_id` (with `ref_source` `csv`), `kind`, `subtype`, `use`, `name`, `description`,
 `active`, `location.latitude` / `longitude` / `address` / `address_private`,
 `financials.sale.*` / `financials.rental.*` and `specs.*` (bedrooms,
 bathrooms, half_bathrooms, parking_spaces, built_area, lot_area, year_built).
@@ -33,6 +33,9 @@ false, and an empty cell omits it so an update keeps the stored flag. The
 false, and anything else omits it so a feed never publishes or hides an address
 the panel chose.
 
+The old CSV targets are renamed: lead `source_ref` → `ref_id`; property
+`external.external_id` → `ref_id` with `ref_source` `csv`.
+
 `csvSourceMapper` still accepts the stored `{ row, mapping }` payload of the
 removed `lead.import_csv` command and maps it with `csvMapper`, so inbound
 records created before the `csv_file.*` pipeline keep loading.
@@ -45,12 +48,18 @@ delimiter (`,` `;` or tab) from the first non-empty line.
 `csvMapper({ row, mapping })` runs in the worker and turns a stored inbound payload into `lead.ingest`:
 - name: the `name` header, else `first_name` + `last_name`;
 - contacts: `phones` and `emails` headers, each labelled with the lowercased header;
-- attributes: the `attributes` headers, keyed by header name;
+- metadata: the `attributes` headers, keyed by header name;
+- `ref_id`: the `source_ref` header, with `ref_source` `csv`;
 - `source` is always `csv`.
 
 The `csv_file.*` path maps only the targets its mapping names: a column with no
 target is dropped by the engine and never reaches `lead.ingest` or
-`property.upsert` (no attributes, no external metadata).
+`property.upsert`; the raw row keeps it.
+
+A field source is `single`, `chain`, `concat` or `constant`: `constant` carries
+a `value` and no columns and applies it to every row, covering a target whose
+column is missing from the CSV, while a column can use the `default` transform
+for empty cells.
 
 Empty contact cells are skipped. With no phone or email the mapper throws
 `sin teléfono ni correo`, so that row ends `blocked` and can be replayed after the

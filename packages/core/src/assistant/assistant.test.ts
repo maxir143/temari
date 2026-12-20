@@ -1,40 +1,46 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  accountA,
-  accountB,
   assistantActor,
   context,
   email,
-  freshDb,
   phone,
-  seedLead,
+  seedLead as baseSeedLead,
   systemActor,
   userActor,
 } from '../conversations/test-support.ts';
 import type { Db } from '../db/client.ts';
+import { createTestAccount, createTestDb } from '../testing.ts';
 import { withAccount } from '../db/scope.ts';
 import {
   activities,
   agentAvailability,
   conversations,
   leads,
-  memberships,
   messages,
-  users,
 } from '../db/schema.ts';
 import { newId } from '../ids.ts';
 import { executeCommand } from '../pipeline.ts';
 import {
   countRecentAssistantReplies,
-  countScheduledVisitsByUser,
   loadAssistantContext,
   loadAssistantTurn,
 } from './context.ts';
 import { findOpenSlots } from './slots.ts';
 
-const mxAgent = '018f0000-0000-7000-8000-0000000000c1';
-const madridAgent = '018f0000-0000-7000-8000-0000000000c2';
+let accountA: string;
+let accountB: string;
+
+async function freshDb(): Promise<Db> {
+  const db = await createTestDb();
+  accountA = (await createTestAccount(db)).accountId;
+  accountB = (await createTestAccount(db)).accountId;
+  return db;
+}
+
+function seedLead(db: Db, input: Parameters<typeof baseSeedLead>[1] = {}) {
+  return baseSeedLead(db, { ...input, accountId: input.accountId ?? accountA });
+}
 
 type ClaimResult = { run_id: string | null };
 
@@ -54,7 +60,6 @@ function release(db: Db, leadId: string, runId: string, accountId = accountA) {
 
 async function setAvailability(
   db: Db,
-  userId: string,
   timezone: string,
   slots: { weekday: number; start_minute: number; end_minute: number }[],
   accountId = accountA,
@@ -62,7 +67,7 @@ async function setAvailability(
   await executeCommand(
     db,
     'availability.set',
-    { user_id: userId, timezone, slots },
+    { timezone, slots },
     context(accountId, userActor),
   );
 }
@@ -134,7 +139,7 @@ describe('loadAssistantContext', () => {
 
     await db.insert(messages).values({
       id: newId(), accountId: accountA, conversationId: session, direction: 'outbound',
-      body: 'respuesta', status: 'sent', sentBy: assistantActor, createdAt: new Date(base + 6000),
+      body: 'respuesta', status: 'queued', sentBy: assistantActor, createdAt: new Date(base + 6000),
       meta: { reply_to_message_id: inboundId },
     });
     expect((await loadAssistantTurn(db, accountA, leadId, { messageLimit: 2 }))?.answered)
@@ -183,7 +188,7 @@ describe('loadAssistantContext', () => {
         conversationId,
         direction: 'outbound',
         body: `reply ${index}`,
-        status: 'sent',
+        status: index % 2 === 0 ? 'sent' : 'queued',
         sentBy: assistantActor,
         createdAt: new Date(now - index * 1000),
       })),
@@ -212,7 +217,7 @@ describe('loadAssistantContext', () => {
       name: 'Ana',
       stage: 'contacted',
       assistantState: 'paused',
-      attributes: { source_note: 'keep', qualification: { zone: 'Polanco' } },
+      qualification: { zone: 'Polanco' },
     }).where(eq(leads.id, leadId));
 
     // One session per lead: the whole conversation lives in a single row.
@@ -291,7 +296,7 @@ describe('loadAssistantContext', () => {
       leadEmail: 'b@example.com',
     });
     await db.update(leads)
-      .set({ name: 'Other', attributes: { qualification: { zone: 'secret' } } })
+      .set({ name: 'Other', qualification: { zone: 'secret' } })
       .where(eq(leads.id, other.leadId));
     const conversationId = newId();
     const messageId = newId();
@@ -335,23 +340,12 @@ describe('findOpenSlots', () => {
 
   beforeEach(async () => {
     db = await freshDb();
-    await db.insert(users).values([
-      { id: mxAgent, email: 'SlotMx@example.com' },
-      { id: madridAgent, email: 'SlotMadrid@example.com' },
-    ]);
-    await db.insert(memberships).values([
-      { accountId: accountA, userId: mxAgent, role: 'agent' },
-      { accountId: accountA, userId: madridAgent, role: 'agent' },
-    ]);
     ({ leadId } = await seedLead(db));
   });
 
-  it('builds slots in each agent local time', async () => {
-    await setAvailability(db, mxAgent, 'America/Mexico_City', [
+  it('builds slots in the account local time', async () => {
+    await setAvailability(db, 'America/Mexico_City', [
       { weekday: 1, start_minute: 600, end_minute: 720 },
-    ]);
-    await setAvailability(db, madridAgent, 'Europe/Madrid', [
-      { weekday: 2, start_minute: 600, end_minute: 720 },
     ]);
 
     const slots = await findOpenSlots(db, accountA, {
@@ -360,24 +354,20 @@ describe('findOpenSlots', () => {
       durationMinutes: 60,
     });
 
-    expect(slots.map((slot) => [
-      slot.userId, slot.startsAt.toISOString(), slot.endsAt.toISOString(),
-    ])).toEqual([
-      [mxAgent, '2030-01-07T16:00:00.000Z', '2030-01-07T17:00:00.000Z'],
-      [mxAgent, '2030-01-07T17:00:00.000Z', '2030-01-07T18:00:00.000Z'],
-      [madridAgent, '2030-01-08T09:00:00.000Z', '2030-01-08T10:00:00.000Z'],
-      [madridAgent, '2030-01-08T10:00:00.000Z', '2030-01-08T11:00:00.000Z'],
-    ]);
-    expect(await db.select().from(agentAvailability)).toHaveLength(2);
+    expect(slots.map((slot) => [slot.startsAt.toISOString(), slot.endsAt.toISOString()]))
+      .toEqual([
+        ['2030-01-07T16:00:00.000Z', '2030-01-07T17:00:00.000Z'],
+        ['2030-01-07T17:00:00.000Z', '2030-01-07T18:00:00.000Z'],
+      ]);
+    expect(await db.select().from(agentAvailability)).toHaveLength(1);
   });
 
-  it('excludes only the booked windows of that agent', async () => {
-    await setAvailability(db, mxAgent, 'America/Mexico_City', [
+  it('excludes booked windows', async () => {
+    await setAvailability(db, 'America/Mexico_City', [
       { weekday: 1, start_minute: 600, end_minute: 720 },
     ]);
     await executeCommand(db, 'appointment.book', {
       lead_id: leadId,
-      user_id: mxAgent,
       starts_at: '2030-01-07T10:00:00-06:00',
       duration_minutes: 60,
     }, context(accountA, userActor));
@@ -390,14 +380,48 @@ describe('findOpenSlots', () => {
 
     expect(slots).toHaveLength(1);
     expect(slots[0]).toMatchObject({
-      userId: mxAgent,
       startsAt: new Date('2030-01-07T17:00:00.000Z'),
       endsAt: new Date('2030-01-07T18:00:00.000Z'),
     });
   });
 
+  it('offers a slot while overlapping appointments are under visit capacity', async () => {
+    await executeCommand(db, 'account.visit_capacity_set', { visit_capacity: 2 }, {
+      ...context(accountA, userActor),
+      scopes: ['connections:write'],
+    });
+    await setAvailability(db, 'America/Mexico_City', [
+      { weekday: 1, start_minute: 600, end_minute: 720 },
+    ]);
+    const other = await seedLead(db, {
+      leadPhone: '+525500000003', leadEmail: 'capacity@example.com',
+    });
+    const input = {
+      from: new Date('2030-01-02T00:00:00.000Z'),
+      days: 7,
+      durationMinutes: 60,
+    };
+    await executeCommand(db, 'appointment.book', {
+      lead_id: leadId,
+      starts_at: '2030-01-07T10:00:00-06:00',
+      duration_minutes: 60,
+    }, context(accountA, userActor));
+
+    expect((await findOpenSlots(db, accountA, input)).map((slot) => slot.startsAt.toISOString()))
+      .toEqual(['2030-01-07T16:00:00.000Z', '2030-01-07T17:00:00.000Z']);
+
+    await executeCommand(db, 'appointment.book', {
+      lead_id: other.leadId,
+      starts_at: '2030-01-07T10:00:00-06:00',
+      duration_minutes: 60,
+    }, context(accountA, userActor));
+
+    expect((await findOpenSlots(db, accountA, input)).map((slot) => slot.startsAt.toISOString()))
+      .toEqual(['2030-01-07T17:00:00.000Z']);
+  });
+
   it('caps at ten ordered slots', async () => {
-    await setAvailability(db, mxAgent, 'UTC', [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({
+    await setAvailability(db, 'UTC', [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({
       weekday,
       start_minute: 0,
       end_minute: 1440,
@@ -417,7 +441,7 @@ describe('findOpenSlots', () => {
   });
 
   it('honors the requested limit above the default ten', async () => {
-    await setAvailability(db, mxAgent, 'UTC', [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({
+    await setAvailability(db, 'UTC', [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({
       weekday,
       start_minute: 0,
       end_minute: 1440,
@@ -439,17 +463,13 @@ describe('findOpenSlots', () => {
 
   it('does not read another account availability or appointment', async () => {
     const weekly = [{ weekday: 2, start_minute: 600, end_minute: 720 }];
-    await setAvailability(db, mxAgent, 'UTC', weekly);
-    await db.insert(memberships).values({
-      accountId: accountB, userId: mxAgent, role: 'agent',
-    });
-    await setAvailability(db, mxAgent, 'UTC', weekly, accountB);
+    await setAvailability(db, 'UTC', weekly);
+    await setAvailability(db, 'UTC', weekly, accountB);
     const other = await seedLead(db, {
       accountId: accountB, leadPhone: '+525500000002', leadEmail: null,
     });
     await executeCommand(db, 'appointment.book', {
       lead_id: other.leadId,
-      user_id: mxAgent,
       starts_at: '2030-01-08T10:00:00.000Z',
       duration_minutes: 60,
     }, context(accountB, userActor));
@@ -466,7 +486,7 @@ describe('findOpenSlots', () => {
   });
 
   it('skips the nonexistent local hour on a Europe/Madrid spring-forward day', async () => {
-    await setAvailability(db, madridAgent, 'Europe/Madrid', [
+    await setAvailability(db, 'Europe/Madrid', [
       { weekday: 0, start_minute: 120, end_minute: 240 },
     ]);
 
@@ -481,12 +501,11 @@ describe('findOpenSlots', () => {
   });
 
   it('blocks the overlapping slot on a Europe/Madrid fall-back day', async () => {
-    await setAvailability(db, madridAgent, 'Europe/Madrid', [
+    await setAvailability(db, 'Europe/Madrid', [
       { weekday: 0, start_minute: 60, end_minute: 240 },
     ]);
     await executeCommand(db, 'appointment.book', {
       lead_id: leadId,
-      user_id: madridAgent,
       starts_at: '2030-10-27T02:30:00+02:00',
       duration_minutes: 60,
     }, context(accountA, userActor));
@@ -503,7 +522,7 @@ describe('findOpenSlots', () => {
   });
 
   it('reads an explicit window end on a 25-hour Europe/Madrid day', async () => {
-    await setAvailability(db, madridAgent, 'Europe/Madrid', [
+    await setAvailability(db, 'Europe/Madrid', [
       { weekday: 0, start_minute: 1380, end_minute: 1440 },
     ]);
     // 2030-10-27 is 25 hours long: local midnight is 22:00Z the day before.
@@ -519,7 +538,7 @@ describe('findOpenSlots', () => {
   });
 
   it('keeps the Mexico local grid on the Madrid DST-change days', async () => {
-    await setAvailability(db, mxAgent, 'America/Mexico_City', [
+    await setAvailability(db, 'America/Mexico_City', [
       { weekday: 0, start_minute: 120, end_minute: 240 },
     ]);
 
@@ -538,23 +557,22 @@ describe('findOpenSlots', () => {
 
   it('offers a slot ending at local midnight and skips past slots', async () => {
     const from = new Date('2030-01-07T06:00:00.000Z');
-    await setAvailability(db, mxAgent, 'America/Mexico_City', [
+    await setAvailability(db, 'America/Mexico_City', [
       { weekday: 1, start_minute: 1380, end_minute: 1440 },
     ]);
     expect(await findOpenSlots(db, accountA, { from, days: 1, durationMinutes: 60 }))
       .toEqual([{
-        userId: mxAgent,
         startsAt: new Date('2030-01-08T05:00:00.000Z'),
         endsAt: new Date('2030-01-08T06:00:00.000Z'),
       }]);
 
-    await setAvailability(db, mxAgent, 'America/Mexico_City', [
+    await setAvailability(db, 'America/Mexico_City', [
       { weekday: 1, start_minute: 1380, end_minute: 1439 },
     ]);
     expect(await findOpenSlots(db, accountA, { from, days: 1, durationMinutes: 60 }))
       .toEqual([]);
 
-    await setAvailability(db, mxAgent, 'UTC', [{ weekday: 0, start_minute: 0, end_minute: 1440 }]);
+    await setAvailability(db, 'UTC', [{ weekday: 0, start_minute: 0, end_minute: 1440 }]);
     expect(await findOpenSlots(db, accountA, {
       from: new Date('2020-01-05T00:00:00.000Z'),
       days: 2,
@@ -565,56 +583,19 @@ describe('findOpenSlots', () => {
   it('accepts an end at local midnight only when the slot ends at 1440', async () => {
     const input = {
       lead_id: leadId,
-      user_id: mxAgent,
       starts_at: '2030-01-07T23:00:00-06:00',
       duration_minutes: 60,
     };
-    await setAvailability(db, mxAgent, 'America/Mexico_City', [
+    await setAvailability(db, 'America/Mexico_City', [
       { weekday: 1, start_minute: 1380, end_minute: 1439 },
     ]);
     await expect(executeCommand(db, 'appointment.book', input, context(accountA, userActor)))
       .rejects.toMatchObject({ code: 'invalid_input' });
 
-    await setAvailability(db, mxAgent, 'America/Mexico_City', [
+    await setAvailability(db, 'America/Mexico_City', [
       { weekday: 1, start_minute: 1380, end_minute: 1440 },
     ]);
     await expect(executeCommand(db, 'appointment.book', input, context(accountA, userActor)))
       .resolves.toMatchObject({ activity_id: expect.any(String) });
-  });
-});
-
-describe('countScheduledVisitsByUser', () => {
-  it('counts scheduled appointments per user, scoped to account and window', async () => {
-    const db = await freshDb();
-    const { leadId, connectionId } = await seedLead(db);
-    await db.insert(users).values([
-      { id: mxAgent, email: 'mx@example.com' },
-      { id: madridAgent, email: 'madrid@example.com' },
-    ]);
-    await db.insert(memberships).values([
-      { accountId: accountA, userId: mxAgent, role: 'agent' },
-      { accountId: accountB, userId: madridAgent, role: 'agent' },
-    ]);
-    const otherLead = (await seedLead(db, { accountId: accountB })).leadId;
-    const day = new Date('2030-01-07T18:00:00.000Z');
-    const dayEnd = new Date('2030-01-08T18:00:00.000Z');
-    await db.insert(activities).values([
-      { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'appointment', status: 'scheduled', startsAt: day, createdBy: systemActor },
-      { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'appointment', status: 'scheduled', startsAt: new Date('2030-01-07T23:00:00.000Z'), createdBy: systemActor },
-      { id: newId(), accountId: accountA, leadId, userId: madridAgent, kind: 'appointment', status: 'scheduled', startsAt: new Date('2030-01-07T20:00:00.000Z'), createdBy: systemActor },
-      // Ignored: cancelled, other kind, other status, outside window, no user.
-      { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'appointment', status: 'cancelled', startsAt: day, createdBy: systemActor },
-      { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'call', status: 'scheduled', startsAt: day, createdBy: systemActor },
-      { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'appointment', status: 'done', outcome: 'held', startsAt: day, createdBy: systemActor },
-      { id: newId(), accountId: accountA, leadId, userId: mxAgent, kind: 'appointment', status: 'scheduled', startsAt: new Date('2030-01-08T18:00:00.000Z'), createdBy: systemActor },
-      { id: newId(), accountId: accountA, leadId, userId: null, kind: 'appointment', status: 'scheduled', startsAt: day, createdBy: systemActor },
-      // Ignored: other account.
-      { id: newId(), accountId: accountB, leadId: otherLead, userId: madridAgent, kind: 'appointment', status: 'scheduled', startsAt: day, createdBy: systemActor },
-    ]);
-
-    expect(await countScheduledVisitsByUser(db, accountA, day, dayEnd)).toEqual({
-      [mxAgent]: 2,
-      [madridAgent]: 1,
-    });
   });
 });

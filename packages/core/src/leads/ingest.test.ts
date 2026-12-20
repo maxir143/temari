@@ -37,6 +37,7 @@ describe('lead.ingest', () => {
     for (const id of [accountA, accountB]) {
       await db.insert(accounts).values({
         id,
+        email: `${id}@example.test`,
         name: 'Test broker',
         country: 'MX',
         timezone: 'America/Mexico_City',
@@ -52,9 +53,10 @@ describe('lead.ingest', () => {
         { kind: 'email', value: ' Ana@Example.COM ' },
       ],
       source: 'api',
-      source_ref: 'ref-1',
+      ref_source: 'host-app',
+      ref_id: 'ref-1',
       consent: { marketing: true },
-      attributes: { channel: 'web' },
+      metadata: { channel: 'web' },
     });
 
     expect(result.output).toEqual({ lead_id: expect.any(String), created: true });
@@ -64,13 +66,21 @@ describe('lead.ingest', () => {
       type: 'temari.lead.ingested.v1',
       accountId: accountA,
       subject: `lead/${leadId}`,
-      data: { lead_id: leadId, source: 'api', source_ref: 'ref-1' },
+      data: { lead_id: leadId, source: 'api', ref_source: 'host-app', ref_id: 'ref-1' },
     });
+    expect(result.events[0]?.data).not.toHaveProperty('metadata');
 
     const [lead] = await db.select().from(leads);
-    expect(lead).toMatchObject({ id: leadId, name: 'Ana', stage: 'new', assistantState: 'active' });
+    expect(lead).toMatchObject({
+      id: leadId,
+      name: 'Ana',
+      stage: 'new',
+      assistantState: 'active',
+      refSource: 'host-app',
+      refId: 'ref-1',
+      metadata: { channel: 'web' },
+    });
     expect(lead?.consent).toEqual({ marketing: true });
-    expect(lead?.attributes).toEqual({ channel: 'web' });
 
     const contacts = await db.select().from(leadContacts);
     expect(contacts).toHaveLength(2);
@@ -82,8 +92,74 @@ describe('lead.ingest', () => {
 
     const inquiries = await db.select().from(leadInquiries);
     expect(inquiries).toHaveLength(1);
-    expect(inquiries[0]).toMatchObject({ leadId, source: 'api', sourceRef: 'ref-1' });
+    expect(inquiries[0]).toMatchObject({
+      leadId,
+      source: 'api',
+      refSource: 'host-app',
+      refId: 'ref-1',
+      metadata: { channel: 'web' },
+    });
     expect(inquiries[0]?.conflictLeadIds).toEqual([]);
+  });
+
+  it('keeps the first ref under first policy and takes the latest under latest', async () => {
+    const first = await ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      ref_source: 'host-a',
+      ref_id: 'one',
+    });
+    const second = await ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      ref_source: 'host-b',
+      ref_id: 'two',
+    });
+
+    expect(second.output).toEqual({ lead_id: first.output.lead_id, created: false });
+    expect(second.events[0]?.data).toMatchObject({ ref_source: 'host-a', ref_id: 'one' });
+    expect(await db.select().from(leads)).toHaveLength(1);
+    const firstPolicy = await db.select().from(leads);
+    expect(firstPolicy[0]).toMatchObject({ refSource: 'host-a', refId: 'one' });
+    expect(await db.select().from(leads)).toHaveLength(1);
+    const refs = await executeQuery(db, 'lead.get', {
+      lead_id: first.output.lead_id,
+    }, context(accountA)) as { external_refs: unknown[] };
+    expect(refs.external_refs).toEqual([
+      { ref_source: 'host-a', ref_id: 'one', created_at: expect.any(String) },
+      { ref_source: 'host-b', ref_id: 'two', created_at: expect.any(String) },
+    ]);
+
+    await db.update(accounts).set({ leadRefPolicy: 'latest' }).where(eq(accounts.id, accountA));
+    const third = await ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      ref_source: 'host-c',
+      ref_id: 'three',
+    });
+    expect(third.events[0]?.data).toMatchObject({ ref_source: 'host-c', ref_id: 'three' });
+    const [latest] = await db.select().from(leads);
+    expect(latest).toMatchObject({ refSource: 'host-c', refId: 'three' });
+    const allRefs = await executeQuery(db, 'lead.get', {
+      lead_id: first.output.lead_id,
+    }, context(accountA)) as { external_refs: unknown[] };
+    expect(allRefs.external_refs).toHaveLength(3);
+  });
+
+  it('merges lead metadata on re-ingest and deletes keys sent as null', async () => {
+    const first = await ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      metadata: { k: 'value', keep: 1 },
+    });
+    await ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      metadata: { k: null, added: true },
+    });
+
+    const [lead] = await db.select().from(leads).where(eq(leads.id, first.output.lead_id));
+    expect(lead?.metadata).toEqual({ keep: 1, added: true });
   });
 
   it('reinquires the same lead when the phone matches and the email is new', async () => {
@@ -101,7 +177,8 @@ describe('lead.ingest', () => {
         { kind: 'email', value: 'other@example.com' },
       ],
       source: 'csv',
-      source_ref: 'ref-2',
+      ref_source: 'csv',
+      ref_id: 'ref-2',
     });
 
     expect(second.output).toEqual({ lead_id: first.output.lead_id, created: false });
@@ -114,7 +191,8 @@ describe('lead.ingest', () => {
         lead_id: first.output.lead_id,
         inquiry_id: expect.any(String),
         source: 'csv',
-        source_ref: 'ref-2',
+        ref_source: 'csv',
+        ref_id: 'ref-2',
         conflict_lead_ids: [],
       },
     });
@@ -155,29 +233,35 @@ describe('lead.ingest', () => {
     const first = await executeCommand(db, 'lead.ingest', {
       contacts: [{ kind: 'phone', value: '55 1234 5678' }],
       source: 'api',
-      external: { source: 'host-app', external_id: 'ext-1' },
+      ref_source: 'host-app',
+      ref_id: 'ext-1',
     }, context(accountA)) as { lead_id: string; created: boolean };
 
     const second = await executeCommand(db, 'lead.ingest', {
       contacts: [{ kind: 'email', value: 'otra@example.com' }],
       source: 'api',
-      external: { source: 'host-app', external_id: 'ext-1' },
+      ref_source: 'host-app',
+      ref_id: 'ext-1',
     }, context(accountA)) as { lead_id: string; created: boolean };
 
     expect(first.created).toBe(true);
     expect(second).toEqual({ lead_id: first.lead_id, created: false });
     const found = await executeQuery(db, 'lead.get', {
-      external: { source: 'host-app', external_id: 'ext-1' },
+      ref_source: 'host-app',
+      ref_id: 'ext-1',
     }, context(accountA)) as { id: string; external_refs: unknown[] };
     expect(found.id).toBe(first.lead_id);
-    expect(found.external_refs).toEqual([{ source: 'host-app', external_id: 'ext-1' }]);
+    expect(found.external_refs).toEqual([
+      { ref_source: 'host-app', ref_id: 'ext-1', created_at: expect.any(String) },
+    ]);
   });
 
   it('lets an existing external ref win over a contact match on another lead', async () => {
     const leadA = await executeCommand(db, 'lead.ingest', {
       contacts: [{ kind: 'phone', value: '55 1234 5678' }],
       source: 'api',
-      external: { source: 'host-app', external_id: 'ext-a' },
+      ref_source: 'host-app',
+      ref_id: 'ext-a',
     }, context(accountA)) as { lead_id: string; created: boolean };
     const leadB = await executeCommand(db, 'lead.ingest', {
       contacts: [{ kind: 'phone', value: '55 2222 3333' }],
@@ -187,7 +271,8 @@ describe('lead.ingest', () => {
     const result = await executeCommand(db, 'lead.ingest', {
       contacts: [{ kind: 'phone', value: '55 2222 3333' }],
       source: 'api',
-      external: { source: 'host-app', external_id: 'ext-a' },
+      ref_source: 'host-app',
+      ref_id: 'ext-a',
     }, context(accountA)) as { lead_id: string; created: boolean };
 
     expect(result).toEqual({ lead_id: leadA.lead_id, created: false });
@@ -203,15 +288,19 @@ describe('lead.ingest', () => {
     const second = await executeCommand(db, 'lead.ingest', {
       contacts: [{ kind: 'phone', value: '+52 55 1234 5678' }],
       source: 'api',
-      external: { source: 'host-app', external_id: 'ext-new' },
+      ref_source: 'host-app',
+      ref_id: 'ext-new',
     }, context(accountA)) as { lead_id: string; created: boolean };
 
     expect(second).toEqual({ lead_id: first.lead_id, created: false });
     const found = await executeQuery(db, 'lead.get', {
-      external: { source: 'host-app', external_id: 'ext-new' },
+      ref_source: 'host-app',
+      ref_id: 'ext-new',
     }, context(accountA)) as { id: string; external_refs: unknown[] };
     expect(found.id).toBe(first.lead_id);
-    expect(found.external_refs).toEqual([{ source: 'host-app', external_id: 'ext-new' }]);
+    expect(found.external_refs).toEqual([
+      { ref_source: 'host-app', ref_id: 'ext-new', created_at: expect.any(String) },
+    ]);
   });
 
   it('stores reply_until on ingest and leaves it null when absent', async () => {
@@ -310,5 +399,21 @@ describe('lead.ingest', () => {
     const unchanged = await db.select({ context: leads.context }).from(leads)
       .where(eq(leads.id, first.lead_id));
     expect(unchanged[0]?.context).toBe('Depto B, 4 MDP');
+  });
+
+  it('carries an optional first_contact override on the ingested event', async () => {
+    const forced = await ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      first_contact: true,
+    });
+    expect(forced.events[0]?.data).toMatchObject({ first_contact: true });
+
+    const blocked = await ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 2222 3333' }],
+      source: 'api',
+      first_contact: false,
+    });
+    expect(blocked.events[0]?.data).toMatchObject({ first_contact: false });
   });
 });

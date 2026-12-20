@@ -29,7 +29,7 @@ function primaryContact(kind: 'phone' | 'email', alias: string) {
 const lastMessage = sql<{
   body: string;
   direction: 'inbound' | 'outbound';
-  actor_type: 'user' | 'assistant' | 'api_key' | 'system' | 'integration';
+  actor_type: 'assistant' | 'api_key' | 'operator' | 'system' | 'integration';
   created_at: string;
 } | null>`
   (select jsonb_build_object(
@@ -63,15 +63,15 @@ export const leadListHandler: QueryHandler = async (tx, input, ctx) => {
         and c.opt_out_requested_at is not null
     )`);
   }
-  if (parsed.external_source) {
-    const externalIdFilter = parsed.external_id
-      ? sql` and r.external_id = ${parsed.external_id}`
+  if (parsed.ref_source) {
+    const refIdFilter = parsed.ref_id
+      ? sql` and r.external_id = ${parsed.ref_id}`
       : sql.empty();
     filters.push(sql`exists (
       select 1 from "lead_external_refs" r
       where r.account_id = leads.account_id and r.lead_id = leads.id
-        and r.source = ${parsed.external_source}
-        ${externalIdFilter}
+        and r.source = ${parsed.ref_source}
+        ${refIdFilter}
     )`);
   }
   if (parsed.q) {
@@ -101,6 +101,9 @@ export const leadListHandler: QueryHandler = async (tx, input, ctx) => {
       assistantState: leads.assistantState,
       primaryPhone: primaryContact('phone', 'primary_phone'),
       primaryEmail: primaryContact('email', 'primary_email'),
+      refSource: leads.refSource,
+      refId: leads.refId,
+      metadata: leads.metadata,
       lastMessage,
       updatedAt: leads.updatedAt,
       createdAt: leads.createdAt,
@@ -123,6 +126,9 @@ export const leadListHandler: QueryHandler = async (tx, input, ctx) => {
       assistant_state: row.assistantState,
       primary_phone: row.primaryPhone,
       primary_email: row.primaryEmail,
+      ref_source: row.refSource,
+      ref_id: row.refId,
+      ...(parsed.include_metadata ? { metadata: row.metadata } : {}),
       last_message: row.lastMessage,
       updated_at: row.updatedAt.toISOString(),
       created_at: row.createdAt.toISOString(),

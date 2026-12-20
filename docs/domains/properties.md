@@ -4,7 +4,7 @@ Terms are defined in [glossary](../glossary.md).
 
 ## Terms
 
-- Property, development, project, use, subtype, spec, amenity, spec catalog, delivery, financials, property operation, charge, location, place, external ref, property card, property brief.
+- Property, development, project, use, subtype, spec, amenity, spec catalog, delivery, financials, property operation, charge, location, place, property card, property brief.
 
 ## Purpose
 
@@ -13,7 +13,7 @@ Give every other module one narrow way to store and find inventory. Domain rules
 ## Rules
 
 - **A project groups root properties: developments, buildings, houses and terrains with no parent; it never holds a unit directly** — a project is the commercial umbrella, units belong to their building or development.
-- **A property belongs to at most one project; children reach it through their root** — one membership per tree, no copy to drift.
+- **A property belongs to at most one project; children reach it through their root** — one parent path per tree, no copy to drift.
 - **A project carries only its name, description and developer name** — location, specs, amenities, operations and delivery stay on the properties that own them.
 - **A project is created and edited only through project commands; a property joins one through its project id** — one write path per entity (D1).
 - **A property kind is terrain, house, building, unit or development** — a closed kind vocabulary keeps matching, feeds and agent words stable.
@@ -49,22 +49,17 @@ Give every other module one narrow way to store and find inventory. Domain rules
 - **One operation per type and rental period** — a property can be rented monthly and nightly at once, never twice monthly.
 - **Fractional ownership is not a core feature and has no keys: it is a unit with a sale operation, the share in its terms and the usage in its description** — a niche business must fit the building blocks, not widen them.
 - **A property has at most 4 operations, 10 charges and 100 specs, and a price or amount of at most 1e9** — why: TODO(owner).
-- **An external ref is unique per account and source** — two feeds can reuse the same id for different things.
-- **Several refs can point to one property only after a user merge** — cross-source identity is an explicit human decision.
+- **A property is deduplicated by account + `ref_source` + `ref_id`; a property may be created without a ref** — a host id names one record, and panel-created inventory needs no invented ref.
 - **A property id and a ref that point at different properties are refused** — a feed row must never silently rewrite another property.
-- **A property with children cannot be merged** — a closed parent would leave its units with stale inheritance.
-- **The last write to a property wins** — an import must not need a merge queue to be correct.
-- **A replay older than the ref's observed time is ignored** — out-of-order feed rows must not roll inventory back.
+- **The last write to a property wins** — an import must not need a reconciliation queue to be correct.
 - **Callers send neutral patches and receive ids** — vendor vocabulary and domain rules stay hidden.
 - **Only inventory handlers write inventory tables** — one write path (D1).
 - **Side effects are outbox events** — fan-out must not run inside a request (D2).
 - **Vendor code stays in adapters** — deleting an adapter must not need a data migration (D3).
 - **A vendor status maps to active or inactive before upsert: only an offerable status is active** — imported inventory never stores vendor status names.
 - **An omitted active flag on an update keeps the stored flag** — a detail-only feed row must not silently unpublish a property.
-- **Property and ref metadata hold vendor trace and freshness clocks only; no search, matching or assistant output reads them** — vendor shape must not leak past the mapper.
+- **Freshness clocks are typed: `detail_observed_at` and `lifecycle_observed_at`; an upsert with an `observed_at` older than the clock of its `observed_scope` (`detail` default, `lifecycle`) is ignored** — an out-of-order replay must not bring back a sold listing.
 - **The assistant reads inventory only through the property card and the property brief, built in core with labels and privacy applied** — one module owns what a lead may hear.
-- **Lifecycle updates have their own freshness clock** — an older status replay must not be discarded by a newer detail observation.
-- **An import carries the vendor observation time** — a replay older than the observed row is ignored instead of rolling inventory back.
 
 ## Decisions
 
@@ -80,7 +75,7 @@ Give every other module one narrow way to store and find inventory. Domain rules
 
 ### Problem: external sources are the primary dedupe signal
 
-- **Choice:** dedupe on account + source + external id. A user merge moves refs and children onto one property; newest child wins on key conflict — newest means the child whose value was edited last; a merge that moves or copies a row keeps its edit timestamp, so ranking never depends on when a merge happened.
+- **Choice:** dedupe on account + `ref_source` + `ref_id`; a property may have no ref. A ref that names another property is refused, and inventory decides the upsert instead of the connector.
 - **Keep aligned:** connectors never dedupe themselves; they map a raw record to the public upsert input and let inventory decide.
 
 ### Problem: grouping developments under one commercial umbrella

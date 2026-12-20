@@ -12,7 +12,7 @@ import {
   userActor,
 } from '../conversations/test-support.ts';
 import type { Db } from '../db/client.ts';
-import { leads } from '../db/schema.ts';
+import { leads, outbox } from '../db/schema.ts';
 import { withAccount } from '../db/scope.ts';
 import { executeCommand, type EmittedEvent, type Handler } from '../pipeline.ts';
 import { leadAssistantResumeHandler } from './lead-assistant-resume.ts';
@@ -34,14 +34,11 @@ function run<T>(
 }
 
 describe('assistant state commands', () => {
-  it('merges qualification fields and keeps other attributes', async () => {
+  it('merges qualification fields', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
     await db.update(leads).set({
-      attributes: {
-        source_note: 'keep me',
-        qualification: { budget_min: 1_000_000, zone: 'Polanco', property_type: 'departamento' },
-      },
+      qualification: { budget_min: 1_000_000, zone: 'Polanco', property_type: 'departamento' },
     }).where(eq(leads.id, leadId));
 
     const result = await run<{ lead_id: string }>(
@@ -58,15 +55,46 @@ describe('assistant state commands', () => {
       data: { lead_id: leadId, fields: ['budget_max', 'currency'] },
     });
     const [lead] = await db.select().from(leads);
-    expect(lead?.attributes).toEqual({
-      source_note: 'keep me',
-      qualification: {
-        budget_min: 1_000_000,
-        budget_max: 3_000_000,
-        currency: 'MXN',
-        zone: 'Polanco',
-        property_type: 'departamento',
-      },
+    expect(lead?.qualification).toEqual({
+      budget_min: 1_000_000,
+      budget_max: 3_000_000,
+      currency: 'MXN',
+      zone: 'Polanco',
+      property_type: 'departamento',
+    });
+  });
+
+  it('carries the lead ref on qualified and null refs for a lead ingested without one', async () => {
+    const db = await freshDb();
+    const withRef = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '+525512340011' }],
+      source: 'api',
+      ref_source: 'host-app',
+      ref_id: 'ref-qualify',
+    }, context(accountA)) as { lead_id: string };
+    await executeCommand(
+      db, 'lead.qualify', { lead_id: withRef.lead_id, currency: 'MXN' }, context(accountA),
+    );
+
+    const withoutRef = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '+525512340012' }],
+      source: 'api',
+    }, context(accountA)) as { lead_id: string };
+    await executeCommand(
+      db, 'lead.qualify', { lead_id: withoutRef.lead_id, currency: 'MXN' }, context(accountA),
+    );
+
+    const rows = await db.select({ envelope: outbox.envelope })
+      .from(outbox)
+      .where(eq(outbox.type, 'temari.lead.qualified.v1'));
+    const events = rows.map((row) => (row.envelope as { data: Record<string, unknown> }).data);
+    expect(events.find((data) => data.lead_id === withRef.lead_id)).toMatchObject({
+      ref_source: 'host-app',
+      ref_id: 'ref-qualify',
+    });
+    expect(events.find((data) => data.lead_id === withoutRef.lead_id)).toMatchObject({
+      ref_source: null,
+      ref_id: null,
     });
   });
 
@@ -89,7 +117,7 @@ describe('assistant state commands', () => {
 
     expect(result.output).toEqual({ lead_id: leadId });
     const [lead] = await db.select().from(leads);
-    expect((lead?.attributes as { qualification: Record<string, unknown> }).qualification).toEqual({
+    expect(lead?.qualification).toEqual({
       operation: 'sale',
       kind: 'unit',
       subtype: 'apartment',
@@ -103,7 +131,7 @@ describe('assistant state commands', () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
     await db.update(leads).set({
-      attributes: { qualification: { budget_max: 2_000_000 } },
+      qualification: { budget_max: 2_000_000 },
     }).where(eq(leads.id, leadId));
 
     await expect(run(db, accountA, leadQualifyHandler, {
@@ -113,7 +141,7 @@ describe('assistant state commands', () => {
 
     const [lead] = await db.select().from(leads);
     // oxlint-disable-next-line no-unsafe-optional-chaining — undefined lead fails the test loudly anyway
-    expect((lead?.attributes as { qualification: object }).qualification)
+    expect(lead?.qualification)
       .toEqual({ budget_max: 2_000_000 });
   });
 
@@ -233,9 +261,8 @@ describe('assistant state commands', () => {
     });
     await expect(run(db, accountB, leadAssistantResumeHandler,
       { lead_id: leadId }, userActor)).rejects.toMatchObject({ code: 'invalid_input' });
-
     const [lead] = await db.select().from(leads);
-    expect(lead).toMatchObject({ assistantState: 'active', attributes: {} });
+    expect(lead).toMatchObject({ assistantState: 'active', qualification: {} });
   });
 
   it('keeps both fields when two qualifies interleave (lost update)', async () => {
@@ -252,7 +279,7 @@ describe('assistant state commands', () => {
 
     const [lead] = await db.select().from(leads);
     // oxlint-disable-next-line no-unsafe-optional-chaining — undefined lead fails the test loudly anyway
-    expect((lead?.attributes as { qualification: Record<string, unknown> }).qualification)
+    expect(lead?.qualification)
       .toEqual({ zone: 'Polanco', timing: 'este a\u00f1o' });
   });
 

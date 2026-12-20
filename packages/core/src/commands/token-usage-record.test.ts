@@ -6,7 +6,6 @@ import {
   accountB,
   freshDb,
   systemActor,
-  userActor,
 } from '../conversations/test-support.ts';
 import { tokenUsage } from '../db/schema.ts';
 import { withAccount } from '../db/scope.ts';
@@ -93,11 +92,7 @@ describe('token_usage.record', () => {
     expect(rls).toEqual({ relrowsecurity: true, relforcerowsecurity: true });
   });
 
-  it('rejects a user actor and invalid token counts', async () => {
-    const db = await freshDb();
-    await expect(executeCommand(db, 'token_usage.record', {
-      input_tokens: 1, output_tokens: 1,
-    }, context(accountA, userActor))).rejects.toMatchObject({ code: 'forbidden' });
+  it('rejects invalid token counts', async () => {
     expect(tokenUsageRecord.input.safeParse({ input_tokens: -1, output_tokens: 0 }).success)
       .toBe(false);
     expect(tokenUsageRecord.input.safeParse({ input_tokens: 0, output_tokens: -1 }).success)

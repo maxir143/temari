@@ -6,12 +6,10 @@ Structure (relations, state machines) lives in model.md.
 
 ## Tenancy
 
-- **Account** — the tenant: a brokerage or an independent agent. Every business row carries `account_id`.
-- **User** — a person who logs into an account. One user can belong to several accounts through a membership with a role (`owner | admin | agent`).
-- **API key** — a credential scoped to one account. Its rights are its grants intersected with the creator's current rights.
-- **Session** — a short-lived API key for the panel, held in the `tmr_session` (dev slots suffix the name per port) httpOnly cookie and trusted only with an allowlisted Origin.
-- **Waitlist entry** — an email that records interest from the landing form; it has no effect on who can create a User.
-- **Actor** — whoever issued a command: `user | assistant | api_key | system | integration`. It is stamped on every event.
+- **Account** — the tenant: a brokerage or an independent agent, identified by its email; the pivot of every setting. Every business row carries `account_id`.
+- **Operator key** — the root credential from env `OPERATOR_KEY`: creates accounts and, with `X-Account`, acts on any account with all scopes; disabled when unset and never accepted on MCP.
+- **API key** — a credential scoped to one account. Its rights are its stored scopes.
+- **Actor** — whoever issued a command: `assistant | api_key | operator | system | integration`. It is stamped on every event.
 
 ## CRM
 
@@ -22,11 +20,12 @@ Structure (relations, state machines) lives in model.md.
 - **Deal** — a commercial opportunity that links a lead to a property. Created when a lead moves past appointment. (planned, phase 1)
 - **Deal stage** — `proposal → legal → win | lost`. `lost` requires a reason. `win` and `lost` are terminal. (planned, phase 1)
 - **Activity** — a scheduled or logged item on a lead or deal: `call | appointment | notification`. In the original brief this was called an "event". It was renamed so that "event" can keep its meaning below.
-- **Visit outcome** — how a started appointment ended: `held` or `no_show`, recorded by a `user` or `api_key` on a scheduled appointment whose start time has passed.
+- **Visit outcome** — how a started appointment ended: `held` or `no_show`, recorded by an `api_key` or `operator` on a scheduled appointment whose start time has passed.
+- **Visit capacity** — how many scheduled appointments may overlap in one account calendar (1–50, default 1); set by `account.visit_capacity_set`.
 - **No-show** — a visit outcome of `no_show`; on it a `handoff` lead returns to `active`, the same effect as `lead.assistant_resume`.
-- **Availability** — an agent's weekly open slots (weekday, local start/end, IANA timezone) that appointments must fit inside.
-- **Availability slot** — one weekly open window in an agent's availability; appointments must fit inside it.
-- **Owner** — the person or company that owns a property (propietario). An owner is not a user. (planned, phase 1)
+- **Availability** — the account's weekly open slots (weekday, local start/end, IANA timezone) that appointments must fit inside; one calendar per account.
+- **Availability slot** — one weekly open window in the account's availability; appointments must fit inside it.
+- **Owner** — the person or company that owns a property (propietario). An owner is not an account. (planned, phase 1)
 - **Property** — one inventory row with kind `terrain | house | building | unit | development`, a nullable parent (see [domains/properties.md](domains/properties.md) for the parent rules) and an active flag: an inactive property never reaches search, rollups or the assistant.
 - **Development** — a container for a horizontal or mixed project; parent of houses, terrains, units or buildings; never has a parent; may belong to a [project](#project).
 - **Project** — the top grouping above developments: a named commercial umbrella with a description and developer name over root properties (developments, buildings, houses, terrains). Never holds units directly.
@@ -42,7 +41,9 @@ Structure (relations, state machines) lives in model.md.
 - **Rollup** — the read-time summary of a container's units: totals, availability and from-price.
 - **Property card** — the compact, labeled property summary a search returns to the assistant.
 - **Property brief** — the full, labeled property detail the assistant reads; core builds it with privacy applied.
-- **External ref** — the external-source identity of a property, unique per account and source. Several refs can point to one property after a user merge.
+- **Metadata** — the host-owned JSON object on a lead, property, project, activity, message or account; Temari stores and returns it and never reads it.
+- **Ref** — the host's identity of an entity: `ref_source` (the host app or channel name) plus `ref_id` (its id there), both or neither.
+- **External ref** — for leads, the history row of every source that sent the lead (`lead_external_refs`); properties no longer have external refs.
 - **Location** — a property's coordinates (search key, never sent to the assistant) plus one free-text address with a private flag; place names derive from the coordinates.
 - **Place** — a named area or point in the places database (country, state, municipality, neighborhood, point of interest) with a boundary when it has one; shared by all accounts.
 - **Knowledge note** — account-written plain-text note (title and body) the assistant searches with `knowledge_search` for answers; tenant-scoped, no files or embeddings.
@@ -52,20 +53,20 @@ Structure (relations, state machines) lives in model.md.
 - **Channel** — the transport a conversation rides on: `internal | whatsapp | sms | email`. `internal` is the chat entity Temari owns and the only one built; the rest are transports that adapt over it.
 - **Session** — the single [Conversation](#) a lead has. Transport differences (body cap, async delivery, provider thread) live in its `meta`, never in agent logic.
 - **Lead contact** — a phone or email on a lead, unique per account and normalized value, with one primary of each kind.
-- **Lead inquiry** — one inbound arrival appended to a lead, carrying source, source ref, the optional inbound record and any conflict lead ids.
+- **Lead inquiry** — one inbound arrival appended to a lead, carrying source, `ref_source`, `ref_id`, `metadata`, the optional inbound record and any conflict lead ids.
 - **Conflict lead** — another lead whose contacts matched the same inquiry; the phone match wins and the conflict is recorded on the inquiry.
 - **Opt-out intent** — an open baja request on a lead, closed only by `lead.opt_out` or `lead.opt_out_resolve`.
 - **Conversation** — the session between one lead and the account: one row per lead, channel plus transport metadata.
-- **Message** — one inbound or outbound item in a conversation. It carries the transport's message ID for dedup.
+- **Message** — one inbound or outbound item in a conversation. It carries the sender's [Ref](#ref) for dedup.
 - **Session memory** — short text fragments of durable facts (budget, zone, timing, stage moves) appended to a conversation after a turn by [compaction](domains/memory.md) and fed back to the assistant.
 - **Compaction** — turning finished turns into session memory fragments, so the next run reads facts instead of re-deriving them.
-- **Assistant state** — orthogonal to lead stage: `active | paused | handoff | opted_out`. Never merge it into the funnel stage; `opted_out` ends only by a human `lead.opt_in`.
+- **Assistant state** — orthogonal to lead stage: `active | paused | handoff | opted_out`. Never merge it into the funnel stage; `lead.opt_in` is the only exit from `opted_out`.
 - **Assistant config** — a versioned set of closed knobs (goal, tone, required fields, handoff triggers, pace, scheduling and offers presets, opener, offer scope, handoff message mode and text) that one assistant run reads. Each save is a new version; overwrite is the discouraged exception. Panel words: "Configuración del asistente", "Versión", "Activa", "En prueba".
 - **Opener** — the assistant knob (`assistant | lead`, default `assistant`) choosing who opens the conversation: the assistant greets on ingestion or waits for the lead's first message.
 - **Offer scope** — the assistant knob (`inventory | listing`, default `inventory`) that decides what the assistant does when the lead says the property is not for them: `inventory` searches other matching properties before `discard`, `listing` stays on the host context listing and closes politely with `discard`.
 - **Host context** — the optional free text a host sends on `lead.ingest` (listing, price, URL, what the visitor saw), stored on the lead as latest-wins data for the assistant and never returned by public events.
 - **Turn budget** — the pace preset's 24-hour assistant reply ceiling (`compact` 10, `standard` 20, `extended` 40); reaching it hands the lead off with reason `turn budget` in the same run.
-- **Handoff message** — the optional fixed `handoff_message` text sent through `message.reply` with a `lead.handoff`; `handoff_message_mode` is `off | budget | always`, where `budget` sends only on reason `turn budget` and `always` on every assistant handoff. User and api_key handoffs never send it.
+- **Handoff message** — the optional fixed `handoff_message` text sent through `message.reply` with a `lead.handoff`; `handoff_message_mode` is `off | budget | always`, where `budget` sends only on reason `turn budget` and `always` on every assistant handoff. Operator and api_key handoffs never send it.
 - **Active set** — the assistant config versions currently serving new conversations: one or more, split evenly by round-robin. Only `assistant_config.set_active` changes it.
 - **Pin** — the assistant config version a conversation was created with. A pin never moves on its own; only a manual repin or an overwrite moves it.
 - **Cutover** — the moment a conversation starts running on a different assistant config version; `conversations.context_from` marks it, and the model reads only messages after it plus session memory.
@@ -75,6 +76,7 @@ Structure (relations, state machines) lives in model.md.
 - **Handoff** — the assistant stops and a human owns the conversation. Only a human command resumes the assistant.
 - **Follow-up** — an assistant message sent after the lead did not answer the assistant's last message; a chain of them runs on the account's follow-up preset and ends in a handoff.
 - **Quiet hours** — 21:00–09:00 in the account's timezone; first contact and follow-ups wait for 09:00, replies to an inbound do not.
+- **First contact** (Primer contacto) — the assistant's opening message to a new lead; the per-account setting `auto | off` (default `off`) permits it, and `lead.ingest` can override per lead with `first_contact`. Replies to an inbound always run.
 - **Unbacked claim** — assistant reply text stating an action (booked, handed off, sent, opted out) that no successful tool call of the same run performed.
 - **Template** — a provider-approved message, needed on WhatsApp outside the 24h window.
 - **Dispatch claim** — the one-time claim that moves a message from `queued` to `sending`.
@@ -102,6 +104,7 @@ Structure (relations, state machines) lives in model.md.
 - **Mailbox lease** — a bounded claim of one mailbox by one poller; cursor writes are fenced by owner and expected cursor.
 - **Cursor** — the provider position of the last read mailbox item: a Gmail history id, a Graph deltaLink or a first-sync date.
 - **Token usage** — per-account daily (UTC) total of model input and output tokens; no prompt or reply text is stored.
+- **Usage summary** — account-scoped view of token usage over at most 90 days by UTC day, with period totals.
 - **Idempotency key** — a retry key scoped to an account and command; webhook fan-out uses `webhook.fanout:<event id>`.
 - **Adapter** — vendor-specific code at the edge (channel provider, source, portal). Deleting an adapter must not need a data migration.
 

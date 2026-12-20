@@ -1,6 +1,6 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
-import { ApiError, command, query } from '../../lib/api';
+import { ApiError, command } from '../../lib/api';
 import { Button } from '../../components/ui/button';
 import {
   Dialog,
@@ -41,8 +41,6 @@ function bookErrorMessage(error: unknown): string {
           return 'Reabre el lead antes de agendar una visita.';
         case 'lead is discarded':
           return 'El asistente descartó este lead. Reábrelo para agendar una visita.';
-        case 'user not a member':
-          return 'Tu usuario no puede agendar en esta cuenta.';
         case 'lead not found':
           return 'No encontramos este lead.';
         default:
@@ -67,15 +65,9 @@ export function BookVisitDialog({ leadId }: { leadId: string }) {
   const [localError, setLocalError] = useState<string | null>(null);
   const today = new Date();
   const minDate = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-  // Same key ProtectedRoute seeds, so the account query is already cached.
-  const account = useQuery({
-    queryKey: ['account', 'me'],
-    queryFn: () => query('account.me', {}),
-  });
   const book = useMutation({
     mutationFn: (input: {
       lead_id: string;
-      user_id: string;
       starts_at: string;
       duration_minutes: number;
       note?: string;
@@ -108,11 +100,6 @@ export function BookVisitDialog({ leadId }: { leadId: string }) {
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setLocalError(null);
-    const userId = account.data?.user?.id;
-    if (!userId) {
-      setLocalError('No pudimos identificar tu usuario. Vuelve a iniciar sesión.');
-      return;
-    }
     if (!date || !time) {
       setLocalError('Elige una fecha y una hora.');
       return;
@@ -133,7 +120,6 @@ export function BookVisitDialog({ leadId }: { leadId: string }) {
     }
     book.mutate({
       lead_id: leadId,
-      user_id: userId,
       // shortcut: browser tz, upgrade to account timezone when brokers book across timezones.
       starts_at: startsAt.toISOString(),
       duration_minutes: Number(duration),
@@ -214,7 +200,7 @@ export function BookVisitDialog({ leadId }: { leadId: string }) {
           )}
           <DialogFooter>
             <Button variant="outline" onClick={() => onOpenChange(false)}>Cancelar</Button>
-            <Button type="submit" disabled={book.isPending || account.isPending}>
+            <Button type="submit" disabled={book.isPending}>
               {book.isPending ? 'Agendando…' : stageActionLabels.book}
             </Button>
           </DialogFooter>

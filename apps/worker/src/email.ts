@@ -14,7 +14,7 @@ export type MailerConfig = {
   log?: (line: string) => void;
 };
 
-/** Dev mailer: prints the whole message, including the OTP, to the worker log. */
+/** Dev mailer: prints the whole message to the worker log. */
 export function createMailer({ log = console.log }: MailerConfig = {}): Mailer {
   return {
     async send({ to, subject, text }) {

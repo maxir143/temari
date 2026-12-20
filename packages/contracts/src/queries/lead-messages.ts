@@ -1,9 +1,11 @@
 import { z } from 'zod';
 import { Actor } from '../actor.ts';
+import { Metadata } from '../common.ts';
 import { MessageChannel } from '../message.ts';
 
 export const leadMessages = {
   name: 'lead.messages',
+  description: 'Call to read a lead\'s conversations and messages. Newest first; search matches body text and since keeps only messages at or after that time, the assistant\'s cutover mark.',
   input: z.object({
     lead_id: z.uuid(),
     channel: MessageChannel.optional(),
@@ -13,6 +15,7 @@ export const leadMessages = {
     limit: z.number().int().min(1).max(100).default(50),
     // The assistant's cutover mark: the tools cannot read past it.
     since: z.iso.datetime().optional(),
+    include_metadata: z.boolean().optional(),
   }),
   output: z.object({
     conversations: z.array(z.object({
@@ -30,8 +33,9 @@ export const leadMessages = {
       status: z.string(),
       channel: z.string(),
       actor_type: Actor.shape.type.optional(),
-      external_source: z.string().optional(),
-      external_channel: z.enum(['whatsapp', 'sms', 'email']).optional(),
+      ref_source: z.string().nullable(),
+      ref_id: z.string().nullable(),
+      metadata: Metadata.optional(),
       created_at: z.iso.datetime(),
     })),
     next_cursor: z.string().nullable(),

@@ -15,6 +15,7 @@ const stored = z.object({
 
 export const secretSet = {
   name: 'secret.set',
+  description: 'Call to store a new provider credential. The value is encrypted and only its last4 is returned; duplicate provider and label pairs are rejected, so use secret.rotate to replace an existing one.',
   input: z.object({
     provider: SecretProvider,
     label,
@@ -26,6 +27,7 @@ export const secretSet = {
 
 export const secretRotate = {
   name: 'secret.rotate',
+  description: "Call to replace a credential's value. Overwrites the ciphertext in place and bumps the version without keeping the old value; omitted metadata is kept, provided metadata replaces it.",
   input: z.object({
     secret_id: z.uuid(),
     value,
@@ -37,6 +39,7 @@ export const secretRotate = {
 
 export const secretRemove = {
   name: 'secret.remove',
+  description: 'Call to delete a credential that is no longer needed. Rejected while a model slot still references it, so rebind or clear that slot first.',
   input: z.object({ secret_id: z.uuid() }),
   output: z.object({ removed: z.literal(true) }),
 } as const;

@@ -7,7 +7,6 @@ import type { Handler } from '../pipeline.ts';
 export const tokenUsageRecordHandler: Handler = async (tx, input, ctx) => {
   const parsed = tokenUsageRecord.input.parse(input);
   if (!ctx.accountId) throw new CommandError('forbidden');
-  if (ctx.actor.type === 'user') throw new CommandError('forbidden');
 
   const now = new Date();
   const day = now.toISOString().slice(0, 10);

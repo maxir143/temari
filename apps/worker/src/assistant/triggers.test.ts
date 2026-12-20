@@ -20,13 +20,19 @@ function received(leadId: string, conversationId: string, messageId: string): Ev
     source: `temari/accounts/${ACCOUNT}`,
     subject: `lead/${leadId}`,
     time: new Date().toISOString(),
-    data: { lead_id: leadId, conversation_id: conversationId, message_id: messageId },
+    data: {
+      lead_id: leadId,
+      conversation_id: conversationId,
+      message_id: messageId,
+      ref_source: null,
+      ref_id: null,
+    },
     temariactor: { type: 'system', id: 'test_runner' },
     temaricorrelation: 'cmd_test',
   });
 }
 
-function ingested(leadId: string, source = 'api'): EventEnvelope {
+function ingested(leadId: string, source = 'api', firstContact?: boolean): EventEnvelope {
   return EventEnvelope.parse({
     specversion: '1.0',
     id: newId(),
@@ -34,7 +40,13 @@ function ingested(leadId: string, source = 'api'): EventEnvelope {
     source: `temari/accounts/${ACCOUNT}`,
     subject: `lead/${leadId}`,
     time: new Date().toISOString(),
-    data: { lead_id: leadId, source },
+    data: {
+      lead_id: leadId,
+      source,
+      ref_source: null,
+      ref_id: null,
+      ...(firstContact === undefined ? {} : { first_contact: firstContact }),
+    },
     temariactor: { type: 'system', id: 'test_runner' },
     temaricorrelation: 'cmd_test',
   });
@@ -48,6 +60,7 @@ function dueEvent(
     activityId?: string;
     silenceFrom?: string;
     afterMessageId?: string;
+    firstContact?: boolean;
   } = {},
 ): EventEnvelope {
   return EventEnvelope.parse({
@@ -64,6 +77,7 @@ function dueEvent(
       ...(options.activityId === undefined ? {} : { activity_id: options.activityId }),
       ...(options.silenceFrom === undefined ? {} : { silence_from: options.silenceFrom }),
       ...(options.afterMessageId === undefined ? {} : { after_message_id: options.afterMessageId }),
+      ...(options.firstContact === undefined ? {} : { first_contact: options.firstContact }),
     },
     temariactor: { type: 'system', id: 'test_runner' },
     temaricorrelation: 'cmd_test',
@@ -72,9 +86,14 @@ function dueEvent(
 
 const TEN_AM_MX = () => new Date('2026-12-17T16:00:00.000Z');
 
-async function seedNewLead(db: Db, options: { assistantState?: string } = {}): Promise<string> {
+async function seedNewLead(
+  db: Db,
+  options: { assistantState?: string; firstContact?: 'auto' | 'off' } = {},
+): Promise<string> {
   await db.insert(schema.accounts).values({
-    id: ACCOUNT, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+    id: ACCOUNT, email: 'test-broker@example.test', name: 'Test broker',
+    country: 'MX', timezone: 'America/Mexico_City',
+    ...(options.firstContact === undefined ? {} : { firstContact: options.firstContact }),
   });
   const leadId = newId();
   await db.insert(schema.leads).values({
@@ -170,7 +189,8 @@ async function seed(
   options: { assistantState?: string; messageCreatedAt?: Date } = {},
 ): Promise<Seed> {
   await db.insert(schema.accounts).values({
-    id: ACCOUNT, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+    id: ACCOUNT, email: 'test-broker@example.test', name: 'Test broker',
+    country: 'MX', timezone: 'America/Mexico_City',
   });
   const leadId = newId();
   await db.insert(schema.leads).values({
@@ -233,10 +253,23 @@ describe('assistant triggers', () => {
     const reply = stored.find((message) => message.direction === 'outbound');
     expect(reply).toMatchObject({
       body: 'Hola, ¿en qué zona buscas?',
-      status: 'sent',
+      status: 'queued',
       conversationId: seeded.conversationId,
     });
-    expect((await db.select().from(schema.leads))[0]?.stage).toBe('contacted');
+    expect((await db.select().from(schema.leads))[0]?.stage).toBe('new');
+  });
+
+  it('answers an inbound message when the account first-contact setting is off', async () => {
+    const seeded = await seed(db);
+    await messageSubscriber(db, TEN_AM_MX)?.(received(
+      seeded.leadId, seeded.conversationId, seeded.messageId,
+    ));
+
+    const stored = await db.select().from(schema.messages);
+    expect(stored.find((message) => message.direction === 'outbound')).toMatchObject({
+      body: 'Hola, ¿en qué zona buscas?',
+      conversationId: seeded.conversationId,
+    });
   });
 
   it('logs model_unavailable when the account has no chat model', async () => {
@@ -290,7 +323,7 @@ describe('assistant triggers', () => {
   it('makes first contact on the owned conversation when an api lead is ingested', async () => {
     vi.setSystemTime(TEN_AM_MX());
     try {
-      const leadId = await seedNewLead(db);
+      const leadId = await seedNewLead(db, { firstContact: 'auto' });
       await firstContact(db)?.(ingested(leadId));
 
       const conversations = await db.select().from(schema.conversations);
@@ -301,7 +334,7 @@ describe('assistant triggers', () => {
       expect(stored[0]).toMatchObject({
         body: 'Hola, ¿en qué zona buscas?',
         direction: 'outbound',
-        status: 'sent',
+        status: 'queued',
         conversationId: conversations[0]!.id,
       });
     } finally {
@@ -309,9 +342,65 @@ describe('assistant triggers', () => {
     }
   });
 
-  it('does not make first contact for a csv lead', async () => {
+  it('does not make first contact for a csv lead even when the account is auto', async () => {
+    const leadId = await seedNewLead(db, { firstContact: 'auto' });
+    await firstContact(db)?.(ingested(leadId, 'csv', true));
+
+    expect(await db.select().from(schema.messages)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
+  });
+
+  it('skips first contact by default and logs account_off', async () => {
     const leadId = await seedNewLead(db);
-    await firstContact(db)?.(ingested(leadId, 'csv'));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      await firstContact(db)?.(ingested(leadId));
+      expect(log).toHaveBeenCalledWith(JSON.stringify({
+        event: 'assistant_first_contact_skipped', lead_id: leadId, reason: 'account_off',
+      }));
+    } finally {
+      log.mockRestore();
+    }
+
+    expect(await db.select().from(schema.messages)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
+  });
+
+  it('makes first contact when the account setting is auto', async () => {
+    vi.setSystemTime(TEN_AM_MX());
+    try {
+      const leadId = await seedNewLead(db, { firstContact: 'auto' });
+      await firstContact(db)?.(ingested(leadId));
+
+      expect(await db.select().from(schema.messages)).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lets a true lead override force first contact with the account off', async () => {
+    vi.setSystemTime(TEN_AM_MX());
+    try {
+      const leadId = await seedNewLead(db);
+      await firstContact(db)?.(ingested(leadId, 'api', true));
+
+      expect(await db.select().from(schema.messages)).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lets a false lead override block first contact with the account auto', async () => {
+    const leadId = await seedNewLead(db, { firstContact: 'auto' });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      await firstContact(db)?.(ingested(leadId, 'api', false));
+      expect(log).toHaveBeenCalledWith(JSON.stringify({
+        event: 'assistant_first_contact_skipped', lead_id: leadId, reason: 'lead_override',
+      }));
+    } finally {
+      log.mockRestore();
+    }
 
     expect(await db.select().from(schema.messages)).toEqual([]);
     expect(await db.select().from(schema.tokenUsage)).toEqual([]);
@@ -336,7 +425,7 @@ describe('assistant triggers', () => {
   });
 
   it('does not make first contact for a lead whose assistant is not active', async () => {
-    const leadId = await seedNewLead(db, { assistantState: 'handoff' });
+    const leadId = await seedNewLead(db, { assistantState: 'handoff', firstContact: 'auto' });
     await firstContact(db)?.(ingested(leadId));
 
     expect(await db.select().from(schema.messages)).toEqual([]);
@@ -344,7 +433,7 @@ describe('assistant triggers', () => {
   });
 
   it('skips first contact without throwing when the account has no chat model', async () => {
-    const leadId = await seedNewLead(db);
+    const leadId = await seedNewLead(db, { firstContact: 'auto' });
     const subscriber = createAssistantSubscribers({ db, modelFor: async () => null })
       ['temari.lead.ingested.v1']?.[0];
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -361,7 +450,7 @@ describe('assistant triggers', () => {
   it('produces only one first message when the ingested event is delivered twice', async () => {
     vi.setSystemTime(TEN_AM_MX());
     try {
-      const leadId = await seedNewLead(db);
+      const leadId = await seedNewLead(db, { firstContact: 'auto' });
       const subscriber = firstContact(db);
       const event = ingested(leadId);
       await subscriber?.(event);
@@ -375,7 +464,7 @@ describe('assistant triggers', () => {
   });
 
   it('defers first contact ingested at 23:00 local until 09:00 next day', async () => {
-    const leadId = await seedNewLead(db);
+    const leadId = await seedNewLead(db, { firstContact: 'auto' });
     const at2300 = () => new Date('2026-12-18T05:00:00.000Z');
     await firstContact(db, at2300)?.(ingested(leadId));
 
@@ -399,7 +488,7 @@ describe('assistant triggers', () => {
   it('sends first contact at 10:00 local as before', async () => {
     vi.setSystemTime(TEN_AM_MX());
     try {
-      const leadId = await seedNewLead(db);
+      const leadId = await seedNewLead(db, { firstContact: 'auto' });
       await firstContact(db, TEN_AM_MX)?.(ingested(leadId));
 
       const stored = await db.select().from(schema.messages);
@@ -407,7 +496,7 @@ describe('assistant triggers', () => {
       expect(stored[0]).toMatchObject({
         body: 'Hola, ¿en qué zona buscas?',
         direction: 'outbound',
-        status: 'sent',
+        status: 'queued',
       });
       const due = await dueRows(db);
       expect(due).toHaveLength(1);
@@ -427,7 +516,7 @@ describe('assistant triggers', () => {
   it('runs first contact when the due event fires at 09:00 local', async () => {
     vi.setSystemTime(TEN_AM_MX());
     try {
-      const leadId = await seedNewLead(db);
+      const leadId = await seedNewLead(db, { firstContact: 'auto' });
       const at0900 = () => new Date('2026-12-18T15:00:00.000Z');
       await dueSubscriber(db, at0900)?.(dueEvent(leadId));
 
@@ -436,15 +525,90 @@ describe('assistant triggers', () => {
       expect(stored[0]).toMatchObject({
         body: 'Hola, ¿en qué zona buscas?',
         direction: 'outbound',
-        status: 'sent',
+        status: 'queued',
       });
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it('reschedules a due event that fires at 22:00 local without messaging', async () => {
+  it('skips a quiet-hours-deferred first contact at due time when the account is off', async () => {
+    const leadId = await seedNewLead(db, { firstContact: 'auto' });
+    await firstContact(db, () => new Date('2026-12-18T05:00:00.000Z'))?.(ingested(leadId));
+    expect(await dueRows(db)).toHaveLength(1);
+
+    await db.update(schema.accounts).set({ firstContact: 'off' })
+      .where(eq(schema.accounts.id, ACCOUNT));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      vi.setSystemTime(TEN_AM_MX());
+      const at0900 = () => new Date('2026-12-18T15:00:00.000Z');
+      await dueSubscriber(db, at0900)?.(dueEvent(leadId));
+      expect(log).toHaveBeenCalledWith(JSON.stringify({
+        event: 'assistant_first_contact_skipped', lead_id: leadId, reason: 'account_off',
+      }));
+    } finally {
+      log.mockRestore();
+      vi.useRealTimers();
+    }
+
+    expect(await db.select().from(schema.messages)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
+    expect(await dueRows(db)).toHaveLength(1);
+  });
+
+  it('makes a quiet-hours-deferred first contact with lead override true on an off account', async () => {
     const leadId = await seedNewLead(db);
+    const at2300 = () => new Date('2026-12-18T05:00:00.000Z');
+    await firstContact(db, at2300)?.(ingested(leadId, 'api', true));
+    expect(await db.select().from(schema.messages)).toEqual([]);
+    const deferred = await dueRows(db);
+    expect(deferred).toHaveLength(1);
+    expect(deferred[0]!.envelope.data).toMatchObject({
+      lead_id: leadId,
+      purpose: 'first_contact',
+      step: 0,
+      first_contact: true,
+    });
+
+    vi.setSystemTime(TEN_AM_MX());
+    try {
+      const at0900 = () => new Date('2026-12-18T15:00:00.000Z');
+      await dueSubscriber(db, at0900)?.(deferred[0]!.envelope);
+
+      const stored = await db.select().from(schema.messages);
+      expect(stored).toHaveLength(1);
+      expect(stored[0]).toMatchObject({
+        body: 'Hola, ¿en qué zona buscas?',
+        direction: 'outbound',
+        status: 'queued',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('skips a due first contact with lead override false on an auto account', async () => {
+    const leadId = await seedNewLead(db, { firstContact: 'auto' });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      vi.setSystemTime(TEN_AM_MX());
+      const at0900 = () => new Date('2026-12-18T15:00:00.000Z');
+      await dueSubscriber(db, at0900)?.(dueEvent(leadId, { firstContact: false }));
+      expect(log).toHaveBeenCalledWith(JSON.stringify({
+        event: 'assistant_first_contact_skipped', lead_id: leadId, reason: 'lead_override',
+      }));
+    } finally {
+      log.mockRestore();
+      vi.useRealTimers();
+    }
+
+    expect(await db.select().from(schema.messages)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
+  });
+
+  it('reschedules a due event that fires at 22:00 local without messaging', async () => {
+    const leadId = await seedNewLead(db, { firstContact: 'auto' });
     const at2200 = () => new Date('2026-12-18T04:00:00.000Z');
     await dueSubscriber(db, at2200)?.(dueEvent(leadId));
 
@@ -524,7 +688,7 @@ describe('assistant triggers', () => {
       const followUp = stored.find((message) =>
         message.direction === 'outbound' && message.id !== seeded.replyId);
       expect(followUp).toMatchObject({
-        body: '¿Sigue en pie tu búsqueda de departamento?', status: 'sent',
+        body: '¿Sigue en pie tu búsqueda de departamento?', status: 'queued',
       });
       expect(system).toContain('Este turno es un seguimiento: el lead no respondió tu último mensaje.');
       expect(system).toContain('asistente virtual de Test broker');
@@ -571,7 +735,7 @@ describe('assistant triggers', () => {
     await db.insert(schema.messages).values({
       id: newId(), accountId: ACCOUNT, conversationId: seeded.conversationId,
       direction: 'outbound', body: 'Yo le escribo', status: 'sent',
-      sentBy: { type: 'user', id: 'agent' },
+      sentBy: { type: 'api_key', id: 'agent' },
       createdAt: new Date('2026-12-18T15:00:00.000Z'),
     });
     const atDay1 = () => new Date('2026-12-18T16:00:00.000Z');
@@ -693,7 +857,7 @@ describe('assistant triggers', () => {
       const stored = await db.select().from(schema.messages);
       const followUp = stored.find((message) =>
         message.direction === 'outbound' && message.id !== seeded.replyId);
-      expect(followUp).toMatchObject({ status: 'sent' });
+      expect(followUp).toMatchObject({ status: 'queued' });
       const rows = await dueRows(db);
       expect(rows).toHaveLength(1);
       expect(rows[0]!.availableAt.toISOString()).toBe('2026-12-27T16:00:00.000Z');
@@ -759,8 +923,6 @@ describe('assistant triggers', () => {
   });
 });
 
-const AGENT = '018f0000-0000-7000-8000-0000000000c1';
-
 function bookedEvent(
   activityId: string,
   leadId: string,
@@ -777,9 +939,10 @@ function bookedEvent(
     data: {
       activity_id: activityId,
       lead_id: leadId,
-      user_id: AGENT,
       starts_at: startsAt.toISOString(),
       ends_at: endsAt.toISOString(),
+      ref_source: null,
+      ref_id: null,
     },
     temariactor: { type: 'api_key', id: 'test_key' },
     temaricorrelation: 'cmd_test',
@@ -792,12 +955,10 @@ async function seedAppointment(
   options: { startsAt: Date; status?: string },
 ): Promise<string> {
   const activityId = newId();
-  await db.insert(schema.users).values({ id: AGENT, email: 'agent@example.test' });
   await db.insert(schema.activities).values({
     id: activityId,
     accountId: ACCOUNT,
     leadId,
-    userId: AGENT,
     kind: 'appointment',
     status: options.status ?? 'scheduled',
     startsAt: options.startsAt,
@@ -911,7 +1072,7 @@ describe('visit reminders', () => {
     expect(outbound).toHaveLength(1);
     expect(outbound[0]).toMatchObject({
       body: 'Hola, te recordamos tu visita de mañana, domingo 20 de diciembre a las 11:00. Si necesitas cambiarla, respóndenos por aquí.',
-      status: 'sent',
+      status: 'queued',
       sentBy: { type: 'assistant', id: 'assistant' },
     });
     expect(await db.select().from(schema.tokenUsage)).toEqual([]);
@@ -945,7 +1106,7 @@ describe('visit reminders', () => {
     expect(outbound).toHaveLength(1);
     expect(outbound[0]).toMatchObject({
       body: 'Hola, te esperamos hoy a las 11:00 para tu visita. Si surge algo, avísanos por aquí.',
-      status: 'sent',
+      status: 'queued',
     });
   });
 
@@ -1027,7 +1188,7 @@ describe('visit reminders', () => {
     expect(outbound).toHaveLength(1);
     expect(outbound[0]).toMatchObject({
       body: 'Hola, te recordamos tu visita de hoy, domingo 20 de diciembre a las 23:00. Si necesitas cambiarla, respóndenos por aquí.',
-      status: 'sent',
+      status: 'queued',
     });
   });
 
@@ -1134,7 +1295,7 @@ describe('rebook offer', () => {
     expect(outbound).toHaveLength(1);
     expect(outbound[0]).toMatchObject({
       body: 'Claro, ¿qué día te acomoda para tu visita?',
-      status: 'sent',
+      status: 'queued',
     });
     const visit = new Intl.DateTimeFormat('es-MX', {
       dateStyle: 'full',
@@ -1213,7 +1374,7 @@ describe('rebook offer', () => {
 
     const outbound = await outboundMessages(db);
     expect(outbound).toHaveLength(1);
-    expect(outbound[0]).toMatchObject({ status: 'sent' });
+    expect(outbound[0]).toMatchObject({ status: 'queued' });
     const usage = await db.select().from(schema.tokenUsage);
     expect(usage).toHaveLength(1);
     expect(usage[0]).toMatchObject({ accountId: ACCOUNT, inputTokens: 10, outputTokens: 6 });

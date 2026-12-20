@@ -13,5 +13,6 @@ export const assistantDueV1 = {
     activity_id: z.uuid().optional(),
     silence_from: z.iso.datetime({ offset: true }).optional(),
     after_message_id: z.uuid().optional(),
+    first_contact: z.boolean().optional(),
   }),
 } as const;

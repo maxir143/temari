@@ -32,7 +32,7 @@ describe('project queries', () => {
       { project_id: created.project_id }, context(accountA)) as { member_count: number; name: string };
     expect(empty).toMatchObject({
       name: 'Torres del Sol', description: 'Proyecto',
-      developer_name: 'Grupo Sol', member_count: 0,
+      developer_name: 'Grupo Sol', ref_source: null, ref_id: null, member_count: 0,
     });
 
     await db.insert(properties).values({
@@ -42,6 +42,38 @@ describe('project queries', () => {
     const filled = await executeQuery(db, 'project.get',
       { project_id: created.project_id }, context(accountA)) as { member_count: number };
     expect(filled.member_count).toBe(1);
+  });
+
+  it('project.get and project.list return refs and metadata only on request', async () => {
+    const created = await executeCommand(db, 'project.upsert', {
+      ...project('Torres del Sol'),
+      ref_source: 'host',
+      ref_id: 'project-1',
+      metadata: { plan: 'pro' },
+    }, context(accountA)) as { project_id: string };
+
+    const plain = await executeQuery(db, 'project.get',
+      { project_id: created.project_id }, context(accountA)) as Record<string, unknown>;
+    expect(plain).toMatchObject({ ref_source: 'host', ref_id: 'project-1' });
+    expect(plain).not.toHaveProperty('metadata');
+
+    const withMetadata = await executeQuery(db, 'project.get', {
+      project_id: created.project_id,
+      include_metadata: true,
+    }, context(accountA)) as { metadata?: Record<string, unknown> };
+    expect(withMetadata.metadata).toEqual({ plan: 'pro' });
+
+    const plainList = await executeQuery(db, 'project.list', {}, context(accountA)) as {
+      items: Array<Record<string, unknown>>;
+    };
+    expect(plainList.items[0]).toMatchObject({ ref_source: 'host', ref_id: 'project-1' });
+    expect(plainList.items[0]).not.toHaveProperty('metadata');
+
+    const listWithMetadata = await executeQuery(db, 'project.list',
+      { include_metadata: true }, context(accountA)) as {
+        items: Array<{ metadata?: Record<string, unknown> }>;
+      };
+    expect(listWithMetadata.items[0]?.metadata).toEqual({ plan: 'pro' });
   });
 
   it('project.get is not_found across accounts', async () => {

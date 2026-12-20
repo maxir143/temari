@@ -16,11 +16,9 @@ COPY . .
 ARG VITE_API_URL=http://localhost:3100
 ARG VITE_LANDING_URL=http://localhost:8081
 ARG PUBLIC_API_URL=http://localhost:3100
-ARG PUBLIC_PANEL_URL=http://localhost:8080
 ENV VITE_API_URL=$VITE_API_URL \
     VITE_LANDING_URL=$VITE_LANDING_URL \
-    PUBLIC_API_URL=$PUBLIC_API_URL \
-    PUBLIC_PANEL_URL=$PUBLIC_PANEL_URL
+    PUBLIC_API_URL=$PUBLIC_API_URL
 RUN pnpm --filter @temari/api build \
  && pnpm --filter @temari/worker build \
  && pnpm --filter @temari/panel build \
@@ -30,23 +28,24 @@ FROM build AS migrate
 CMD ["pnpm", "--filter", "@temari/core", "db:migrate"]
 
 FROM node:24-slim AS api
+ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build /repo/apps/api/dist/server.js ./server.js
 USER node
 EXPOSE 3100
-ENV NODE_ENV=production
 CMD ["node", "server.js"]
 
 FROM node:24-slim AS worker
+ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build /repo/apps/worker/dist/main.js ./main.js
 USER node
-ENV NODE_ENV=production
 CMD ["node", "main.js"]
 
 FROM nginx:alpine AS panel
 COPY --from=build /repo/apps/panel/dist /usr/share/nginx/html
-RUN printf '%s\n' \
+RUN mkdir -p /etc/nginx/templates \
+ && printf '%s\n' \
  'server {' \
  '    listen 80;' \
  '    server_name _;' \
@@ -55,7 +54,13 @@ RUN printf '%s\n' \
  '    location / {' \
  '        try_files $uri $uri/ /index.html;' \
  '    }' \
- '}' > /etc/nginx/conf.d/default.conf
+ '    location /v1/ {' \
+ '        proxy_pass ${PANEL_API_UPSTREAM};' \
+ '        proxy_set_header Authorization "Bearer ${OPERATOR_KEY}";' \
+ '        proxy_set_header Host $host;' \
+ '        client_max_body_size 6m;' \
+ '    }' \
+ '}' > /etc/nginx/templates/default.conf.template
 
 FROM nginx:alpine AS landing
 COPY --from=build /repo/apps/landing/dist /usr/share/nginx/html

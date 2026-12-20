@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { LIMITS } from '../limits.ts';
 import { CsvTarget, csvMapping, csvTrace } from './csv.ts';
 
 /** Extract status of one uploaded file: queued for a mapping, loading, or settled. */
@@ -18,7 +19,7 @@ export const CsvDelimiter = z.enum([',', ';', '\t']);
 export type CsvDelimiter = z.infer<typeof CsvDelimiter>;
 
 /** What a load does when a row's phone or email already belongs to a lead. */
-export const CsvDuplicateStrategy = z.enum(['merge', 'fill_blanks', 'overwrite']);
+export const CsvDuplicateStrategy = z.enum(['append', 'fill_blanks', 'overwrite']);
 export type CsvDuplicateStrategy = z.infer<typeof CsvDuplicateStrategy>;
 
 /**
@@ -71,12 +72,13 @@ const templateSelectionMessage = { message: 'exactly one of template_id or mappi
 /** Store every data row raw, tagged by category; auto-loads a proven template's hash. */
 export const csvFileUpload = {
   name: 'csv_file.upload',
+  description: 'Call to start a CSV import of leads or properties: send the raw file text (up to 5,000,000 characters). Stores the rows and auto-loads only when a proven template fits and a test of the first rows passes; otherwise call csv_file.test next.',
   input: z.object({
     name: z.string().trim().min(1).max(200),
     category: CsvTarget,
-    csv: z.string().min(1).max(5_000_000),
+    csv: z.string().min(1).max(LIMITS.csvChars),
     delimiter: CsvDelimiter.optional(),
-    duplicate_strategy: CsvDuplicateStrategy.default('merge'),
+    duplicate_strategy: CsvDuplicateStrategy.default('append'),
   }),
   output: z.object({
     file_id: z.uuid(),
@@ -92,6 +94,7 @@ export const csvFileUpload = {
 /** Re-tag a file; loaded rows stay, pending and failed rows are queued for the new category. */
 export const csvFileRetag = {
   name: 'csv_file.retag',
+  description: 'Call to reload an uploaded CSV under another category (lead or property). Loaded rows stay; pending and failed rows reset to pending and auto-load only if a proven template for the new category passes.',
   input: z.object({ file_id: z.uuid(), category: CsvTarget }),
   output: z.object({ file_id: z.uuid(), status: CsvFileStatus }),
 } as const;
@@ -102,6 +105,7 @@ export const csvFileRetag = {
  */
 export const csvFileTest = {
   name: 'csv_file.test',
+  description: 'Call before loading a CSV to preview the mapping on up to 100 seeded rows and store the verdict on the file. Writes no rows; the mapping is locked while the file is loading.',
   input: z.object({
     file_id: z.uuid(),
     mapping: csvMapping,
@@ -113,6 +117,7 @@ export const csvFileTest = {
 /** The approval step: load the file with the mapping its passed test stored. */
 export const csvFileStart = {
   name: 'csv_file.start',
+  description: 'Call after csv_file.test passes to load the file with that exact tested mapping. Rejected until the test passes; also saves the mapping as a reusable template for the header set.',
   input: z.object({ file_id: z.uuid() }),
   output: z.object({ file_id: z.uuid(), status: CsvFileStatus }),
 } as const;
@@ -120,6 +125,7 @@ export const csvFileStart = {
 /** Pick what a load does with rows whose contact already belongs to a lead. */
 export const csvFileSetStrategy = {
   name: 'csv_file.set_strategy',
+  description: 'Call while a file is still pending_mapping to choose what happens when a row\'s phone or email already belongs to a lead: append, fill_blanks or overwrite. Rejected unless the file is still pending a mapping.',
   input: z.object({ file_id: z.uuid(), duplicate_strategy: CsvDuplicateStrategy }),
   output: z.object({ file_id: z.uuid(), duplicate_strategy: CsvDuplicateStrategy }),
 } as const;
@@ -127,6 +133,7 @@ export const csvFileSetStrategy = {
 /** Reset failed rows (or every non-loaded row) to pending and load them again. */
 export const csvFileRetry = {
   name: 'csv_file.retry',
+  description: 'Call to re-load rows of an approved CSV after failures or interruptions. scope "failed" resets only failed rows and "all" resets every row not yet loaded; the approved mapping is reused.',
   input: z.object({
     file_id: z.uuid(),
     scope: z.enum(['failed', 'all']).default('failed'),
@@ -137,6 +144,7 @@ export const csvFileRetry = {
 /** Seeded, deterministic window over the file's rows. Reads only, never writes. */
 export const csvTransformPreview = {
   name: 'csv.transform_preview',
+  description: "Call to preview how a mapping or saved template transforms a deterministic seeded slice of a CSV's stored rows. Reads only, never loads; exactly one of template_id or mapping is required.",
   input: z.object({
     file_id: z.uuid(),
     ...templateSelectionFields,
@@ -162,6 +170,7 @@ export const csvTransformPreview = {
 /** Worker-only: recompute a file's row counters, settle its status and mark the template proven. */
 export const csvFileSettle = {
   name: 'csv_file.settle',
+  description: 'Worker-only: recounts a file\'s loaded and failed rows, settles its status and marks the matching template proven once at least one row loaded. Re-emits the load event only while the file is loading and rows remain pending.',
   input: z.object({ file_id: z.uuid() }),
   output: z.object({
     status: CsvFileStatus,

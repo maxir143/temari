@@ -6,6 +6,8 @@ allowBuilds:
 overrides:
   # GHSA-67mh-4wv8-2f99: @esbuild-kit/core-utils (via drizzle-kit) pins esbuild ~0.18.20; force the fixed range.
   'esbuild@~0.18.20': 0.25.12
+  # GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff: svgo pins css-what ^7.0.0; force the fixed range.
+  'css-what@<8.1.0': ^8.1.0
 permissions:
   ai:
     skills: false

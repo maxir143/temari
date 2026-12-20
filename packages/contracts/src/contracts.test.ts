@@ -1,17 +1,18 @@
 import { describe, expect, it } from 'vitest';
-import { events, queries } from './catalog.ts';
-import { authOtpVerify } from './commands/auth.ts';
+import { commands, events, queries } from './catalog.ts';
+import { accountCreate, accountLeadRefPolicySet } from './commands/account.ts';
 import { connectionCreate } from './commands/connection.ts';
 import { CSV_REQUIRED_GROUPS, CSV_SEPARATOR_OPTIONS, csvFieldMapping } from './commands/csv.ts';
 import { csvFileStart, csvFileTest, csvFileUpload } from './commands/csv-file.ts';
 import { suggestCsvMapping } from './csv-suggest.ts';
 import { leadIngest } from './commands/lead.ts';
 import { leadQualify } from './commands/assistant.ts';
+import { messageDelivery, messageReceive } from './commands/message.ts';
 import { propertySearch } from './queries/property.ts';
 import { propertyUpsert } from './commands/property.ts';
 import { projectUpsert } from './commands/project.ts';
 import { vocabularySet } from './commands/vocabulary.ts';
-import { ConnectionSource, Email } from './common.ts';
+import { ConnectionSource, Email, Metadata, MetadataPatch, RefId, RefSource } from './common.ts';
 import { EventEnvelope } from './envelope.ts';
 
 const propertyBase = {
@@ -47,16 +48,26 @@ describe('contracts', () => {
     }
   });
 
-  it('rejects an unsupported country on auth.otp_verify', () => {
+  it('gives every command and query a non-empty, non-restating description', () => {
+    for (const [name, contract] of Object.entries({ ...commands, ...queries })) {
+      const description = contract.description;
+      expect(description.trim(), name).not.toBe('');
+      expect(description.length, name).toBeLessThanOrEqual(240);
+      expect(description.toLowerCase(), name).not.toContain('temari');
+      // Restating the name is rejected: the first 3 words must not contain both name parts.
+      const words = description.toLowerCase().split(/\s+/).slice(0, 3);
+      const restates = name.split('.').every((part) => words.some((word) => word.includes(part)));
+      expect(restates, `${name}: ${description}`).toBe(false);
+    }
+  });
+
+  it('rejects an unsupported country on account.create', () => {
     expect(
-      authOtpVerify.input.safeParse({
+      accountCreate.input.safeParse({
         email: 'test@example.com',
-        code: '123456',
-        account: {
-          name: 'Test',
-          country: 'US',
-          timezone: 'America/Mexico_City',
-        },
+        name: 'Test',
+        country: 'US',
+        timezone: 'America/Mexico_City',
       }).success,
     ).toBe(false);
   });
@@ -91,6 +102,14 @@ describe('contracts', () => {
     }
   });
 
+  it('accepts an optional per-lead first-contact override', () => {
+    const base = { contacts: [{ kind: 'phone', value: '570310133' }], source: 'api' };
+    expect(leadIngest.input.safeParse(base).success).toBe(true);
+    expect(leadIngest.input.safeParse({ ...base, first_contact: true }).success).toBe(true);
+    expect(leadIngest.input.safeParse({ ...base, first_contact: false }).success).toBe(true);
+    expect(leadIngest.input.safeParse({ ...base, first_contact: 'auto' }).success).toBe(false);
+  });
+
   it('accepts lead.ingest with a labeled phone and email', () => {
     expect(
       leadIngest.input.safeParse({
@@ -107,14 +126,6 @@ describe('contracts', () => {
     ).toBe(true);
   });
 
-  it('rejects a 5-digit code on auth.otp_verify', () => {
-    expect(
-      authOtpVerify.input.safeParse({
-        email: 'MariadelosAngeles.AlcantardePedroza55@hotmail.com',
-        code: '12345',
-      }).success,
-    ).toBe(false);
-  });
 
   it('registers queries with bounded limits', () => {
     expect(queries['lead.list'].input.parse({}).limit).toBe(50);
@@ -141,6 +152,17 @@ describe('contracts', () => {
     expect(field({ ...base, columns: ['A', 'B'], mode: 'concat', separator: '' })).toBe(true);
     expect(field({ ...base, columns: ['A', 'B'], mode: 'concat', separator: ', ' })).toBe(false);
     expect(field({ ...base, columns: ['A'], mode: 'concat', separator: ',' })).toBe(false);
+  });
+
+  it('allows a constant source only with an empty columns list and a value', () => {
+    const field = (value: unknown) => csvFieldMapping.safeParse(value).success;
+    const base = { target: 'ref_id' };
+
+    expect(field({ ...base, columns: [], mode: 'constant', value: 'web' })).toBe(true);
+    expect(field({ ...base, columns: ['Origen'], mode: 'constant', value: 'web' })).toBe(false);
+    expect(field({ ...base, columns: [], mode: 'constant' })).toBe(false);
+    expect(field({ ...base, columns: ['Origen'], value: 'web' })).toBe(false);
+    expect(field({ ...base, columns: [], value: 'web' })).toBe(false);
   });
 
   it('offers one labeled entry per allowed separator', () => {
@@ -234,6 +256,17 @@ describe('contracts', () => {
     expect(propertyUpsert.input.safeParse({ ...propertyBase, subtype: 'apartment' }).success).toBe(true);
   });
 
+  it('requires property.upsert ref_source and ref_id together and defaults observed_scope to detail', () => {
+    const base = { kind: 'unit', name: 'Depto' };
+    expect(propertyUpsert.input.safeParse(base).success).toBe(true);
+    expect(propertyUpsert.input.parse(base).observed_scope).toBe('detail');
+    expect(propertyUpsert.input.safeParse({ ...base, ref_source: 'csv' }).success).toBe(false);
+    expect(propertyUpsert.input.safeParse({ ...base, ref_id: 'one' }).success).toBe(false);
+    expect(propertyUpsert.input.safeParse({
+      ...base, ref_source: 'csv', ref_id: 'one', observed_scope: 'lifecycle',
+    }).success).toBe(true);
+  });
+
   it('refuses duplicate spec scope:key on property.upsert', () => {
     const spec = { key: 'bedrooms', scope: 'unit', value: 2 };
     expect(propertyUpsert.input.safeParse({ ...propertyBase, specs: [spec, spec] }).success).toBe(false);
@@ -248,6 +281,24 @@ describe('contracts', () => {
     expect(vocabularySet.input.safeParse({ locale: 'es-MX', key: 'spec.pool', label: 'Alberca' }).success).toBe(true);
   });
 
+  it('accepts only the two lead ref policies on account.lead_ref_policy_set', () => {
+    expect(accountLeadRefPolicySet.input.safeParse({ policy: 'first' }).success).toBe(true);
+    expect(accountLeadRefPolicySet.input.safeParse({ policy: 'latest' }).success).toBe(true);
+    for (const policy of ['append', 'never', '']) {
+      expect(accountLeadRefPolicySet.input.safeParse({ policy }).success).toBe(false);
+    }
+  });
+
+  it('requires lead.ingest ref_source and ref_id together and keeps on_duplicate optional', () => {
+    const base = { contacts: [{ kind: 'phone', value: '570310133' }], source: 'api' };
+    expect(leadIngest.input.parse(base).on_duplicate).toBeUndefined();
+    expect(leadIngest.input.safeParse({ ...base, ref_source: 'host-app' }).success).toBe(false);
+    expect(leadIngest.input.safeParse({ ...base, ref_id: 'one' }).success).toBe(false);
+    expect(leadIngest.input.safeParse({ ...base, ref_source: 'host-app', ref_id: 'one' })
+      .success).toBe(true);
+    expect(leadIngest.input.safeParse({ ...base, on_duplicate: 'merge' }).success).toBe(false);
+  });
+
   it('accepts price_on_request without a price, refuses it with one, and refuses no price without the flag', () => {
     const operation = (extra: Record<string, unknown>) => propertyUpsert.input.safeParse({
       ...propertyBase,
@@ -258,8 +309,74 @@ describe('contracts', () => {
     expect(operation({})).toBe(false);
   });
 
+  it('requires project.upsert ref_source and ref_id together', () => {
+    expect(projectUpsert.input.safeParse({ name: 'Torres', ref_source: 'host' }).success)
+      .toBe(false);
+    expect(projectUpsert.input.safeParse({ name: 'Torres', ref_id: 'one' }).success)
+      .toBe(false);
+    expect(projectUpsert.input.safeParse({
+      name: 'Torres', ref_source: 'host', ref_id: 'one', metadata: { a: 1 },
+    }).success).toBe(true);
+  });
+
+  it('requires account.create ref_source and ref_id together', () => {
+    const base = { email: 'test@example.com', name: 'Test', country: 'MX', timezone: 'America/Mexico_City' };
+    expect(accountCreate.input.safeParse({ ...base, ref_source: 'host' }).success).toBe(false);
+    expect(accountCreate.input.safeParse({
+      ...base,
+      ref_source: 'host', ref_id: 'one', metadata: { a: 1 },
+    }).success).toBe(true);
+  });
+
   it('refuses a blank project name on project.upsert', () => {
     expect(projectUpsert.input.safeParse({ name: '   ' }).success).toBe(false);
     expect(projectUpsert.input.safeParse({ name: 'Torres del Sol' }).success).toBe(true);
+  });
+
+  it('accepts nested JSON metadata and rejects more than 16 KB', () => {
+    const nested = { host: { tags: ['a', 1, true, null], nested: { ok: true } } };
+    expect(Metadata.safeParse(nested).success).toBe(true);
+    expect(MetadataPatch.safeParse({ ...nested, remove: null }).success).toBe(true);
+    expect(Metadata.safeParse({ big: 'x'.repeat(20000) }).success).toBe(false);
+    expect(MetadataPatch.safeParse({ big: 'x'.repeat(20000) }).success).toBe(false);
+  });
+
+  it('rejects metadata that cannot round-trip through JSON', () => {
+    const circular: Record<string, unknown> = {};
+    circular.self = circular;
+    for (const bad of [{ n: 1n }, circular]) {
+      expect(Metadata.safeParse(bad).success).toBe(false);
+      expect(MetadataPatch.safeParse(bad).success).toBe(false);
+    }
+  });
+
+  it('requires message.receive and message.delivery ref_source and ref_id together', () => {
+    const leadId = '018f0000-0000-7000-8000-00000000000a';
+    const base = { lead_id: leadId, body: 'Hola' };
+    expect(messageReceive.input.safeParse({ ...base, ref_source: 'host' }).success).toBe(false);
+    expect(messageReceive.input.safeParse({ ...base, ref_id: 'one' }).success).toBe(false);
+    expect(messageReceive.input.safeParse({
+      ...base, ref_source: 'host', ref_id: 'one', metadata: { a: 1 },
+    }).success).toBe(true);
+
+    const deliveryBase = { message_id: leadId, status: 'sent' as const };
+    expect(messageDelivery.input.safeParse({ ...deliveryBase, ref_source: 'whatsapp' }).success)
+      .toBe(false);
+    expect(messageDelivery.input.safeParse({ ...deliveryBase, ref_id: 'one' }).success)
+      .toBe(false);
+    expect(messageDelivery.input.safeParse({
+      ...deliveryBase, ref_source: 'whatsapp', ref_id: 'one',
+    }).success).toBe(true);
+  });
+
+  it('trims ref fields and rejects empty, whitespace-only or over-long values', () => {
+    expect(RefSource.parse('  host-a  ')).toBe('host-a');
+    for (const value of ['', '   ', 'x'.repeat(61)]) {
+      expect(RefSource.safeParse(value).success).toBe(false);
+    }
+    expect(RefId.parse('  ext-1  ')).toBe('ext-1');
+    for (const value of ['', '   ', 'x'.repeat(201)]) {
+      expect(RefId.safeParse(value).success).toBe(false);
+    }
   });
 });

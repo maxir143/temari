@@ -6,12 +6,11 @@ import { CSV_TARGET_FIELDS, type CsvMapping, type CsvTarget } from './commands/c
  */
 export const CSV_HEADER_SYNONYMS: Record<string, readonly string[]> = {
   name: ['nombre', 'name', 'nombre completo', 'titulo', 'title'],
-  source_ref: ['referencia', 'ref', 'source_ref'],
+  ref_id: ['referencia', 'ref', 'ref_id', 'source_ref', 'id externo', 'external_id', 'id'],
   'contacts.phone': ['telefono', 'phone', 'celular', 'movil', 'whatsapp'],
   'contacts.email': ['correo', 'email', 'e-mail', 'mail'],
   'consent.marketing': ['consentimiento marketing', 'marketing'],
   'consent.whatsapp': ['consentimiento whatsapp', 'consentimiento'],
-  'external.external_id': ['id externo', 'external_id', 'id'],
   kind: ['tipo de propiedad', 'tipo', 'kind'],
   subtype: ['subtipo', 'subtype', 'clase'],
   use: ['uso', 'destino'],

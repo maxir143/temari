@@ -1,5 +1,5 @@
-import type { Actor, MessageMeta } from '@temari/contracts';
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lt, ne, or, sql } from 'drizzle-orm';
+import type { Actor, FirstContact, MessageMeta } from '@temari/contracts';
+import { and, asc, desc, eq, gt, gte, inArray, lt, ne, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import {
   accounts, activities, conversationMemories, conversations, leadContacts, leads, messages,
@@ -27,6 +27,7 @@ export type AssistantMessage = {
 };
 export type AssistantContext = {
   timezone: string;
+  firstContact: FirstContact;
   lead: {
     id: string;
     name: string | null;
@@ -150,7 +151,7 @@ async function readReplyDedupe(
       or(
         sql`${messages.meta}->>'reply_to_message_id' = ${newestInbound.id}`,
         and(
-          sql`${messages.sentBy}->>'type' in ('user', 'api_key')`,
+          sql`${messages.sentBy}->>'type' in ('api_key', 'operator')`,
           gt(messages.createdAt, newestInbound.createdAt),
         ),
       ),
@@ -221,30 +222,6 @@ export async function withScheduledAppointment<T>(
   });
 }
 
-/** Scheduled appointments per agent in [from, to), for load-spreading picks. */
-export async function countScheduledVisitsByUser(
-  db: Db,
-  accountId: string,
-  from: Date,
-  to: Date,
-): Promise<Record<string, number>> {
-  return withAccount(db, accountId, async (tx) => {
-    const rows = await tx
-      .select({ userId: activities.userId, visits: sql<number>`count(*)::int` })
-      .from(activities)
-      .where(and(
-        eq(activities.accountId, accountId),
-        eq(activities.kind, 'appointment'),
-        eq(activities.status, 'scheduled'),
-        gte(activities.startsAt, from),
-        lt(activities.startsAt, to),
-        isNotNull(activities.userId),
-      ))
-      .groupBy(activities.userId);
-    return Object.fromEntries(rows.map((row) => [row.userId, row.visits]));
-  });
-}
-
 function asRecord(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown>
@@ -301,7 +278,7 @@ async function readContext(
       name: leads.name,
       stage: leads.stage,
       assistantState: leads.assistantState,
-      attributes: leads.attributes,
+      qualification: leads.qualification,
       context: leads.context,
     })
     .from(leads)
@@ -309,7 +286,7 @@ async function readContext(
     .limit(1);
   if (!lead) return null;
   const [account] = await tx
-    .select({ timezone: accounts.timezone })
+    .select({ timezone: accounts.timezone, firstContact: accounts.firstContact })
     .from(accounts)
     .where(eq(accounts.id, accountId))
     .limit(1);
@@ -418,12 +395,13 @@ async function readContext(
 
   return {
     timezone: account.timezone,
+    firstContact: account.firstContact,
     lead: {
       id: lead.id,
       name: lead.name,
       stage: lead.stage,
       assistantState: lead.assistantState,
-      qualification: asRecord(asRecord(lead.attributes).qualification),
+      qualification: asRecord(lead.qualification),
       context: lead.context,
     },
     contacts,

@@ -57,7 +57,7 @@ describe('lead.discard', () => {
 
       expect(await stageOf(db, leadId)).toBe('discarded');
       expect(await stageChanges(db)).toEqual([
-        { lead_id: leadId, from, to: 'discarded', reason: 'no es para él' },
+        { lead_id: leadId, ref_source: null, ref_id: null, from, to: 'discarded', reason: 'no es para él' },
       ]);
     }
   });
@@ -113,8 +113,8 @@ describe('lead.discard', () => {
     )).resolves.toEqual({ lead_id: leadId });
     expect(await stageOf(db, leadId)).toBe('new');
     expect(await stageChanges(db)).toEqual([
-      { lead_id: leadId, from: 'new', to: 'discarded', reason: 'no es para él' },
-      { lead_id: leadId, from: 'discarded', to: 'new' },
+      { lead_id: leadId, ref_source: null, ref_id: null, from: 'new', to: 'discarded', reason: 'no es para él' },
+      { lead_id: leadId, ref_source: null, ref_id: null, from: 'discarded', to: 'new' },
     ]);
   });
 

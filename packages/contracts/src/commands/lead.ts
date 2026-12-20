@@ -1,9 +1,13 @@
 import { z } from 'zod';
-import { LeadSource } from '../common.ts';
+import { LeadSource, MetadataPatch, RefId, RefSource, withRefPair } from '../common.ts';
+
+export const IngestStrategy = z.enum(['append', 'fill_blanks', 'overwrite']);
+export type IngestStrategy = z.infer<typeof IngestStrategy>;
 
 export const leadIngest = {
   name: 'lead.ingest',
-  input: z.object({
+  description: 'Call when an inquiry arrives from a channel or import. Matches leads by normalized phone or email, so repeats update that lead instead of duplicating it; on_duplicate picks append (default), fill_blanks or overwrite.',
+  input: withRefPair(z.object({
     name: z.string().trim().max(200).optional(),
     contacts: z
       .array(
@@ -16,11 +20,8 @@ export const leadIngest = {
       .min(1)
       .max(10),
     source: LeadSource,
-    source_ref: z.string().max(200).optional(),
-    external: z.object({
-      source: z.string().trim().min(1).max(60),
-      external_id: z.string().trim().min(1).max(200),
-    }).optional(),
+    ref_source: RefSource.optional(),
+    ref_id: RefId.optional(),
     inbound_record_id: z.uuid().optional(),
     consent: z
       .object({
@@ -28,18 +29,23 @@ export const leadIngest = {
         whatsapp: z.boolean().optional(),
       })
       .optional(),
-    attributes: z.record(z.string(), z.unknown()).optional(),
+    /** Free text from the host rendered to the assistant as data. */
     context: z.string().trim().min(1).max(4000).optional().describe(
       'Free text from the host (listing, price, URL, what the visitor saw), rendered to the assistant as data.',
     ),
+    /** Per-lead first-contact override; absent follows the account setting. */
+    first_contact: z.boolean().optional(),
+    metadata: MetadataPatch.optional(),
+    on_duplicate: IngestStrategy.optional(),
     /** Host send window; absent leaves the stored value unchanged. */
     reply_until: z.iso.datetime({ offset: true }).optional(),
-  }),
+  })),
   output: z.object({ lead_id: z.uuid(), created: z.boolean() }),
 } as const;
 
 export const leadTrash = {
   name: 'lead.trash',
+  description: 'Call when a lead must leave the funnel. Moves it to the trash stage with a required reason; only lead.reopen brings it back to new.',
   input: z.object({
     lead_id: z.uuid(),
     reason: z.string().trim().min(1).max(500),
@@ -49,6 +55,7 @@ export const leadTrash = {
 
 export const leadDiscard = {
   name: 'lead.discard',
+  description: 'Call when the offered property is not a match; moves the lead to the discarded stage with a required reason and stops the assistant.',
   input: z.object({
     lead_id: z.uuid(),
     reason: z.string().trim().min(1).max(500),
@@ -58,6 +65,7 @@ export const leadDiscard = {
 
 export const leadReopen = {
   name: 'lead.reopen',
+  description: 'Call to return a trashed lead to the new stage. Only works from trash; leads in other stages are rejected.',
   input: z.object({ lead_id: z.uuid() }),
   output: z.object({ lead_id: z.uuid() }),
 } as const;

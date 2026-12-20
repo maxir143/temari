@@ -1,10 +1,8 @@
-import { and, eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../db/client.ts';
 import { accountA, accountB, freshDb } from '../conversations/test-support.ts';
-import { outbox, projects, propertyCharges } from '../db/schema.ts';
+import { outbox, projects } from '../db/schema.ts';
 import { executeCommand, executeQuery } from '../index.ts';
-import { newId } from '../ids.ts';
 import type { CommandContext } from '../pipeline.ts';
 
 function context(accountId: string): CommandContext {
@@ -17,7 +15,7 @@ function context(accountId: string): CommandContext {
 }
 
 const house = (name: string, observed_at?: string) => ({
-  external: { source: 'csv' as const, external_id: `eb-${name}`, observed_at },
+  ref_source: 'csv' as const, ref_id: `eb-${name}`, observed_at,
   kind: 'house' as const,
   use: 'residential' as const,
   name,
@@ -181,7 +179,7 @@ describe('inventory deep module', () => {
 
   it('never inherits charges from the parent', async () => {
     const parent = await executeCommand(db, 'property.upsert', {
-      external: { source: 'csv' as const, external_id: 'eb-FeeBuilding' },
+      ref_source: 'csv' as const, ref_id: 'eb-FeeBuilding',
       kind: 'building' as const,
       name: 'FeeBuilding',
       active: true as const,
@@ -191,7 +189,7 @@ describe('inventory deep module', () => {
       },
     }, context(accountA)) as { property_id: string };
     const unit = await executeCommand(db, 'property.upsert', {
-      external: { source: 'csv' as const, external_id: 'eb-fee-unit' },
+      ref_source: 'csv' as const, ref_id: 'eb-fee-unit',
       kind: 'unit' as const,
       parent_id: parent.property_id,
       name: 'Fee unit',
@@ -258,12 +256,10 @@ describe('inventory deep module', () => {
       ...house('LifecycleCharges'),
       property_id: first.property_id,
       active: false as const,
-      external: {
-        source: 'csv' as const,
-        external_id: 'eb-LifecycleCharges',
-        observed_at: '2026-01-03T00:00:00Z',
-        metadata: { scope: 'lifecycle' },
-      },
+      ref_source: 'csv' as const,
+      ref_id: 'eb-LifecycleCharges',
+      observed_at: '2026-01-03T00:00:00Z',
+      observed_scope: 'lifecycle',
       financials: { operations: [] },
     };
     const changed = await executeCommand(db, 'property.upsert', lifecycle, context(accountA)) as {
@@ -279,184 +275,6 @@ describe('inventory deep module', () => {
     expect(stored.active).toBe(false);
     expect(stored.financials.operations).toHaveLength(1);
     expect(stored.financials.charges.map((charge) => charge.kind)).toEqual(['property_tax']);
-  });
-
-  it('merge keeps the newest charge on a kind and operation conflict', async () => {
-    const target = await executeCommand(db, 'property.upsert', {
-      ...house('MergeFeeTarget', '2026-01-01T00:00:00Z'),
-      financials: {
-        operations: [{ type: 'rental' as const, price: 12000, currency: 'MXN' }],
-        charges: [{ kind: 'maintenance_fee' as const, amount: 1000, currency: 'MXN', period: 'month' as const }],
-      },
-    }, context(accountA)) as { property_id: string };
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    const source = await executeCommand(db, 'property.upsert', {
-      ...house('MergeFeeSource', '2026-01-02T00:00:00Z'),
-      financials: {
-        operations: [{ type: 'rental' as const, price: 15000, currency: 'MXN' }],
-        charges: [{ kind: 'maintenance_fee' as const, amount: 2000, currency: 'MXN', period: 'month' as const }],
-      },
-    }, context(accountA)) as { property_id: string };
-
-    await executeCommand(db, 'property.merge', {
-      property_id: target.property_id, source_property_id: source.property_id,
-    }, context(accountA)) as { moved_refs: number };
-
-    const row = await executeQuery(db, 'property.get', {
-      property_id: target.property_id,
-    }, context(accountA)) as { financials: { charges: Array<Record<string, unknown>> } };
-    expect(row.financials.charges).toEqual([
-      { kind: 'maintenance_fee', amount: 2000, currency: 'MXN', period: 'month', operation: null },
-    ]);
-  });
-
-  it('refuses a merge whose union exceeds the charge limit and moves nothing', async () => {
-    const sixCharges = [
-      { kind: 'maintenance_fee' as const, amount: 1, currency: 'MXN', period: 'month' as const },
-      { kind: 'maintenance_fee' as const, amount: 2, currency: 'MXN', period: 'month' as const, operation: 'sale' as const },
-      { kind: 'maintenance_fee' as const, amount: 3, currency: 'MXN', period: 'month' as const, operation: 'rental' as const },
-      { kind: 'property_tax' as const, amount: 4, currency: 'MXN', period: 'year' as const },
-      { kind: 'property_tax' as const, amount: 5, currency: 'MXN', period: 'year' as const, operation: 'sale' as const },
-      { kind: 'property_tax' as const, amount: 6, currency: 'MXN', period: 'year' as const, operation: 'rental' as const },
-    ];
-    const target = await executeCommand(db, 'property.upsert', {
-      ...house('LimitTarget'),
-      financials: {
-        operations: [
-          { type: 'sale' as const, price: 1, currency: 'MXN' },
-          { type: 'rental' as const, price: 1, currency: 'MXN' },
-        ],
-        charges: sixCharges,
-      },
-    }, context(accountA)) as { property_id: string };
-    const source = await executeCommand(db, 'property.upsert', {
-      ...house('LimitSource', '2026-01-02T00:00:00Z'),
-      financials: {
-        operations: [
-          { type: 'sale' as const, price: 9, currency: 'MXN' },
-          { type: 'rental' as const, price: 9, currency: 'MXN' },
-        ],
-        charges: [
-          { kind: 'deposit' as const, amount: 1, currency: 'MXN', period: 'once' as const },
-          { kind: 'deposit' as const, amount: 2, currency: 'MXN', period: 'once' as const, operation: 'sale' as const },
-          { kind: 'deposit' as const, amount: 3, currency: 'MXN', period: 'once' as const, operation: 'rental' as const },
-          { kind: 'agency_fee' as const, amount: 4, currency: 'MXN', period: 'once' as const },
-          { kind: 'agency_fee' as const, amount: 5, currency: 'MXN', period: 'once' as const, operation: 'sale' as const },
-        ],
-      },
-    }, context(accountA)) as { property_id: string };
-
-    await expect(executeCommand(db, 'property.merge', {
-      property_id: target.property_id, source_property_id: source.property_id,
-    }, context(accountA))).rejects.toMatchObject({ code: 'invalid_input', message: 'property_charges_limit' });
-
-    // nothing moved: the source keeps all five charges and stays active
-    const kept = await executeQuery(db, 'property.get', { property_id: source.property_id }, context(accountA)) as {
-      active: boolean; financials: { charges: unknown[] };
-    };
-    expect(kept.active).toBe(true);
-    expect(kept.financials.charges).toHaveLength(5);
-  });
-
-  it('accepts a merge whose conflicting rows collapse into the target at the limits', async () => {
-    // four operations and ten charges on the target, and every source row conflicts
-    // by key: the union stays within the limits, so the merge must not be refused
-    const operations = [
-      { type: 'sale' as const, price: 1, currency: 'MXN' },
-      { type: 'rental' as const, price: 1, currency: 'MXN' },
-      { type: 'rental' as const, price: 2, currency: 'MXN', rental_period: 'week' as const },
-      { type: 'rental' as const, price: 3, currency: 'MXN', rental_period: 'night' as const },
-    ];
-    const tenCharges = [
-      { kind: 'maintenance_fee' as const, amount: 1, currency: 'MXN', period: 'month' as const },
-      { kind: 'maintenance_fee' as const, amount: 2, currency: 'MXN', period: 'month' as const, operation: 'sale' as const },
-      { kind: 'maintenance_fee' as const, amount: 3, currency: 'MXN', period: 'month' as const, operation: 'rental' as const },
-      { kind: 'property_tax' as const, amount: 4, currency: 'MXN', period: 'year' as const },
-      { kind: 'property_tax' as const, amount: 5, currency: 'MXN', period: 'year' as const, operation: 'sale' as const },
-      { kind: 'property_tax' as const, amount: 6, currency: 'MXN', period: 'year' as const, operation: 'rental' as const },
-      { kind: 'deposit' as const, amount: 7, currency: 'MXN', period: 'once' as const },
-      { kind: 'deposit' as const, amount: 8, currency: 'MXN', period: 'once' as const, operation: 'sale' as const },
-      { kind: 'deposit' as const, amount: 9, currency: 'MXN', period: 'once' as const, operation: 'rental' as const },
-      { kind: 'agency_fee' as const, amount: 10, currency: 'MXN', period: 'once' as const },
-    ];
-    const target = await executeCommand(db, 'property.upsert', {
-      ...house('CollapseTarget'), financials: { operations, charges: tenCharges },
-    }, context(accountA)) as { property_id: string };
-    const source = await executeCommand(db, 'property.upsert', {
-      ...house('CollapseSource', '2026-01-02T00:00:00Z'),
-      financials: {
-        operations: [
-          { type: 'sale' as const, price: 9, currency: 'MXN' },
-          { type: 'rental' as const, price: 9, currency: 'MXN' },
-          { type: 'rental' as const, price: 9, currency: 'MXN', rental_period: 'week' as const },
-          { type: 'rental' as const, price: 9, currency: 'MXN', rental_period: 'night' as const },
-        ],
-        charges: tenCharges.map((charge, index) => ({ ...charge, amount: 100 + index })),
-      },
-    }, context(accountA)) as { property_id: string };
-
-    await executeCommand(db, 'property.merge', {
-      property_id: target.property_id, source_property_id: source.property_id,
-    }, context(accountA)) as { moved_refs: number };
-  });
-
-  it('ranks merge conflicts by value edit, not by when a row was moved', async () => {
-    // Target A is untied and edited last (t2). B is rental-tied and edited earlier
-    // (t1): the first merge moves it without conflict and must keep its edit stamp,
-    // so the later conflict ranks D (t3, newest edit) above B.
-    const target = await executeCommand(db, 'property.upsert', {
-      ...house('StampTarget'),
-      financials: {
-        operations: [
-          { type: 'sale' as const, price: 1, currency: 'MXN' },
-          { type: 'rental' as const, price: 1, currency: 'MXN' },
-        ],
-        charges: [{ kind: 'maintenance_fee' as const, amount: 1000, currency: 'MXN', period: 'month' as const }],
-      },
-    }, context(accountA)) as { property_id: string };
-    const moved = await executeCommand(db, 'property.upsert', {
-      ...house('StampMoved', '2026-01-02T00:00:00Z'),
-      financials: {
-        operations: [{ type: 'rental' as const, price: 2, currency: 'MXN' }],
-        charges: [
-          { kind: 'maintenance_fee' as const, amount: 2000, currency: 'MXN', period: 'month' as const, operation: 'rental' as const },
-          { kind: 'deposit' as const, amount: 500, currency: 'MXN', period: 'once' as const },
-        ],
-      },
-    }, context(accountA)) as { property_id: string };
-    const later = await executeCommand(db, 'property.upsert', {
-      ...house('StampLater', '2026-01-03T00:00:00Z'),
-      financials: {
-        operations: [{ type: 'rental' as const, price: 3, currency: 'MXN' }],
-        charges: [{ kind: 'maintenance_fee' as const, amount: 3000, currency: 'MXN', period: 'month' as const, operation: 'rental' as const }],
-      },
-    }, context(accountA)) as { property_id: string };
-
-    // rewrite the edit stamps directly: creation order is not the edit order
-    await db.update(propertyCharges).set({ updatedAt: new Date('2026-02-02T00:00:00Z') }).where(and(
-      eq(propertyCharges.propertyId, target.property_id), eq(propertyCharges.kind, 'maintenance_fee'),
-    ));
-    await db.update(propertyCharges).set({ updatedAt: new Date('2026-02-01T00:00:00Z') }).where(and(
-      eq(propertyCharges.propertyId, moved.property_id), eq(propertyCharges.kind, 'maintenance_fee'),
-    ));
-    await db.update(propertyCharges).set({ updatedAt: new Date('2026-02-03T00:00:00Z') }).where(and(
-      eq(propertyCharges.propertyId, later.property_id), eq(propertyCharges.kind, 'maintenance_fee'),
-    ));
-
-    await executeCommand(db, 'property.merge', {
-      property_id: target.property_id, source_property_id: moved.property_id,
-    }, context(accountA)) as { moved_refs: number };
-    await executeCommand(db, 'property.merge', {
-      property_id: target.property_id, source_property_id: later.property_id,
-    }, context(accountA)) as { moved_refs: number };
-
-    const row = await executeQuery(db, 'property.get', { property_id: target.property_id }, context(accountA)) as {
-      financials: { charges: Array<{ kind: string; operation: string | null; amount: number }> };
-    };
-    const rentalFee = row.financials.charges.find((charge) =>
-      charge.kind === 'maintenance_fee' && charge.operation === 'rental');
-    // the newest value edit wins, not the row that was moved most recently
-    expect(rentalFee?.amount).toBe(3000);
   });
 
   it('keeps the stored operations when financials sends only charges', async () => {
@@ -478,14 +296,13 @@ describe('inventory deep module', () => {
     expect(row.financials.charges).toHaveLength(1);
   });
 
-  it('ignores a stale replay from a second external ref', async () => {
+  it('ignores a stale detail replay', async () => {
     const first = await executeCommand(db, 'property.upsert',
       house('Multi', '2026-01-03T00:00:00Z'), context(accountA)) as { property_id: string };
 
     const stale = await executeCommand(db, 'property.upsert', {
       ...house('Multi', '2026-01-02T00:00:00Z'),
       property_id: first.property_id,
-      external: { source: 'csv', external_id: 'csv-multi', observed_at: '2026-01-02T00:00:00Z' },
       name: 'Old name',
     }, context(accountA)) as { updated: boolean };
 
@@ -514,7 +331,7 @@ describe('inventory deep module', () => {
 
   it('a property created without active starts inactive', async () => {
     const first = await executeCommand(db, 'property.upsert', {
-      external: { source: 'csv' as const, external_id: 'eb-silent' },
+      ref_source: 'csv' as const, ref_id: 'eb-silent',
       kind: 'house' as const,
       name: 'Silent',
     }, context(accountA)) as { property_id: string };
@@ -586,7 +403,7 @@ describe('inventory deep module', () => {
 
   it('a unit without own coordinates and address inherits the parent address with its private flag', async () => {
     const building = await executeCommand(db, 'property.upsert', {
-      external: { source: 'api' as const, external_id: 'bld-inherit' },
+      ref_source: 'api' as const, ref_id: 'bld-inherit',
       kind: 'building' as const,
       name: 'Torre',
       active: true as const,
@@ -596,7 +413,7 @@ describe('inventory deep module', () => {
       },
     }, context(accountA)) as { property_id: string };
     const unit = await executeCommand(db, 'property.upsert', {
-      external: { source: 'api' as const, external_id: 'unit-inherit' },
+      ref_source: 'api' as const, ref_id: 'unit-inherit',
       parent_id: building.property_id,
       kind: 'unit' as const,
       name: 'Depto 12',
@@ -621,12 +438,10 @@ describe('inventory deep module', () => {
       ...house('Lifecycle'),
       property_id: first.property_id,
       active: false as const,
-      external: {
-        source: 'csv' as const,
-        external_id: 'eb-Lifecycle',
-        observed_at: '2026-01-15T00:00:00Z',
-        metadata: { scope: 'lifecycle' },
-      },
+      ref_source: 'csv' as const,
+      ref_id: 'eb-Lifecycle',
+      observed_at: '2026-01-15T00:00:00Z',
+      observed_scope: 'lifecycle',
     };
     const changed = await executeCommand(db, 'property.upsert', lifecycle, context(accountA)) as {
       updated: boolean;
@@ -641,22 +456,18 @@ describe('inventory deep module', () => {
   });
 
   it('keeps lifecycle and detail clocks separate when active creates the property', async () => {
-    const external = { source: 'csv' as const, external_id: 'eb-lifecycle-first' };
+    const ref = { ref_source: 'csv' as const, ref_id: 'eb-lifecycle-first' };
     await executeCommand(db, 'property.upsert', {
-      external: {
-        ...external, observed_at: '2026-01-15T00:00:00Z', metadata: { scope: 'lifecycle' },
-      },
+      ...ref, observed_at: '2026-01-15T00:00:00Z', observed_scope: 'lifecycle',
       kind: 'house', name: 'Status first', active: false,
     }, context(accountA));
 
     const detail = await executeCommand(db, 'property.upsert', {
-      external: { ...external, observed_at: '2026-01-01T00:00:00Z' },
+      ...ref, observed_at: '2026-01-01T00:00:00Z',
       kind: 'house', name: 'Detail after', active: true,
     }, context(accountA)) as { updated: boolean };
     const staleStatus = await executeCommand(db, 'property.upsert', {
-      external: {
-        ...external, observed_at: '2026-01-10T00:00:00Z', metadata: { scope: 'lifecycle' },
-      },
+      ...ref, observed_at: '2026-01-10T00:00:00Z', observed_scope: 'lifecycle',
       kind: 'house', name: 'Detail after', active: true,
     }, context(accountA)) as { updated: boolean };
 
@@ -671,7 +482,7 @@ describe('inventory deep module', () => {
 
   it('keeps units as properties and inherits group specs from the building', async () => {
     const building = await executeCommand(db, 'property.upsert', {
-      external: { source: 'api', external_id: 'building-1' },
+      ref_source: 'api', ref_id: 'building-1',
       kind: 'building',
       name: 'Torre',
       active: true,
@@ -682,7 +493,7 @@ describe('inventory deep module', () => {
     }, context(accountA)) as { property_id: string };
 
     const unit = await executeCommand(db, 'property.upsert', {
-      external: { source: 'api', external_id: 'unit-1' },
+      ref_source: 'api', ref_id: 'unit-1',
       parent_id: building.property_id,
       kind: 'unit',
       name: 'Depto 1',
@@ -700,88 +511,22 @@ describe('inventory deep module', () => {
     ]));
     expect(row.specs.some((spec) => spec.key === 'furnishing')).toBe(false);
 
-    const target = await executeCommand(db, 'property.upsert', house('MergeTarget'), context(accountA)) as {
-      property_id: string;
-    };
-    await expect(executeCommand(db, 'property.merge', {
-      property_id: target.property_id, source_property_id: building.property_id,
-    }, context(accountA))).rejects.toMatchObject({ message: 'property_has_children' });
-
     await expect(executeCommand(db, 'property.upsert', {
-      external: { source: 'api', external_id: 'bad-unit' },
+      ref_source: 'api', ref_id: 'bad-unit',
       parent_id: building.property_id, kind: 'house', name: 'Casa dentro', active: false,
     }, context(accountA))).rejects.toMatchObject({ message: 'invalid_parent' });
   });
 
-  it('merges user-linked properties without duplicating refs or children', async () => {
-    const target = await executeCommand(db, 'property.upsert', house('Target', '2026-01-01T00:00:00Z'),
-      context(accountA)) as { property_id: string };
-    await new Promise((resolve) => setTimeout(resolve, 5));
-    const source = await executeCommand(db, 'property.upsert', {
-      external: { source: 'csv', external_id: 'csv-source', observed_at: '2026-01-02T00:00:00Z' },
-      kind: 'house',
-      name: 'Source',
-      active: true,
-      financials: { operations: [{ type: 'rental', price: 12000, currency: 'mxn' }] },
-      specs: [
-        { scope: 'unit', key: 'bedrooms', value: 3 },
-        { scope: 'unit', key: 'parking_spaces', value: 1 },
-      ],
-    }, context(accountA)) as { property_id: string };
-
-    const merged = await executeCommand(db, 'property.merge', {
-      property_id: target.property_id, source_property_id: source.property_id,
-    }, context(accountA)) as { moved_refs: number };
-    expect(merged.moved_refs).toBe(1);
-
-    const row = await executeQuery(db, 'property.get', { property_id: target.property_id }, context(accountA)) as {
-      external_refs: unknown[]; financials: { operations: Array<{ type: string }> }; specs: Array<{ key: string }>;
-    };
-    expect(row.external_refs).toHaveLength(2);
-    expect(row.financials.operations.map((op) => op.type).sort()).toEqual(['rental', 'sale']);
-    expect(row.specs.map((spec) => spec.key).sort()).toEqual(['bedrooms', 'parking_spaces']);
-
-    const archived = await executeQuery(db, 'property.get', { property_id: source.property_id }, context(accountA)) as {
-      active: boolean;
-    };
-    expect(archived.active).toBe(false);
-  });
-
-  it('rolls the merge back when the merged target keeps a charge tied to a missing operation', async () => {
-    const target = await executeCommand(db, 'property.upsert', house('MergeChargeTarget'), context(accountA)) as {
-      property_id: string;
-    };
-    const source = await executeCommand(db, 'property.upsert', house('MergeChargeSource', '2026-01-02T00:00:00Z'),
-      context(accountA)) as { property_id: string };
-
-    // Only reachable as drift: a rental deposit on a property that offers no rental.
-    await db.insert(propertyCharges).values({
-      id: newId(), accountId: accountA, propertyId: source.property_id,
-      kind: 'deposit', amount: '12000', currency: 'MXN', period: 'once', operationType: 'rental',
-    });
-
-    await expect(executeCommand(db, 'property.merge', {
-      property_id: target.property_id, source_property_id: source.property_id,
-    }, context(accountA))).rejects.toMatchObject({ code: 'invalid_input', message: 'charge_operation_missing' });
-
-    // the whole merge rolled back: the source stays active with its drift untouched
-    const archived = await executeQuery(db, 'property.get', { property_id: source.property_id }, context(accountA)) as {
-      active: boolean; financials: { charges: Array<{ kind: string }> };
-    };
-    expect(archived.active).toBe(true);
-    expect(archived.financials.charges.map((charge) => charge.kind)).toEqual(['deposit']);
-  });
-
   it('accepts a unit under a development and refuses a house under a building', async () => {
     const development = await executeCommand(db, 'property.upsert', {
-      external: { source: 'api', external_id: 'dev-1' },
+      ref_source: 'api', ref_id: 'dev-1',
       kind: 'development',
       name: 'Fracc',
       active: true,
     }, context(accountA)) as { property_id: string };
 
     const unit = await executeCommand(db, 'property.upsert', {
-      external: { source: 'api', external_id: 'dev-unit-1' },
+      ref_source: 'api', ref_id: 'dev-unit-1',
       parent_id: development.property_id,
       kind: 'unit',
       name: 'Casa modelo',
@@ -792,20 +537,20 @@ describe('inventory deep module', () => {
     expect(row.parent_id).toBe(development.property_id);
 
     const building = await executeCommand(db, 'property.upsert', {
-      external: { source: 'api', external_id: 'bld-1' },
+      ref_source: 'api', ref_id: 'bld-1',
       kind: 'building',
       name: 'Torre',
       active: true,
     }, context(accountA)) as { property_id: string };
     await expect(executeCommand(db, 'property.upsert', {
-      external: { source: 'api', external_id: 'bad-house' },
+      ref_source: 'api', ref_id: 'bad-house',
       parent_id: building.property_id, kind: 'house', name: 'Casa dentro', active: false,
     }, context(accountA))).rejects.toMatchObject({ message: 'invalid_parent' });
   });
 
   it('refuses unit project membership and unknown projects', async () => {
     await expect(executeCommand(db, 'property.upsert', {
-      external: { source: 'api', external_id: 'unit-proj' },
+      ref_source: 'api', ref_id: 'unit-proj',
       kind: 'unit',
       name: 'Depto',
       active: true,
@@ -813,7 +558,7 @@ describe('inventory deep module', () => {
     }, context(accountA))).rejects.toMatchObject({ message: 'invalid_project_member' });
 
     await expect(executeCommand(db, 'property.upsert', {
-      external: { source: 'api', external_id: 'house-proj' },
+      ref_source: 'api', ref_id: 'house-proj',
       kind: 'house',
       name: 'Casa',
       active: true,
@@ -826,11 +571,11 @@ describe('inventory deep module', () => {
       name: 'Torres del Sol',
     }, context(accountA)) as { project_id: string };
     const development = await executeCommand(db, 'property.upsert', {
-      external: { source: 'api', external_id: 'proj-parent-dev' },
+      ref_source: 'api', ref_id: 'proj-parent-dev',
       kind: 'development', name: 'Fracc', active: true,
     }, context(accountA)) as { property_id: string };
     const building = await executeCommand(db, 'property.upsert', {
-      external: { source: 'api', external_id: 'proj-parent-bld' },
+      ref_source: 'api', ref_id: 'proj-parent-bld',
       parent_id: development.property_id, kind: 'building', name: 'Torre', active: true,
     }, context(accountA)) as { property_id: string };
 
@@ -871,7 +616,7 @@ describe('inventory deep module', () => {
 
   it('round-trips a boolean spec', async () => {
     const created = await executeCommand(db, 'property.upsert', {
-      external: { source: 'api', external_id: 'bool-1' },
+      ref_source: 'api', ref_id: 'bool-1',
       kind: 'unit',
       name: 'Depto',
       active: true,
@@ -889,7 +634,7 @@ describe('inventory deep module', () => {
 
   it('reads parent delivery and location for a unit without its own', async () => {
     const development = await executeCommand(db, 'property.upsert', {
-      external: { source: 'api', external_id: 'dev-loc' },
+      ref_source: 'api', ref_id: 'dev-loc',
       kind: 'development',
       name: 'Fracc',
       active: true,
@@ -897,7 +642,7 @@ describe('inventory deep module', () => {
       delivery: { stage: 'presale' as const },
     }, context(accountA)) as { property_id: string };
     const unit = await executeCommand(db, 'property.upsert', {
-      external: { source: 'api', external_id: 'dev-unit-loc' },
+      ref_source: 'api', ref_id: 'dev-unit-loc',
       parent_id: development.property_id,
       kind: 'unit',
       name: 'Depto 2',
@@ -917,13 +662,13 @@ describe('inventory deep module', () => {
 
   it('reports location_inherited false when the parent has no location', async () => {
     const development = await executeCommand(db, 'property.upsert', {
-      external: { source: 'api', external_id: 'dev-noloc' },
+      ref_source: 'api', ref_id: 'dev-noloc',
       kind: 'development',
       name: 'Fracc sin ubicación',
       active: true,
     }, context(accountA)) as { property_id: string };
     const unit = await executeCommand(db, 'property.upsert', {
-      external: { source: 'api', external_id: 'dev-unit-noloc' },
+      ref_source: 'api', ref_id: 'dev-unit-noloc',
       parent_id: development.property_id,
       kind: 'unit',
       name: 'Depto 3',
@@ -941,14 +686,14 @@ describe('inventory deep module', () => {
 
   it('uses its own address and reports location_inherited false', async () => {
     const development = await executeCommand(db, 'property.upsert', {
-      external: { source: 'api', external_id: 'dev-ownloc' },
+      ref_source: 'api', ref_id: 'dev-ownloc',
       kind: 'development',
       name: 'Fracc con ubicación',
       active: true,
       location: { latitude: 20.5, longitude: -103.3 },
     }, context(accountA)) as { property_id: string };
     const unit = await executeCommand(db, 'property.upsert', {
-      external: { source: 'api', external_id: 'dev-unit-ownloc' },
+      ref_source: 'api', ref_id: 'dev-unit-ownloc',
       parent_id: development.property_id,
       kind: 'unit',
       name: 'Depto 4',
@@ -967,7 +712,7 @@ describe('inventory deep module', () => {
 
   it('clears delivery when the group is null', async () => {
     const created = await executeCommand(db, 'property.upsert', {
-      external: { source: 'api', external_id: 'del-1' },
+      ref_source: 'api', ref_id: 'del-1',
       kind: 'house',
       name: 'Casa',
       active: true,
@@ -975,7 +720,7 @@ describe('inventory deep module', () => {
     }, context(accountA)) as { property_id: string };
 
     await executeCommand(db, 'property.upsert', {
-      external: { source: 'api', external_id: 'del-1', observed_at: '2026-02-02T00:00:00Z' },
+      ref_source: 'api', ref_id: 'del-1', observed_at: '2026-02-02T00:00:00Z',
       property_id: created.property_id,
       kind: 'house',
       name: 'Casa',
@@ -990,7 +735,7 @@ describe('inventory deep module', () => {
 
   it('stores day precision for a date delivered without one', async () => {
     const created = await executeCommand(db, 'property.upsert', {
-      external: { source: 'csv', external_id: 'del-day' },
+      ref_source: 'csv', ref_id: 'del-day',
       kind: 'house',
       name: 'Casa',
       active: true,
@@ -1004,18 +749,21 @@ describe('inventory deep module', () => {
     expect(row.delivery).toMatchObject({ date: '2027-03-15', date_precision: 'day' });
   });
 
-  it('isolates inventory by account and filters the list by source', async () => {
+  it('isolates inventory by account and filters the list by ref_source', async () => {
     const created = await executeCommand(db, 'property.upsert', house('Mine'), context(accountA)) as {
       property_id: string;
     };
     await expect(executeQuery(db, 'property.get', { property_id: created.property_id }, context(accountB)))
       .rejects.toMatchObject({ message: 'property_not_found' });
 
-    const list = await executeQuery(db, 'property.list', { source: 'csv' }, context(accountA)) as {
-      items: Array<{ id: string; sources: string[] }>; next_cursor: string | null;
+    const list = await executeQuery(db, 'property.list', { ref_source: 'csv' }, context(accountA)) as {
+      items: Array<{ id: string; ref_source: string | null; ref_id: string | null }>;
+      next_cursor: string | null;
     };
     expect(list.items).toHaveLength(1);
-    expect(list.items[0]).toMatchObject({ id: created.property_id, sources: ['csv'] });
+    expect(list.items[0]).toMatchObject({
+      id: created.property_id, ref_source: 'csv', ref_id: 'eb-Mine',
+    });
     expect(list.next_cursor).toBeNull();
   });
 
@@ -1024,7 +772,7 @@ describe('inventory deep module', () => {
       property_id: string;
     };
     await executeCommand(db, 'property.upsert', {
-      external: { source: 'csv', external_id: 'eb-shop' },
+      ref_source: 'csv', ref_id: 'eb-shop',
       kind: 'house',
       use: 'commercial',
       name: 'Shop',
@@ -1056,5 +804,122 @@ describe('inventory deep module', () => {
     };
     expect(byProject.items).toHaveLength(1);
     expect(byProject.items[0]!.id).toBe(inProject.property_id);
+  });
+
+  it('dedupes by ref within an account and keeps the same ref in another account separate', async () => {
+    const first = await executeCommand(db, 'property.upsert',
+      house('ByRef', '2026-01-01T00:00:00Z'), context(accountA)) as {
+      property_id: string; created: boolean;
+    };
+    const second = await executeCommand(db, 'property.upsert', {
+      ...house('ByRef', '2026-01-02T00:00:00Z'), name: 'ByRef updated',
+    }, context(accountA)) as { property_id: string; created: boolean; updated: boolean };
+    expect(first.created).toBe(true);
+    expect(second).toMatchObject({ property_id: first.property_id, created: false, updated: true });
+
+    const otherAccount = await executeCommand(db, 'property.upsert',
+      house('ByRef'), context(accountB)) as { property_id: string; created: boolean };
+    expect(otherAccount.created).toBe(true);
+    expect(otherAccount.property_id).not.toBe(first.property_id);
+    expect(await db.query.properties.findMany()).toHaveLength(2);
+  });
+
+  it('creates a property with neither property_id nor ref', async () => {
+    const created = await executeCommand(db, 'property.upsert', {
+      kind: 'house',
+      name: 'Sin ref',
+      active: true,
+    }, context(accountA)) as { property_id: string; created: boolean };
+    expect(created.created).toBe(true);
+    const row = await executeQuery(db, 'property.get', {
+      property_id: created.property_id,
+    }, context(accountA)) as { name: string; ref_source: string | null; ref_id: string | null };
+    expect(row).toMatchObject({ name: 'Sin ref', ref_source: null, ref_id: null });
+  });
+
+  it('attaches a ref to a property that has none and refuses a different stored ref', async () => {
+    const created = await executeCommand(db, 'property.upsert', {
+      kind: 'house', name: 'No ref', active: true,
+    }, context(accountA)) as { property_id: string };
+
+    await executeCommand(db, 'property.upsert', {
+      property_id: created.property_id, ref_source: 'manual', ref_id: 'm-1',
+      kind: 'house', name: 'No ref', active: true,
+    }, context(accountA));
+    const row = await executeQuery(db, 'property.get', {
+      property_id: created.property_id,
+    }, context(accountA)) as { ref_source: string | null; ref_id: string | null };
+    expect(row).toMatchObject({ ref_source: 'manual', ref_id: 'm-1' });
+
+    await expect(executeCommand(db, 'property.upsert', {
+      property_id: created.property_id, ref_source: 'manual', ref_id: 'm-2',
+      kind: 'house', name: 'No ref', active: true,
+    }, context(accountA))).rejects.toMatchObject({
+      code: 'invalid_input', message: 'property_ref_mismatch',
+    });
+  });
+
+  it('merges metadata patches on update and returns metadata only when asked', async () => {
+    const created = await executeCommand(db, 'property.upsert', {
+      ref_source: 'api', ref_id: 'meta-1',
+      kind: 'house', name: 'Meta', active: true, metadata: { a: 1, b: 2, gone: null },
+    }, context(accountA)) as { property_id: string };
+    const stored = await db.query.properties.findFirst({
+      where: (row, { eq }) => eq(row.id, created.property_id),
+    });
+    expect(stored?.metadata).toEqual({ a: 1, b: 2 });
+
+    const without = await executeQuery(db, 'property.get', {
+      property_id: created.property_id,
+    }, context(accountA)) as Record<string, unknown>;
+    expect(without).not.toHaveProperty('metadata');
+    const withMeta = await executeQuery(db, 'property.get', {
+      property_id: created.property_id, include_metadata: true,
+    }, context(accountA)) as { metadata: Record<string, unknown> };
+    expect(withMeta.metadata).toEqual({ a: 1, b: 2 });
+
+    await executeCommand(db, 'property.upsert', {
+      property_id: created.property_id,
+      kind: 'house', name: 'Meta', active: true, metadata: { a: null, c: 3 },
+    }, context(accountA));
+    const patched = await executeQuery(db, 'property.get', {
+      property_id: created.property_id, include_metadata: true,
+    }, context(accountA)) as { metadata: Record<string, unknown> };
+    expect(patched.metadata).toEqual({ b: 2, c: 3 });
+
+    const list = await executeQuery(db, 'property.list', {}, context(accountA)) as {
+      items: Array<Record<string, unknown>>;
+    };
+    expect(list.items[0]).not.toHaveProperty('metadata');
+    const listWith = await executeQuery(db, 'property.list', {
+      include_metadata: true,
+    }, context(accountA)) as { items: Array<{ metadata?: unknown }> };
+    expect(listWith.items[0]?.metadata).toEqual({ b: 2, c: 3 });
+  });
+
+  it('carries ref fields on property.ingested and property.updated events', async () => {
+    const created = await executeCommand(db, 'property.upsert', {
+      ref_source: 'api', ref_id: 'evt-1',
+      kind: 'house', name: 'Evento', active: true,
+      metadata: { marker: 'never-events' },
+    }, context(accountA)) as { property_id: string };
+    const update = await executeCommand(db, 'property.upsert', {
+      property_id: created.property_id,
+      kind: 'house', name: 'Evento 2', active: true,
+      metadata: { marker: 'never-events', extra: 1 },
+    }, context(accountA)) as { updated: boolean };
+    expect(update.updated).toBe(true);
+
+    const events = await db.select().from(outbox);
+    const ingested = events.find((row) => row.type === 'temari.property.ingested.v1');
+    expect(ingested?.envelope.data).toEqual({
+      property_id: created.property_id, ref_source: 'api', ref_id: 'evt-1',
+    });
+    expect(JSON.stringify(ingested?.envelope.data)).not.toContain('never-events');
+    const updatedEvent = events.find((row) => row.type === 'temari.property.updated.v1');
+    expect(updatedEvent?.envelope.data).toEqual({
+      property_id: created.property_id, ref_source: 'api', ref_id: 'evt-1', fields: ['name', 'metadata'],
+    });
+    expect(JSON.stringify(updatedEvent?.envelope.data)).not.toContain('never-events');
   });
 });

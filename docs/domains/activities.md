@@ -6,20 +6,20 @@ Terms are defined in [glossary](../glossary.md). An [Activity](../glossary.md) i
 
 - **An activity is an item on a lead or deal, never an "event"** — "event" keeps its meaning as the outbox contract.
 - **An appointment lasts 15–240 minutes and defaults to 60** — why: TODO(owner).
-- **An agent has at most 50 availability slots and they may not overlap** — why: TODO(owner).
+- **An Account has at most 50 availability slots and they may not overlap** — why: TODO(owner).
 - **An appointment must start and end inside one availability slot in that slot's timezone** — brokers think in local working hours, not UTC.
-- **Two scheduled appointments for one agent may not overlap** — a double-booked agent breaks the promise made to the lead.
-- **Booking serializes on the agent's membership row** — one row lock per agent is enough because both availability and appointments are scoped to the account.
+- **Scheduled appointments may overlap only up to the account's visit capacity (1–50, default 1)** — a double-booked calendar breaks the promise made to the lead.
+- **Booking serializes on the account row** — one row lock per account is enough because availability, visit capacity and appointments are all account-scoped.
 - **A slot ending at minute 1440 means local midnight** — the end belongs to the next day, so it must not be read as 00:00 of the starting day.
 - **Booking moves the lead stage to `appointment`, but keeps a `trash` stage** — the funnel records the visit without silently reopening a lead someone discarded.
-- **A lead has at most one future scheduled appointment** — two agents booking the same lead would double-book the lead even if the agents are free.
+- **A lead has at most one future scheduled appointment** — overlapping capacity must never double-book one lead.
 - **A booking needs 60 minutes of notice; the assistant's `find_slots` starts two hours out** — a visit booked minutes away cannot be honored.
 - **The assistant books only while the lead's assistant state is `active`** — a handoff or opt-out must not be undone by a tool call already in flight.
 - **Cancelling an appointment keeps the lead stage** — a cancelled visit does not erase that the lead reached the appointment step.
-- **Only a scheduled appointment occupies a slot** — a cancelled one frees the agent for the same time again.
+- **Only a scheduled appointment occupies capacity** — a cancelled one frees the account calendar for the same time again.
 - **`appointment.book` refusals carry a stable `reason` the client can show** — a human must know why a visit was refused (too soon, outside availability, slot taken…).
 - **A visit [outcome](../glossary.md) is `held` or `no_show`, recorded on a started appointment by `appointment.outcome`** — only a scheduled appointment whose start time has passed can be recorded; a future, cancelled or already-recorded visit is rejected.
-- **Only `user` and `api_key` record a visit outcome** — the outcome is a human or host report, never an assistant guess.
+- **Only `api_key` and `operator` record a visit outcome** — the outcome is a human or host report, never an assistant guess.
 - **`done` always carries an outcome and a non-`done` activity never does** — a report can tell how a visit ended without a second table, and a cancelled or scheduled visit has no result yet.
 - **On `no_show` a `handoff` lead returns to `active`; `paused` and `opted_out` keep their state and the lead stage never changes** — a missed visit reopens the assistant conversation only when a human had not paused or opted the lead out, and recording an outcome is not a funnel step.
 - **A `no_show` outcome triggers the assistant's `rebook` offer** — a missed visit is recoverable only if someone reaches out to book another time (see [assistant](assistant.md)).
@@ -27,10 +27,10 @@ Terms are defined in [glossary](../glossary.md). An [Activity](../glossary.md) i
 
 ## Decisions
 
-### Availability is agent-local, checked at booking
+### Availability is account-level, checked at booking
 
-- **Problem:** a 09:00–17:00 slot in Mexico City is a different UTC window on different dates, and an agent's availability is not global.
-- **Choice:** store weekday, local start/end minutes and an IANA timezone per agent; resolve the requested instant in that timezone and check overlap inside one transaction.
+- **Problem:** a 09:00–17:00 slot in Mexico City is a different UTC window on different dates, and the account calendar must not depend on the client's local clock.
+- **Choice:** one calendar per account: store weekday, local start/end minutes and an IANA timezone; resolve the requested instant in that timezone, lock the account row and count overlapping scheduled appointments against `visit_capacity` inside one transaction. Agent assignment is host business, carried in appointment metadata.
 - **Keep aligned:** [availability contract](../../packages/contracts/src/commands/activity.ts), [booking handler](../../packages/core/src/commands/appointment-book.ts), [slot helper](../../packages/core/src/assistant/slots.ts).
 
 ### Known limit: DST fall-back slot

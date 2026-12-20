@@ -1,17 +1,19 @@
-import { authOtpRequestedV1 } from '@temari/contracts';
-import { CommandError, COMMAND_ACCESS, executeCommand, type Db } from '@temari/core';
-import { outbox, schema } from '@temari/core/testing';;
-import { createTestDb } from '@temari/core/testing';
+import { CommandError, COMMAND_ACCESS, type Db } from '@temari/core';
+import { createTestAccount, createTestDb, schema } from '@temari/core/testing';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp } from './app.ts';
+import { MCP_PATH } from './mcp.ts';
 
-const EMAIL = 'broker@temari.local';
 const json = { 'Content-Type': 'application/json' };
-const account = { name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City' };
-const systemCtx = { accountId: null, actor: { type: 'system', id: 'test_runner' }, correlationId: 'setup' } as const;
+const OPERATOR_KEY = 'operator-secret';
+const accountInput = {
+  name: 'Test broker',
+  country: 'MX',
+  timezone: 'America/Mexico_City',
+};
 
-type Signup = { api_key: string; account_id: string; user_id: string; created: boolean };
 type Issue = { api_key_id: string; api_key: string; prefix: string };
+type Created = { api_key_id: string; api_key: string; account_id: string };
 
 function stubDb(overrides: Record<string, unknown>): Db {
   return overrides as unknown as Db;
@@ -23,45 +25,14 @@ describe('api app', () => {
 
   beforeEach(async () => {
     db = await createTestDb();
-    app = createApp({ db });
+    app = createApp({ db, operatorKey: OPERATOR_KEY });
   });
 
   afterEach(() => {
-    vi.useRealTimers();
     vi.restoreAllMocks();
-    vi.unstubAllEnvs();
   });
 
-  async function otpRequest(email: string = EMAIL, headers: Record<string, string> = {}) {
-    return app.request('/v1/commands/auth.otp_request', {
-      method: 'POST',
-      headers: { ...json, ...headers },
-      body: JSON.stringify({ email }),
-    });
-  }
-
-  async function otpCode(): Promise<string> {
-    const events = await db.select().from(outbox);
-    const event = events.find((row) => row.type === 'temari.auth.otp_requested.v1');
-    return authOtpRequestedV1.data.parse(event?.envelope.data).code;
-  }
-
-  async function otpVerify(input: Record<string, unknown>, headers: Record<string, string> = {}) {
-    return app.request('/v1/commands/auth.otp_verify', {
-      method: 'POST',
-      headers: { ...json, ...headers },
-      body: JSON.stringify(input),
-    });
-  }
-
-  async function signup(email: string = EMAIL): Promise<Signup> {
-    await executeCommand(db, 'waitlist.join', { email }, systemCtx);
-    expect((await otpRequest(email)).status).toBe(200);
-    const code = await otpCode();
-    const res = await otpVerify({ email, code, account });
-    expect(res.status).toBe(200);
-    return (await res.json()) as Signup;
-  }
+  const operator = { ...json, Authorization: `Bearer ${OPERATOR_KEY}` };
 
   it('reports health with a working database', async () => {
     const res = await app.request('/health');
@@ -70,43 +41,127 @@ describe('api app', () => {
     expect(await res.json()).toEqual({ ok: true });
   });
 
-  it('rejects an oversized public body before parsing it', async () => {
+  it('rejects an oversized body before parsing it', async () => {
     const body = JSON.stringify({
-      email: EMAIL,
+      name: 'Test broker',
       padding: 'a'.repeat(1_100_000),
     });
-    const res = await app.request('/v1/commands/auth.otp_request', {
-      method: 'POST', headers: json, body,
+    const res = await app.request('/v1/commands/account.create', {
+      method: 'POST', headers: operator, body,
     });
 
     expect(res.status).toBe(413);
     expect((await res.json() as { error?: string }).error).toBe('payload_too_large');
   });
 
-  it('signs up through public OTP commands and returns a fresh api key', async () => {
-    await executeCommand(db, 'waitlist.join', { email: EMAIL }, systemCtx);
-    expect((await otpRequest(EMAIL, { 'x-request-id': 'req_123' })).status).toBe(200);
-    const code = await otpCode();
-    expect(code).toMatch(/^[0-9]{6}$/);
-
-    const res = await otpVerify({ email: EMAIL, code, account });
-    const body = (await res.json()) as Signup;
-
+  it('lets the operator create an account and its new key work on a query', async () => {
+    const res = await app.request('/v1/commands/account.create', {
+      method: 'POST',
+      headers: operator,
+      body: JSON.stringify({ ...accountInput, email: 'Nueva@Ejemplo.Test' }),
+    });
     expect(res.status).toBe(200);
-    expect(body).toMatchObject({ api_key: expect.stringMatching(/^tmr_/), created: true });
-    expect(body.account_id).toEqual(expect.any(String));
+    const created = (await res.json()) as Created;
+    expect(created.api_key).toMatch(/^tmr_/);
+    expect(created.account_id).toEqual(expect.any(String));
 
-    const events = await db.select().from(outbox);
-    const otpEvent = events.find((row) => row.type === 'temari.auth.otp_requested.v1');
-    const accountEvent = events.find((row) => row.type === 'temari.account.created.v1');
-    expect(otpEvent?.accountId).toBeNull();
-    expect(otpEvent?.envelope.temariactor).toEqual({ type: 'system', id: 'anonymous' });
-    expect(otpEvent?.envelope.temaricorrelation).toBe('req_123');
-    expect(accountEvent?.accountId).toBe(body.account_id);
+    const me = await app.request('/v1/queries/account.me', {
+      method: 'POST',
+      headers: { ...json, Authorization: `Bearer ${created.api_key}` },
+      body: '{}',
+    });
+    expect(me.status).toBe(200);
+    expect(await me.json()).toMatchObject({
+      account: { id: created.account_id, email: 'nueva@ejemplo.test', name: 'Test broker' },
+      scopes: expect.arrayContaining(['leads:read', 'leads:write', 'apikeys:write']),
+    });
+  });
+
+  it('lets the operator act on an account via X-Account email in any case', async () => {
+    const { accountId } = await createTestAccount(db, { email: 'Owner@Example.Test' });
+    const res = await app.request('/v1/commands/lead.ingest', {
+      method: 'POST',
+      headers: { ...operator, 'X-Account': 'OWNER@example.TEST' },
+      body: JSON.stringify({
+        name: 'Ana',
+        contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+        source: 'api',
+      }),
+    });
+    expect(res.status).toBe(200);
+    const leadId = ((await res.json()) as { lead_id: string }).lead_id;
+    const [lead] = await db.select().from(schema.leads);
+    expect(lead).toMatchObject({ id: leadId, accountId });
+  });
+
+  it('returns 404 for an unknown X-Account', async () => {
+    const res = await app.request('/v1/queries/lead.list', {
+      method: 'POST',
+      headers: { ...operator, 'X-Account': 'missing@ejemplo.test' },
+      body: '{}',
+    });
+    expect(res.status).toBe(404);
+    expect(await res.json()).toEqual({ error: 'account_not_found' });
+  });
+
+  it('rejects a wrong operator key with 401', async () => {
+    const res = await app.request('/v1/commands/account.create', {
+      method: 'POST',
+      headers: { ...json, Authorization: 'Bearer operator-secreX' },
+      body: JSON.stringify({ ...accountInput, email: 'nadie@ejemplo.test' }),
+    });
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: 'unauthorized' });
+  });
+
+  it('forbids an operator without X-Account from account-scoped queries', async () => {
+    const res = await app.request('/v1/queries/lead.list', {
+      method: 'POST',
+      headers: operator,
+      body: '{}',
+    });
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: 'forbidden' });
+  });
+
+  it('rejects the operator key on the MCP endpoint', async () => {
+    const res = await app.request(MCP_PATH, {
+      method: 'POST',
+      headers: { ...json, Accept: 'application/json, text/event-stream', Authorization: `Bearer ${OPERATOR_KEY}` },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+    });
+    expect(res.status).toBe(401);
+    expect(await res.json()).toEqual({ error: 'unauthorized' });
+  });
+
+  it('treats any non-tmr bearer as unauthorized when no operator key is configured', async () => {
+    const noOperator = createApp({ db });
+    for (const authorization of ['Bearer operator-secret', 'Bearer bad-key', 'Bearer tmr_missing']) {
+      const res = await noOperator.request('/v1/commands/account.create', {
+        method: 'POST',
+        headers: { ...json, Authorization: authorization },
+        body: JSON.stringify({ ...accountInput, email: 'nadie@ejemplo.test' }),
+      });
+      expect(res.status).toBe(401);
+      expect(await res.json()).toEqual({ error: 'unauthorized' });
+    }
+  });
+
+  it('returns 409 conflict when account.create repeats an email', async () => {
+    const body = JSON.stringify({ ...accountInput, email: 'duplicada@ejemplo.test' });
+    expect((await app.request('/v1/commands/account.create', {
+      method: 'POST', headers: operator, body,
+    })).status).toBe(200);
+
+    const second = await app.request('/v1/commands/account.create', {
+      method: 'POST', headers: operator, body,
+    });
+    expect(second.status).toBe(409);
+    expect(await second.json()).toEqual({ error: 'conflict', reason: 'account_exists' });
   });
 
   it('authenticates scoped commands with the key and rejects missing or bad keys', async () => {
-    const key = (await signup()).api_key;
+    const key = (await createTestAccount(db)).apiKey;
     const headers = { ...json, Authorization: `Bearer ${key}` };
     const body = JSON.stringify({ name: 'ops', scopes: ['leads:read'] });
 
@@ -129,7 +184,7 @@ describe('api app', () => {
   });
 
   it('creates one lead for repeated lead.ingest calls with the same phone', async () => {
-    const key = (await signup()).api_key;
+    const key = (await createTestAccount(db)).apiKey;
     const headers = { ...json, Authorization: `Bearer ${key}` };
     const body = JSON.stringify({
       name: 'Ana',
@@ -148,7 +203,7 @@ describe('api app', () => {
   });
 
   it('rejects a generated command route when the key lacks the scope', async () => {
-    const { api_key: ownerKey } = await signup();
+    const { apiKey: ownerKey } = await createTestAccount(db);
     const ownerHeaders = { ...json, Authorization: `Bearer ${ownerKey}` };
 
     const issued = await app.request('/v1/commands/apikey.issue', {
@@ -169,7 +224,7 @@ describe('api app', () => {
   });
 
   it('gives csv_file.upload the CSV body limit, not the default one', async () => {
-    const key = (await signup()).api_key;
+    const key = (await createTestAccount(db)).apiKey;
     const headers = { ...json, Authorization: `Bearer ${key}` };
     // Over the 1 MB default, under the 6 MB CSV ceiling: only the route's own limit passes it.
     const res = await app.request('/v1/commands/csv_file.upload', {
@@ -193,30 +248,8 @@ describe('api app', () => {
     }
   });
 
-  it('returns 400 invalid_code for a wrong code', async () => {
-    expect((await otpRequest()).status).toBe(200);
-    const code = await otpCode();
-    const wrong = code === '000000' ? '111111' : '000000';
-
-    const res = await otpVerify({ email: EMAIL, code: wrong, account });
-
-    expect(res.status).toBe(400);
-    expect(await res.json()).toEqual({ error: 'invalid_code' });
-  });
-
-  it('returns 422 when a new user verifies without an account', async () => {
-    await executeCommand(db, 'waitlist.join', { email: EMAIL }, systemCtx);
-    expect((await otpRequest()).status).toBe(200);
-    const code = await otpCode();
-
-    const res = await otpVerify({ email: EMAIL, code });
-
-    expect(res.status).toBe(422);
-    expect(await res.json()).toEqual({ error: 'account_required' });
-  });
-
   it('refuses to replay a one-time secret for the same Idempotency-Key', async () => {
-    const key = (await signup()).api_key;
+    const key = (await createTestAccount(db)).apiKey;
     const headers = {
       ...json,
       Authorization: `Bearer ${key}`,
@@ -246,35 +279,8 @@ describe('api app', () => {
     expect(tooLong.status).toBe(400);
   });
 
-  it('does not let spoofed x-forwarded-for values bypass the public rate limit', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2026-03-02T10:00:05Z'));
-    const body = JSON.stringify({ email: EMAIL });
-    const send = (forwarded: string, remoteAddress = '203.0.113.9') =>
-      app.request(
-        '/v1/commands/auth.otp_request',
-        {
-          method: 'POST',
-          headers: { ...json, 'x-forwarded-for': forwarded },
-          body,
-        },
-        { incoming: { socket: { remoteAddress } } },
-      );
-
-    for (let i = 0; i < 10; i += 1) {
-      expect((await send(`198.51.100.${i}`)).status).toBe(200);
-    }
-
-    const limited = await send('203.0.113.10');
-    expect(limited.status).toBe(429);
-    expect(await limited.json()).toEqual({ error: 'rate_limited' });
-
-    const otherSocket = await send('203.0.113.10', '203.0.113.11');
-    expect(otherSocket.status).toBe(200);
-  });
-
   it('rejects a key without the required scope and a revoked key', async () => {
-    const ownerKey = (await signup()).api_key;
+    const ownerKey = (await createTestAccount(db)).apiKey;
     const ownerHeaders = { ...json, Authorization: `Bearer ${ownerKey}` };
     const issued = await app.request('/v1/commands/apikey.issue', {
       method: 'POST',
@@ -308,70 +314,13 @@ describe('api app', () => {
     expect(await afterRevoke.json()).toEqual({ error: 'unauthorized' });
   });
 
-  it('cannot reach a scoped command through a public route', async () => {
-    for (const path of [
-      '/v1/commands/auth.otp_request/../apikey.issue',
-      '/v1/commands/auth.otp_request/%2e%2e/apikey.issue',
-    ]) {
-      const res = await app.request(path, {
-        method: 'POST',
-        headers: json,
-        body: JSON.stringify({ email: EMAIL, name: 'ops', scopes: ['apikeys:write'] }),
-      });
-      expect([401, 404]).toContain(res.status);
-    }
-
-    const res = await app.request('/v1/commands/auth.otp_request', {
-      method: 'POST',
-      headers: json,
-      body: JSON.stringify({
-        email: EMAIL,
-        command: 'apikey.issue',
-        name: 'ops',
-        scopes: ['apikeys:write'],
-      }),
-    });
-    expect(res.status).toBe(200);
-    expect(await res.json()).toEqual({ ok: true });
-    expect((await db.select().from(schema.apiKeys)).length).toBe(0);
-    expect((await db.select().from(outbox)).map((row) => row.type)).toEqual([
-      'temari.auth.otp_requested.v1',
-    ]);
-  });
-
-  it('rate limits by socket address when x-forwarded-for is absent', async () => {
-    vi.useFakeTimers({ toFake: ['Date'] });
-    vi.setSystemTime(new Date('2026-03-02T10:00:05Z'));
-    const send = (remoteAddress: string) =>
-      app.request(
-        '/v1/commands/auth.otp_request',
-        { method: 'POST', headers: json, body: JSON.stringify({ email: EMAIL }) },
-        { incoming: { socket: { remoteAddress } } },
-      );
-
-    for (let i = 0; i < 10; i += 1) {
-      expect((await send('198.51.100.20')).status).toBe(200);
-    }
-    const limited = await send('198.51.100.20');
-    expect(limited.status).toBe(429);
-    expect(await limited.json()).toEqual({ error: 'rate_limited' });
-
-    const other = await send('198.51.100.21');
-    expect(other.status).toBe(200);
-  });
-
-  it('returns 404 for the removed account.create route', async () => {
-    const res = await app.request('/v1/commands/account.create', {
-      method: 'POST',
-      headers: { ...json, Authorization: 'Bearer tmr_anything' },
-      body: JSON.stringify(account),
-    });
-
-    expect(res.status).toBe(404);
-  });
-
   it('returns 400 with issues for an invalid body', async () => {
-    const res = await otpRequest('not-an-email');
+    const key = (await createTestAccount(db)).apiKey;
+    const res = await app.request('/v1/commands/lead.ingest', {
+      method: 'POST',
+      headers: { ...json, Authorization: `Bearer ${key}` },
+      body: JSON.stringify({ name: 'Ana', contacts: [], source: 'not-a-source' }),
+    });
     const body = (await res.json()) as { error?: string; issues?: unknown[] };
 
     expect(res.status).toBe(400);
@@ -380,8 +329,7 @@ describe('api app', () => {
   });
 
   it('returns a specific reason for an invalid webhook event type', async () => {
-    vi.stubEnv('SECRETS_KEY', `${'a'.repeat(43)}=`);
-    const key = (await signup()).api_key;
+    const key = (await createTestAccount(db)).apiKey;
     const res = await app.request('/v1/commands/webhook.create', {
       method: 'POST',
       headers: { ...json, Authorization: `Bearer ${key}` },
@@ -400,8 +348,7 @@ describe('api app', () => {
   });
 
   it('returns a specific reason for a blocked webhook URL', async () => {
-    vi.stubEnv('SECRETS_KEY', `${'a'.repeat(43)}=`);
-    const key = (await signup()).api_key;
+    const key = (await createTestAccount(db)).apiKey;
     const res = await app.request('/v1/commands/webhook.create', {
       method: 'POST',
       headers: { ...json, Authorization: `Bearer ${key}` },
@@ -420,8 +367,7 @@ describe('api app', () => {
   });
 
   it('returns a specific reason when the active webhook limit is reached', async () => {
-    vi.stubEnv('SECRETS_KEY', `${'a'.repeat(43)}=`);
-    const key = (await signup()).api_key;
+    const key = (await createTestAccount(db)).apiKey;
     const headers = { ...json, Authorization: `Bearer ${key}` };
     const create = (url: string) => app.request('/v1/commands/webhook.create', {
       method: 'POST',
@@ -446,8 +392,7 @@ describe('api app', () => {
   });
 
   it('returns a specific reason when an appointment is booked too soon', async () => {
-    vi.stubEnv('SECRETS_KEY', `${'a'.repeat(43)}=`);
-    const { api_key: key, user_id: userId } = await signup();
+    const { apiKey: key } = await createTestAccount(db);
     const headers = { ...json, Authorization: `Bearer ${key}` };
     const ingested = await app.request('/v1/commands/lead.ingest', {
       method: 'POST',
@@ -467,7 +412,6 @@ describe('api app', () => {
       headers,
       body: JSON.stringify({
         lead_id: lead.lead_id,
-        user_id: userId,
         starts_at: startsAt,
       }),
     });
@@ -481,8 +425,7 @@ describe('api app', () => {
   });
 
   it('returns a specific reason when an MCP server name is already configured', async () => {
-    vi.stubEnv('SECRETS_KEY', `${'a'.repeat(43)}=`);
-    const key = (await signup()).api_key;
+    const key = (await createTestAccount(db)).apiKey;
     const headers = { ...json, Authorization: `Bearer ${key}` };
     const create = () => app.request('/v1/commands/mcp_server.create', {
       method: 'POST',
@@ -505,8 +448,7 @@ describe('api app', () => {
   });
 
   it('returns a specific reason when the MCP server limit is reached', async () => {
-    vi.stubEnv('SECRETS_KEY', `${'a'.repeat(43)}=`);
-    const key = (await signup()).api_key;
+    const key = (await createTestAccount(db)).apiKey;
     const headers = { ...json, Authorization: `Bearer ${key}` };
     const create = (name: string) => app.request('/v1/commands/mcp_server.create', {
       method: 'POST',
@@ -532,9 +474,9 @@ describe('api app', () => {
 
   it('returns 400 with a fixed issue for malformed or empty JSON bodies', async () => {
     for (const body of ['{"email":', '']) {
-      const res = await app.request('/v1/commands/auth.otp_request', {
+      const res = await app.request('/v1/commands/account.create', {
         method: 'POST',
-        headers: json,
+        headers: operator,
         body,
       });
 
@@ -547,10 +489,10 @@ describe('api app', () => {
   });
 
   it('returns 415 for an unsupported Content-Type', async () => {
-    const res = await app.request('/v1/commands/auth.otp_request', {
+    const res = await app.request('/v1/commands/account.create', {
       method: 'POST',
-      headers: { 'Content-Type': 'text/plain' },
-      body: JSON.stringify({ email: EMAIL }),
+      headers: { 'Content-Type': 'text/plain', Authorization: `Bearer ${OPERATOR_KEY}` },
+      body: JSON.stringify({ ...accountInput, email: 'nadie@ejemplo.test' }),
     });
 
     expect(res.status).toBe(415);
@@ -576,33 +518,14 @@ describe('api app', () => {
         expect(doc.paths).not.toHaveProperty(path);
       } else {
         expect(doc.paths).toHaveProperty(path);
+        expect(doc.paths?.[path]?.post?.security).toEqual([{ bearerAuth: [] }]);
+        for (const status of ['200', '400', '401', '403', '404', '409', '500']) {
+          expect(doc.paths?.[path]?.post?.responses?.[status]).toBeDefined();
+        }
       }
     }
-    expect(doc.paths?.['/v1/commands/apikey.issue']?.post?.security).toEqual([{ bearerAuth: [] }]);
-    expect(doc.paths?.['/v1/commands/auth.otp_request']?.post?.security).toBeUndefined();
-    expect(doc.paths?.['/v1/commands/auth.otp_request']?.post?.responses).toHaveProperty('429');
-    expect(doc.paths?.['/v1/commands/auth.otp_verify']?.post?.responses).toHaveProperty('422');
-    expect(doc.paths?.['/v1/commands/apikey.issue']?.post?.responses).toHaveProperty('401');
-    expect(doc.paths).not.toHaveProperty('/v1/commands/waitlist.approve');
-  });
-
-  describe('error descriptions in OpenAPI', () => {
-    type OpenApi = {
-      paths: Record<string, {
-        post: { responses: Record<string, { description?: string }> };
-      }>;
-    };
-
-    it('gives each command route its own error response descriptions', async () => {
-      const doc = (await (await app.request('/openapi.json')).json()) as OpenApi;
-
-      expect(doc.paths['/v1/commands/auth.otp_verify']?.post.responses['422']?.description)
-        .toBe('Account required');
-      expect(doc.paths['/v1/commands/auth.otp_verify']?.post.responses['409']?.description)
-        .toBe('Account choice required');
-      expect(doc.paths['/v1/commands/webhook.create']?.post.responses['422'])
-        .toBeUndefined();
-    });
+    expect(doc.paths).not.toHaveProperty('/v1/commands/auth.otp_request');
+    expect(doc.paths).not.toHaveProperty('/v1/commands/waitlist.join');
   });
 
   it('reports a database failure on /health without leaking details', async () => {
@@ -613,6 +536,7 @@ describe('api app', () => {
           throw new Error('secret-db-detail');
         },
       }),
+      operatorKey: OPERATOR_KEY,
     });
 
     const res = await failingApp.request('/health');
@@ -630,12 +554,13 @@ describe('api app', () => {
           throw new Error('secret-command-detail');
         },
       }),
+      operatorKey: OPERATOR_KEY,
     });
 
-    const res = await failingApp.request('/v1/commands/auth.otp_request', {
+    const res = await failingApp.request('/v1/commands/account.create', {
       method: 'POST',
-      headers: json,
-      body: JSON.stringify({ email: EMAIL }),
+      headers: operator,
+      body: JSON.stringify({ ...accountInput, email: 'nadie@ejemplo.test' }),
     });
     const text = await res.text();
     expect(res.status).toBe(500);
@@ -648,13 +573,12 @@ describe('api app', () => {
       { code: 'unknown_command', status: 404, error: 'unknown_command' },
       { code: 'forbidden', status: 403, error: 'forbidden' },
       { code: 'invalid_input', status: 400, error: 'invalid_input' },
-      { code: 'invalid_code', status: 400, error: 'invalid_code' },
-      { code: 'account_required', status: 422, error: 'account_required' },
-      { code: 'account_choice_required', status: 409, error: 'account_choice_required' },
       { code: 'idempotency_conflict', status: 409, error: 'idempotency_conflict' },
+      { code: 'not_found', status: 404, error: 'not_found' },
     ] as const;
 
     for (const c of cases) {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       const failingApp = createApp({
         db: stubDb({
           transaction: async () => {
@@ -663,12 +587,13 @@ describe('api app', () => {
             ]);
           },
         }),
+        operatorKey: OPERATOR_KEY,
       });
 
-      const res = await failingApp.request('/v1/commands/auth.otp_request', {
+      const res = await failingApp.request('/v1/commands/account.create', {
         method: 'POST',
-        headers: json,
-        body: JSON.stringify({ email: EMAIL }),
+        headers: operator,
+        body: JSON.stringify({ ...accountInput, email: 'nadie@ejemplo.test' }),
       });
       const text = await res.text();
       const body = JSON.parse(text) as { error?: string; issues?: unknown[] };

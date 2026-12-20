@@ -137,7 +137,8 @@ let db: Db;
 beforeEach(async () => {
   db = await createTestDb();
   await db.insert(schema.accounts).values({
-    id: ACCOUNT, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+    id: ACCOUNT, email: 'test-broker@example.test', name: 'Test broker',
+    country: 'MX', timezone: 'America/Mexico_City',
   });
 });
 

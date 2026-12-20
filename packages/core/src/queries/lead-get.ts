@@ -10,25 +10,17 @@ function asRecord(value: unknown): Record<string, unknown> | null {
     : null;
 }
 
-function propertyRef(value: unknown): string | null {
-  const attributes = asRecord(value) ?? {};
-  for (const key of ['property_ref', 'property_id']) {
-    if (typeof attributes[key] === 'string') return attributes[key] as string;
-  }
-  return null;
-}
-
 export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
   const parsed = leadGet.input.parse(input);
   let leadId = parsed.lead_id;
-  if (parsed.external) {
+  if (parsed.ref_source !== undefined && parsed.ref_id !== undefined) {
     const [ref] = await tx
       .select({ leadId: leadExternalRefs.leadId })
       .from(leadExternalRefs)
       .where(and(
         eq(leadExternalRefs.accountId, ctx.accountId),
-        eq(leadExternalRefs.source, parsed.external.source),
-        eq(leadExternalRefs.externalId, parsed.external.external_id),
+        eq(leadExternalRefs.source, parsed.ref_source),
+        eq(leadExternalRefs.externalId, parsed.ref_id),
       ))
       .limit(1);
     if (!ref) throw new CommandError('not_found', 'lead not found');
@@ -36,13 +28,17 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
   }
   if (!leadId) throw new CommandError('not_found', 'lead not found');
 
+  const includeMetadata = parsed.include_metadata === true;
   const [lead] = await tx
     .select({
       id: leads.id,
       name: leads.name,
       stage: leads.stage,
       assistantState: leads.assistantState,
-      attributes: leads.attributes,
+      qualification: leads.qualification,
+      metadata: leads.metadata,
+      refSource: leads.refSource,
+      refId: leads.refId,
       optOutRequested: sql<boolean>`exists (
         select 1 from "conversations" c
         where c.account_id = leads.account_id and c.lead_id = leads.id
@@ -74,6 +70,7 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
     tx.select({
       source: leadExternalRefs.source,
       externalId: leadExternalRefs.externalId,
+      createdAt: leadExternalRefs.createdAt,
     })
       .from(leadExternalRefs)
       .where(and(
@@ -84,7 +81,9 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
     tx.select({
       id: leadInquiries.id,
       source: leadInquiries.source,
-      attributes: leadInquiries.attributes,
+      refSource: leadInquiries.refSource,
+      refId: leadInquiries.refId,
+      metadata: leadInquiries.metadata,
       createdAt: leadInquiries.createdAt,
     })
       .from(leadInquiries)
@@ -100,7 +99,8 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
       startsAt: activities.startsAt,
       endsAt: activities.endsAt,
       note: activities.note,
-      userId: activities.userId,
+      refSource: activities.refSource,
+      refId: activities.refId,
     })
       .from(activities)
       .where(and(
@@ -113,7 +113,6 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
       .orderBy(asc(activities.startsAt), asc(activities.id)),
   ]);
 
-  const attributes = asRecord(lead.attributes) ?? {};
   return {
     id: lead.id,
     name: lead.name,
@@ -122,6 +121,9 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
     opt_out_requested: lead.optOutRequested,
     primary_phone: contacts.find((contact) => contact.kind === 'phone' && contact.isPrimary)?.value ?? null,
     primary_email: contacts.find((contact) => contact.kind === 'email' && contact.isPrimary)?.value ?? null,
+    ref_source: lead.refSource,
+    ref_id: lead.refId,
+    ...(includeMetadata ? { metadata: lead.metadata } : {}),
     created_at: lead.createdAt.toISOString(),
     updated_at: lead.updatedAt.toISOString(),
     contacts: contacts.map((contact) => ({
@@ -133,15 +135,18 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
       created_at: contact.createdAt.toISOString(),
     })),
     external_refs: externalRefs.map((ref) => ({
-      source: ref.source,
-      external_id: ref.externalId,
+      ref_source: ref.source,
+      ref_id: ref.externalId,
+      created_at: ref.createdAt.toISOString(),
     })),
-    qualification: asRecord(attributes.qualification),
+    qualification: asRecord(lead.qualification),
     inquiries: inquiries.map((inquiry) => ({
       id: inquiry.id,
       source: inquiry.source,
+      ref_source: inquiry.refSource,
+      ref_id: inquiry.refId,
+      ...(includeMetadata ? { metadata: inquiry.metadata } : {}),
       created_at: inquiry.createdAt.toISOString(),
-      property_ref: propertyRef(inquiry.attributes),
     })),
     appointments: appointments.map((appointment) => ({
       id: appointment.id,
@@ -149,7 +154,8 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
       starts_at: appointment.startsAt.toISOString(),
       ends_at: appointment.endsAt?.toISOString() ?? null,
       note: appointment.note,
-      user_id: appointment.userId,
+      ref_source: appointment.refSource,
+      ref_id: appointment.refId,
     })),
   };
 };

@@ -13,8 +13,8 @@ describe('hasActiveWebhookSubscription', () => {
   beforeEach(async () => {
     db = await createTestDb();
     await db.insert(accounts).values([
-      { id: accountA, name: 'A', country: 'MX', timezone: 'America/Mexico_City' },
-      { id: accountB, name: 'B', country: 'MX', timezone: 'America/Mexico_City' },
+      { id: accountA, email: 'a@example.test', name: 'A', country: 'MX', timezone: 'America/Mexico_City' },
+      { id: accountB, email: 'b@example.test', name: 'B', country: 'MX', timezone: 'America/Mexico_City' },
     ]);
   }, 30_000);
 

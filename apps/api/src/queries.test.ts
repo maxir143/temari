@@ -1,16 +1,12 @@
-import { authOtpRequestedV1, queries } from '@temari/contracts';
-import { executeCommand, type Db } from '@temari/core';
-import { outbox, schema } from '@temari/core/testing';;
-import { createTestDb } from '@temari/core/testing';
+import { CANONICAL_PROPERTY_KINDS, LIMITS, queries } from '@temari/contracts';
+import { type Db } from '@temari/core';
+import { createTestAccount, createTestDb } from '@temari/core/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from './app.ts';
 
 const json = { 'Content-Type': 'application/json' };
-const account = { name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City' };
 const email = 'ines.sevillanieto38@corpfolder.com';
-const systemCtx = { accountId: null, actor: { type: 'system', id: 'test_runner' }, correlationId: 'setup' } as const;
 
-type Signup = { api_key: string; account_id: string };
 type Issue = { api_key_id: string; api_key: string };
 type Lead = { lead_id: string };
 
@@ -24,18 +20,7 @@ describe('query routes', () => {
     db = await createTestDb();
     app = createApp({ db });
 
-    await executeCommand(db, 'waitlist.join', { email }, systemCtx);
-    expect((await app.request('/v1/commands/auth.otp_request', {
-      method: 'POST', headers: json, body: JSON.stringify({ email }),
-    })).status).toBe(200);
-    const events = await db.select().from(outbox);
-    const event = events.find((row) => row.type === 'temari.auth.otp_requested.v1');
-    const code = authOtpRequestedV1.data.parse(event?.envelope.data).code;
-    const verified = await app.request('/v1/commands/auth.otp_verify', {
-      method: 'POST', headers: json, body: JSON.stringify({ email, code, account }),
-    });
-    expect(verified.status).toBe(200);
-    key = ((await verified.json()) as Signup).api_key;
+    key = (await createTestAccount(db, { email })).apiKey;
 
     const ingested = await app.request('/v1/commands/lead.ingest', {
       method: 'POST',
@@ -44,7 +29,7 @@ describe('query routes', () => {
         name: 'Yolanda',
         contacts: [{ kind: 'phone', value: '+525512345678' }],
         source: 'api',
-      }),
+        }),
     });
     expect(ingested.status).toBe(200);
     leadId = ((await ingested.json()) as Lead).lead_id;
@@ -56,21 +41,6 @@ describe('query routes', () => {
       headers: apiKey ? { ...json, Authorization: `Bearer ${apiKey}` } : json,
       body: JSON.stringify(body),
     });
-
-  const signup = async (signupEmail: string, name: string): Promise<string> => {
-    await executeCommand(db, 'waitlist.join', { email: signupEmail }, systemCtx);
-    expect((await post('/v1/commands/auth.otp_request', { email: signupEmail })).status).toBe(200);
-    const events = await db.select().from(outbox);
-    const event = events.filter((row) => row.type === 'temari.auth.otp_requested.v1').at(-1);
-    const code = authOtpRequestedV1.data.parse(event?.envelope.data).code;
-    const verified = await post('/v1/commands/auth.otp_verify', {
-      email: signupEmail,
-      code,
-      account: { name, country: 'MX', timezone: 'America/Mexico_City' },
-    });
-    expect(verified.status).toBe(200);
-    return (await verified.json() as Signup).api_key;
-  };
 
   it('requires a bearer key on every generated query route', async () => {
     for (const name of Object.keys(queries)) {
@@ -86,6 +56,8 @@ describe('query routes', () => {
         'vocabulary.search': { text: 'baño' },
         'knowledge.search': { text: 'baño' },
         'csv_file.get': { file_id: leadId },
+        'metadata.get': { entity: 'lead', id: leadId },
+        'usage.summary': { from: '2026-12-01', to: '2026-12-02' },
       };
       const body = { ...(bodies[name] as Record<string, unknown> | undefined) };
       const res = await post(`/v1/queries/${name}`, body);
@@ -99,11 +71,10 @@ describe('query routes', () => {
     expect(me.status).toBe(200);
     const meBody = await me.json() as Record<string, unknown>;
     expect(meBody).toMatchObject({
-      account: { name: 'Test broker', country: 'MX' },
-      user: { email },
-      role: 'owner',
+      account: { email, name: 'Test broker', country: 'MX' },
+      scopes: expect.arrayContaining(['leads:read', 'leads:write', 'apikeys:write']),
     });
-    expect(Object.keys(meBody).sort()).toEqual(['account', 'role', 'scopes', 'user']);
+    expect(Object.keys(meBody).sort()).toEqual(['account', 'scopes']);
     expect(JSON.stringify(meBody)).not.toContain('tmr_');
 
     const list = await post('/v1/queries/lead.list', { limit: 10 }, key);
@@ -128,7 +99,8 @@ describe('query routes', () => {
 
   it('serves property queries in the canonical shape', async () => {
     const upserted = await post('/v1/commands/property.upsert', {
-      external: { source: 'csv', external_id: 'CSV-1' },
+      ref_source: 'csv',
+      ref_id: 'CSV-1',
       kind: 'unit',
       subtype: 'apartment',
       use: 'residential',
@@ -155,6 +127,15 @@ describe('query routes', () => {
     const list = await post('/v1/queries/property.list', { limit: 10 }, key);
     expect(list.status).toBe(200);
     expect(await list.json()).toMatchObject({ items: [{ id: propertyId, name: 'Depa Roma' }] });
+  });
+
+  it('serves reference.get with a key', async () => {
+    const res = await post('/v1/queries/reference.get', {}, key);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      limits: LIMITS,
+      property: { kinds: CANONICAL_PROPERTY_KINDS },
+    });
   });
 
   it('maps not_found to 404 and invalid input to 400', async () => {
@@ -196,7 +177,10 @@ describe('query routes', () => {
   });
 
   it('returns 404 for another account lead and hides it from list and messages', async () => {
-    const otherKey = await signup('claudio.santana16@corpfolder.com', 'Other broker');
+    const otherKey = (await createTestAccount(db, {
+      email: 'claudio.santana16@corpfolder.com',
+      name: 'Other broker',
+    })).apiKey;
     const ingested = await post('/v1/commands/lead.ingest', {
       name: 'B-SECRET-LEAD',
       contacts: [{ kind: 'email', value: 'b.secret@example.com' }],
@@ -232,11 +216,10 @@ describe('query routes', () => {
     expect(await res.json()).toEqual({ error: 'forbidden' });
   });
 
-  it('answers 403 on webhook.list for an agent-role key', async () => {
+  it('answers 403 on webhook.list for a key without webhooks:write', async () => {
     const issued = await post('/v1/commands/apikey.issue', { name: 'agent', scopes: ['leads:read'] }, key);
     expect(issued.status).toBe(200);
     const agentKey = ((await issued.json()) as Issue).api_key;
-    await db.update(schema.memberships).set({ role: 'agent' });
 
     const leadList = await post('/v1/queries/lead.list', {}, agentKey);
     expect(leadList.status).toBe(200);

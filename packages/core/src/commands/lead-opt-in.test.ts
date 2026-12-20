@@ -7,6 +7,7 @@ import {
   context,
   freshDb,
   seedLead,
+  operatorActor,
   userActor,
 } from '../conversations/test-support.ts';
 import type { Db } from '../db/client.ts';
@@ -29,7 +30,7 @@ async function stateOf(db: Db, leadId: string): Promise<string | undefined> {
 
 describe('lead.opt_in', () => {
   it.each([
-    ['user', userActor],
+    ['operator', operatorActor],
     ['api_key', apiKeyActor],
   ] as const)('restores active state and emits the reason for %s', async (_type, actor) => {
     const db = await freshDb();
@@ -42,7 +43,7 @@ describe('lead.opt_in', () => {
 
     expect(await stateOf(db, leadId)).toBe('active');
     expect(await eventsOf(db, 'temari.lead.opted_in.v1')).toEqual([
-      { lead_id: leadId, reason },
+      { lead_id: leadId, ref_source: null, ref_id: null, reason },
     ]);
   });
 

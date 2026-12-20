@@ -10,7 +10,7 @@ import {
 } from '@temari/contracts';
 import { z } from 'zod';
 
-type LeadInput = ReturnType<typeof leadIngest.input.parse>;
+type LeadInput = z.input<typeof leadIngest.input>;
 type Contact = LeadInput['contacts'][number];
 type PropertyInput = ReturnType<typeof propertyUpsert.input.parse>;
 
@@ -46,16 +46,16 @@ export function csvMapper(payload: unknown): LeadInput {
   }
   if (contacts.length === 0) throw new Error('sin teléfono ni correo');
 
-  const attributes: Record<string, unknown> = {};
+  const metadata: Record<string, string> = {};
   for (const header of mapping.attributes) {
-    if (Object.hasOwn(row, header)) attributes[header] = row[header];
+    if (Object.hasOwn(row, header)) metadata[header] = row[header]!;
   }
 
   return {
     ...(fullName ? { name: fullName } : {}),
     contacts,
     source: 'csv',
-    attributes,
+    metadata,
   };
 }
 
@@ -99,9 +99,10 @@ export function csvLeadMapper(payload: unknown): LeadInput {
   }
 
   const consent = record(values.consent);
+  const refId = textValue(values.ref_id);
   return {
     ...(textValue(values.name) ? { name: textValue(values.name) } : {}),
-    ...(textValue(values.source_ref) ? { source_ref: textValue(values.source_ref) } : {}),
+    ...(refId ? { ref_source: 'csv', ref_id: refId } : {}),
     ...(consent && Object.keys(consent).length > 0
       ? {
         consent: {
@@ -144,7 +145,7 @@ function numberValue(value: unknown): number | undefined {
 
 /** Property neutral shape: vendor status becomes the active flag and kind a core enum before upsert. */
 export function csvPropertyMapper(payload: unknown): PropertyInput {
-  const { values, row_index } = valuesPayloadSchema.parse(payload);
+  const { values } = valuesPayloadSchema.parse(payload);
 
   const [refusal] = csvRowRefusals('property', values);
   if (refusal) throw new Error(refusal);
@@ -228,18 +229,15 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
           : {}),
   };
 
-  const externalValues = record(values.external);
-  const externalId = textValue(externalValues?.external_id) ?? `csv:${row_index}`;
+  const refId = textValue(values.ref_id);
   // parse_bool produces a real boolean; it must reach the flag without going through textValue
   const activeRaw = values.active;
   const activeText = typeof activeRaw === 'boolean' ? undefined : textValue(activeRaw);
 
   return {
-    external: {
-      source: 'csv',
-      external_id: externalId,
-      observed_at: new Date().toISOString(),
-    },
+    observed_at: new Date().toISOString(),
+    observed_scope: 'detail',
+    ...(refId ? { ref_source: 'csv', ref_id: refId } : {}),
     kind,
     ...(subtype ? { subtype } : {}),
     ...(use ? { use } : {}),

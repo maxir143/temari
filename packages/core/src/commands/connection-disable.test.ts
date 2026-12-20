@@ -20,8 +20,8 @@ const owner = context(accountA, ['connections:write']);
 async function setup() {
   const db = await createTestDb();
   await db.insert(schema.accounts).values([
-    { id: accountA, name: 'A', country: 'MX', timezone: 'America/Mexico_City' },
-    { id: accountB, name: 'B', country: 'MX', timezone: 'America/Mexico_City' },
+    { id: accountA, email: 'a@example.test', name: 'A', country: 'MX', timezone: 'America/Mexico_City' },
+    { id: accountB, email: 'b@example.test', name: 'B', country: 'MX', timezone: 'America/Mexico_City' },
   ]);
   const [connection] = await db.insert(schema.connections).values({
     id: newId(),
@@ -80,20 +80,16 @@ describe('connection.disable', () => {
     expect(await status(db, connectionId)).toBe('active');
   });
 
-  it('forbids an agent key whose role has no connections:write', async () => {
+  it('forbids a key without connections:write', async () => {
     const { db, connectionId } = await setup();
-    const userId = newId();
     const rawKey = `tmr_test_${newId()}`;
-    await db.insert(schema.users).values({ id: userId, email: 'agente@example.com' });
-    await db.insert(schema.memberships).values({ accountId: accountA, userId, role: 'agent' });
     await db.insert(schema.apiKeys).values({
       id: newId(),
       accountId: accountA,
-      createdByUserId: userId,
-      name: 'Agent',
+      name: 'reader',
       prefix: rawKey.slice(0, 12),
       keyHash: sha256Hex(rawKey),
-      scopes: ['connections:write', 'leads:read'],
+      scopes: ['leads:read'],
     });
     const auth = await authenticateApiKey(db, rawKey);
     expect(auth?.scopes).not.toContain('connections:write');

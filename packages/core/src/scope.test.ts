@@ -29,6 +29,7 @@ describe('account scope', () => {
     for (const id of [accountA, accountB]) {
       await db.insert(accounts).values({
         id,
+        email: `${id}@example.test`,
         name: 'Test broker',
         country: 'MX',
         timezone: 'America/Mexico_City',

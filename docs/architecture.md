@@ -16,25 +16,25 @@ Terms are defined in `docs/glossary.md`. This doc sets out the system shape and 
 assistant ┘  (the assistant is just another actor)
 ```
 
-Any host plugs in through the API, MCP and signed webhooks; no host gets special code. V1 ships no vendor senders or receivers: the host owns the channel. Temari talks on `internal`, emits `temari.message.sent.v1` for the host to deliver and takes receipts through `message.delivery`. The conversation is Temari's own entity, one session per lead, and the assistant answers on it; a later SaaS layer adds vendor connectors as adapters over it and adds no agent logic. Lead and property intake is the CSV import and the public API commands, and OTP mail prints to the worker log. Outbound webhooks are Temari's own HMAC delivery, not a vendor channel. Dev-only fake senders (whatsapp, sms, email) remain in `adapters` with no credentials and no vendor HTTP.
+Any host plugs in through the API, MCP and signed webhooks; no host gets special code. V1 ships no vendor senders or receivers: the host owns the channel. Temari talks on `internal`, emits `temari.message.delivery_requested.v1` for the host to deliver and takes receipts through `message.delivery`, which emits `temari.message.sent.v1` / `temari.message.failed.v1`. The conversation is Temari's own entity, one session per lead, and the assistant answers on it; a later SaaS layer adds vendor connectors as adapters over it and adds no agent logic. Lead and property intake is the CSV import and the public API commands. Outbound webhooks are Temari's own HMAC delivery, not a vendor channel. Dev-only fake senders (whatsapp, sms, email) remain in `adapters` with no credentials and no vendor HTTP.
 
-Inbound a host calls `message.receive` on `internal` (optionally tagging the origin channel), or an adapted payload resolves the lead from the address and calls it; outbound an internal reply is stored `sent` on write, while an external-channel reply is stored `queued`, delivered by a worker subscriber on the `send:<connection_id>` lane through that channel's sender, and its receipt is written by `message.delivery`.
+Inbound a host calls `message.receive` on `internal` (optionally tagging the origin channel), or an adapted payload resolves the lead from the address and calls it. Outbound every reply is stored `queued`: `internal` emits `temari.message.delivery_requested.v1`, the host sends and calls `message.delivery`; an external-channel reply is delivered by a worker subscriber on the `send:<connection_id>` lane through that channel's sender and its receipt is written by `message.delivery`. Nothing counts as sent and no lead moves to `contacted` until `message.delivery` records `sent` or `delivered`.
 
-- **Apps:** `api` (HTTP, MCP and webhook receivers), `worker` (outbox drainer and schedules), `panel` (SPA), `landing` (static site).
+- **Apps:** `api` (HTTP, MCP and webhook receivers), `worker` (outbox drainer and schedules), `panel` (optional private dev helper SPA), `landing` (static site).
 - **Packages:** `core` (domain modules and commands), `contracts` (zod schemas for commands, queries and events; the only code panel and backend share), `adapters/*`.
 - **Decoupling:** the panel talks to the public API only. Anything the panel can do, an API key or MCP client can do too. Headless is proven by the panel itself.
 - **Worker wake-up:** an `outbox` insert notifies `temari_outbox`; the worker LISTENs and drains in parallel loops, and `POLL_MS` is the fallback for scheduled retries and lost notifications.
-- **The panel authenticates with an httpOnly session cookie trusted only with an allowlisted same-site Origin** — browser script cannot read a Bearer key, and a cross-site request must not ride the cookie; panel and API stay same-site.
+- **The panel is a private dev helper with no auth** — its Vite proxy injects the operator key server-side and the browser sends only `X-Account`; never expose it. Auth, sign-up and people are the host's layer.
 
 ## Core modules (deep: small interface, hidden side effects)
 
 | Module | Interface (examples) | Hides |
 | --- | --- | --- |
-| identity | `member.invite`, `apikey.issue` | roles, key ∩ creator rights, session handling |
+| identity | `account.create`, `apikey.issue` | operator bootstrap, scopes, key lifecycle, tenant scope |
 | leads | `lead.ingest`, `lead.trash`, `lead.discard`, `lead.reopen`, `lead.handoff`, `lead.opt_out`, `lead.opt_in` | dedup, guarded stage, assignment, assistant trigger |
 | deals (planned) | `deal.open`, `deal.advance`, `deal.lose` | stage rules, loss reason, activity creation |
 | activities | `appointment.book`, `appointment.cancel`, `availability.set`; `activity.schedule`, `activity.log`, `activity.complete` (planned) | reminders, calendar sync, notifications |
-| inventory | `property.upsert`, `property.merge`, `property.get`, `property.list`, `property.brief`, `property.search`, `project.upsert`, `project.get`, `project.list` | external-ref dedupe, parent and project rules, financials, catalog-checked specs, inheritance, labeled agent payloads with privacy applied, media/document/party side effects |
+| inventory | `property.upsert`, `property.get`, `property.list`, `property.brief`, `property.search`, `project.upsert`, `project.get`, `project.list` | ref dedupe, parent and project rules, financials, catalog-checked specs, inheritance, labeled agent payloads with privacy applied, media/document/party side effects |
 | vocabulary | `vocabulary.set`, `vocabulary.reset`, `vocabulary.get` | base dictionaries, account overrides, lookup |
 | conversations | `message.receive`, `message.reply`, `message.delivery`, `conversation.remember` | one session per lead, channel per message, opt-out gate, delivery state machine, session memory |
 | assistant | `assistant.run(lead)`, `assistant.ask(prompt, scope)` (planned) | prompts, model routing, tools, guardrails, evals |
@@ -58,6 +58,8 @@ An idempotency key is accepted on every command. Inbound webhooks derive it from
 
 Reads go through `executeQuery` in `core`, never raw from apps — one catalog, one scope check and one scoped transaction keep the panel, API and MCP clients on the same read path.
 
+- **Queries omit metadata unless `include_metadata: true`; `metadata.get` returns only `{ id, metadata }`; `metadata.set` patches it on any entity** — large host payloads travel only when asked.
+
 ## Event envelope (public contract)
 
 The envelope follows CloudEvents 1.0 field names, so consumers can use standard tooling:
@@ -79,6 +81,7 @@ The envelope follows CloudEvents 1.0 field names, so consumers can use standard 
 - Versioning: event types are additive. A breaking change publishes a new `.vN`, and both versions are emitted for one deprecation window.
 - Catalog: every event type has a zod schema in `contracts`. A webhook subscription cannot name a type that is not in the catalog.
 - Delivery: at least once. Consumers dedupe on `id`. Signing is HMAC-SHA256 over the raw body plus a timestamp.
+- **Every entity event carries `ref_source` and `ref_id`, null when absent, never metadata** — a host matches an event to its record without a query.
 
 ## Ingestion (raw first, map second)
 
@@ -94,12 +97,17 @@ The envelope follows CloudEvents 1.0 field names, so consumers can use standard 
 - **The model never authors IDs.** IDs come from tool results. Unknown facts produce "I'll confirm with an agent", never invented data.
 - **Triggers are events:** `message.received` → the assistant answers on the owned conversation; `lead.ingested` → first contact; `appointment.booked` → schedules the 24h and 2h visit reminders; internal `assistant.due` (scheduled through the outbox `available_at`) → deferred first contact, follow-up, `visit_reminder` or `rebook` (reminders ride `assistant.due`, not a separate `activity.due`).
 - **Everything is recorded:** prompts are versioned in the repo, model tokens are totalled per account per day with optional Langfuse traces for model and latency, and golden-conversation evals run in CI before any prompt or model change.
-- **On-demand mode (planned):** `assistant.ask` lets a user ask anything about their account. It runs with the user's rights, and writes need confirmation.
+- **On-demand mode (planned):** `assistant.ask` lets a caller ask anything about their account. It runs with the caller's rights, and writes need confirmation.
+- **The assistant context, property card and property brief never carry metadata or refs** — host data must not reach a lead.
 
 ## Data
 
 - Postgres is the only stateful dependency in phase 0–1. The queue is the outbox table, not a broker. PostGIS waits until map search exists.
 - Every tenant row has `account_id`. Access goes through one scoped transaction helper that sets `app.account_id`; RLS policies are the backstop: declared with `pgPolicy` in `schema.ts`, with `FORCE ROW LEVEL SECURITY`, grants and the role applied by `src/db/security*.sql` around every migrate. Tested: a query without scope fails ([RLS test](../../packages/core/src/conversations/rls.test.ts)).
+- **Leads, properties, projects, activities, messages and accounts carry `metadata`, `ref_source` and `ref_id`** — one integration shape for every host.
+- **`ref_source` and `ref_id` are set together or not at all** — half a ref cannot identify anything.
+- **A ref is unique per account and entity kind, except on leads** — a host id names one record; leads dedupe by contact point and keep every source in `lead_external_refs`.
+- **Metadata is any JSON object up to 16 KB serialized; a write merges shallowly: a sent key replaces, `null` deletes, an absent key stays** — partial updates and two hosts writing one entity must not wipe each other.
 - IDs: UUIDv7 in the DB; prefixed IDs (`lead_…`) only at the API edge if wanted. `text + CHECK` for editable taxonomies, enums for machine states, jsonb + zod for flexible attributes (property features).
 - Soft delete on commercial rows (planned). Migrations are forward-only and expand/contract. Schema changes must be backward compatible with the running build.
 
@@ -136,10 +144,10 @@ Each decision states the problem, the choice and what must stay aligned.
   - Keep aligned: `docker compose up` runs the whole system locally.
 - **D8. Queue lanes with a circuit breaker.**
   - Problem: one shared outbox retries each event alone; a vendor outage burns every event's 20 attempts, and the work then sits with no live event and no alert (axia needed orphan and zombie cleaners for the same reason).
-  - Choice: every outbox row may carry a lane (`ingest:<connection_id>`, `send:<connection_id>`, `webhook:<subscription_id>`). A lane opens after 5 consecutive retryable failures; its rows are not claimed while open, so they keep their attempts. After a cooldown (15 min, doubling per failed probe, max 6 h) one row per due lane with a claimable row is claimed as a probe; success closes the lane. A claim batch never exceeds its limit: probes come first and the regular claim only uses the remaining capacity; due lanes that did not fit stay open for a later batch. The lane records the probe's row id and lock time: only that row closes the lane or reopens it with a doubled cooldown, whether its failure is retryable or not. A regular row finishing on a non-closed lane changes nothing, and an ordinary non-retryable failure never counts toward opening a lane. A send whose outcome is unknown (the row stays `sending`) is acked but is never a success: it counts as a lane failure, so an ambiguous probe reopens the lane. A webhook delivery that fails with 429, 5xx, timeout or network error counts toward its lane; other 4xx do not. Public lane events carry no error text, and `outbox_lanes.last_error` keeps only a code such as `upstream 503`, else `error`. A claim re-derives lanes for null-lane queued rows, so old-build writes during cutover or a rollback still hit the breaker; a null-lane row of a laned type is never claimed before it has a lane. An account owner or admin can resume a lane at any time. Opening and closing emit public events and email the account's owners and admins.
+  - Choice: every outbox row may carry a lane (`ingest:<connection_id>`, `send:<connection_id>`, `webhook:<subscription_id>`). A lane opens after 5 consecutive retryable failures; its rows are not claimed while open, so they keep their attempts. After a cooldown (15 min, doubling per failed probe, max 6 h) one row per due lane with a claimable row is claimed as a probe; success closes the lane. A claim batch never exceeds its limit: probes come first and the regular claim only uses the remaining capacity; due lanes that did not fit stay open for a later batch. The lane records the probe's row id and lock time: only that row closes the lane or reopens it with a doubled cooldown, whether its failure is retryable or not. A regular row finishing on a non-closed lane changes nothing, and an ordinary non-retryable failure never counts toward opening a lane. A send whose outcome is unknown (the row stays `sending`) is acked but is never a success: it counts as a lane failure, so an ambiguous probe reopens the lane. A webhook delivery that fails with 429, 5xx, timeout or network error counts toward its lane; other 4xx do not. Public lane events carry no error text, and `outbox_lanes.last_error` keeps only a code such as `upstream 503`, else `error`. A claim re-derives lanes for null-lane queued rows, so old-build writes during cutover or a rollback still hit the breaker; a null-lane row of a laned type is never claimed before it has a lane. A caller with `connections:write` can resume a lane at any time. Opening emits a public event and emails the account email; closing emits a public event and only logs.
   - Keep aligned: `packages/core/src/outbox.ts` (claim/done/fail), `packages/core/src/commands/lane-resume.ts`, `packages/core/src/queries/lane-list.ts`, `apps/worker/src/lanes.ts` (probe and alert subscriber).
   - `outbox_lanes`, like `outbox`, has no RLS: the worker claims across accounts; `lane.list` and `lane.resume` filter by account in the scoped helper.
-- **D9. The user's own agent operates Temari through MCP, and the permanent key never transits the agent.**
-  - Problem: users run AI agents (Claude and similar) and want them to set up and operate the CRM end-to-end; credentials must survive a compromised or prompt-injected agent.
-  - Choice: an MCP endpoint on the API (`/v1/mcp`, Bearer key). Tools and resources are generated from `contracts` (D5). The user logs in on the panel, mints a single-use `setup` key (24h, no `apikeys:write`), and pastes one connect command into their agent. The agent runs deterministic first-time setup (`setup.start` served once, `setup.status` steps derived from real account state, persisted in the DB); the human then exchanges the setup key for a permanent key in the panel and pipes the new key into the agent's config themselves. Exchange keys are single use; the panel offers regeneration of either kind, clearly labeled temporary setup key vs permanent key.
-  - Keep aligned: MCP tool generation mirrors the command route loops in `apps/api` and reads `COMMAND_ACCESS` instead of duplicating it; a setup key can never call `apikey.setup_issue` or `apikey.exchange` (handler-checked, not scope-checked); exchange revokes and issues in one transaction and fails loudly.
+- **D9. The host's own agent operates Temari through MCP with an operator-issued key.**
+  - Problem: agents (Claude and similar) must set up and operate a CRM end-to-end, while key secrets must survive a compromised or prompt-injected session; a panel-based key exchange adds a browser surface and a second credential kind.
+  - Choice: an MCP endpoint on the API (`/v1/mcp`, `Authorization: Bearer tmr_...`) configured directly in the MCP client with a key issued by the operator over HTTP. There is no setup-key exchange: `setup.status` steps are derived from real account state, and the MCP guide and resources reference API commands only, never the panel. MCP never exposes `apikeys:write`, so a key secret never enters the LLM session; tool descriptions state the use case and when to call. The idempotency key is derived server-side from the key id, JSON-RPC request id, tool and canonical args.
+  - Keep aligned: MCP tool generation mirrors the command route loops in `apps/api` and reads `COMMAND_ACCESS` instead of duplicating it; `apps/api/src/mcp.ts` omits `apikeys:write` commands, derives the idempotency key and serves the API-only English guide and resources; contract descriptions drive OpenAPI and MCP descriptions (D5).

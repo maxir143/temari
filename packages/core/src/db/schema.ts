@@ -1,7 +1,8 @@
 import type {
   Actor, ConversationMeta, CsvFileTestSummary, CsvMapping, EventEnvelope, MessageMeta,
-  PropertyMetadata, SecretMetadata,
+  SecretMetadata, qualificationFields,
 } from '@temari/contracts';
+import type { z } from 'zod';
 import { sql } from 'drizzle-orm';
 import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import {
@@ -36,14 +37,26 @@ const tenantIsolation = () => {
 
 export const accounts = pgTable('accounts', {
   id: uuid('id').primaryKey(),
+  email: text('email').notNull().unique(),
   name: text('name').notNull(),
   country: text('country').notNull(),
   timezone: text('timezone').notNull(),
+  firstContact: text('first_contact').$type<'auto' | 'off'>().notNull().default('off'),
+  leadRefPolicy: text('lead_ref_policy').$type<'first' | 'latest'>().notNull().default('first'),
+  visitCapacity: integer('visit_capacity').notNull().default(1),
   assistantRrCursor: integer('assistant_rr_cursor').notNull().default(0),
+  metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+  refSource: text('ref_source'),
+  refId: text('ref_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check('accounts_country_check', sql`${t.country} in ('MX', 'ES')`),
+  check('accounts_first_contact_check', sql`${t.firstContact} in ('auto', 'off')`),
+  check('accounts_lead_ref_policy_check', sql`${t.leadRefPolicy} in ('first', 'latest')`),
+  check('accounts_visit_capacity_check', sql`${t.visitCapacity} between 1 and 50`),
+  check('accounts_ref_pair_check', sql`(${t.refSource} is null) = (${t.refId} is null)`),
+  unique('accounts_ref_key').on(t.refSource, t.refId),
 ]);
 
 /** One versioned set of assistant knobs per account; immutable except by overwrite. */
@@ -130,10 +143,15 @@ export const projects = pgTable('projects', {
   name: text('name').notNull(),
   description: text('description'),
   developerName: text('developer_name'),
+  metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+  refSource: text('ref_source'),
+  refId: text('ref_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   tenantIsolation(),
+  check('projects_ref_pair_check', sql`(${t.refSource} is null) = (${t.refId} is null)`),
+  unique('projects_account_ref_key').on(t.accountId, t.refSource, t.refId),
   index('projects_account_id_idx').on(t.accountId),
 ]);
 
@@ -171,44 +189,11 @@ export const knowledgeNotes = pgTable('knowledge_notes', {
   index('knowledge_notes_account_updated_at_idx').on(t.accountId, t.updatedAt),
 ]);
 
-export const users = pgTable('users', {
-  id: uuid('id').primaryKey(),
-  email: text('email').notNull().unique(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
-
-export const waitlistEntries = pgTable('waitlist_entries', {
-  id: uuid('id').primaryKey(),
-  email: text('email').notNull().unique(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
-
-export const memberships = pgTable(
-  'memberships',
-  {
-    accountId: uuid('account_id')
-      .notNull()
-      .references(() => accounts.id),
-    userId: uuid('user_id')
-      .notNull()
-      .references(() => users.id),
-    role: text('role').notNull(),
-    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-    primaryKey({ columns: [t.accountId, t.userId] }),
-    check('memberships_role_check', sql`${t.role} in ('owner', 'admin', 'agent')`),
-  ],
-);
-
 export const agentAvailability = pgTable('agent_availability', {
   id: uuid('id').primaryKey(),
   accountId: uuid('account_id')
     .notNull()
     .references(() => accounts.id),
-  userId: uuid('user_id')
-    .notNull()
-    .references(() => users.id),
   weekday: smallint('weekday').notNull(),
   startMinute: integer('start_minute').notNull(),
   endMinute: integer('end_minute').notNull(),
@@ -220,8 +205,8 @@ export const agentAvailability = pgTable('agent_availability', {
   check('agent_availability_start_minute_check', sql`${t.startMinute} between 0 and 1440`),
   check('agent_availability_end_minute_check', sql`${t.endMinute} between 0 and 1440`),
   check('agent_availability_range_check', sql`${t.startMinute} < ${t.endMinute}`),
-  unique('agent_availability_account_user_weekday_start_key').on(
-    t.accountId, t.userId, t.weekday, t.startMinute,
+  unique('agent_availability_account_weekday_start_key').on(
+    t.accountId, t.weekday, t.startMinute,
   ),
 ]);
 
@@ -230,49 +215,13 @@ export const apiKeys = pgTable('api_keys', {
   accountId: uuid('account_id')
     .notNull()
     .references(() => accounts.id),
-  createdByUserId: uuid('created_by_user_id')
-    .notNull()
-    .references(() => users.id),
   name: text('name').notNull(),
   prefix: text('prefix').notNull(),
   keyHash: text('key_hash').notNull().unique(),
   scopes: text('scopes').array().notNull(),
-  // `setup` keys are disposable agent bootstrap keys: 24h, exchanged by a human.
-  kind: text('kind').notNull().default('permanent'),
   lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
   expiresAt: timestamp('expires_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [
-  check('api_keys_kind_check', sql`${t.kind} in ('permanent', 'setup')`),
-]);
-
-/** One row per account: when the agent guide started and when the setup key was exchanged. */
-export const setupState = pgTable('setup_state', {
-  accountId: uuid('account_id').primaryKey().references(() => accounts.id),
-  guideStartedAt: timestamp('guide_started_at', { withTimezone: true }).notNull(),
-  exchangedAt: timestamp('exchanged_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-}, () => [tenantIsolation()]);
-
-export const otpCodes = pgTable(
-  'otp_codes',
-  {
-    id: uuid('id').primaryKey(),
-    email: text('email').notNull(),
-    codeHash: text('code_hash').notNull(),
-    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-    attempts: integer('attempts').notNull().default(0),
-    consumedAt: timestamp('consumed_at', { withTimezone: true }),
-    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [index('otp_codes_email_created_at_idx').on(t.email, t.createdAt)],
-);
-
-export const oauthNonces = pgTable('oauth_nonces', {
-  nonce: text('nonce').primaryKey(),
-  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -305,7 +254,10 @@ export const leads = pgTable('leads', {
   // Host context from ingestion (listing, price, URL); data for the assistant.
   context: text('context'),
   consent: jsonb('consent').notNull().default({}),
-  attributes: jsonb('attributes').notNull().default({}),
+  qualification: jsonb('qualification').$type<z.infer<typeof qualificationFields>>().notNull().default({}),
+  metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+  refSource: text('ref_source'),
+  refId: text('ref_id'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
@@ -315,6 +267,7 @@ export const leads = pgTable('leads', {
     'leads_assistant_state_check',
     sql`${t.assistantState} in ('active', 'paused', 'handoff', 'opted_out')`,
   ),
+  check('leads_ref_pair_check', sql`(${t.refSource} is null) = (${t.refId} is null)`),
   index('leads_account_updated_id_idx').on(t.accountId, t.updatedAt, t.id),
   index('leads_name_trgm_idx').using('gin', sql`${t.name} gin_trgm_ops`),
 ]);
@@ -327,13 +280,15 @@ export const activities = pgTable('activities', {
   leadId: uuid('lead_id')
     .notNull()
     .references(() => leads.id),
-  userId: uuid('user_id').references(() => users.id),
   kind: text('kind').notNull(),
   status: text('status').notNull(),
   outcome: text('outcome'),
   startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
   endsAt: timestamp('ends_at', { withTimezone: true }),
   note: text('note'),
+  metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+  refSource: text('ref_source'),
+  refId: text('ref_id'),
   createdBy: jsonb('created_by').$type<Actor>().notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -347,7 +302,8 @@ export const activities = pgTable('activities', {
     sql`(${t.kind} <> 'appointment' or ${t.status} <> 'done' or ${t.outcome} is not null) and (${t.status} = 'done' or ${t.outcome} is null)`,
   ),
   check('activities_ends_at_check', sql`${t.endsAt} is null or ${t.endsAt} > ${t.startsAt}`),
-  index('activities_account_user_starts_at_idx').on(t.accountId, t.userId, t.startsAt),
+  check('activities_ref_pair_check', sql`(${t.refSource} is null) = (${t.refId} is null)`),
+  unique('activities_account_ref_key').on(t.accountId, t.refSource, t.refId),
 ]);
 
 // Per-account daily token totals, kept for future per-account limits. The day is UTC.
@@ -435,9 +391,10 @@ export const leadInquiries = pgTable(
       .notNull()
       .references(() => leads.id),
     source: text('source').notNull(),
-    sourceRef: text('source_ref'),
+    refSource: text('ref_source'),
+    refId: text('ref_id'),
     inboundRecordId: uuid('inbound_record_id'),
-    attributes: jsonb('attributes').notNull().default({}),
+    metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
     conflictLeadIds: uuid('conflict_lead_ids').array().notNull().default([]),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -565,8 +522,10 @@ export const messages = pgTable(
     body: text('body').notNull(),
     templateKey: text('template_key'),
     meta: jsonb('meta').$type<MessageMeta>().notNull().default({}),
+    metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+    refSource: text('ref_source'),
+    refId: text('ref_id'),
     status: text('status').notNull(),
-    transportMessageId: text('transport_message_id'),
     error: text('error'),
     sentBy: jsonb('sent_by').$type<Actor>().notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -583,11 +542,8 @@ export const messages = pgTable(
       'messages_status_check',
       sql`${t.status} in ('queued', 'sending', 'sent', 'delivered', 'read', 'failed', 'received')`,
     ),
-    unique('messages_conversation_transport_message_id_key').on(
-      t.conversationId,
-      t.channel,
-      t.transportMessageId,
-    ),
+    check('messages_ref_pair_check', sql`(${t.refSource} is null) = (${t.refId} is null)`),
+    unique('messages_account_ref_key').on(t.accountId, t.refSource, t.refId),
     index('messages_conversation_created_idx').on(t.conversationId, t.createdAt),
     // Thread search: substring match on the body, the pattern the lead search uses.
     index('messages_body_trgm_idx').using('gin', sql`${t.body} gin_trgm_ops`),
@@ -609,7 +565,7 @@ export const csvFiles = pgTable('csv_files', {
   duplicateCount: integer('duplicate_count').notNull().default(0),
   status: text('status').notNull().default('pending_mapping'),
   /** What a load does when a row's contact already belongs to a lead. */
-  duplicateStrategy: text('duplicate_strategy').notNull().default('merge'),
+  duplicateStrategy: text('duplicate_strategy').notNull().default('append'),
   /** The mapping this file was tested with; `csv_file.start` loads exactly this one. */
   mapping: jsonb('mapping').$type<CsvMapping>(),
   /** Gate before any load: untested until `csv_file.test` (or an auto-load) ran. */
@@ -630,7 +586,7 @@ export const csvFiles = pgTable('csv_files', {
   check('csv_files_test_state_check', sql`${t.testState} in ('untested', 'passed', 'failed')`),
   check(
     'csv_files_duplicate_strategy_check',
-    sql`${t.duplicateStrategy} in ('merge', 'fill_blanks', 'overwrite')`,
+    sql`${t.duplicateStrategy} in ('append', 'fill_blanks', 'overwrite')`,
   ),
   index('csv_files_account_updated_id_idx').on(t.accountId, t.updatedAt, t.id),
 ]);
@@ -742,8 +698,11 @@ export const properties = pgTable(
     deliveryDate: date('delivery_date'),
     deliveryDatePrecision: text('delivery_date_precision'),
     deliveryFinish: text('delivery_finish'),
-    metadata: jsonb('metadata').$type<PropertyMetadata>().notNull().default({}),
-    lastSourceUpdateAt: timestamp('last_source_update_at', { withTimezone: true }),
+    metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+    refSource: text('ref_source'),
+    refId: text('ref_id'),
+    detailObservedAt: timestamp('detail_observed_at', { withTimezone: true }),
+    lifecycleObservedAt: timestamp('lifecycle_observed_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -785,6 +744,8 @@ export const properties = pgTable(
       'properties_project_member_check',
       sql`${t.projectId} is null or (${t.parentId} is null and ${t.kind} <> 'unit')`,
     ),
+    check('properties_ref_pair_check', sql`(${t.refSource} is null) = (${t.refId} is null)`),
+    unique('properties_account_ref_key').on(t.accountId, t.refSource, t.refId),
     index('properties_account_active_idx').on(t.accountId, t.active),
     index('properties_parent_id_idx').on(t.parentId),
     index('properties_project_id_idx').on(t.projectId),
@@ -887,33 +848,6 @@ export const propertyCharges = pgTable(
     unique('property_charges_property_kind_operation_key')
       .on(t.propertyId, t.kind, t.operationType)
       .nullsNotDistinct(),
-  ],
-);
-
-export const propertyExternalRefs = pgTable(
-  'property_external_refs',
-  {
-    id: uuid('id').primaryKey(),
-    accountId: uuid('account_id').notNull().references(() => accounts.id),
-    propertyId: uuid('property_id').notNull().references(() => properties.id),
-    source: text('source').notNull(),
-    externalId: text('external_id').notNull(),
-    observedAt: timestamp('observed_at', { withTimezone: true }),
-    payloadHash: text('payload_hash'),
-    metadata: jsonb('metadata').$type<PropertyMetadata>().notNull().default({}),
-    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-    updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-  tenantIsolation(),
-    check(
-      'property_external_refs_source_check',
-      sql`${t.source} in ('manual', 'api', 'csv')`,
-    ),
-    unique('property_external_refs_account_source_external_key').on(
-      t.accountId, t.source, t.externalId,
-    ),
-    index('property_external_refs_property_id_idx').on(t.propertyId),
   ],
 );
 

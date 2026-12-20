@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { accountA, freshDb } from '../conversations/test-support.ts';
-import { propertyExternalRefs, properties } from '../db/schema.ts';
+import { properties } from '../db/schema.ts';
 import { createDefaultHandlers, executeCommand } from '../index.ts';
 import { decodeSecretsKey } from '../testing.ts';
 
@@ -27,11 +27,9 @@ describe('inbound property load', () => {
     const transformed = await executeCommand(db, 'inbound.transform', {
       inbound_record_id: accepted.inbound_record_id,
       property: {
-        external: {
-          source: 'csv',
-          external_id: 'EB-1',
-          observed_at: '2026-01-01T00:00:00Z',
-        },
+        ref_source: 'csv',
+        ref_id: 'EB-1',
+        observed_at: '2026-01-01T00:00:00Z',
         kind: 'unit',
         name: 'Departamento',
         active: true,
@@ -42,12 +40,10 @@ describe('inbound property load', () => {
     }, ctx, handlers) as { status: string; property_id?: string };
 
     const rows = await db.select().from(properties);
-    const refs = await db.select().from(propertyExternalRefs);
 
     expect(transformed).toEqual({ status: 'transformed' });
     expect(loaded.status).toBe('loaded');
     expect(loaded.property_id).toBe(rows[0]?.id);
-    expect(refs).toHaveLength(1);
-    expect(refs[0]?.externalId).toBe('EB-1');
+    expect(rows[0]).toMatchObject({ refSource: 'csv', refId: 'EB-1' });
   });
 });

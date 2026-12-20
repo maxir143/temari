@@ -129,8 +129,14 @@ describe('lead stage', () => {
     )).resolves.toEqual({ lead_id: leadId });
     expect(await stageOf(db, leadId)).toBe('new');
     expect(await stageChanges(db)).toEqual([
-      { lead_id: leadId, from: 'new', to: 'trash', reason: 'sin interés' },
-      { lead_id: leadId, from: 'trash', to: 'new' },
+      {
+        lead_id: leadId, ref_source: null, ref_id: null,
+        from: 'new', to: 'trash', reason: 'sin interés',
+      },
+      {
+        lead_id: leadId, ref_source: null, ref_id: null,
+        from: 'trash', to: 'new',
+      },
     ]);
   });
 
@@ -149,6 +155,38 @@ describe('lead stage', () => {
       db, 'lead.reopen', { lead_id: leadId }, context(accountA, userActor),
     )).rejects.toMatchObject({ code: 'invalid_input', message: 'lead not trashed or discarded' });
     expect(await stageChanges(db)).toHaveLength(2);
+  });
+
+  it('carries the lead ref on stage_changed and null refs for a lead ingested without one', async () => {
+    const withRef = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '+525512340001' }],
+      source: 'api',
+      ref_source: 'host-app',
+      ref_id: 'ref-stage',
+    }, context(accountA)) as { lead_id: string };
+    await executeCommand(
+      db, 'lead.trash', { lead_id: withRef.lead_id, reason: 'duplicado' },
+      context(accountA, userActor),
+    );
+
+    const withoutRef = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '+525512340002' }],
+      source: 'api',
+    }, context(accountA)) as { lead_id: string };
+    await executeCommand(
+      db, 'lead.trash', { lead_id: withoutRef.lead_id, reason: 'duplicado' },
+      context(accountA, userActor),
+    );
+
+    const changes = await stageChanges(db) as Array<Record<string, unknown>>;
+    expect(changes.find((data) => data.lead_id === withRef.lead_id)).toMatchObject({
+      ref_source: 'host-app',
+      ref_id: 'ref-stage',
+    });
+    expect(changes.find((data) => data.lead_id === withoutRef.lead_id)).toMatchObject({
+      ref_source: null,
+      ref_id: null,
+    });
   });
 
   it('leaves assistant state alone when a lead is trashed', async () => {
@@ -171,7 +209,7 @@ describe('lead stage', () => {
     await applyStage(db, leadId, to, (to === 'trash' || to === 'discarded') ? 'motivo' : undefined);
 
     expect(await stageOf(db, leadId)).toBe(to);
-    const change = { lead_id: leadId, from, to };
+    const change = { lead_id: leadId, ref_source: null, ref_id: null, from, to };
     expect(await stageChanges(db)).toEqual([
       (to === 'trash' || to === 'discarded') ? { ...change, reason: 'motivo' } : change,
     ]);

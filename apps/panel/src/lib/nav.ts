@@ -39,6 +39,7 @@ export const navDomains: NavDomain[] = [
       { to: '/ajustes/webhooks', label: 'Webhooks' },
       { to: '/ajustes/bloqueados', label: 'Registros bloqueados' },
       { to: '/ajustes/cuenta', label: 'Cuenta' },
+      { to: '/ajustes/uso', label: 'Uso' },
       { to: '/ajustes/vocabulario', label: 'Vocabulario' },
       { to: '/ajustes/conocimiento', label: 'Conocimiento' },
     ],
@@ -51,7 +52,7 @@ const ajustesChildren = navDomains.find((d) => d.to === '/ajustes')?.children ??
 export const settingsGroups = [
   { label: 'Conexión', items: ['Conectar', 'Claves y modelos', 'Agente', 'Webhooks'] },
   { label: 'Asistente', items: ['Asistente', 'Disponibilidad', 'Conocimiento', 'Vocabulario'] },
-  { label: 'Cuenta', items: ['Cuenta', 'Registros bloqueados'] },
+  { label: 'Cuenta', items: ['Cuenta', 'Uso', 'Registros bloqueados'] },
 ].map((group) => ({
   ...group,
   tabs: group.items.map((label) => {

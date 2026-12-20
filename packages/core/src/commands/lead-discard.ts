@@ -5,7 +5,7 @@ import { CommandError } from '../errors.ts';
 import { moveLeadStage, type Stage } from '../leads/stage.ts';
 import type { Handler } from '../pipeline.ts';
 
-const ACTOR_TYPES = ['assistant', 'user', 'api_key'];
+const ACTOR_TYPES = ['assistant', 'api_key', 'operator'];
 
 export const leadDiscardHandler: Handler = async (tx, input, ctx) => {
   const parsed = leadDiscard.input.parse(input);

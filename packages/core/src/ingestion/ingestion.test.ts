@@ -63,6 +63,7 @@ describe('ingestion', () => {
     db = await createTestDb();
     await db.insert(accounts).values([accountA, accountB].map((id) => ({
       id,
+      email: `${id}@example.test`,
       name: 'Test broker',
       country: 'MX',
       timezone: 'America/Mexico_City',
@@ -406,11 +407,11 @@ describe('ingestion', () => {
     });
   });
 
-  it('rejects api_key, user and unscoped actors on internal commands', async () => {
+  it('rejects api_key, operator and unscoped actors on internal commands', async () => {
     const { connection_id: connectionId } = await createConnection(db, accountA);
     for (const actor of [
       { type: 'api_key' as const, id: 'test_key' },
-      { type: 'user' as const, id: 'test_user' },
+      { type: 'operator' as const, id: 'test_operator' },
       { type: 'assistant' as const, id: 'test_assistant' },
     ]) {
       await expect(executeCommand(

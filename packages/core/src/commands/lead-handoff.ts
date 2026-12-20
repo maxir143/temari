@@ -5,7 +5,7 @@ import { CommandError } from '../errors.ts';
 import type { EmittedEvent, Handler } from '../pipeline.ts';
 import { messageReplyHandler } from './message-reply.ts';
 
-const ACTOR_TYPES = ['user', 'api_key', 'assistant'];
+const ACTOR_TYPES = ['api_key', 'operator', 'assistant'];
 
 export const leadHandoffHandler: Handler = async (tx, input, ctx) => {
   const parsed = leadHandoff.input.parse(input);
@@ -13,7 +13,12 @@ export const leadHandoffHandler: Handler = async (tx, input, ctx) => {
   if (!ACTOR_TYPES.includes(ctx.actor.type)) throw new CommandError('forbidden');
 
   const [lead] = await tx
-    .select({ id: leads.id, assistantState: leads.assistantState })
+    .select({
+      id: leads.id,
+      assistantState: leads.assistantState,
+      refSource: leads.refSource,
+      refId: leads.refId,
+    })
     .from(leads)
     .where(and(eq(leads.id, parsed.lead_id), eq(leads.accountId, ctx.accountId)))
     .limit(1)
@@ -69,7 +74,12 @@ export const leadHandoffHandler: Handler = async (tx, input, ctx) => {
     type: 'temari.lead.handed_off.v1',
     accountId: ctx.accountId,
     subject: `lead/${lead.id}`,
-    data: { lead_id: lead.id, reason: parsed.reason },
+    data: {
+      lead_id: lead.id,
+      ref_source: lead.refSource,
+      ref_id: lead.refId,
+      reason: parsed.reason,
+    },
   });
 
   return {

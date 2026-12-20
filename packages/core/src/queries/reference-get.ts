@@ -1,0 +1,57 @@
+import {
+  CANONICAL_PROPERTY_KINDS, CHARGE_KINDS, CHARGE_PERIODS, CSV_HEADER_SYNONYMS,
+  CSV_REQUIRED_GROUPS, CSV_SEPARATOR_OPTIONS, CSV_TARGET_FIELDS, Country, CsvDuplicateStrategy,
+  DEFAULT_ASSISTANT_KNOBS, DELIVERY_DATE_PRECISIONS, DELIVERY_FINISHES, DELIVERY_STAGES,
+  FirstContact, FOLLOW_UP_PRESETS, isInternalEvent, LeadRefPolicy, LeadStage, LIMITS,
+  MessageChannel, OFFERS_MODES, PACE_PRESETS, PRICE_BASES, PROPERTY_PARENT_KINDS,
+  PROPERTY_SUBTYPES, PROPERTY_USES, RENTAL_INCLUDES, RENTAL_PERIODS, SALE_FINANCING,
+  SCHEDULING_PRESETS, Scope, SPEC_CATALOG, TRANSFORM_OP_META, VisitOutcome, AssistantState,
+  events, type EventType,
+} from '@temari/contracts';
+import type { QueryHandler } from './pipeline.ts';
+
+export const referenceGetHandler: QueryHandler = async () => ({
+  limits: LIMITS,
+  property: {
+    kinds: CANONICAL_PROPERTY_KINDS,
+    parent_kinds: PROPERTY_PARENT_KINDS,
+    uses: PROPERTY_USES,
+    subtypes: PROPERTY_SUBTYPES,
+    delivery_stages: DELIVERY_STAGES,
+    delivery_date_precisions: DELIVERY_DATE_PRECISIONS,
+    delivery_finishes: DELIVERY_FINISHES,
+    price_bases: PRICE_BASES,
+    rental_periods: RENTAL_PERIODS,
+    rental_includes: RENTAL_INCLUDES,
+    sale_financing: SALE_FINANCING,
+    charge_kinds: CHARGE_KINDS,
+    charge_periods: CHARGE_PERIODS,
+    spec_catalog: Object.entries(SPEC_CATALOG).map(([key, entry]) => ({ key, ...entry })),
+  },
+  csv: {
+    target_fields: CSV_TARGET_FIELDS,
+    required_groups: CSV_REQUIRED_GROUPS,
+    separators: CSV_SEPARATOR_OPTIONS,
+    transform_ops: Object.entries(TRANSFORM_OP_META).map(([op, meta]) => ({ op, ...meta })),
+    duplicate_strategies: CsvDuplicateStrategy.options,
+    header_synonyms: CSV_HEADER_SYNONYMS,
+  },
+  assistant: {
+    defaults: DEFAULT_ASSISTANT_KNOBS,
+    pace_presets: PACE_PRESETS,
+    follow_up_presets: FOLLOW_UP_PRESETS,
+    scheduling_presets: SCHEDULING_PRESETS,
+    offers_modes: OFFERS_MODES,
+  },
+  enums: {
+    lead_stages: LeadStage.options,
+    assistant_states: AssistantState.options,
+    visit_outcomes: VisitOutcome.options,
+    message_channels: MessageChannel.options,
+    scopes: Scope.options,
+    countries: Country.options,
+    lead_ref_policies: LeadRefPolicy.options,
+    first_contact: FirstContact.options,
+    event_types: Object.keys(events).filter((type) => !isInternalEvent(type as EventType)),
+  },
+});

@@ -20,9 +20,12 @@ import { propertyGetHandler, propertyListHandler, propertySearchHandler } from '
 import { vocabularyGetHandler, vocabularySearchHandler } from './vocabulary.ts';
 import { knowledgeListHandler, knowledgeSearchHandler } from './knowledge.ts';
 import { mcpServerListHandler } from './mcp-server-list.ts';
+import { metadataGetHandler } from './metadata-get.ts';
 import { secretGetHandler, secretListHandler } from './secret.ts';
 import { setupStatusHandler } from './setup-status.ts';
 import { webhookListHandler } from './webhook-list.ts';
+import { usageSummaryHandler } from './usage-summary.ts';
+import { referenceGetHandler } from './reference-get.ts';
 import type { QueryHandler } from './pipeline.ts';
 
 export const defaultQueryHandlers = {
@@ -56,4 +59,7 @@ export const defaultQueryHandlers = {
   'lead.messages': leadMessagesHandler,
   'webhook.list': webhookListHandler,
   'lane.list': laneListHandler,
+  'usage.summary': usageSummaryHandler,
+  'metadata.get': metadataGetHandler,
+  'reference.get': referenceGetHandler,
 } satisfies Record<QueryName, QueryHandler>;

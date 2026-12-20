@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import {
   accountA,
+  accountB,
   apiKeyActor,
   assistantActor,
   context,
@@ -45,7 +46,8 @@ async function eventTypes(db: Db): Promise<string[]> {
 const delivery = (db: Db, input: {
   message_id: string;
   status: 'sent' | 'delivered' | 'read' | 'failed';
-  transport_message_id?: string;
+  ref_source?: string;
+  ref_id?: string;
   error?: string;
 }) => executeCommand(db, 'message.delivery', input, context(accountA, systemActor));
 
@@ -126,22 +128,43 @@ describe('message.reply on a channel session', () => {
     });
   });
 
-  it('still writes an internal reply as sent', async () => {
+  it('queues an internal reply, leaves the stage and asks the host to deliver it', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
+    await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', channel: 'internal' },
+      context(accountA, userActor),
+    );
 
     const reply = await executeCommand(
       db,
       'message.reply',
       { lead_id: leadId, body: 'Nota interna' },
       context(accountA, userActor),
-    ) as { message_id: string };
+    ) as { message_id: string; conversation_id: string };
 
-    expect(await stored(db, reply.message_id)).toMatchObject({ channel: 'internal', status: 'sent' });
+    expect(await stored(db, reply.message_id)).toMatchObject({ channel: 'internal', status: 'queued' });
+    expect(await leadStage(db, leadId)).toBe('new');
     expect(await eventTypes(db)).not.toContain('temari.message.outbound_requested.v1');
+    expect(await eventTypes(db)).not.toContain('temari.message.sent.v1');
+    const requested = await db.select().from(outbox)
+      .where(eq(outbox.type, 'temari.message.delivery_requested.v1'));
+    expect(requested).toHaveLength(1);
+    expect(requested[0]).toMatchObject({ subject: `lead/${leadId}` });
+    expect(requested[0]?.envelope.data).toEqual({
+      lead_id: leadId,
+      conversation_id: reply.conversation_id,
+      message_id: reply.message_id,
+      channel: 'internal',
+      body: 'Nota interna',
+      ref_source: null,
+      ref_id: null,
+    });
   });
 
-  it('copies host tags onto an internal reply and emits message.sent with its body', async () => {
+  it('starts an internal reply with no ref and emits null refs', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
     await executeCommand(
@@ -151,7 +174,8 @@ describe('message.reply on a channel session', () => {
         lead_id: leadId,
         body: 'Hola',
         channel: 'internal',
-        external: { source: 'marketplace', channel: 'sms' },
+        ref_source: 'marketplace',
+        ref_id: 'm-1',
       },
       context(accountA, userActor),
     );
@@ -163,20 +187,20 @@ describe('message.reply on a channel session', () => {
       context(accountA, userActor),
     ) as { message_id: string };
 
-    expect((await stored(db, reply.message_id))?.meta).toEqual({
-      external_source: 'marketplace',
-      external_channel: 'sms',
+    expect(await stored(db, reply.message_id)).toMatchObject({
+      refSource: null,
+      refId: null,
+      meta: {},
     });
-    const sent = await db.select().from(outbox).where(eq(outbox.type, 'temari.message.sent.v1'));
-    expect(sent).toHaveLength(1);
-    expect(sent[0]).toMatchObject({ subject: `lead/${leadId}` });
-    expect(sent[0]?.envelope.data).toMatchObject({
+    const requested = await db.select().from(outbox)
+      .where(eq(outbox.type, 'temari.message.delivery_requested.v1'));
+    expect(requested).toHaveLength(1);
+    expect(requested[0]?.envelope.data).toMatchObject({
       message_id: reply.message_id,
       channel: 'internal',
-      status: 'sent',
       body: 'Te atiendo por aquí',
-      external_source: 'marketplace',
-      external_channel: 'sms',
+      ref_source: null,
+      ref_id: null,
     });
   });
 
@@ -305,6 +329,8 @@ describe('message.reply send window', () => {
       reason: 'window_closed',
       reply_until: replyUntil,
       body: 'Te atiendo por aquí',
+      ref_source: null,
+      ref_id: null,
     });
   });
 
@@ -427,20 +453,32 @@ describe('message.delivery', () => {
     const result = await delivery(db, {
       message_id: reply.message_id,
       status: 'sent',
-      transport_message_id: 'test-whatsapp-1',
+      ref_source: 'whatsapp',
+      ref_id: 'test-whatsapp-1',
     });
 
     expect(result).toEqual({ message_id: reply.message_id, status: 'sent' });
     expect(await stored(db, reply.message_id)).toMatchObject({
       status: 'sent',
-      transportMessageId: 'test-whatsapp-1',
+      refSource: 'whatsapp',
+      refId: 'test-whatsapp-1',
     });
     const sent = await db.select().from(outbox).where(eq(outbox.type, 'temari.message.sent.v1'));
     expect(sent).toHaveLength(1);
-    expect(sent[0]?.envelope.data).toMatchObject({ message_id: reply.message_id, status: 'sent' });
+    expect(sent[0]?.envelope.data).toMatchObject({
+      message_id: reply.message_id,
+      status: 'sent',
+      ref_source: 'whatsapp',
+      ref_id: 'test-whatsapp-1',
+    });
+    expect(sent[0]?.envelope.data).not.toHaveProperty('body');
 
     await delivery(db, { message_id: reply.message_id, status: 'delivered' });
-    expect(await stored(db, reply.message_id)).toMatchObject({ status: 'delivered' });
+    expect(await stored(db, reply.message_id)).toMatchObject({
+      status: 'delivered',
+      refSource: 'whatsapp',
+      refId: 'test-whatsapp-1',
+    });
     expect(await eventTypes(db)).toContain('temari.message.sent.v1');
   });
 
@@ -501,7 +539,7 @@ describe('message.delivery', () => {
     expect(await leadStage(db, reply.leadId)).toBe('contacted');
   });
 
-  it('does not move the funnel on a receipt for an internal message', async () => {
+  it('moves a new lead to contacted when a receipt confirms an internal reply', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
     await executeCommand(
@@ -510,25 +548,19 @@ describe('message.delivery', () => {
       { lead_id: leadId, body: 'Hola', channel: 'internal' },
       context(accountA, userActor),
     );
-    // Fixture: nothing emits an internal receipt today, so the row is written directly.
-    const [session] = await db.select().from(conversations).where(eq(conversations.leadId, leadId));
-    const messageId = newId();
-    await db.insert(messages).values({
-      id: messageId,
-      accountId: accountA,
-      conversationId: session!.id,
-      direction: 'outbound',
-      channel: 'internal',
-      body: 'Nota interna',
-      status: 'queued',
-      sentBy: { type: 'system', id: 'test_system' },
-    });
-
-    await delivery(db, { message_id: messageId, status: 'sent' });
-
-    // No transport carried it, so nothing proves the lead was contacted.
-    expect(await stored(db, messageId)).toMatchObject({ status: 'sent' });
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Nota interna' },
+      context(accountA, userActor),
+    ) as { message_id: string };
     expect(await leadStage(db, leadId)).toBe('new');
+
+    await delivery(db, { message_id: reply.message_id, status: 'sent' });
+
+    expect(await stored(db, reply.message_id)).toMatchObject({ status: 'sent' });
+    expect(await leadStage(db, leadId)).toBe('contacted');
+    expect(await eventTypes(db)).toContain('temari.message.sent.v1');
   });
 
   it('leaves the lead stage alone when the delivery fails', async () => {
@@ -618,7 +650,7 @@ describe('message.delivery by a host api key', () => {
     ) as { message_id: string };
   }
 
-  it('accepts delivered, read and failed on an internal outbound and never moves the stage', async () => {
+  it('accepts delivered, read and failed on an internal outbound', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
     await executeCommand(
@@ -637,7 +669,8 @@ describe('message.delivery by a host api key', () => {
       channel: 'internal',
       body: 'Respuesta',
       status: 'sent',
-      meta: { external_source: 'marketplace', external_channel: 'whatsapp' },
+      refSource: 'marketplace',
+      refId: 'm-1',
       sentBy: apiKeyActor,
     });
     const hostCtx = context(accountA, apiKeyActor);
@@ -654,11 +687,11 @@ describe('message.delivery by a host api key', () => {
       message_id: messageId,
       channel: 'internal',
       status: 'delivered',
-      external_source: 'marketplace',
-      external_channel: 'whatsapp',
+      ref_source: 'marketplace',
+      ref_id: 'm-1',
     });
     expect(sent[0]?.envelope.data).not.toHaveProperty('body');
-    expect(await leadStage(db, leadId)).toBe('new');
+    expect(await leadStage(db, leadId)).toBe('contacted');
 
     await expect(executeCommand(
       db,
@@ -672,7 +705,115 @@ describe('message.delivery by a host api key', () => {
       { message_id: messageId, status: 'failed', error: 'host rejected' },
       hostCtx,
     )).resolves.toEqual({ message_id: messageId, status: 'failed' });
+    expect(await leadStage(db, leadId)).toBe('contacted');
+  });
+
+  it('confirms an internal reply sent by a host key, moves the stage and is idempotent', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', channel: 'internal' },
+      context(accountA, userActor),
+    );
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Respuesta' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+    const hostCtx = context(accountA, apiKeyActor);
+    expect(await stored(db, reply.message_id)).toMatchObject({ status: 'queued' });
     expect(await leadStage(db, leadId)).toBe('new');
+
+    await expect(executeCommand(
+      db,
+      'message.delivery',
+      { message_id: reply.message_id, status: 'sent' },
+      hostCtx,
+    )).resolves.toEqual({ message_id: reply.message_id, status: 'sent' });
+    expect(await stored(db, reply.message_id)).toMatchObject({ status: 'sent' });
+    expect(await leadStage(db, leadId)).toBe('contacted');
+    expect(await db.select().from(outbox).where(eq(outbox.type, 'temari.message.sent.v1')))
+      .toHaveLength(1);
+
+    await expect(executeCommand(
+      db,
+      'message.delivery',
+      { message_id: reply.message_id, status: 'sent' },
+      hostCtx,
+    )).resolves.toEqual({ message_id: reply.message_id, status: 'sent' });
+    expect(await db.select().from(outbox).where(eq(outbox.type, 'temari.message.sent.v1')))
+      .toHaveLength(1);
+    expect(await leadStage(db, leadId)).toBe('contacted');
+  });
+
+  it('fails an internal reply and leaves the lead stage alone', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', channel: 'internal' },
+      context(accountA, userActor),
+    );
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Respuesta' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+
+    await expect(executeCommand(
+      db,
+      'message.delivery',
+      { message_id: reply.message_id, status: 'failed', error: 'host rejected' },
+      context(accountA, apiKeyActor),
+    )).resolves.toEqual({ message_id: reply.message_id, status: 'failed' });
+    expect(await stored(db, reply.message_id)).toMatchObject({
+      status: 'failed',
+      error: 'host rejected',
+    });
+    expect(await leadStage(db, leadId)).toBe('new');
+    const failed = await db.select().from(outbox).where(eq(outbox.type, 'temari.message.failed.v1'));
+    expect(failed).toHaveLength(1);
+    expect(failed[0]?.envelope.data).toMatchObject({
+      message_id: reply.message_id,
+      channel: 'internal',
+      error: 'host rejected',
+    });
+  });
+
+  it('rejects a receipt for another account\'s internal message', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', channel: 'internal' },
+      context(accountA, userActor),
+    );
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Respuesta' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+
+    await expect(executeCommand(
+      db,
+      'message.delivery',
+      { message_id: reply.message_id, status: 'sent' },
+      context(accountB, apiKeyActor),
+    )).rejects.toMatchObject({ code: 'invalid_input', message: 'message not found' });
+    await expect(executeCommand(
+      db,
+      'message.delivery',
+      { message_id: newId(), status: 'sent' },
+      context(accountA, apiKeyActor),
+    )).rejects.toMatchObject({ code: 'invalid_input', message: 'message not found' });
+    expect(await stored(db, reply.message_id)).toMatchObject({ status: 'queued' });
   });
 
   it('refuses a host receipt on a transport-channel outbound', async () => {
@@ -716,7 +857,7 @@ describe('message.delivery by a host api key', () => {
     await expect(executeCommand(
       db,
       'message.delivery',
-      { message_id: reply.message_id, status: 'sent', transport_message_id: 'wamid_2' },
+      { message_id: reply.message_id, status: 'sent', ref_source: 'whatsapp', ref_id: 'wamid_2' },
       workerCtx,
     )).resolves.toEqual({ message_id: reply.message_id, status: 'sent' });
   });

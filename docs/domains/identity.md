@@ -4,44 +4,40 @@ Terms are defined in [glossary](../glossary.md).
 
 ## Purpose
 
-Turn an email into a scoped [API key](../glossary.md) for one [Account](../glossary.md), without passwords. Integrations use a Bearer key; the panel uses a short-lived, cookie-backed key.
+Core authenticates API keys only. The operator key bootstraps accounts and can act on any account; account keys carry scopes for integrations and MCP. Auth, sign-up and people are the host's layer.
 
 ## Rules
 
-- **An OTP request never reveals whether an email belongs to a User** — account enumeration is a privacy leak and a targeting list.
-- **Codes are short-lived, hashed at rest and capped on attempts and requests** — a numeric code is guessable and the inbox is a free resource unless both paths are capped.
-- **At most 3 OTP codes per 10 minutes, each valid 10 minutes, at most 5 attempts per code and 10 attempts per hour** — a numeric code is guessable and the inbox is a free resource unless both paths are capped.
-- **A panel session lasts 12 hours** — XSS cannot read the key and the Origin check blocks cross-site requests that carry it.
-- **Compare codes in constant time and consume one only on success** — timing and early consumption turn a capped check into an oracle.
-- **Verification creates the User, owner Account and membership in one transaction** — a partially onboarded tenant cannot use any Command.
-- **An API key is bound to one Account and its rights are its scopes ∩ its creator's current role** — revoking a User's role must not leave a key with more power than the User.
-- **Keys are shown once and stored as a hash with a visible prefix** — the prefix supports support lookups without making the key recoverable.
-- **Panel session keys expire in 12 hours and live only in an httpOnly SameSite=Strict cookie, accepted with an allowlisted Origin** — XSS cannot read the key and the Origin check blocks cross-site requests that carry it.
-- **A session key never carries `apikeys:write`** — a browser XSS must not turn a 12h cookie into a permanent integration key.
-- **Expired `panel session` keys are purged on the next login of the same User** — no scheduler is needed and cleanup stays bounded to that User.
-- **`CORS_ORIGINS` lists panel origins only** — the landing page joins the waitlist with uncredentialed CORS and has no session cookie; the panel and API must be same-site or a Strict cookie cannot persist.
+- **The operator key comes from env `OPERATOR_KEY` and compares in constant time** — a root credential lives only in the host's environment and must not leak through timing.
+- **With `OPERATOR_KEY` unset, an operator-shaped Bearer gets 401; an account key calling `account.create` gets 403** — a missing env must close root access, never open it.
+- **The operator key is never accepted on MCP** — MCP authenticates per-account `tmr_` keys only.
+- **`account.create` is operator-only** — bootstrap is the root boundary, not a tenant scope.
+- **`account.create` lowercases the email, rejects duplicates with 409 `conflict` (`reason: account_exists`), and returns the owner key once with all scopes** — the email is the account identity, and the returned secret is shown once.
+- **Operator with `X-Account: <email or account id>` acts on that account with all scopes as actor `operator`; operator without it can only call operator-access commands** — one root credential administers any tenant without minting keys; an unknown account is 404.
+- **A key is `tmr_` prefixed, shown once and stored as a hash with a visible prefix** — the prefix supports support lookups without making the key recoverable.
+- **An API key is bound to one Account and its rights are its stored scopes** — no creator rights exist to intersect; revoking a key simply stops its authentication.
+- **`apikey.issue` requires `apikeys:write` and every requested scope must be within the caller's scopes (or all for the operator)** — a key must never mint rights it does not hold.
+- **Key lifecycle is API-only** — MCP never exposes `apikey.issue`, `apikey.revoke` or any `apikeys:write` command, so a key never enters an LLM session.
+- **`apikey.revoke` only revokes keys of the caller's account and takes effect immediately; `apikey.list` returns display-safe rows** — cross-account revocation is refused, and the raw key cannot be recovered after issue.
 - **Every tenant Command runs as the app DB role with `app.account_id` set in that transaction** — one DB role can serve many Accounts only if the scope is explicit and local.
 - **RLS fails closed when `app.account_id` is unset** — a missing scope must hide rows, not expose them.
-- **An idempotency key belongs to one Account and one Command** — retries must replay the same result, never a different write.
-- **Never log codes, keys or payloads outside the console mailer** — logs are the easiest place to leak a credential, and the console mailer is the only mail provider.
-- **OTP mail carries the outbox event id as its idempotency key** — an at-least-once retry must not deliver a second code.
-- **A setup key is a `setup`-kind key with a 24h expiry and no `apikeys:write` scope, and it cannot call `apikey.setup_issue` or `apikey.exchange`** — an agent holding it must be able to run first-time setup but never mint or exchange credentials; TTL bounds a stolen key, and handler checks (not only scopes) keep the agent out of the key lifecycle.
-- **Exchanging a setup key is a panel action by the account owner: it revokes the setup key and issues a permanent key in one transaction, shown once in the panel** — the permanent key never transits the agent or the conversation; the user pipes it into the agent's config themselves. Setup keys are single use: once exchanged they are dead, and the panel can mint a new one of either kind, clearly labeled temporary vs permanent.
-- **The agent setup guide is served once per account and persisted (`setup.start`)** — determinism: repeated agent runs must not restart or duplicate onboarding; step completion in `setup.status` is derived from real account state, never agent-marked, so it cannot be faked by prompt injection.
+- **An idempotency key belongs to one Account and one Command; a stored result replays only within 24h and an older row is overwritten** — retries must replay the same result, never a different write, for a bounded window.
+- **MCP derives its idempotency key server-side as `mcp:` + sha256(api_key_id, JSON-RPC request id, tool, canonical args)** — JSON-RPC ids restart per connection, so the key id and args keep one session's retry from replaying another's result.
+- **A one-time secret output is never replayed from an idempotency row** — `account.create`, `apikey.issue` and other secret-returning commands show the secret once or fail as a conflict.
 
 ## Decisions
 
-### OTP instead of passwords or sessions
+### Operator key instead of sign-up forms or browser sessions
 
-- **Problem:** a headless API needs to onboard a User without a password reset flow or server-side session store.
-- **Choice:** request an email OTP through the [Outbox](../glossary.md), then verify it to mint an API key for one Account.
-- **Keep aligned:** [auth commands](../../packages/contracts/src/commands/auth.ts), [apikey commands](../../packages/contracts/src/commands/apikey.ts), [OTP event](../../packages/contracts/src/events/auth.ts), [key authorization](../../packages/core/src/identity.ts).
+- **Problem:** a headless API needs an onboarding path without a password reset flow or server-side browser auth, while auth and people belong to the host.
+- **Choice:** `OPERATOR_KEY` in the API environment creates accounts through `account.create` and, with `X-Account`, acts on one account as actor `operator`. There is no account list; the operator uses the account email from its own records. Unset disables the surface, and MCP never accepts it.
+- **Keep aligned:** [API auth](../../apps/api/src/auth.ts), [API routes](../../apps/api/src/app.ts), [account.create handler](../../packages/core/src/commands/account-create.ts), [glossary](../glossary.md), [deploy](../deploy.md).
 
-### Panel session instead of a browser-held key
+### Keys carry their own scopes
 
-- **Problem:** the panel needs authenticated API calls without exposing a long-lived Bearer key to browser script.
-- **Choice:** `auth.otp_verify {session: true}` mints a 12h key named `panel session`, returns no `api_key` in the body and sets `tmr_session` as an httpOnly cookie; `auth.logout` revokes that key and clears the cookie; a request that carried the cookie but fails auth gets the cookie expired in the 401 response, so a stale session prunes itself and the panel lands on login instead of asking the user to clear their browser.
-- **Keep aligned:** [contracts](../../packages/contracts/src/commands/auth.ts), [API auth](../../apps/api/src/auth.ts), [API routes](../../apps/api/src/app.ts).
+- **Problem:** rights tied to another credential drift when it changes or is revoked, and core should not own people.
+- **Choice:** an API key's rights are its stored scopes; `apikey.issue` only narrows the caller's scopes. Key lifecycle lives in the HTTP API only (`apikey.issue`, `apikey.revoke`, `apikey.list`), and MCP exposes none of the `apikeys:write` commands.
+- **Keep aligned:** [key authorization](../../packages/core/src/identity.ts), [api key schema](../../packages/core/src/db/schema.ts), [key contracts](../../packages/contracts/src/commands/apikey.ts), [MCP server](../../apps/api/src/mcp.ts).
 
 ### One tenant scope for every write
 
@@ -49,14 +45,8 @@ Turn an email into a scoped [API key](../glossary.md) for one [Account](../gloss
 - **Choice:** set `app.account_id` with a local setting inside the command transaction and enforce it with RLS on the app role.
 - **Keep aligned:** [scope helper](../../packages/core/src/db/scope.ts), [schema](../../packages/core/src/db/schema.ts), [baseline migration](../../packages/core/drizzle/), [command pipeline](../../packages/core/src/pipeline.ts).
 
-### Console mailer only
-
-- **Problem:** a real email vendor would leak OTP codes into the local workflow and add a credential to operate.
-- **Choice:** the worker has one mailer that prints the whole mail to the log. OTP is readable from the worker output; wire a vendor adapter when delivery to real users starts.
-- **Keep aligned:** [worker mailer](../../apps/worker/src/email.ts), [worker env](../../.env.example).
-
 ### Idempotency in the command context
 
 - **Problem:** clients and providers retry the same request; a retry that creates a second row corrupts dedup.
-- **Choice:** carry the key from the HTTP header into `CommandContext` and store the result per Account and Command name.
-- **Keep aligned:** [API middleware](../../apps/api/src/app.ts), [pipeline](../../packages/core/src/pipeline.ts), [idempotency table](../../packages/core/src/db/schema.ts).
+- **Choice:** carry the key in `CommandContext` and store the result per Account and Command name; replay only within 24 hours, overwrite older rows. The API takes `Idempotency-Key`; MCP derives the key server-side from key id, JSON-RPC id, tool and canonical args.
+- **Keep aligned:** [API middleware](../../apps/api/src/app.ts), [MCP server](../../apps/api/src/mcp.ts), [pipeline](../../packages/core/src/pipeline.ts), [idempotency table](../../packages/core/src/db/schema.ts).

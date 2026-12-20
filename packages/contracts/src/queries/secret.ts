@@ -16,12 +16,14 @@ const item = z.object({
 
 export const secretGet = {
   name: 'secret.get',
+  description: 'Call to inspect one account secret before rotating it. Returns metadata and last4 only; the value and ciphertext are never exposed, and in_use says whether a model slot binds it.',
   input: z.object({ secret_id: z.uuid() }),
   output: item,
 } as const;
 
 export const secretList = {
   name: 'secret.list',
+  description: 'Call to list account secrets and see whether a model slot uses each one. Returns metadata and last4 only; the value and ciphertext are never exposed.',
   input: z.object({}),
   output: z.object({ items: z.array(item) }),
 } as const;

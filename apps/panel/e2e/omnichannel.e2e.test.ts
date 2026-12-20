@@ -282,7 +282,8 @@ async function seedLead(
     name: lead.name,
     contacts: [lead.contact],
     source: 'api',
-    source_ref: `e2e-omni-${crypto.randomUUID()}`,
+    ref_source: 'e2e',
+    ref_id: `e2e-omni-${crypto.randomUUID()}`,
   });
   if (status !== 200) throw new Error(`lead.ingest devolvió ${status}: ${JSON.stringify(body)}`);
   const leadId = (body as { lead_id?: string }).lead_id;
@@ -388,11 +389,11 @@ test('walk 8 · canal interno: el lead escribe y el asistente responde en el cha
     reply.ok ? '' : reply.body.slice(0, 200));
 
   const status = await step(view, 'walk8-status', async () => {
-    const seen = await waitForBody(view, conversation, 'enviado');
+    const seen = await waitForBody(view, conversation, 'en cola');
     await checkAccessible(view, walk, 'walk8 chat con respuesta');
     return seen;
   });
-  check(walk, 'la respuesta muestra estado enviado', status.ok);
+  check(walk, 'la respuesta muestra estado en cola hasta que el host reporte entrega', status.ok);
 
   const db = await step(view, 'walk8-db', async () => {
     const row = await waitForDb(
@@ -425,7 +426,7 @@ test('walk 8 · canal interno: el lead escribe y el asistente responde en el cha
   });
   check(walk, 'DB: la respuesta es un mensaje outbound del asistente', db.row.ok,
     `count=${db.row.value}`);
-  check(walk, 'DB: la respuesta queda channel=internal status=sent', db.state === 'internal:sent', db.state);
+  check(walk, 'DB: la respuesta queda channel=internal status=queued', db.state === 'internal:queued', db.state);
   check(walk, 'DB: la conversación es internal', db.session === 'internal', db.session);
   check(walk, 'DB: sin temari.message.outbound_requested.v1 en el canal interno',
     db.events === '0', `count=${db.events}`);
@@ -524,7 +525,7 @@ test('walk 9 · whatsapp: entrante → un solo hilo → respuesta del asistente 
          and m.sent_by->>'type' = 'assistant'`,
     );
     const transport = await dbScalar(
-      `select coalesce(min(m.transport_message_id), '')
+      `select coalesce(min(m.ref_id), '')
        from messages m join conversations c on c.id = m.conversation_id
        where c.lead_id = '${lead.leadId}' and m.direction = 'outbound'
          and m.sent_by->>'type' = 'assistant'`,
@@ -537,7 +538,7 @@ test('walk 9 · whatsapp: entrante → un solo hilo → respuesta del asistente 
     reply.state === 'whatsapp:sent' || reply.state === 'whatsapp:delivered', reply.state);
   check(walk, 'DB: la respuesta lleva reply_to_message_id del entrante',
     reply.linked === '1', `count=${reply.linked}`);
-  check(walk, 'DB: el sender falso escribió el transport_message_id',
+  check(walk, 'DB: el sender falso escribió el ref_id',
     reply.transport.startsWith('test-whatsapp-'), reply.transport);
 
   const events = await step(view, 'walk9-outbox-db', async () => {

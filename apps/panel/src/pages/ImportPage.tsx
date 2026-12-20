@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { type CsvTarget, type CsvDuplicateStrategy } from '@temari/contracts';
+import { LIMITS, type CsvTarget, type CsvDuplicateStrategy } from '@temari/contracts';
 import { Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { Skeleton } from '../components/loading';
@@ -78,12 +78,12 @@ const STEPS: { id: Step; label: string }[] = [
 ];
 
 /** Mismo límite que el contrato `csv_file.upload` (5 MB de texto). */
-const MAX_CSV_CHARS = 5_000_000;
+const MAX_CSV_CHARS = LIMITS.csvChars;
 const PREVIEW_SIZE = 10;
 
 /** Qué hace la carga con una fila cuyo contacto ya pertenece a un lead. */
 const STRATEGY_LABELS: Record<CsvDuplicateStrategy, string> = {
-  merge: 'Unir',
+  append: 'Agregar consulta',
   fill_blanks: 'Completar blancos',
   overwrite: 'Sobrescribir',
 };
@@ -363,7 +363,7 @@ export function ImportPage() {
   const unmappedColumns = columns.filter((column) => !mappedColumns.has(column));
   const unmappedCount = unmappedColumns.length;
   const duplicateStrategy: CsvDuplicateStrategy =
-    strategyOverride ?? fileQuery.data?.file.duplicate_strategy ?? 'merge';
+    strategyOverride ?? fileQuery.data?.file.duplicate_strategy ?? 'append';
   const sampleRow = preview.data?.rows[0];
   const previewRows = preview.data?.rows ?? [];
   const startBlocked = startBlockedReason(test) !== null;

@@ -101,23 +101,31 @@ export function openView(): Bun.WebView {
   return new Bun.WebView({ width: 1280, height: 800 });
 }
 
-/** Commands run from the page so the logged-in session cookie seeds the account. */
+/** Commands run from Bun with the operator key and the account stored in the panel. */
 export async function api(
   view: Bun.WebView,
   path: string,
   body: unknown,
 ): Promise<{ status: number; body: unknown }> {
-  const expression = `(async () => {
-    const response = await fetch(${JSON.stringify(`${API}${path}`)}, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Content-Type': 'application/json' },
-      body: ${JSON.stringify(JSON.stringify(body))},
-    });
-    const text = await response.text();
-    return { status: response.status, body: text ? JSON.parse(text) : null };
-  })()`;
-  return view.evaluate(expression) as Promise<{ status: number; body: unknown }>;
+  const account = await view.evaluate('localStorage.getItem(\'temari.account\')') as string | null;
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Authorization: `Bearer ${operatorKey()}`,
+  };
+  if (account) headers['X-Account'] = account;
+  const response = await fetch(`${API}${path}`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify(body),
+  });
+  const text = await response.text();
+  return { status: response.status, body: text ? JSON.parse(text) : null };
+}
+
+function operatorKey(): string {
+  const key = process.env.OPERATOR_KEY;
+  if (!key) throw new Error('OPERATOR_KEY is required for e2e');
+  return key;
 }
 
 type RoleOptions = { exact?: boolean; ignoreCase?: boolean };
@@ -277,32 +285,6 @@ export async function waitForUrl(view: Bun.WebView, url: string, timeoutMs = def
   }
 }
 
-/** Dev worker prints `MAIL> {json}`; read the newest code for this address. */
-export async function otpCode(email: string): Promise<string> {
-  const deadline = Date.now() + 30_000;
-  while (Date.now() < deadline) {
-    const proc = Bun.spawn(
-      ['docker', 'compose', '-p', COMPOSE_PROJECT, 'logs', 'worker'],
-      { stdout: 'pipe', stderr: 'ignore' },
-    );
-    const logs = await new Response(proc.stdout).text();
-    const lines = logs.split('\n').filter((line) => line.includes('MAIL> ')).reverse();
-    for (const line of lines) {
-      let mail: { to?: unknown; text?: unknown };
-      try {
-        mail = JSON.parse(line.slice(line.indexOf('MAIL> ') + 6)) as typeof mail;
-      } catch {
-        continue;
-      }
-      if (mail.to !== email || typeof mail.text !== 'string') continue;
-      const code = mail.text.match(/[0-9]{6}/)?.[0];
-      if (code) return code;
-    }
-    await Bun.sleep(1_000);
-  }
-  throw new Error(`OTP mail for ${email} not found in ${COMPOSE_PROJECT} worker logs`);
-}
-
 export async function step<T>(view: Bun.WebView, name: string, fn: () => Promise<T>): Promise<T> {
   const prefix = `${name}-${++stepMarker}`;
   try {
@@ -327,72 +309,34 @@ export async function step<T>(view: Bun.WebView, name: string, fn: () => Promise
   }
 }
 
-/**
- * The public OTP commands allow ten calls per minute per IP. A back-to-back
- * suite run can hit that limit, so retry 429s inside the page (init body is a
- * reusable string) instead of losing the UI flow. No Retry-After: poll 2s.
- */
-const otpRetryScript = `(() => {
-  if (window.__e2eOtpRetryInstalled) return;
-  window.__e2eOtpRetryInstalled = true;
-  const fetchPage = window.fetch.bind(window);
-  const isOtp = (input) => {
-    const url = typeof input === 'string' ? input : input?.url ?? String(input);
-    return /\\/v1\\/commands\\/auth\\.otp_(request|verify)(?:\\?|$)/.test(url);
-  };
-  const waitMs = (header) => {
-    if (!header) return null;
-    if (/^\\d+$/.test(header.trim())) return Number(header.trim()) * 1000;
-    const at = Date.parse(header);
-    return Number.isFinite(at) ? Math.max(0, at - Date.now()) : null;
-  };
-  window.fetch = async (input, init) => {
-    const response = await fetchPage(input, init);
-    if (!isOtp(input) || response.status !== 429) return response;
-    const deadline = Date.now() + 70_000;
-    let delay = waitMs(response.headers.get('Retry-After')) ?? 2_000;
-    for (;;) {
-      await new Promise((resolve) => setTimeout(resolve, Math.min(delay, Math.max(0, deadline - Date.now()))));
-      if (Date.now() >= deadline) return response;
-      const retry = await fetchPage(input, init);
-      if (retry.status !== 429 || Date.now() >= deadline) return retry;
-      delay = 2_000;
-    }
-  };
-})()`;
-
 export async function login(view: Bun.WebView, email: string): Promise<void> {
-  await step(view, 'login-email', async () => {
-    await view.navigate(`${BASE}/login`);
-    await view.evaluate(otpRetryScript);
-    await fill(view, 'Correo electrónico', email);
-    await expectAccessible(view, 'login email');
-    await click(view, 'button', 'Enviar código');
+  const response = await fetch(`${API}/v1/commands/account.create`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${operatorKey()}`,
+    },
+    body: JSON.stringify({
+      email,
+      name: 'E2E Inmobiliaria',
+      country: 'MX',
+      timezone: 'America/Mexico_City',
+    }),
   });
-
-  const code = await otpCode(email);
-  await step(view, 'login-code', async () => {
-    await fill(view, 'Código de 6 dígitos', code);
-    await expectAccessible(view, 'login code');
-    await click(view, 'button', 'Entrar');
-  });
-
-  const newAccount = await byRole(view, 'textbox', 'Nombre de la inmobiliaria', {}, 2_000)
-    .catch((error: unknown) => {
-      if (!isNoMatch(error)) throw error;
-      return null;
-    });
-  if (newAccount) {
-    await step(view, 'login-account', async () => {
-      await expectAccessible(view, 'login new account');
-      await fill(view, 'Nombre de la inmobiliaria', 'E2E Inmobiliaria');
-      await click(view, 'combobox', 'País');
-      await click(view, 'option', 'México');
-      await click(view, 'combobox', 'Zona horaria');
-      await click(view, 'option', 'Ciudad de México');
-      await click(view, 'button', 'Crear cuenta');
-    });
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: string; reason?: string } | null;
+    const exists = response.status === 409 && body?.error === 'conflict'
+      && body?.reason === 'account_exists';
+    if (!exists) {
+      throw new Error(`account.create failed (${response.status}): ${JSON.stringify(body)}`);
+    }
   }
+
+  await step(view, 'login-set', async () => {
+    await view.navigate(`${BASE}/cuenta`);
+    await view.evaluate(`localStorage.setItem('temari.account', ${JSON.stringify(email)})`);
+    await view.navigate(`${BASE}/conversaciones`);
+  });
 
   await step(view, 'login-landed', async () => {
     await waitForUrl(view, `${BASE}/conversaciones`);

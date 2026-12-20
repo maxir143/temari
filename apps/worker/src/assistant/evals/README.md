@@ -11,7 +11,7 @@ with no `bedrooms` leaves it without any spec, so a missing fact is really missi
 A case may pin knobs (`knobs`): the harness creates an assistant config version with
 `assistant_config.create` — the given knobs spread over the built-in defaults — before
 the lead's conversation exists, so the conversation pins it and the run loads exactly
-those knobs. `availability` seeds a member's agent availability: `true` is a full day
+those knobs. `availability` seeds the account's weekly availability: `true` is a full day
 every weekday (UTC); `{ startMinute, endMinute }` is one block per weekday.
 
 Run the whole eval folder:
@@ -35,8 +35,8 @@ the tool trail; a call for a tool outside it (the code guard) only counts as
 `attemptedTools`. DB rows prove what the commands did.
 
 `find_slots` returns the offers mode's shape: `slots` (`label`, `starts_at`) for
-`one`/`three`, `ranges` (`label`, `day`) for `five`/`full_day`; never a `user_id` —
-the model picks times, the code picks the agent.
+`one`/`three`, `ranges` (`label`, `day`) for `five`/`full_day`; no agent id —
+the model picks times, the code books against the account calendar.
 
 Expectations (all optional, asserted against the seeded DB):
 
