@@ -1,5 +1,5 @@
 {
-  "id": "9f8717c4-41eb-4167-a551-9839d08b3aef",
+  "id": "fbbc865c-3747-4187-8727-e5dcd22551cf",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -272,6 +272,20 @@
           "primaryKey": false,
           "notNull": true
         },
+        "otp_channel": {
+          "name": "otp_channel",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'log'"
+        },
+        "first_contact": {
+          "name": "first_contact",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'off'"
+        },
         "assistant_rr_cursor": {
           "name": "assistant_rr_cursor",
           "type": "integer",
@@ -303,6 +317,14 @@
         "accounts_country_check": {
           "name": "accounts_country_check",
           "value": "\"accounts\".\"country\" in ('MX', 'ES')"
+        },
+        "accounts_otp_channel_check": {
+          "name": "accounts_otp_channel_check",
+          "value": "\"accounts\".\"otp_channel\" in ('log', 'webhook')"
+        },
+        "accounts_first_contact_check": {
+          "name": "accounts_first_contact_check",
+          "value": "\"accounts\".\"first_contact\" in ('auto', 'off')"
         }
       },
       "isRLSEnabled": false
@@ -3172,6 +3194,27 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true
+        },
+        "cache_read_tokens": {
+          "name": "cache_read_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "cache_write_tokens": {
+          "name": "cache_write_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "reasoning_tokens": {
+          "name": "reasoning_tokens",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
         },
         "latency_ms": {
           "name": "latency_ms",

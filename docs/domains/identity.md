@@ -23,7 +23,9 @@ Turn an email into a scoped [API key](../glossary.md) for one [Account](../gloss
 - **Every tenant Command runs as the app DB role with `app.account_id` set in that transaction** — one DB role can serve many Accounts only if the scope is explicit and local.
 - **RLS fails closed when `app.account_id` is unset** — a missing scope must hide rows, not expose them.
 - **An idempotency key belongs to one Account and one Command** — retries must replay the same result, never a different write.
-- **Never log codes, keys or payloads outside the console mailer** — logs are the easiest place to leak a credential, and the console mailer is the only mail provider.
+- **Each Account has exactly one [OTP channel](../glossary.md): `log` (default) or `webhook`; only an owner or admin sets it with `account.otp_channel_set`** — delivery is a per-account choice and core ships no email vendor.
+- **A webhook OTP is one signed `temari.auth.otp_requested.v1` event per Account on the `webhook` channel with an active subscription; every other case logs the code** — the implementer sends the email, and a missing subscription must never lock users out.
+- **Codes are never logged outside the `log` OTP channel's worker mailer** — logs are the easiest place to leak a credential, and a webhook delivery must not also print the code.
 - **OTP mail carries the outbox event id as its idempotency key** — an at-least-once retry must not deliver a second code.
 - **A setup key is a `setup`-kind key with a 24h expiry and no `apikeys:write` scope, and it cannot call `apikey.setup_issue` or `apikey.exchange`** — an agent holding it must be able to run first-time setup but never mint or exchange credentials; TTL bounds a stolen key, and handler checks (not only scopes) keep the agent out of the key lifecycle.
 - **Exchanging a setup key is a panel action by the account owner: it revokes the setup key and issues a permanent key in one transaction, shown once in the panel** — the permanent key never transits the agent or the conversation; the user pipes it into the agent's config themselves. Setup keys are single use: once exchanged they are dead, and the panel can mint a new one of either kind, clearly labeled temporary vs permanent.
@@ -49,11 +51,11 @@ Turn an email into a scoped [API key](../glossary.md) for one [Account](../gloss
 - **Choice:** set `app.account_id` with a local setting inside the command transaction and enforce it with RLS on the app role.
 - **Keep aligned:** [scope helper](../../packages/core/src/db/scope.ts), [schema](../../packages/core/src/db/schema.ts), [baseline migration](../../packages/core/drizzle/), [command pipeline](../../packages/core/src/pipeline.ts).
 
-### Console mailer only
+### OTP channel adapter: log or webhook (D7)
 
-- **Problem:** a real email vendor would leak OTP codes into the local workflow and add a credential to operate.
-- **Choice:** the worker has one mailer that prints the whole mail to the log. OTP is readable from the worker output; wire a vendor adapter when delivery to real users starts.
-- **Keep aligned:** [worker mailer](../../apps/worker/src/email.ts), [worker env](../../.env.example).
+- **Problem:** a deployed instance needs a way to get OTP codes to users without depending on the worker log, while local dev still needs codes printed and no email vendor belongs in core.
+- **Choice:** each Account has one `otp_channel`: `log` (default, the worker mailer prints the code) or `webhook` (the OTP goes out as the signed `temari.auth.otp_requested.v1` event scoped to that Account through active subscriptions; the implementer sends the email). A webhook channel without an active subscription, a `log` Account, an unknown email or no membership all fall back to the log line. The public response stays `{ok:true}`.
+- **Keep aligned:** [auth command](../../packages/core/src/commands/auth-otp-request.ts), [OTP event](../../packages/contracts/src/events/auth.ts), [worker mailer](../../apps/worker/src/email.ts), [webhook fanout](../../apps/worker/src/webhooks.ts), [panel account tab](../../apps/panel/src/features/settings/AccountTab.tsx).
 
 ### Idempotency in the command context
 

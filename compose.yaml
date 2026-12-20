@@ -33,11 +33,13 @@ services:
       context: .
       target: api
     environment:
+      NODE_ENV: ${NODE_ENV:-production}
       DATABASE_URL: postgres://temari_app:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
       SECRETS_KEY: ${SECRETS_KEY:-}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3100}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:8080}
       WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE:-}
+      TRUST_PROXY: ${TRUST_PROXY:-}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -49,6 +51,7 @@ services:
       context: .
       target: worker
     environment:
+      NODE_ENV: ${NODE_ENV:-production}
       DATABASE_URL: postgres://temari_app:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
       SECRETS_KEY: ${SECRETS_KEY:-}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3100}

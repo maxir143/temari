@@ -28,6 +28,8 @@ export const leadIngest = {
         whatsapp: z.boolean().optional(),
       })
       .optional(),
+    /** Per-lead first-contact override; absent follows the account setting. */
+    first_contact: z.boolean().optional(),
     attributes: z.record(z.string(), z.unknown()).optional(),
     /** Host send window; absent leaves the stored value unchanged. */
     reply_until: z.iso.datetime({ offset: true }).optional(),

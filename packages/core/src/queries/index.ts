@@ -23,6 +23,7 @@ import { mcpServerListHandler } from './mcp-server-list.ts';
 import { secretGetHandler, secretListHandler } from './secret.ts';
 import { setupStatusHandler } from './setup-status.ts';
 import { webhookListHandler } from './webhook-list.ts';
+import { usageSummaryHandler } from './usage-summary.ts';
 import type { QueryHandler } from './pipeline.ts';
 
 export const defaultQueryHandlers = {
@@ -56,4 +57,5 @@ export const defaultQueryHandlers = {
   'lead.messages': leadMessagesHandler,
   'webhook.list': webhookListHandler,
   'lane.list': laneListHandler,
+  'usage.summary': usageSummaryHandler,
 } satisfies Record<QueryName, QueryHandler>;

@@ -9,6 +9,7 @@ Structure (relations, state machines) lives in model.md.
 - **Account** — the tenant: a brokerage or an independent agent. Every business row carries `account_id`.
 - **User** — a person who logs into an account. One user can belong to several accounts through a membership with a role (`owner | admin | agent`).
 - **API key** — a credential scoped to one account. Its rights are its grants intersected with the creator's current rights.
+- **OTP channel** — per-account delivery route for login codes: `log` (worker log, default) or `webhook` (signed `temari.auth.otp_requested.v1` event through active subscriptions; falls back to `log` when no subscription matches).
 - **Session** — a short-lived API key for the panel, held in the `tmr_session` (dev slots suffix the name per port) httpOnly cookie and trusted only with an allowlisted Origin.
 - **Waitlist entry** — an email that records interest from the landing form; it has no effect on who can create a User.
 - **Actor** — whoever issued a command: `user | assistant | api_key | system | integration`. It is stamped on every event.
@@ -69,6 +70,7 @@ Structure (relations, state machines) lives in model.md.
 - **Handoff** — the assistant stops and a human owns the conversation. Only a human command resumes the assistant.
 - **Follow-up** — an assistant message sent after the lead did not answer the assistant's last message; a chain of them runs on the account's follow-up preset and ends in a handoff.
 - **Quiet hours** — 21:00–09:00 in the account's timezone; first contact and follow-ups wait for 09:00, replies to an inbound do not.
+- **First contact** (Primer contacto) — the assistant's opening message to a new lead; the per-account setting `auto | off` (default `off`) permits it, and `lead.ingest` can override per lead with `first_contact`. Replies to an inbound always run.
 - **Unbacked claim** — assistant reply text stating an action (booked, handed off, sent, opted out) that no successful tool call of the same run performed.
 - **Template** — a provider-approved message, needed on WhatsApp outside the 24h window.
 - **Dispatch claim** — the one-time claim that moves a message from `queued` to `sending`.
@@ -95,7 +97,8 @@ Structure (relations, state machines) lives in model.md.
 - **Mapping** — a per-account declarative transform from an inbound record to a command. CSV mappings are saved per account (`csv_mappings`) and applied to one target kind; other sources use the built-in default mapper.
 - **Mailbox lease** — a bounded claim of one mailbox by one poller; cursor writes are fenced by owner and expected cursor.
 - **Cursor** — the provider position of the last read mailbox item: a Gmail history id, a Graph deltaLink or a first-sync date.
-- **Model call** — one logged LLM request with model, slot, tokens, latency and outcome; no prompt or reply text is stored.
+- **Model call** — one logged LLM request with provider, model, slot, token breakdown (input, output, cache read/write, reasoning), latency and outcome; no prompt or reply text is stored, and cost is not computed.
+- **Usage summary** — account-scoped aggregation of model calls over at most 90 days by UTC day, provider, model and slot, with totals per provider.
 - **Idempotency key** — a retry key scoped to an account and command; webhook fan-out uses `webhook.fanout:<event id>`.
 - **Adapter** — vendor-specific code at the edge (channel provider, source, portal). Deleting an adapter must not need a data migration.
 

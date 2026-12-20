@@ -134,10 +134,12 @@ describe('createSubscribers', () => {
     db = await createTestDb();
   });
 
-  it('emails the OTP code and expiry to data.email', async () => {
+  it('logs the OTP code and expiry to data.email for the log channel', async () => {
     const send = vi.fn(async (_mail: Mail) => undefined);
     const subscribers = createSubscribers({ db, mailer: { send }, mappers: createMappers() });
-    const otp = subscribers['temari.auth.otp_requested.v1']?.[0];
+    const handlers = subscribers['temari.auth.otp_requested.v1'] ?? [];
+    expect(handlers.length).toBeGreaterThan(0);
+    const otp = handlers.at(-1);
     expect(otp).toBeDefined();
 
     await otp?.(envelope);
@@ -150,6 +152,38 @@ describe('createSubscribers', () => {
       idempotencyKey: 'evt_otp_test',
     });
     expect(send.mock.calls[0]?.[0].text).toContain(expiresAt);
+  });
+
+  it('skips the log mailer and fans out an account-scoped OTP with an active subscription', async () => {
+    await seedWebhookSubscription(db, ['temari.auth.otp_requested.v1']);
+    const send = vi.fn(async (_mail: Mail) => undefined);
+    const subscribers = createSubscribers({ db, mailer: { send }, mappers: createMappers() });
+    const scoped = EventEnvelope.parse({
+      ...envelope,
+      source: `temari/accounts/${accountId}`,
+    });
+
+    for (const handler of subscribers['temari.auth.otp_requested.v1'] ?? []) await handler(scoped);
+
+    expect(send).not.toHaveBeenCalled();
+    const types = (await db.select().from(schema.outbox)).map((row) => row.type);
+    expect(types).toContain('temari.webhook.delivery_requested.v1');
+  });
+
+  it('falls back to the log mailer when an account-scoped OTP has no active subscription', async () => {
+    await seedWebhookSubscription(db, ['temari.auth.otp_requested.v1']);
+    await db.update(schema.webhookSubscriptions).set({ status: 'disabled' });
+    const send = vi.fn(async (_mail: Mail) => undefined);
+    const subscribers = createSubscribers({ db, mailer: { send }, mappers: createMappers() });
+    const scoped = EventEnvelope.parse({
+      ...envelope,
+      source: `temari/accounts/${accountId}`,
+    });
+
+    for (const handler of subscribers['temari.auth.otp_requested.v1'] ?? []) await handler(scoped);
+
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send.mock.calls[0]?.[0].to).toBe('kevin60@hotmail.com');
   });
 
   it('transforms then loads a received event with a fake mapper', async () => {
@@ -220,7 +254,7 @@ describe('createSubscribers', () => {
         api: async () => ({
           contacts: [{ kind: 'email' as const, value: 'ana@example.com' }],
           source: 'api' as const,
-        }),
+            }),
       },
     });
     const received = subscribers['temari.inbound.received.v1']?.[0];
@@ -377,7 +411,7 @@ describe('createSubscribers', () => {
       .mockResolvedValueOnce({
         contacts: [{ kind: 'phone' as const, value: '55 1234 5678' }],
         source: 'api' as const,
-      });
+        });
     const subscribers = createSubscribers({
       db,
       mailer: { send: vi.fn() },

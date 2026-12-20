@@ -22,6 +22,7 @@ import {
   withScheduledAppointment,
   loadConversationConfig,
   nextSendableAt,
+  type AssistantContext,
   type CommandContext,
   type Db,
   type Handler,
@@ -87,16 +88,34 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
   hostTools,
   now = () => new Date(),
 }: T): Partial<Record<EventType, Subscriber[]>> {
+  function firstContactGuard(leadId: string, firstContact?: boolean) {
+    return (context: AssistantContext): boolean => {
+      const allowed = firstContact === true
+        || (firstContact !== false && context.firstContact === 'auto');
+      if (!allowed) {
+        console.log(JSON.stringify({
+          event: 'assistant_first_contact_skipped',
+          lead_id: leadId,
+          reason: firstContact === false ? 'lead_override' : 'account_off',
+        }));
+      }
+      return allowed;
+    };
+  }
+
   async function resolveRun(
     accountId: string,
     leadId: string,
+    guard?: (context: AssistantContext) => boolean,
   ): Promise<
     | { kind: 'ok'; resolved: AssistantModelSource; timezone: string }
     | { kind: 'inactive' }
+    | { kind: 'skipped' }
     | { kind: 'no_model'; timezone: string }
   > {
     const context = await loadAssistantContext(db, accountId, leadId);
     if (!context || context.lead.assistantState !== 'active') return { kind: 'inactive' };
+    if (guard && !guard(context)) return { kind: 'skipped' };
 
     const resolved = model && modelId ? { model, modelId } : await modelFor?.(accountId, 'chat');
     if (!resolved) {
@@ -191,7 +210,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     leadId: string,
     purpose: AssistantDuePurpose,
     step: number,
-    due: { silence_from?: string; after_message_id?: string; activity_id?: string },
+    due: { silence_from?: string; after_message_id?: string; activity_id?: string; first_contact?: boolean },
     timezone: string,
     current: Date,
   ): Promise<boolean> {
@@ -204,6 +223,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
       ...(due.activity_id === undefined ? {} : { activity_id: due.activity_id }),
       ...(due.silence_from === undefined ? {} : { silence_from: due.silence_from }),
       ...(due.after_message_id === undefined ? {} : { after_message_id: due.after_message_id }),
+      ...(due.first_contact === undefined ? {} : { first_contact: due.first_contact }),
       at: sendableAt.toISOString(),
     }, scheduleContext(accountId, envelope), handlers);
     return true;
@@ -291,16 +311,16 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
 
   /** A new lead arrived: make first contact; csv imports must not message old leads. */
   async function firstContact(envelope: EventEnvelope): Promise<void> {
-    const { lead_id, source } = leadIngestedV1.data.parse(envelope.data);
+    const { lead_id, source, first_contact } = leadIngestedV1.data.parse(envelope.data);
     if (source === 'csv') return;
     const accountId = accountFromSource(envelope.source);
     if (!accountId) throw new Error('assistant event has no account');
 
-    const run = await resolveRun(accountId, lead_id);
+    const run = await resolveRun(accountId, lead_id, firstContactGuard(lead_id, first_contact));
     if (run.kind !== 'ok') return;
 
     const current = now();
-    if (await deferIfQuiet(accountId, envelope, lead_id, 'first_contact', 0, {}, run.timezone, current)) return;
+    if (await deferIfQuiet(accountId, envelope, lead_id, 'first_contact', 0, first_contact === undefined ? {} : { first_contact }, run.timezone, current)) return;
 
     const result = await runAssistant({ db, ...run.resolved, handlers, hostTools }, {
       accountId,
@@ -314,7 +334,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
 
   /** A scheduled assistant step is due. */
   async function due(envelope: EventEnvelope): Promise<void> {
-    const { lead_id, purpose, step, activity_id, silence_from, after_message_id } = assistantDueV1.data.parse(envelope.data);
+    const { lead_id, purpose, step, activity_id, silence_from, after_message_id, first_contact } = assistantDueV1.data.parse(envelope.data);
     const accountId = accountFromSource(envelope.source);
     if (!accountId) throw new Error('assistant event has no account');
 
@@ -383,8 +403,8 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
       }
     }
 
-    const run = await resolveRun(accountId, lead_id);
-    if (run.kind === 'inactive') return;
+    const run = await resolveRun(accountId, lead_id, purpose === 'first_contact' ? firstContactGuard(lead_id, first_contact) : undefined);
+    if (run.kind === 'skipped' || run.kind === 'inactive') return;
     if (run.kind === 'no_model') {
       if (purpose === 'follow_up') {
         const knob = await followUpKnob(accountId, lead_id);
@@ -404,7 +424,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
       return;
     }
 
-    if (await deferIfQuiet(accountId, envelope, lead_id, purpose, step, { silence_from: silenceFrom.toISOString(), after_message_id }, run.timezone, current)) return;
+    if (await deferIfQuiet(accountId, envelope, lead_id, purpose, step, { silence_from: silenceFrom.toISOString(), after_message_id, ...(first_contact === undefined ? {} : { first_contact }) }, run.timezone, current)) return;
 
     if (purpose === 'first_contact') {
       const result = await runAssistant({ db, ...run.resolved, handlers, hostTools }, {

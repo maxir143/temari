@@ -30,6 +30,7 @@ const errorContent = { 'application/json': { schema: ErrorResponse } };
 export type CreateAppOptions = {
   db: Db;
   web?: { origins?: readonly string[]; secureCookie?: boolean };
+  trustProxy?: boolean;
   handlers?: Partial<Record<CommandName, Handler>>;
 };
 
@@ -59,13 +60,17 @@ function createRateLimiter() {
   };
 }
 
-// shortcut: socket address only, trust the proxy header once a reverse proxy sets it
-function clientIp(env: unknown): string {
-  const incomingEnv = env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined;
+function clientIp(c: Context, trustProxy: boolean): string {
+  if (trustProxy) {
+    const forwarded = c.req.header('x-forwarded-for');
+    const last = forwarded?.split(',').at(-1)?.trim();
+    if (last) return last;
+  }
+  const incomingEnv = c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined;
   return incomingEnv?.incoming?.socket?.remoteAddress ?? 'unknown';
 }
 
-export function createApp({ db, web, handlers }: CreateAppOptions) {
+export function createApp({ db, web, trustProxy = false, handlers }: CreateAppOptions) {
   const origins = web?.origins ?? DEFAULT_ORIGINS;
   const secureCookie = web?.secureCookie ?? false;
   const app = new OpenAPIHono({
@@ -216,7 +221,7 @@ export function createApp({ db, web, handlers }: CreateAppOptions) {
       let ctx: CommandContext;
 
       if (isPublic) {
-        if (!allowPublicRequest(`${name}:${clientIp(c.env)}`)) {
+        if (!allowPublicRequest(`${name}:${clientIp(c, trustProxy)}`)) {
           return c.json({ error: 'rate_limited' }, 429);
         }
         ctx = {

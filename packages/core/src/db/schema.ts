@@ -38,11 +38,15 @@ export const accounts = pgTable('accounts', {
   name: text('name').notNull(),
   country: text('country').notNull(),
   timezone: text('timezone').notNull(),
+  otpChannel: text('otp_channel').notNull().default('log'),
+  firstContact: text('first_contact').$type<'auto' | 'off'>().notNull().default('off'),
   assistantRrCursor: integer('assistant_rr_cursor').notNull().default(0),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check('accounts_country_check', sql`${t.country} in ('MX', 'ES')`),
+  check('accounts_otp_channel_check', sql`${t.otpChannel} in ('log', 'webhook')`),
+  check('accounts_first_contact_check', sql`${t.firstContact} in ('auto', 'off')`),
 ]);
 
 /** One versioned set of assistant knobs per account; immutable except by overwrite. */
@@ -340,6 +344,9 @@ export const modelCalls = pgTable('model_calls', {
   promptVersion: text('prompt_version').notNull(),
   inputTokens: integer('input_tokens').notNull(),
   outputTokens: integer('output_tokens').notNull(),
+  cacheReadTokens: integer('cache_read_tokens').notNull().default(0),
+  cacheWriteTokens: integer('cache_write_tokens').notNull().default(0),
+  reasoningTokens: integer('reasoning_tokens').notNull().default(0),
   latencyMs: integer('latency_ms').notNull(),
   outcome: text('outcome').notNull(),
   // Status or code only: prompts and replies are never stored.

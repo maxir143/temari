@@ -73,6 +73,8 @@ export const assistantSchedule = {
     activity_id: z.uuid().optional(),
     silence_from: z.iso.datetime({ offset: true }).optional(),
     after_message_id: z.uuid().optional(),
+    /** Per-lead first-contact override carried through quiet-hours deferral. */
+    first_contact: z.boolean().optional(),
     at: z.iso.datetime({ offset: true }),
   }),
   output: z.object({ scheduled_at: z.iso.datetime({ offset: true }) }),
@@ -119,6 +121,9 @@ export const modelCallRecord = {
     prompt_version: z.string().trim().min(1).max(100),
     input_tokens: z.int().min(0),
     output_tokens: z.int().min(0),
+    cache_read_tokens: z.int().min(0).default(0),
+    cache_write_tokens: z.int().min(0).default(0),
+    reasoning_tokens: z.int().min(0).default(0),
     latency_ms: z.int().min(0),
     outcome: z.enum(['ok', 'error']),
     // Status or code only, never a prompt or a reply.

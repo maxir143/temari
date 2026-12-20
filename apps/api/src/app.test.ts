@@ -360,6 +360,77 @@ describe('api app', () => {
     expect(other.status).toBe(200);
   });
 
+  it('rate limits by the last x-forwarded-for entry when the proxy is trusted', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-03-02T10:00:05Z'));
+    const trustedApp = createApp({ db, trustProxy: true });
+    const send = (forwarded: string, remoteAddress = '203.0.113.9') =>
+      trustedApp.request(
+        '/v1/commands/auth.otp_request',
+        {
+          method: 'POST',
+          headers: { ...json, 'x-forwarded-for': forwarded },
+          body: JSON.stringify({ email: EMAIL }),
+        },
+        { incoming: { socket: { remoteAddress } } },
+      );
+
+    for (let i = 0; i < 10; i += 1) {
+      expect((await send(`198.51.100.${i}, 203.0.113.30`)).status).toBe(200);
+    }
+    const limited = await send('198.51.100.99, 203.0.113.30', '203.0.113.10');
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toEqual({ error: 'rate_limited' });
+
+    const otherForwarded = await send('203.0.113.30, 203.0.113.31');
+    expect(otherForwarded.status).toBe(200);
+  });
+
+  it('rate limits trusted requests by socket address when x-forwarded-for is absent', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-03-02T10:00:05Z'));
+    const trustedApp = createApp({ db, trustProxy: true });
+    const send = (remoteAddress: string) =>
+      trustedApp.request(
+        '/v1/commands/auth.otp_request',
+        { method: 'POST', headers: json, body: JSON.stringify({ email: EMAIL }) },
+        { incoming: { socket: { remoteAddress } } },
+      );
+
+    for (let i = 0; i < 10; i += 1) {
+      expect((await send('198.51.100.40')).status).toBe(200);
+    }
+    const limited = await send('198.51.100.40');
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toEqual({ error: 'rate_limited' });
+
+    expect((await send('198.51.100.41')).status).toBe(200);
+  });
+
+  it('rate limits by socket address regardless of x-forwarded-for when the proxy is not trusted', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-03-02T10:00:05Z'));
+    const send = (forwarded: string, remoteAddress = '203.0.113.20') =>
+      app.request(
+        '/v1/commands/auth.otp_request',
+        {
+          method: 'POST',
+          headers: { ...json, 'x-forwarded-for': forwarded },
+          body: JSON.stringify({ email: EMAIL }),
+        },
+        { incoming: { socket: { remoteAddress } } },
+      );
+
+    for (let i = 0; i < 10; i += 1) {
+      expect((await send(`198.51.100.${i}`)).status).toBe(200);
+    }
+    const limited = await send('203.0.113.30');
+    expect(limited.status).toBe(429);
+    expect(await limited.json()).toEqual({ error: 'rate_limited' });
+
+    expect((await send('198.51.100.99', '203.0.113.21')).status).toBe(200);
+  });
+
   it('returns 404 for the removed account.create route', async () => {
     const res = await app.request('/v1/commands/account.create', {
       method: 'POST',
@@ -456,7 +527,7 @@ describe('api app', () => {
         name: 'Ana',
         contacts: [{ kind: 'phone', value: '55 1234 5678' }],
         source: 'api',
-      }),
+        }),
     });
     expect(ingested.status).toBe(200);
     const lead = (await ingested.json()) as { lead_id: string };

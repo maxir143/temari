@@ -13,6 +13,8 @@ export const accountMeHandler: QueryHandler = async (tx, input, ctx) => {
       name: accounts.name,
       country: accounts.country,
       timezone: accounts.timezone,
+      otpChannel: accounts.otpChannel,
+      firstContact: accounts.firstContact,
     })
     .from(accounts)
     .where(eq(accounts.id, ctx.accountId))
@@ -43,5 +45,17 @@ export const accountMeHandler: QueryHandler = async (tx, input, ctx) => {
     }
   }
 
-  return { account, user, role, scopes: ctx.scopes ?? [] };
+  return {
+    account: {
+      id: account.id,
+      name: account.name,
+      country: account.country,
+      timezone: account.timezone,
+      otp_channel: account.otpChannel,
+      first_contact: account.firstContact,
+    },
+    user,
+    role,
+    scopes: ctx.scopes ?? [],
+  };
 };

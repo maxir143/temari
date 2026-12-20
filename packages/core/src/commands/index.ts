@@ -2,6 +2,8 @@ import type { CommandName } from '@temari/contracts';
 import { createOtpHasher } from '../identity.ts';
 import type { Handler } from '../pipeline.ts';
 import type { SecretKey } from '../secrets.ts';
+import { accountOtpChannelSetHandler } from './account-otp-channel-set.ts';
+import { accountFirstContactSetHandler } from './account-first-contact-set.ts';
 import { apikeyIssueHandler } from './apikey-issue.ts';
 import { apikeyExchangeHandler, apikeySetupIssueHandler } from './apikey-setup.ts';
 import { appointmentBookHandler } from './appointment-book.ts';
@@ -83,6 +85,8 @@ export type DefaultHandlersConfig = {
 export function createDefaultHandlers(config: DefaultHandlersConfig): Record<CommandName, Handler> {
   const otpHash = createOtpHasher(config.secretsKey);
   return {
+    'account.otp_channel_set': accountOtpChannelSetHandler,
+    'account.first_contact_set': accountFirstContactSetHandler,
     'secret.set': createSecretSetHandler(config),
     'secret.rotate': createSecretRotateHandler(config),
     'secret.remove': secretRemoveHandler,

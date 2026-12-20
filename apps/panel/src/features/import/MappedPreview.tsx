@@ -3,7 +3,7 @@ import { Skeleton } from '../../components/loading';
 import { Button } from '../../components/ui/button';
 import type { CsvPreviewResult } from './api';
 import { previewErrorMessage } from './errors';
-import { fieldLabel, type FieldDraft } from './mapping';
+import { fieldLabel, isMapped, type FieldDraft } from './mapping';
 
 function readPath(values: Record<string, unknown>, path: string): unknown {
   let node: unknown = values;
@@ -59,7 +59,7 @@ export function MappedPreview({
 
   // La vista previa solo trae los primeros registros: los errores de filas posteriores
   // se resuelven al importar, donde la fila con error se omite.
-  const mapped = fields.filter((field) => field.columns.length > 0);
+  const mapped = fields.filter(isMapped);
   const rowsWithErrors = data.rows.filter((row) => row.errors.length > 0).length;
 
   return (

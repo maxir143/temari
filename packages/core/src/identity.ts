@@ -22,6 +22,8 @@ export const ROLE_SCOPES: Record<Role, Scope[]> = {
 export type CommandAccess = Scope | 'public' | 'system' | 'internal';
 
 export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
+  'account.otp_channel_set': 'connections:write',
+  'account.first_contact_set': 'connections:write',
   'secret.set': 'connections:write',
   'secret.rotate': 'connections:write',
   'secret.remove': 'connections:write',
@@ -126,6 +128,7 @@ export const QUERY_ACCESS: Record<QueryName, Scope> = {
   'lead.messages': 'leads:read',
   'webhook.list': 'webhooks:write',
   'lane.list': 'connections:write',
+  'usage.summary': 'leads:read',
 };
 
 export function authorize(ctx: CommandContext, name: CommandName): void {

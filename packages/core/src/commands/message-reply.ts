@@ -5,7 +5,6 @@ import { readChannelRoute } from '../conversations/route.ts';
 import { leads, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
-import { moveLeadStage, type Stage } from '../leads/stage.ts';
 import type { EmittedEvent, Handler } from '../pipeline.ts';
 
 const ACTOR_TYPES = ['user', 'api_key', 'assistant'];
@@ -83,8 +82,8 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
   }
 
   const messageId = newId();
-  // The owned channel delivers on write; a transport queues and the worker delivers.
-  const status = channel === 'internal' ? 'sent' : 'queued';
+  // Nothing is sent on write: the host delivers internal and the worker delivers transports.
+  const status = 'queued';
   // Host tags ride the latest inbound of the owned channel; a transport brings its own.
   const externalMeta = channel === 'internal'
     ? {
@@ -115,21 +114,11 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
     updatedAt: now,
   });
 
-  // A delivered first contact is what moves the funnel, so only the owned channel
-  // (delivered on write) moves it here; an external reply waits for `message.delivery`.
-  const events: EmittedEvent[] = channel === 'internal' && lead.stage === 'new'
-    ? await moveLeadStage(tx, {
-      accountId,
-      leadId: lead.id,
-      from: lead.stage as Stage,
-      to: 'contacted',
-      now,
-    })
-    : [];
-
+  const events: EmittedEvent[] = [];
   if (channel === 'internal') {
+    // The host delivers the owned channel; its receipt is what marks it sent.
     events.push({
-      type: 'temari.message.sent.v1',
+      type: 'temari.message.delivery_requested.v1',
       accountId,
       subject: `lead/${lead.id}`,
       data: {
@@ -137,7 +126,6 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
         conversation_id: session.id,
         message_id: messageId,
         channel,
-        status: 'sent',
         body: parsed.body,
         ...externalMeta,
       },

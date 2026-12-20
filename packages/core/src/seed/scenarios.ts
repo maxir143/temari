@@ -11,6 +11,7 @@ import {
   createProject,
   createProperty,
   setChatModel,
+  setFirstContact,
   trashLead,
   type AccountHandle,
   type Country,
@@ -55,6 +56,7 @@ const mxBroker: Scenario = {
   country: 'MX',
   timezone: 'America/Mexico_City',
   async run(ctx) {
+    await setFirstContact(ctx, 'auto');
     const project = await createProject(ctx);
     const properties: PropertyHandle[] = [];
     for (let i = 0; i < 6; i++) {

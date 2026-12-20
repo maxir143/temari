@@ -284,7 +284,7 @@ describe('message.receive external route guard', () => {
 });
 
 describe('message.receive external tags', () => {
-  it('carries host tags from an internal inbound onto the reply message.sent event', async () => {
+  it('carries host tags from an internal inbound onto the reply delivery request', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
 
@@ -306,9 +306,10 @@ describe('message.receive external tags', () => {
       context(accountA, userActor),
     ) as { message_id: string };
 
-    const sent = await db.select().from(outbox).where(eq(outbox.type, 'temari.message.sent.v1'));
-    expect(sent).toHaveLength(1);
-    expect(sent[0]?.envelope.data).toMatchObject({
+    const requested = await db.select().from(outbox)
+      .where(eq(outbox.type, 'temari.message.delivery_requested.v1'));
+    expect(requested).toHaveLength(1);
+    expect(requested[0]?.envelope.data).toMatchObject({
       message_id: reply.message_id,
       channel: 'internal',
       external_source: 'marketplace',

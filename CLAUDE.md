@@ -13,7 +13,7 @@ pnpm 12 via corepack (`corepack enable`). Node 24.
 - `pnpm install --frozen-lockfile` — install. pnpm blocks packages younger than its minimum release age: pin the previous version, never add `minimumReleaseAgeExclude`. Build scripts need an `allowBuilds` entry in `pnpm-workspace.yaml`.
 - `pnpm test` / `pnpm typecheck` — the only gates agents run, once at the end of a task (see Testing below). Packages test in parallel; CI runs one job per package, core and worker split in shards.
 - `pnpm lint` — oxlint (correctness rules). CI owns it; agents never run it. `pnpm format` (oxfmt) is manual only.
-- OTP mail is console-only. `scripts/dev.sh` derives `DATABASE_URL`; do not put it in `.env`.
+- OTP delivery follows each account's OTP channel: `log` (default) prints in the worker log; `webhook` sends `temari.auth.otp_requested.v1` through an active subscription, falling back to log. `scripts/dev.sh` derives `DATABASE_URL`; do not put it in `.env`.
 - `CORS_ORIGINS` — comma-separated origins allowed to use the session cookie; panel and API must be same-site for `SameSite=Strict`.
 - `WEBHOOK_ALLOW_PRIVATE` — `1` for local dev: allows http and private webhook URLs at save and fetch time. `pnpm e2e` forces it empty.
 - `SEED_EMAIL`, `LLM_PROVIDER` / `LLM_APIKEY` / `LLM_MODEL` (`LLM_BASE_URL` only for `openai_compatible`) — read only by `pnpm seed` / `pnpm db:reset <scenario>`: the seeded account logs in as `SEED_EMAIL` (default `seed-<scenario>@ejemplo.test`) and gets its chat model bound. e2e never reads them.
@@ -55,6 +55,7 @@ Setup, reset and seed always run through these commands, in this order. Do not s
 - `docs/testing.md` — mandatory unit-test and e2e rules.
 - `docs/seeding.md` — seeding factories, scenarios, determinism; add a factory with every new creatable entity.
 - `docs/vision.md` — product, market, phases, legal ground rules.
+- `docs/deploy.md` — self-host checklist behind your own reverse proxy.
 - `docs/architecture.md` — system shape, module interfaces, command pipeline, event envelope, decisions D1–D6.
 - `docs/model.md` — concept map, state machines and cross-domain invariants; update it in the same change as a new entity, relation or transition.
 - `docs/heuristics.md` — rules for recurring problems, each with its why.

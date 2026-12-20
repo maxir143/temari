@@ -8,18 +8,25 @@ import {
   type CsvTransform,
 } from '@temari/contracts';
 
-/** Una fila del mapeo es un campo de destino; `columns` vacío = sin mapear. */
+/** Una fila del mapeo es un campo de destino; sin columnas ni valor fijo = sin mapear. */
 export type FieldDraft = {
   target: string;
   /** Columnas de origen, en orden de prioridad: cadena y concatenación leen todas. */
   columns: string[];
   mode: CsvSourceMode;
+  /** Valor fijo de `constant`: se aplica a todas las filas sin leer columnas. */
+  value: string;
   separator: CsvSeparator;
   transforms: CsvTransform[];
 };
 
 export function emptyField(target: string): FieldDraft {
-  return { target, columns: [], mode: 'single', separator: ' ', transforms: [] };
+  return { target, columns: [], mode: 'single', value: '', separator: ' ', transforms: [] };
+}
+
+/** Un campo está mapeado si lee una columna o si tiene un valor fijo no vacío. */
+export function isMapped(field: FieldDraft): boolean {
+  return field.mode === 'constant' ? field.value.trim() !== '' : field.columns.length > 0;
 }
 
 /** Una fila por campo de destino. El servidor sugiere el mapeo al subir el archivo. */
@@ -38,6 +45,7 @@ export function fieldsFromMapping(target: CsvTarget, saved: CsvMapping): FieldDr
       // Un mapeo guardado antes de los modos de origen vuelve a "una columna".
       columns: field.columns ?? [],
       mode: field.mode ?? 'single',
+      value: field.value ?? '',
       separator: field.separator ?? ' ',
       transforms: field.transforms ?? [],
     };
@@ -73,9 +81,18 @@ export function transformIssues(transforms: CsvTransform[]): string[] {
 export function buildMapping(fields: FieldDraft[]): CsvMapping {
   return {
     fields: fields
-      .filter((field) => field.columns.length > 0)
+      .filter(isMapped)
       .filter((field) => transformIssues(field.transforms).length === 0)
       .map((field) => {
+        if (field.mode === 'constant') {
+          return {
+            target: field.target,
+            columns: [],
+            mode: 'constant' as const,
+            value: field.value,
+            ...(field.transforms.length > 0 ? { transforms: field.transforms } : {}),
+          };
+        }
         // `single` guarda solo la columna elegida; el resto de modos respeta el orden.
         const columns = field.mode === 'single' ? field.columns.slice(0, 1) : field.columns;
         return {
@@ -91,7 +108,7 @@ export function buildMapping(fields: FieldDraft[]): CsvMapping {
 
 /** Una columna de origen es obligatoria, y concatenar necesita dos. */
 export function sourceIssues(field: FieldDraft): string[] {
-  if (field.columns.length === 0) return [];
+  if (field.mode === 'constant' || field.columns.length === 0) return [];
   if (field.mode === 'concat' && field.columns.length < 2) {
     return ['Concatenar necesita al menos dos columnas.'];
   }
@@ -102,12 +119,12 @@ export function sourceIssues(field: FieldDraft): string[] {
 export function mappingIssues(fields: FieldDraft[]): string[] {
   const issues: string[] = [];
   for (const field of fields) {
-    if (field.columns.length === 0) continue;
+    if (!isMapped(field)) continue;
     for (const issue of [...sourceIssues(field), ...transformIssues(field.transforms)]) {
       issues.push(`${field.target}: ${issue}`);
     }
   }
-  if (!fields.some((field) => field.columns.length > 0)) {
+  if (!fields.some(isMapped)) {
     issues.push('Asigna al menos una columna a un campo de destino.');
   }
   return issues;
@@ -122,7 +139,7 @@ export function fieldLabel(target: CsvTarget, path: string): string {
  * sus rutas está mapeada. El servidor rechaza la prueba por lo mismo.
  */
 export function requiredGroupIssues(target: CsvTarget, fields: FieldDraft[]): string[] {
-  const mapped = new Set(fields.filter((field) => field.columns.length > 0).map((field) => field.target));
+  const mapped = new Set(fields.filter(isMapped).map((field) => field.target));
   return CSV_REQUIRED_GROUPS.filter((group) => group.target === target)
     .filter((group) => !group.anyOf.some((path) => mapped.has(path)))
     .map((group) =>
@@ -142,4 +159,5 @@ export const MODE_LABELS: Record<CsvSourceMode, string> = {
   single: 'Única',
   chain: 'Cadena de respaldo',
   concat: 'Concatenar',
+  constant: 'Valor fijo',
 };

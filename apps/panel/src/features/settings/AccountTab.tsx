@@ -1,14 +1,29 @@
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { Skeleton } from '../../components/loading';
-import { query } from '../../lib/api';
+import { Label } from '../../components/ui/label';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '../../components/ui/select';
+import { command, query } from '../../lib/api';
 import { timezones } from '../../lib/timezones';
+import { saveErrorMessage } from './errors';
+import { settingsKeys } from './keys';
 import { countryLabels, roleLabels } from './labels';
 
 export function AccountTab() {
+  const queryClient = useQueryClient();
   const account = useQuery({
-    queryKey: ['account', 'me'],
+    queryKey: settingsKeys.account,
     queryFn: () => query('account.me', {}),
+  });
+  const updateOtpChannel = useMutation({
+    mutationFn: (channel: 'log' | 'webhook') => command('account.otp_channel_set', { channel }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsKeys.account }),
   });
 
   if (account.isPending) {
@@ -47,6 +62,35 @@ export function AccountTab() {
             </Link>
           </dd>
         </dl>
+      </section>
+
+      <section aria-labelledby="account-otp-heading" className="border-t border-foreground pt-4 space-y-4">
+        <h2 id="account-otp-heading" className="text-base font-semibold">Códigos de acceso</h2>
+        <div className="space-y-1.5">
+          <Label htmlFor="account-otp-channel">Canal de códigos de acceso</Label>
+          <Select
+            value={details.otp_channel}
+            onValueChange={(value) => updateOtpChannel.mutate(value as 'log' | 'webhook')}
+            disabled={updateOtpChannel.isPending}
+          >
+            <SelectTrigger id="account-otp-channel" className="w-full max-w-sm">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="log">Registro del worker</SelectItem>
+              <SelectItem value="webhook">Webhook</SelectItem>
+            </SelectContent>
+          </Select>
+          <p className="text-sm text-muted-foreground">
+            El canal Webhook envía el código como evento firmado; necesita una suscripción activa a{' '}
+            <code className="font-mono text-xs">temari.auth.otp_requested.v1</code>. Sin suscripción, el código se escribe en el registro del worker.
+          </p>
+          {updateOtpChannel.error && (
+            <p role="alert" className="text-sm text-destructive">
+              {saveErrorMessage(updateOtpChannel.error, 'No pudimos guardar el canal de códigos de acceso.')}
+            </p>
+          )}
+        </div>
       </section>
 
       <section aria-labelledby="account-user-heading" className="border-t border-foreground pt-4 space-y-4">

@@ -1,3 +1,4 @@
+import { accountFirstContactSet, accountOtpChannelSet } from './commands/account.ts';
 import {
   appointmentBook, appointmentCancel, appointmentOutcome, availabilitySet,
 } from './commands/activity.ts';
@@ -60,6 +61,7 @@ import { leadGet } from './queries/lead-get.ts';
 import { leadList } from './queries/lead-list.ts';
 import { leadMessages } from './queries/lead-messages.ts';
 import { webhookList } from './queries/webhook-list.ts';
+import { usageSummary } from './queries/usage.ts';
 import { accountCreatedV1 } from './events/account.ts';
 import {
   appointmentBookedV1, appointmentCancelledV1, appointmentCompletedV1,
@@ -87,6 +89,7 @@ import {
 import { projectCreatedV1, projectUpdatedV1 } from './events/project.ts';
 import { webhookDeliveryRequestedV1 } from './events/webhook.ts';
 import {
+  messageDeliveryRequestedV1,
   messageFailedV1,
   messageOutboundRequestedV1,
   messageReceivedV1,
@@ -95,6 +98,8 @@ import {
 } from './events/message.ts';
 
 export const commands = {
+  [accountOtpChannelSet.name]: accountOtpChannelSet,
+  [accountFirstContactSet.name]: accountFirstContactSet,
   [secretSet.name]: secretSet,
   [secretRotate.name]: secretRotate,
   [secretRemove.name]: secretRemove,
@@ -197,6 +202,7 @@ export const queries = {
   [csvFileList.name]: csvFileList,
   [csvFileGet.name]: csvFileGet,
   [importRecords.name]: importRecords,
+  [usageSummary.name]: usageSummary,
 };
 
 export const events = {
@@ -216,6 +222,7 @@ export const events = {
   [leadAssistantResumedV1.type]: leadAssistantResumedV1,
   [leadStageChangedV1.type]: leadStageChangedV1,
   [messageReceivedV1.type]: messageReceivedV1,
+  [messageDeliveryRequestedV1.type]: messageDeliveryRequestedV1,
   [messageOutboundRequestedV1.type]: messageOutboundRequestedV1,
   [messageSentV1.type]: messageSentV1,
   [messageFailedV1.type]: messageFailedV1,

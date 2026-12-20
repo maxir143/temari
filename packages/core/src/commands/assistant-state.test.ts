@@ -29,6 +29,9 @@ const modelCallInput = {
   prompt_version: 'v1',
   input_tokens: 12,
   output_tokens: 34,
+  cache_read_tokens: 5,
+  cache_write_tokens: 2,
+  reasoning_tokens: 7,
   latency_ms: 56,
   outcome: 'ok' as const,
 };
@@ -249,6 +252,9 @@ describe('assistant state commands', () => {
       promptVersion: 'v1',
       inputTokens: 12,
       outputTokens: 34,
+      cacheReadTokens: 5,
+      cacheWriteTokens: 2,
+      reasoningTokens: 7,
       latencyMs: 56,
       outcome: 'ok',
       error: null,
@@ -411,6 +417,7 @@ describe('assistant state commands', () => {
     expect(Object.keys(row!).sort()).toEqual([
       'accountId', 'createdAt', 'error', 'id', 'inputTokens', 'latencyMs', 'leadId',
       'model', 'outcome', 'promptVersion', 'provider', 'purpose', 'outputTokens', 'slot',
+      'cacheReadTokens', 'cacheWriteTokens', 'reasoningTokens',
     ].sort());
     expect(JSON.stringify(row)).not.toContain(secret);
   });

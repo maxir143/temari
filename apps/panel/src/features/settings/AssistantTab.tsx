@@ -112,6 +112,14 @@ export function AssistantTab() {
     queryKey: settingsKeys.assistantConfigs,
     queryFn: () => query('assistant_config.list', {}),
   });
+  const account = useQuery({
+    queryKey: settingsKeys.account,
+    queryFn: () => query('account.me', {}),
+  });
+  const setFirstContact = useMutation({
+    mutationFn: (setting: 'auto' | 'off') => command('account.first_contact_set', { setting }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsKeys.account }),
+  });
 
   const [knobs, setKnobs] = useState<Knobs>(DEFAULT_ASSISTANT_KNOBS);
   const [activation, setActivation] = useState<'replace' | 'add'>('replace');
@@ -209,6 +217,34 @@ export function AssistantTab() {
           {friendlyError(setActive.error, 'No pudimos cambiar las versiones activas. Inténtalo de nuevo.')}
         </p>
       )}
+
+      <section aria-labelledby="asistente-primer-contacto-title" className="border-t border-foreground pt-4 space-y-4">
+        <h2 id="asistente-primer-contacto-title" className="text-base font-semibold">Primer contacto</h2>
+        <div className="space-y-1.5">
+          <Label htmlFor="asistente-primer-contacto">Primer contacto</Label>
+          <Select
+            value={account.data?.account.first_contact ?? 'off'}
+            onValueChange={(value) => setFirstContact.mutate(value as 'auto' | 'off')}
+            disabled={!account.data || setFirstContact.isPending}
+          >
+            <SelectTrigger id="asistente-primer-contacto" className="w-full max-w-sm">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="auto">Automático</SelectItem>
+              <SelectItem value="off">Desactivado</SelectItem>
+            </SelectContent>
+          </Select>
+          <p className="text-sm text-muted-foreground">
+            Desactivado: el asistente solo responde cuando el lead escribe primero.
+          </p>
+          {setFirstContact.error && (
+            <p role="alert" className="text-sm text-destructive">
+              {friendlyError(setFirstContact.error, 'No pudimos guardar el primer contacto. Inténtalo de nuevo.')}
+            </p>
+          )}
+        </div>
+      </section>
 
       <section aria-labelledby="asistente-versiones-title" className="border-t border-foreground pt-4 space-y-4">
         <div>

@@ -39,7 +39,7 @@ export const messageReceive = {
   output: z.object({ message_id: z.uuid(), conversation_id: z.uuid() }),
 } as const;
 
-/** Outbound answer on the owned conversation. It is the delivered reply, not a queue row. */
+/** Outbound reply on the lead's session. Every channel queues it; delivery confirms it. */
 export const messageReply = {
   name: 'message.reply',
   input: z.object({
@@ -57,7 +57,7 @@ export const messageReply = {
   }),
 } as const;
 
-/** A transport receipt or a worker dispatch result. Only the delivery state machine writes it. */
+/** A transport receipt, worker dispatch result or host receipt for an internal reply. */
 export const messageDelivery = {
   name: 'message.delivery',
   input: z.object({

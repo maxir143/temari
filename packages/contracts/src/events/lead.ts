@@ -11,6 +11,7 @@ export const leadIngestedV1 = {
     lead_id: z.uuid(),
     source: LeadSource,
     source_ref: z.string().optional(),
+    first_contact: z.boolean().optional(),
   }),
 } as const;
 

@@ -4,6 +4,14 @@ export const Email = z.string().trim().toLowerCase().pipe(z.email().max(254));
 
 export const Country = z.enum(['MX', 'ES']);
 
+/** Per-account delivery route for login OTP codes. */
+export const OtpChannel = z.enum(['log', 'webhook']);
+export type OtpChannel = z.infer<typeof OtpChannel>;
+
+/** Per-account first-contact policy: auto starts the conversation, off only answers inbound. */
+export const FirstContact = z.enum(['auto', 'off']);
+export type FirstContact = z.infer<typeof FirstContact>;
+
 export const LOCALES = ['es-MX', 'es-ES'] as const;
 export const Locale = z.enum(LOCALES);
 export type Locale = z.infer<typeof Locale>;

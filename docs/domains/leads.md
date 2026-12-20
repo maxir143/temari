@@ -26,6 +26,7 @@ One [Lead](../glossary.md) per [Account](../glossary.md), found by any of its ph
 - **`lead.ingest` external source is free text of at most 60 characters, not `LeadSource`, and external id at most 200** — `source` names the host app, and `source_ref` stays the inquiry ref.
 - **`lead.get` takes exactly one of `lead_id` or external `{ source, external_id }`; `lead.list` filters by `external_source`, and `external_id` requires it** — host lookups use the host's own ids.
 - **Invalid contacts are skipped; the call is rejected only when none remain** — a Lead without a reachable contact cannot move the first-contact metric.
+- **`lead.ingest` accepts an optional `first_contact` boolean override and carries it on `temari.lead.ingested.v1`; `true` forces first contact, `false` blocks it, absent follows the account's [First contact](../glossary.md) setting (default `off`)** — the host can decide per lead without changing the account default, and CSV leads still never trigger a first contact.
 - **Lead search uses trigram GIN indexes on name and contact value** — `ILIKE '%q%'` cannot use a btree.
 - **Qualification stores catalog keys (operation, kind, subtype, use, minimum bedrooms and bathrooms) next to the lead's own words** — matching needs keys; the lead's words stay for humans. Zone stays text until place search exists.
 
@@ -33,7 +34,7 @@ One [Lead](../glossary.md) per [Account](../glossary.md), found by any of its ph
 
 - **Lead stage is a guarded machine with one transition table and one transition function** — axia copied transition logic four times and the states drifted.
 - **The only moves are new→contacted, new|contacted→appointment, new|contacted|appointment→trash and trash→new** — anything else is refused; a same-stage write emits nothing.
-- **new→contacted comes from the first reply that reached the lead** — an `internal` reply is delivered on write, so `message.reply` moves it; an external reply moves it only when `message.delivery` records `sent` or `delivered`, because a queued or failed reply proves nothing. No separate command owns that move.
+- **new→contacted comes from the first reply that reached the lead** — every reply queues; only `message.delivery` recording `sent` or `delivered` moves it, because a queued or failed reply proves nothing. No separate command owns that move.
 - **lead.trash requires a non-empty reason of at most 500 characters and accepts user and api_key actors only** — discarding a lead is a human decision, not an assistant one.
 - **lead.reopen accepts user and api_key actors only and returns the lead to new** — reopening is a human decision too.
 - **Every stage change emits `temari.lead.stage_changed.v1` with `{ lead_id, from, to, reason? }` in the same transaction** — funnel consumers and metrics read stage changes from events.

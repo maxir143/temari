@@ -266,4 +266,20 @@ describe('lead.ingest', () => {
     }, context(accountA))).rejects.toMatchObject({ code: 'invalid_input' });
     expect(await db.select().from(leads)).toEqual([]);
   });
+
+  it('carries an optional first_contact override on the ingested event', async () => {
+    const forced = await ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      first_contact: true,
+    });
+    expect(forced.events[0]?.data).toMatchObject({ first_contact: true });
+
+    const blocked = await ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 2222 3333' }],
+      source: 'api',
+      first_contact: false,
+    });
+    expect(blocked.events[0]?.data).toMatchObject({ first_contact: false });
+  });
 });
