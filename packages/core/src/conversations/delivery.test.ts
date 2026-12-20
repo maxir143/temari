@@ -21,7 +21,7 @@ async function queuedWhatsappReply(
 ) {
   const db = await freshDb();
   const { leadId, connectionId } = await seedLead(db, { connectionSource: 'whatsapp' });
-  const receive = (body: string, transportMessageId: string) => executeCommand(
+  const receive = (body: string, refId: string) => executeCommand(
     db,
     'message.receive',
     {
@@ -29,7 +29,8 @@ async function queuedWhatsappReply(
       body,
       channel: 'whatsapp',
       connection_id: connectionId,
-      transport_message_id: transportMessageId,
+      ref_source: 'whatsapp',
+      ref_id: refId,
       lead_address: phone,
     },
     context(accountA, userActor),

@@ -2,6 +2,7 @@ import { messageReceive, type ChannelRoute, type MessageChannel } from '@temari/
 import { and, eq } from 'drizzle-orm';
 import { accounts, connections, conversations, leads, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
+import { cleanMetadata } from '../metadata.ts';
 import { newId } from '../ids.ts';
 import type { CommandContext, EmittedEvent, Tx } from '../pipeline.ts';
 import { channelContactKind, normalizeContactAddress } from './address.ts';
@@ -10,7 +11,7 @@ import { readChannelRoute, withChannelRoute } from './route.ts';
 
 type Input = ReturnType<typeof messageReceive.input.parse>;
 type Result = {
-  output: { message_id: string; conversation_id: string };
+  output: { message_id: string; conversation_id: string; created: boolean };
   events: EmittedEvent[];
   created: boolean;
 };
@@ -73,7 +74,12 @@ export async function receiveMessage(
   const accountId = ctx.accountId;
 
   const [lead] = await tx
-    .select({ id: leads.id, stage: leads.stage })
+    .select({
+      id: leads.id,
+      stage: leads.stage,
+      refSource: leads.refSource,
+      refId: leads.refId,
+    })
     .from(leads)
     .where(and(eq(leads.id, parsed.lead_id), eq(leads.accountId, accountId)))
     .limit(1);
@@ -101,20 +107,24 @@ export async function receiveMessage(
     throw new CommandError('invalid_input', 'body exceeds the channel limit');
   }
 
-  if (parsed.transport_message_id) {
+  if (parsed.ref_source !== undefined && parsed.ref_id !== undefined) {
     const [stored] = await tx
-      .select({ id: messages.id })
+      .select({ id: messages.id, conversationId: messages.conversationId })
       .from(messages)
       .where(and(
         eq(messages.accountId, accountId),
-        eq(messages.conversationId, session.id),
-        // Scoped by channel: two transports may reuse the same provider id.
-        eq(messages.channel, parsed.channel),
-        eq(messages.transportMessageId, parsed.transport_message_id),
+        eq(messages.refSource, parsed.ref_source),
+        eq(messages.refId, parsed.ref_id),
       ))
       .limit(1);
     // A transport retry must not store the same inbound twice.
-    if (stored) return { output: { message_id: stored.id, conversation_id: session.id }, events: [], created: false };
+    if (stored) {
+      return {
+        output: { message_id: stored.id, conversation_id: stored.conversationId, created: false },
+        events: [],
+        created: false,
+      };
+    }
   }
 
   if (parsed.reply_until !== undefined) {
@@ -134,7 +144,9 @@ export async function receiveMessage(
     channel: parsed.channel,
     body: parsed.body,
     status: 'received',
-    transportMessageId: parsed.transport_message_id ?? null,
+    metadata: cleanMetadata(parsed.metadata),
+    refSource: parsed.ref_source ?? null,
+    refId: parsed.ref_id ?? null,
     sentBy: ctx.actor,
     createdAt: now,
     updatedAt: now,
@@ -165,16 +177,32 @@ export async function receiveMessage(
     type: 'temari.message.received.v1',
     accountId,
     subject: `lead/${lead.id}`,
-    data: { lead_id: lead.id, conversation_id: session.id, message_id: messageId },
+    data: {
+      lead_id: lead.id,
+      conversation_id: session.id,
+      message_id: messageId,
+      ref_source: parsed.ref_source ?? null,
+      ref_id: parsed.ref_id ?? null,
+    },
   }];
   if (requestedOut) {
     events.push({
       type: 'temari.lead.opt_out_requested.v1',
       accountId,
       subject: `lead/${lead.id}`,
-      data: { lead_id: lead.id, conversation_id: session.id, message_id: messageId },
+      data: {
+        lead_id: lead.id,
+        ref_source: lead.refSource,
+        ref_id: lead.refId,
+        conversation_id: session.id,
+        message_id: messageId,
+      },
     });
   }
 
-  return { output: { message_id: messageId, conversation_id: session.id }, events, created: true };
+  return {
+    output: { message_id: messageId, conversation_id: session.id, created: true },
+    events,
+    created: true,
+  };
 }

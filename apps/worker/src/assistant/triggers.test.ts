@@ -20,7 +20,13 @@ function received(leadId: string, conversationId: string, messageId: string): Ev
     source: `temari/accounts/${ACCOUNT}`,
     subject: `lead/${leadId}`,
     time: new Date().toISOString(),
-    data: { lead_id: leadId, conversation_id: conversationId, message_id: messageId },
+    data: {
+      lead_id: leadId,
+      conversation_id: conversationId,
+      message_id: messageId,
+      ref_source: null,
+      ref_id: null,
+    },
     temariactor: { type: 'system', id: 'test_runner' },
     temaricorrelation: 'cmd_test',
   });
@@ -37,6 +43,8 @@ function ingested(leadId: string, source = 'api', firstContact?: boolean): Event
     data: {
       lead_id: leadId,
       source,
+      ref_source: null,
+      ref_id: null,
       ...(firstContact === undefined ? {} : { first_contact: firstContact }),
     },
     temariactor: { type: 'system', id: 'test_runner' },
@@ -914,6 +922,8 @@ function bookedEvent(
       user_id: AGENT,
       starts_at: startsAt.toISOString(),
       ends_at: endsAt.toISOString(),
+      ref_source: null,
+      ref_id: null,
     },
     temariactor: { type: 'api_key', id: 'test_key' },
     temaricorrelation: 'cmd_test',

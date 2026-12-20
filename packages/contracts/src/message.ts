@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { RefId, RefSource, withRefPair } from './common.ts';
 
 /**
  * `internal` is the conversation entity Temari owns: the only channel that ships.
@@ -21,9 +22,6 @@ export const MessageMeta = z.strictObject({
   // Threading key for the assistant's reply dedupe.
   reply_to_message_id: z.uuid().optional(),
   template_vars: z.record(z.string(), z.string()).optional(),
-  // Host-app origin tags, stored now so explicit channel rules can apply later.
-  external_source: z.string().trim().min(1).max(60).optional(),
-  external_channel: z.enum(['whatsapp', 'sms', 'email']).optional(),
 });
 export type MessageMeta = z.infer<typeof MessageMeta>;
 
@@ -65,11 +63,12 @@ export type ConversationMeta = z.infer<typeof ConversationMeta>;
  * One inbound message after the transport translated it: the neutral shape
  * `message.receive` needs, plus the address the transport knows instead of a lead id.
  */
-export const InboundMessage = z.strictObject({
+export const InboundMessage = withRefPair(z.strictObject({
   channel: MessageChannel,
   from_address: z.string().trim().min(1).max(320),
   body: z.string().trim().min(1).max(4000),
-  transport_message_id: z.string().trim().min(1).max(300).optional(),
+  ref_source: RefSource.optional(),
+  ref_id: RefId.optional(),
   transport_ref: z.string().trim().min(1).max(300).optional(),
-});
+}));
 export type InboundMessage = z.infer<typeof InboundMessage>;

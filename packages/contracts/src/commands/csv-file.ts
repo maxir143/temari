@@ -18,7 +18,7 @@ export const CsvDelimiter = z.enum([',', ';', '\t']);
 export type CsvDelimiter = z.infer<typeof CsvDelimiter>;
 
 /** What a load does when a row's phone or email already belongs to a lead. */
-export const CsvDuplicateStrategy = z.enum(['merge', 'fill_blanks', 'overwrite']);
+export const CsvDuplicateStrategy = z.enum(['append', 'fill_blanks', 'overwrite']);
 export type CsvDuplicateStrategy = z.infer<typeof CsvDuplicateStrategy>;
 
 /**
@@ -76,7 +76,7 @@ export const csvFileUpload = {
     category: CsvTarget,
     csv: z.string().min(1).max(5_000_000),
     delimiter: CsvDelimiter.optional(),
-    duplicate_strategy: CsvDuplicateStrategy.default('merge'),
+    duplicate_strategy: CsvDuplicateStrategy.default('append'),
   }),
   output: z.object({
     file_id: z.uuid(),

@@ -9,7 +9,7 @@ export type MessageChannel = 'whatsapp' | 'sms' | 'email';
 export type InboundNeutralMessage = {
   fromAddress: string;
   body: string;
-  transportMessageId: string;
+  refId: string;
   /** Provider thread the reply must stay in (mail thread, WhatsApp conversation). */
   transportRef?: string;
 };
@@ -49,7 +49,7 @@ export function mapInboundMessage(
     return {
       fromAddress: parsed.from,
       body: parsed.text.body,
-      transportMessageId: parsed.id,
+      refId: parsed.id,
       ...(parsed.conversation_id ? { transportRef: parsed.conversation_id } : {}),
     };
   }
@@ -58,14 +58,14 @@ export function mapInboundMessage(
     return {
       fromAddress: parsed.From,
       body: parsed.Body,
-      transportMessageId: parsed.MessageSid,
+      refId: parsed.MessageSid,
     };
   }
   const parsed = emailPayload.parse(payload);
   return {
     fromAddress: parsed.from,
     body: parsed.text,
-    transportMessageId: parsed.message_id,
+    refId: parsed.message_id,
     ...(parsed.thread_id ? { transportRef: parsed.thread_id } : {}),
   };
 }

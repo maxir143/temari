@@ -33,7 +33,7 @@ Inbound a host calls `message.receive` on `internal` (optionally tagging the ori
 | leads | `lead.ingest`, `lead.trash`, `lead.reopen`, `lead.handoff`, `lead.opt_out`, `lead.opt_in` | dedup, guarded stage, assignment, assistant trigger |
 | deals (planned) | `deal.open`, `deal.advance`, `deal.lose` | stage rules, loss reason, activity creation |
 | activities | `appointment.book`, `appointment.cancel`, `availability.set`; `activity.schedule`, `activity.log`, `activity.complete` (planned) | reminders, calendar sync, notifications |
-| inventory | `property.upsert`, `property.merge`, `property.get`, `property.list`, `property.brief`, `property.search`, `project.upsert`, `project.get`, `project.list` | external-ref dedupe, parent and project rules, financials, catalog-checked specs, inheritance, labeled agent payloads with privacy applied, media/document/party side effects |
+| inventory | `property.upsert`, `property.get`, `property.list`, `property.brief`, `property.search`, `project.upsert`, `project.get`, `project.list` | ref dedupe, parent and project rules, financials, catalog-checked specs, inheritance, labeled agent payloads with privacy applied, media/document/party side effects |
 | vocabulary | `vocabulary.set`, `vocabulary.reset`, `vocabulary.get` | base dictionaries, account overrides, lookup |
 | conversations | `message.receive`, `message.reply`, `message.delivery`, `conversation.remember` | one session per lead, channel per message, opt-out gate, delivery state machine, session memory |
 | assistant | `assistant.run(lead)`, `assistant.ask(prompt, scope)` (planned) | prompts, model routing, tools, guardrails, evals |
@@ -57,6 +57,8 @@ An idempotency key is accepted on every command. Inbound webhooks derive it from
 
 Reads go through `executeQuery` in `core`, never raw from apps — one catalog, one scope check and one scoped transaction keep the panel, API and MCP clients on the same read path.
 
+- **Queries omit metadata unless `include_metadata: true`; `metadata.get` returns only `{ id, metadata }`; `metadata.set` patches it on any entity** — large host payloads travel only when asked.
+
 ## Event envelope (public contract)
 
 The envelope follows CloudEvents 1.0 field names, so consumers can use standard tooling:
@@ -78,6 +80,7 @@ The envelope follows CloudEvents 1.0 field names, so consumers can use standard 
 - Versioning: event types are additive. A breaking change publishes a new `.vN`, and both versions are emitted for one deprecation window.
 - Catalog: every event type has a zod schema in `contracts`. A webhook subscription cannot name a type that is not in the catalog.
 - Delivery: at least once. Consumers dedupe on `id`. Signing is HMAC-SHA256 over the raw body plus a timestamp.
+- **Every entity event carries `ref_source` and `ref_id`, null when absent, never metadata** — a host matches an event to its record without a query.
 
 ## Ingestion (raw first, map second)
 
@@ -94,11 +97,16 @@ The envelope follows CloudEvents 1.0 field names, so consumers can use standard 
 - **Triggers are events:** `message.received` → the assistant answers on the owned conversation; `lead.ingested` → first contact; `appointment.booked` → schedules the 24h and 2h visit reminders; internal `assistant.due` (scheduled through the outbox `available_at`) → deferred first contact, follow-up, `visit_reminder` or `rebook` (reminders ride `assistant.due`, not a separate `activity.due`).
 - **Everything is recorded:** prompts are versioned in the repo, every model call is logged (model, tokens, latency), and golden-conversation evals run in CI before any prompt or model change.
 - **On-demand mode (planned):** `assistant.ask` lets a user ask anything about their account. It runs with the user's rights, and writes need confirmation.
+- **The assistant context, property card and property brief never carry metadata or refs** — host data must not reach a lead.
 
 ## Data
 
 - Postgres is the only stateful dependency in phase 0–1. The queue is the outbox table, not a broker. PostGIS waits until map search exists.
 - Every tenant row has `account_id`. Access goes through one scoped transaction helper that sets `app.account_id`; RLS policies are the backstop: declared with `pgPolicy` in `schema.ts`, with `FORCE ROW LEVEL SECURITY`, grants and the role applied by `src/db/security*.sql` around every migrate. Tested: a query without scope fails ([RLS test](../../packages/core/src/conversations/rls.test.ts)).
+- **Leads, properties, projects, activities, messages and accounts carry `metadata`, `ref_source` and `ref_id`** — one integration shape for every host.
+- **`ref_source` and `ref_id` are set together or not at all** — half a ref cannot identify anything.
+- **A ref is unique per account and entity kind, except on leads** — a host id names one record; leads dedupe by contact point and keep every source in `lead_external_refs`.
+- **Metadata is any JSON object up to 16 KB serialized; a write merges shallowly: a sent key replaces, `null` deletes, an absent key stays** — partial updates and two hosts writing one entity must not wipe each other.
 - IDs: UUIDv7 in the DB; prefixed IDs (`lead_…`) only at the API edge if wanted. `text + CHECK` for editable taxonomies, enums for machine states, jsonb + zod for flexible attributes (property features).
 - Soft delete on commercial rows (planned). Migrations are forward-only and expand/contract. Schema changes must be backward compatible with the running build.
 

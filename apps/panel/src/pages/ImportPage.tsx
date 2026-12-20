@@ -83,7 +83,7 @@ const PREVIEW_SIZE = 10;
 
 /** Qué hace la carga con una fila cuyo contacto ya pertenece a un lead. */
 const STRATEGY_LABELS: Record<CsvDuplicateStrategy, string> = {
-  merge: 'Unir',
+  append: 'Agregar consulta',
   fill_blanks: 'Completar blancos',
   overwrite: 'Sobrescribir',
 };
@@ -363,7 +363,7 @@ export function ImportPage() {
   const unmappedColumns = columns.filter((column) => !mappedColumns.has(column));
   const unmappedCount = unmappedColumns.length;
   const duplicateStrategy: CsvDuplicateStrategy =
-    strategyOverride ?? fileQuery.data?.file.duplicate_strategy ?? 'merge';
+    strategyOverride ?? fileQuery.data?.file.duplicate_strategy ?? 'append';
   const sampleRow = preview.data?.rows[0];
   const previewRows = preview.data?.rows ?? [];
   const startBlocked = startBlockedReason(test) !== null;

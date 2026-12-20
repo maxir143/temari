@@ -4,6 +4,7 @@ import type { Handler } from '../pipeline.ts';
 import type { SecretKey } from '../secrets.ts';
 import { accountOtpChannelSetHandler } from './account-otp-channel-set.ts';
 import { accountFirstContactSetHandler } from './account-first-contact-set.ts';
+import { accountLeadRefPolicySetHandler } from './account-lead-ref-policy-set.ts';
 import { apikeyIssueHandler } from './apikey-issue.ts';
 import { apikeyExchangeHandler, apikeySetupIssueHandler } from './apikey-setup.ts';
 import { appointmentBookHandler } from './appointment-book.ts';
@@ -48,13 +49,13 @@ import { conversationAssistantRepinHandler } from './conversation-assistant-repi
 import { conversationEnsureHandler } from './conversation-ensure.ts';
 import { conversationRememberHandler } from './conversation-remember.ts';
 import { messageDeliveryHandler } from './message-delivery.ts';
+import { metadataSetHandler } from './metadata-set.ts';
 import { messageReceiveHandler } from './message-receive.ts';
 import { messageReplyHandler } from './message-reply.ts';
 import { modelCallRecordHandler } from './model-call-record.ts';
 import { modelSlotClearHandler } from './model-slot-clear.ts';
 import { modelSlotSetHandler } from './model-slot-set.ts';
 import { projectUpsertHandler } from './project-upsert.ts';
-import { propertyMergeHandler } from './property-merge.ts';
 import { propertyUpsertHandler } from './property-upsert.ts';
 import { vocabularyResetHandler } from './vocabulary-reset.ts';
 import { vocabularySetHandler } from './vocabulary-set.ts';
@@ -87,13 +88,13 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
   return {
     'account.otp_channel_set': accountOtpChannelSetHandler,
     'account.first_contact_set': accountFirstContactSetHandler,
+    'account.lead_ref_policy_set': accountLeadRefPolicySetHandler,
     'secret.set': createSecretSetHandler(config),
     'secret.rotate': createSecretRotateHandler(config),
     'secret.remove': secretRemoveHandler,
     'model_slot.set': modelSlotSetHandler,
     'model_slot.clear': modelSlotClearHandler,
     'property.upsert': propertyUpsertHandler,
-    'property.merge': propertyMergeHandler,
     'project.upsert': projectUpsertHandler,
     'vocabulary.set': vocabularySetHandler,
     'vocabulary.reset': vocabularyResetHandler,
@@ -166,6 +167,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'assistant_config.overwrite': assistantConfigOverwriteHandler,
     'assistant_config.set_active': assistantConfigSetActiveHandler,
     'conversation.assistant_repin': conversationAssistantRepinHandler,
+    'metadata.set': metadataSetHandler,
   } satisfies Record<CommandName, Handler>;
 }
 

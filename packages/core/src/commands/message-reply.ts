@@ -42,7 +42,7 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
   });
   // The reply leaves on the channel the lead last wrote on: one session per lead.
   const [lastInbound] = await tx
-    .select({ channel: messages.channel, meta: messages.meta })
+    .select({ channel: messages.channel })
     .from(messages)
     .where(and(
       eq(messages.accountId, accountId),
@@ -76,6 +76,8 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
           reason: 'window_closed',
           reply_until: lead.replyUntil.toISOString(),
           body: parsed.body,
+          ref_source: null,
+          ref_id: null,
         },
       }],
     };
@@ -84,17 +86,6 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
   const messageId = newId();
   // Nothing is sent on write: the host delivers internal and the worker delivers transports.
   const status = 'queued';
-  // Host tags ride the latest inbound of the owned channel; a transport brings its own.
-  const externalMeta = channel === 'internal'
-    ? {
-      ...(lastInbound?.meta.external_source !== undefined
-        ? { external_source: lastInbound.meta.external_source }
-        : {}),
-      ...(lastInbound?.meta.external_channel !== undefined
-        ? { external_channel: lastInbound.meta.external_channel }
-        : {}),
-    }
-    : {};
   await tx.insert(messages).values({
     id: messageId,
     accountId,
@@ -107,7 +98,6 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
       ...(parsed.reply_to_message_id
         ? { reply_to_message_id: parsed.reply_to_message_id }
         : {}),
-      ...externalMeta,
     },
     sentBy: ctx.actor,
     createdAt: now,
@@ -127,7 +117,8 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
         message_id: messageId,
         channel,
         body: parsed.body,
-        ...externalMeta,
+        ref_source: null,
+        ref_id: null,
       },
     });
   } else {
@@ -151,6 +142,8 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
         conversation_id: session.id,
         message_id: messageId,
         channel,
+        ref_source: null,
+        ref_id: null,
         connection_id: route.connection_id,
         address: route.address,
         transport_ref: route.transport_ref,

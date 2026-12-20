@@ -9,6 +9,8 @@ export const messageReceivedV1 = {
     lead_id: z.uuid(),
     conversation_id: z.uuid(),
     message_id: z.uuid(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
   }),
 } as const;
 
@@ -20,6 +22,8 @@ export const messageOutboundRequestedV1 = {
     conversation_id: z.uuid(),
     message_id: z.uuid(),
     channel: MessageChannel,
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
     /** Drives the `send:<connection_id>` lane; null when the channel has no connection. */
     connection_id: z.uuid().nullable(),
     /**
@@ -43,8 +47,8 @@ export const messageDeliveryRequestedV1 = {
     message_id: z.uuid(),
     channel: MessageChannel,
     body: z.string(),
-    external_source: z.string().max(60).optional(),
-    external_channel: z.enum(['whatsapp', 'sms', 'email']).optional(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
   }),
 } as const;
 
@@ -58,10 +62,8 @@ export const messageSentV1 = {
     message_id: z.uuid(),
     channel: MessageChannel,
     status: z.enum(['sent', 'delivered']),
-    // Legacy field: the host receives the body in delivery_requested, not in receipts.
-    body: z.string().optional(),
-    external_source: z.string().max(60).optional(),
-    external_channel: z.enum(['whatsapp', 'sms', 'email']).optional(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
   }),
 } as const;
 
@@ -74,6 +76,8 @@ export const messageWithheldV1 = {
     reason: z.literal('window_closed'),
     reply_until: z.iso.datetime(),
     body: z.string(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
   }),
 } as const;
 
@@ -86,6 +90,8 @@ export const messageFailedV1 = {
     conversation_id: z.uuid(),
     message_id: z.uuid(),
     channel: MessageChannel,
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
     error: z.string().max(500).optional(),
   }),
 } as const;

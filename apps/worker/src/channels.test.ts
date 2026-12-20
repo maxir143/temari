@@ -65,7 +65,8 @@ async function seedQueuedWhatsappReply(
     body: 'Hola',
     channel: 'whatsapp',
     connection_id: connectionId,
-    transport_message_id: 'wamid_1',
+    ref_source: 'whatsapp',
+    ref_id: 'wamid_1',
     lead_address: phone,
     transport_ref: 'wa_thread_1',
   }, systemCtx());
@@ -94,6 +95,26 @@ async function outboxRows(db: Db) {
 async function outboundRequestedRow(db: Db) {
   return (await outboxRows(db)).find((row) => row.type === 'temari.message.outbound_requested.v1');
 }
+
+describe('inbound channel mapper', () => {
+  it('tags the neutral message with the channel as its ref source', async () => {
+    const mapper = createMappers().whatsapp!;
+    const neutral = await mapper(
+      { from: phone, text: { body: 'Hola' }, id: 'wamid_1' },
+      { id: newId(), accountId },
+    );
+
+    expect(neutral).toEqual({
+      message: {
+        channel: 'whatsapp',
+        from_address: phone,
+        body: 'Hola',
+        ref_source: 'whatsapp',
+        ref_id: 'wamid_1',
+      },
+    });
+  });
+});
 
 describe('outbound channel delivery', () => {
   let db: Db;
@@ -205,7 +226,8 @@ describe('outbound channel delivery', () => {
       body: 'baja',
       channel: 'whatsapp',
       connection_id: connectionId,
-      transport_message_id: 'wamid_2',
+      ref_source: 'whatsapp',
+      ref_id: 'wamid_2',
       lead_address: phone,
       transport_ref: 'wa_thread_1',
     }, systemCtx());
@@ -232,7 +254,8 @@ describe('outbound channel delivery', () => {
       body: 'baja',
       channel: 'whatsapp',
       connection_id: connectionId,
-      transport_message_id: 'wamid_2',
+      ref_source: 'whatsapp',
+      ref_id: 'wamid_2',
       lead_address: phone,
       transport_ref: 'wa_thread_1',
     }, systemCtx());
@@ -289,12 +312,17 @@ describe('outbound channel delivery', () => {
 
     expect(await messageRow(db, messageId)).toMatchObject({
       status: 'sent',
-      transportMessageId: `test-whatsapp-${messageId}`,
+      refSource: 'whatsapp',
+      refId: `test-whatsapp-${messageId}`,
     });
     const rows = await outboxRows(db);
     const requested = rows.find((row) => row.type === 'temari.message.outbound_requested.v1');
     expect(requested).toMatchObject({ status: 'done', lane: `send:${connectionId}` });
-    expect(rows.map((row) => row.type)).toContain('temari.message.sent.v1');
+    const sent = rows.find((row) => row.type === 'temari.message.sent.v1');
+    expect(sent?.envelope.data).toMatchObject({
+      ref_source: 'whatsapp',
+      ref_id: `test-whatsapp-${messageId}`,
+    });
   });
 
   it('leaves the message queued when the sender fails retryably', async () => {

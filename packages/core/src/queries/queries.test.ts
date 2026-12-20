@@ -10,6 +10,7 @@ import {
 } from '../conversations/test-support.ts';
 import type { Db } from '../db/client.ts';
 import {
+  accounts,
   activities,
   apiKeys,
   conversations,
@@ -83,7 +84,7 @@ async function seedListLead(
     updatedAt?: string;
     stage?: 'new' | 'contacted' | 'appointment' | 'trash';
     assistantState?: string;
-    attributes?: Record<string, unknown>;
+    qualification?: Record<string, unknown>;
     message?: string;
     sentBy?: typeof apiKeyActor;
     optOut?: boolean;
@@ -100,7 +101,7 @@ async function seedListLead(
   await db.update(leads).set({
     name: person.name,
     stage: options.stage ?? 'new',
-    attributes: options.attributes ?? {},
+    qualification: options.qualification ?? {},
     createdAt: updatedAt,
     updatedAt,
   }).where(eq(leads.id, leadId));
@@ -166,11 +167,42 @@ describe('query pipeline and lead queries', () => {
         timezone: 'America/Mexico_City',
         otp_channel: 'log',
         first_contact: 'off',
+        lead_ref_policy: 'first',
+        ref_source: null,
+        ref_id: null,
       },
       user: { id: key.user_id, email: people[1]!.email },
       role: 'owner',
       scopes: ['leads:read'],
     });
+
+    const writeCtx = { ...context(accountA), scopes: ['connections:write' as const] };
+    expect(await executeCommand(db, 'account.lead_ref_policy_set', { policy: 'latest' }, writeCtx))
+      .toEqual({ policy: 'latest' });
+    const changed = await executeQuery(db, 'account.me', {}, queryCtx(accountA, key.api_key_id)) as {
+      account: { lead_ref_policy: string };
+    };
+    expect(changed.account.lead_ref_policy).toBe('latest');
+  });
+
+  it('account.me exposes account refs and metadata only on request', async () => {
+    const key = await seedApiKey(db, accountA, people[1]!.email);
+    await db.update(accounts).set({
+      refSource: 'host',
+      refId: 'account-1',
+      metadata: { plan: 'pro' },
+    }).where(eq(accounts.id, accountA));
+
+    const plain = await executeQuery(db, 'account.me', {},
+      queryCtx(accountA, key.api_key_id)) as { account: Record<string, unknown> };
+    expect(plain.account).toMatchObject({ ref_source: 'host', ref_id: 'account-1' });
+    expect(plain.account).not.toHaveProperty('metadata');
+
+    const withMetadata = await executeQuery(db, 'account.me', { include_metadata: true },
+      queryCtx(accountA, key.api_key_id)) as {
+        account: { metadata?: Record<string, unknown> };
+      };
+    expect(withMetadata.account.metadata).toEqual({ plan: 'pro' });
   });
 
   it('walks every lead exactly once with a keyset cursor and truncates the last message', async () => {
@@ -321,14 +353,16 @@ describe('query pipeline and lead queries', () => {
 
   it('reads lead detail with contacts, qualification, inquiries and upcoming appointments', async () => {
     const { leadId } = await seedListLead(db, people[5]!, {
-      attributes: { qualification: { budget_min: 1_000_000, zone: 'Polanco' } },
+      qualification: { budget_min: 1_000_000, zone: 'Polanco' },
     });
     await db.insert(leadInquiries).values({
       id: newId(),
       accountId: accountA,
       leadId,
       source: 'csv',
-      attributes: { property_ref: 'prop-42' },
+      refSource: 'csv',
+      refId: 'ref-42',
+      metadata: { campaign: 'spring' },
       createdAt: new Date('2026-12-03T12:00:00.000Z'),
     });
     const past = new Date(Date.now() - 5 * 86_400_000);
@@ -341,6 +375,8 @@ describe('query pipeline and lead queries', () => {
         kind: 'appointment',
         status: 'scheduled',
         startsAt: future,
+        refSource: 'host',
+        refId: 'appointment-1',
         createdBy: apiKeyActor,
       },
       {
@@ -370,8 +406,19 @@ describe('query pipeline and lead queries', () => {
       primary_email: string;
       contacts: Array<{ kind: string; value: string }>;
       qualification: Record<string, unknown>;
-      inquiries: Array<{ source: string; property_ref: string | null }>;
-      appointments: Array<{ status: string; starts_at: string }>;
+      inquiries: Array<{
+        source: string;
+        ref_source: string | null;
+        ref_id: string | null;
+        metadata?: Record<string, unknown>;
+      }>;
+      appointments: Array<{
+        status: string;
+        starts_at: string;
+        ref_source: string | null;
+        ref_id: string | null;
+        metadata?: unknown;
+      }>;
     };
 
     expect(result.id).toBe(leadId);
@@ -383,14 +430,18 @@ describe('query pipeline and lead queries', () => {
     expect(result.inquiries).toEqual([{
       id: expect.any(String),
       source: 'csv',
+      ref_source: 'csv',
+      ref_id: 'ref-42',
       created_at: '2026-12-03T12:00:00.000Z',
-      property_ref: 'prop-42',
     }]);
     expect(result.appointments).toHaveLength(1);
     expect(result.appointments[0]).toMatchObject({
       status: 'scheduled',
       starts_at: future.toISOString(),
+      ref_source: 'host',
+      ref_id: 'appointment-1',
     });
+    expect(result.appointments[0]).not.toHaveProperty('metadata');
   });
 
   it('exposes an open opt-out intent on lead.get without crossing accounts', async () => {
@@ -744,72 +795,105 @@ describe('query pipeline and lead queries', () => {
     expect(accountBMe.user.id).not.toBe(aKey.user_id);
   });
 
-  it('finds a lead by external ref, returns its refs and not_found for an unknown ref', async () => {
+  it('finds a lead by ref, returns its refs and not_found for an unknown ref', async () => {
     const lead = await ingestLeadCommand(db, accountA, {
       contacts: [{ kind: 'phone', value: people[0]!.phone }],
       source: 'api',
-      external: { source: 'host-app', external_id: 'host-1' },
+      ref_source: 'host-app',
+      ref_id: 'host-1',
+      metadata: { campaign: 'spring' },
     });
 
     const found = await executeQuery(db, 'lead.get', {
-      external: { source: 'host-app', external_id: 'host-1' },
-    }, queryCtx(accountA)) as { id: string; external_refs: unknown[] };
+      ref_source: 'host-app',
+      ref_id: 'host-1',
+    }, queryCtx(accountA)) as {
+      id: string;
+      ref_source: string | null;
+      ref_id: string | null;
+      metadata?: Record<string, unknown>;
+      external_refs: unknown[];
+    };
     expect(found.id).toBe(lead.lead_id);
-    expect(found.external_refs).toEqual([{ source: 'host-app', external_id: 'host-1' }]);
+    expect(found.ref_source).toBe('host-app');
+    expect(found.ref_id).toBe('host-1');
+    expect(found).not.toHaveProperty('metadata');
+    expect(found.external_refs).toEqual([
+      { ref_source: 'host-app', ref_id: 'host-1', created_at: expect.any(String) },
+    ]);
+
+    const withMetadata = await executeQuery(db, 'lead.get', {
+      lead_id: lead.lead_id,
+      include_metadata: true,
+    }, queryCtx(accountA)) as { metadata?: Record<string, unknown> };
+    expect(withMetadata.metadata).toEqual({ campaign: 'spring' });
 
     await expect(executeQuery(db, 'lead.get', {
-      external: { source: 'host-app', external_id: 'missing' },
+      ref_source: 'host-app',
+      ref_id: 'missing',
     }, queryCtx(accountA))).rejects.toMatchObject({
       code: 'not_found',
       message: 'lead not found',
     });
   });
 
-  it('refuses lead.get without exactly one of lead_id or external', async () => {
+  it('refuses lead.get without exactly one of lead_id or ref_source + ref_id', async () => {
     const lead = await ingestLeadCommand(db, accountA, {
       contacts: [{ kind: 'phone', value: '55 2222 3333' }],
       source: 'api',
     });
-    const external = { source: 'host-app', external_id: 'host-1' };
+    const ref = { ref_source: 'host-app', ref_id: 'host-1' };
 
-    for (const input of [{}, { lead_id: lead.lead_id, external }]) {
+    for (const input of [{}, { lead_id: lead.lead_id, ...ref }, {
+      lead_id: lead.lead_id, ref_source: 'host-app',
+    }, { ref_source: 'host-app' }]) {
       await expect(executeQuery(db, 'lead.get', input, queryCtx(accountA)))
         .rejects.toMatchObject({ code: 'invalid_input' });
     }
   });
 
-  it('filters lead.list by external_source and optional external_id', async () => {
+  it('filters lead.list by ref_source and optional ref_id', async () => {
     const first = await ingestLeadCommand(db, accountA, {
       contacts: [{ kind: 'phone', value: people[0]!.phone }],
       source: 'api',
-      external: { source: 'host-a', external_id: 'one' },
+      ref_source: 'host-a',
+      ref_id: 'one',
     });
     const second = await ingestLeadCommand(db, accountA, {
       contacts: [{ kind: 'phone', value: '55 2222 3333' }],
       source: 'api',
-      external: { source: 'host-a', external_id: 'two' },
+      ref_source: 'host-a',
+      ref_id: 'two',
     });
     const third = await ingestLeadCommand(db, accountA, {
       contacts: [{ kind: 'phone', value: '55 3333 4444' }],
       source: 'api',
-      external: { source: 'host-b', external_id: 'one' },
+      ref_source: 'host-b',
+      ref_id: 'one',
     });
 
     const list = async (input: Record<string, unknown>, accountId = accountA) =>
       (await executeQuery(db, 'lead.list', input, queryCtx(accountId))) as {
-        items: Array<{ id: string }>;
+        items: Array<{ id: string; ref_source: string | null; ref_id: string | null }>;
       };
     const ids = (result: { items: Array<{ id: string }> }) =>
       result.items.map((item) => item.id).sort();
 
-    expect(ids(await list({ external_source: 'host-a' })))
+    expect(ids(await list({ ref_source: 'host-a' })))
       .toEqual([first.lead_id, second.lead_id].sort());
-    expect(ids(await list({ external_source: 'host-a', external_id: 'one' })))
+    expect(ids(await list({ ref_source: 'host-a', ref_id: 'one' })))
       .toEqual([first.lead_id]);
-    expect(ids(await list({ external_source: 'host-b', external_id: 'one' })))
+    expect(ids(await list({ ref_source: 'host-b', ref_id: 'one' })))
       .toEqual([third.lead_id]);
-    expect(ids(await list({ external_source: 'host-a', external_id: 'nope' }))).toEqual([]);
-    await expect(executeQuery(db, 'lead.list', { external_id: 'one' }, queryCtx(accountA)))
+    expect(ids(await list({ ref_source: 'host-a', ref_id: 'nope' }))).toEqual([]);
+    const listed = await list({ ref_source: 'host-a', ref_id: 'one' });
+    expect(listed.items[0]).toMatchObject({ ref_source: 'host-a', ref_id: 'one' });
+    expect(listed.items[0]).not.toHaveProperty('metadata');
+    const withMetadata = await executeQuery(db, 'lead.list', {
+      ref_source: 'host-a', ref_id: 'one', include_metadata: true,
+    }, queryCtx(accountA)) as { items: Array<{ metadata?: Record<string, unknown> }> };
+    expect(withMetadata.items[0]).toHaveProperty('metadata');
+    await expect(executeQuery(db, 'lead.list', { ref_id: 'one' }, queryCtx(accountA)))
       .rejects.toMatchObject({ code: 'invalid_input' });
   });
 
@@ -817,30 +901,33 @@ describe('query pipeline and lead queries', () => {
     const leadA = await ingestLeadCommand(db, accountA, {
       contacts: [{ kind: 'phone', value: people[0]!.phone }],
       source: 'api',
-      external: { source: 'shared-host', external_id: 'shared-ref' },
+      ref_source: 'shared-host',
+      ref_id: 'shared-ref',
     });
 
     await expect(executeQuery(db, 'lead.get', {
-      external: { source: 'shared-host', external_id: 'shared-ref' },
+      ref_source: 'shared-host',
+      ref_id: 'shared-ref',
     }, queryCtx(accountB))).rejects.toMatchObject({
       code: 'not_found',
       message: 'lead not found',
     });
     const bList = await executeQuery(db, 'lead.list', {
-      external_source: 'shared-host',
+      ref_source: 'shared-host',
     }, queryCtx(accountB)) as { items: unknown[] };
     expect(bList.items).toEqual([]);
 
     const leadB = await ingestLeadCommand(db, accountB, {
       contacts: [{ kind: 'phone', value: '55 2222 3333' }],
       source: 'api',
-      external: { source: 'shared-host', external_id: 'shared-ref' },
+      ref_source: 'shared-host',
+      ref_id: 'shared-ref',
     });
     expect(leadB.created).toBe(true);
     expect(leadB.lead_id).not.toBe(leadA.lead_id);
     const bOwn = await executeQuery(db, 'lead.list', {
-      external_source: 'shared-host',
-      external_id: 'shared-ref',
+      ref_source: 'shared-host',
+      ref_id: 'shared-ref',
     }, queryCtx(accountB)) as { items: Array<{ id: string }> };
     expect(bOwn.items.map((item) => item.id)).toEqual([leadB.lead_id]);
   });

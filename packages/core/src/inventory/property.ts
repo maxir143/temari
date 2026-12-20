@@ -1,23 +1,19 @@
 import {
-  parentKindAllowed, projectMemberAllowed, propertyMerge, propertyUpsert,
+  parentKindAllowed, projectMemberAllowed, propertyUpsert,
   type PropertyKind,
 } from '@temari/contracts';
 import { and, asc, eq, or, sql, type SQL } from 'drizzle-orm';
 import type { z } from 'zod';
 import {
-  projects, properties, propertyCharges, propertyExternalRefs, propertyOperations, propertySpecs,
+  projects, properties, propertyCharges, propertyOperations, propertySpecs,
 } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
+import { cleanMetadata, mergeMetadata } from '../metadata.ts';
 import type { CommandContext, EmittedEvent, Tx } from '../pipeline.ts';
 import { canonicalHash } from '../serialization.ts';
 
 type UpsertInput = z.infer<typeof propertyUpsert.input>;
-type MergeInput = z.infer<typeof propertyMerge.input>;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 async function validateParentAndProject(
   tx: Tx, accountId: string, input: Pick<UpsertInput, 'parent_id' | 'project_id' | 'kind'>,
@@ -51,33 +47,31 @@ type Result = {
 
 /**
  * The only writer of inventory state. Callers send a neutral patch; dedupe,
- * merge, child moves and side effects stay inside this module.
+ * child moves and side effects stay inside this module.
  */
 export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandContext): Promise<Result> {
   const accountId = ctx.accountId;
   if (!accountId) throw new CommandError('forbidden');
 
-  let propertyId = input.property_id ?? null;
-  let existingRef: typeof propertyExternalRefs.$inferSelect | undefined;
-  const lifecycleScope = input.external?.metadata?.scope === 'lifecycle';
-  const observed = input.external?.observed_at ? new Date(input.external.observed_at) : null;
+  const ref = input.ref_source !== undefined && input.ref_id !== undefined
+    ? { source: input.ref_source, id: input.ref_id }
+    : null;
+  const lifecycleScope = (input.observed_scope ?? 'detail') === 'lifecycle';
+  const observed = input.observed_at ? new Date(input.observed_at) : null;
 
-  if (input.external) {
-    // Lock the ref so a merge or a concurrent writer cannot move it under this write.
-    const [ref] = await tx.select().from(propertyExternalRefs).where(and(
-      eq(propertyExternalRefs.accountId, accountId),
-      eq(propertyExternalRefs.source, input.external.source),
-      eq(propertyExternalRefs.externalId, input.external.external_id),
+  let propertyId = input.property_id ?? null;
+  let refOwnerId: string | null = null;
+  if (ref) {
+    // Lock the ref owner so a concurrent writer cannot attach the same ref elsewhere.
+    const [owner] = await tx.select({ id: properties.id }).from(properties).where(and(
+      eq(properties.accountId, accountId),
+      eq(properties.refSource, ref.source),
+      eq(properties.refId, ref.id),
     )).limit(1).for('update');
-    existingRef = ref;
-    if (ref) {
-      if (input.property_id && input.property_id !== ref.propertyId) {
-        throw new CommandError('invalid_input', 'property_ref_mismatch');
-      }
-      propertyId = ref.propertyId;
-    }
+    refOwnerId = owner?.id ?? null;
+    if (!propertyId && refOwnerId) propertyId = refOwnerId;
   }
-  if (!propertyId) throw new CommandError('invalid_input', 'property_id or external is required');
+  if (!propertyId) return createProperty(tx, input, ctx);
 
   // Locked before every read below: two concurrent writes must serialize so a
   // tied charge cannot survive the removal of its operation (docs rule).
@@ -87,16 +81,8 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   )).limit(1).for('update');
   if (!existing) throw new CommandError('not_found', 'property_not_found');
 
-  const clocks = isRecord(existing.metadata) ? existing.metadata : {};
-  const lifecycleAt = clocks.lifecycle_observed_at;
-  const detailAt = clocks.detail_observed_at;
-  const stale = lifecycleScope
-    ? typeof lifecycleAt === 'string' && Boolean(observed && observed < new Date(lifecycleAt))
-    : typeof detailAt === 'string'
-      ? Boolean(observed && observed < new Date(detailAt))
-      : !lifecycleAt && Boolean(observed && existingRef?.observedAt && observed < existingRef.observedAt);
-  if (stale || (!lifecycleScope && observed && existing.lastSourceUpdateAt
-    && observed < existing.lastSourceUpdateAt)) {
+  const clock = lifecycleScope ? existing.lifecycleObservedAt : existing.detailObservedAt;
+  if (observed && clock && observed < clock) {
     return {
       output: {
         property_id: propertyId, created: false, updated: false,
@@ -119,8 +105,8 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   if (!lifecycleScope && existing.name !== input.name) {
     patch.name = input.name; fields.push('name');
   }
-  const activeStale = input.active !== undefined && typeof lifecycleAt === 'string'
-    && Boolean(observed && observed < new Date(lifecycleAt));
+  const activeStale = input.active !== undefined && existing.lifecycleObservedAt !== null
+    && observed !== null && observed < existing.lifecycleObservedAt;
   if (input.active !== undefined && !activeStale && existing.active !== input.active) {
     patch.active = input.active; fields.push('active');
   }
@@ -179,14 +165,40 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
       }
     }
   }
-  if (!lifecycleScope && observed && (!existing.lastSourceUpdateAt || observed > existing.lastSourceUpdateAt)) {
-    patch.lastSourceUpdateAt = observed;
+  let finalRefSource = existing.refSource;
+  let finalRefId = existing.refId;
+  if (ref) {
+    if (refOwnerId && refOwnerId !== propertyId) {
+      throw new CommandError('invalid_input', 'property_ref_mismatch');
+    }
+    if (existing.refSource !== null || existing.refId !== null) {
+      if (existing.refSource !== ref.source || existing.refId !== ref.id) {
+        throw new CommandError('invalid_input', 'property_ref_mismatch');
+      }
+    } else {
+      patch.refSource = ref.source;
+      patch.refId = ref.id;
+      fields.push('ref_source', 'ref_id');
+    }
+    finalRefSource = ref.source;
+    finalRefId = ref.id;
+  }
+  if (input.metadata !== undefined) {
+    const stored = existing.metadata ?? {};
+    const merged = mergeMetadata(stored, input.metadata);
+    if (JSON.stringify(merged) !== JSON.stringify(stored)) {
+      patch.metadata = merged;
+      fields.push('metadata');
+    }
   }
   if (observed) {
-    patch.metadata = {
-      ...clocks,
-      [lifecycleScope ? 'lifecycle_observed_at' : 'detail_observed_at']: observed.toISOString(),
-    };
+    if (lifecycleScope) {
+      if (existing.lifecycleObservedAt?.getTime() !== observed.getTime()) {
+        patch.lifecycleObservedAt = observed;
+      }
+    } else if (existing.detailObservedAt?.getTime() !== observed.getTime()) {
+      patch.detailObservedAt = observed;
+    }
   }
 
   let operationsWritten = 0;
@@ -328,29 +340,11 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     ));
   }
 
-  if (input.external) {
-    if (existingRef) {
-      await tx.update(propertyExternalRefs).set({
-        observedAt: observed ?? existingRef.observedAt,
-        payloadHash: input.external.payload_hash ?? existingRef.payloadHash,
-        metadata: input.external.metadata ?? existingRef.metadata,
-        updatedAt: new Date(),
-      }).where(eq(propertyExternalRefs.id, existingRef.id));
-    } else {
-      await tx.insert(propertyExternalRefs).values({
-        id: newId(), accountId, propertyId, source: input.external.source,
-        externalId: input.external.external_id, observedAt: observed,
-        payloadHash: input.external.payload_hash ?? null,
-        metadata: input.external.metadata ?? {},
-      });
-    }
-  }
-
   const events: EmittedEvent[] = fields.length > 0 ? [{
     type: 'temari.property.updated.v1',
     accountId,
     subject: `property/${propertyId}`,
-    data: { property_id: propertyId, fields },
+    data: { property_id: propertyId, ref_source: finalRefSource, ref_id: finalRefId, fields },
   }] : [];
 
   return {
@@ -366,33 +360,20 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   };
 }
 
-export async function findExternalRefPropertyId(
-  tx: Tx, accountId: string, source: string, externalId: string,
-): Promise<string | null> {
-  const [ref] = await tx.select({ propertyId: propertyExternalRefs.propertyId })
-    .from(propertyExternalRefs).where(and(
-      eq(propertyExternalRefs.accountId, accountId),
-      eq(propertyExternalRefs.source, source),
-      eq(propertyExternalRefs.externalId, externalId),
-    )).limit(1);
-  return ref?.propertyId ?? null;
-}
-
 /** A new property is a separate path: kind is fixed at creation and one ref may be born with it. */
 export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandContext): Promise<Result> {
   const accountId = ctx.accountId;
   if (!accountId) throw new CommandError('forbidden');
   if (input.property_id) throw new CommandError('invalid_input', 'property_id not allowed on create');
-  if (!input.external) throw new CommandError('invalid_input', 'external is required on create');
 
   await validateParentAndProject(tx, accountId, input);
 
   const propertyId = newId();
-  const observed = input.external.observed_at ? new Date(input.external.observed_at) : null;
-  const lifecycleScope = input.external.metadata?.scope === 'lifecycle';
-  const clocks = observed
-    ? { [lifecycleScope ? 'lifecycle_observed_at' : 'detail_observed_at']: observed.toISOString() }
-    : {};
+  const ref = input.ref_source !== undefined && input.ref_id !== undefined
+    ? { source: input.ref_source, id: input.ref_id }
+    : null;
+  const observed = input.observed_at ? new Date(input.observed_at) : null;
+  const lifecycleScope = (input.observed_scope ?? 'detail') === 'lifecycle';
   const location = input.location;
   await tx.insert(properties).values({
     id: propertyId, accountId, parentId: input.parent_id ?? null,
@@ -408,7 +389,11 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     deliveryDate: input.delivery?.date ?? null,
     deliveryDatePrecision: input.delivery?.date_precision ?? (input.delivery?.date != null ? 'day' : null),
     deliveryFinish: input.delivery?.finish ?? null,
-    metadata: clocks, lastSourceUpdateAt: lifecycleScope ? null : observed,
+    metadata: cleanMetadata(input.metadata),
+    refSource: ref?.source ?? null,
+    refId: ref?.id ?? null,
+    detailObservedAt: observed && !lifecycleScope ? observed : null,
+    lifecycleObservedAt: observed && lifecycleScope ? observed : null,
   });
 
   if (input.financials?.operations?.length) {
@@ -444,13 +429,6 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
       unit: spec.unit ?? null,
     })));
   }
-  await tx.insert(propertyExternalRefs).values({
-    id: newId(), accountId, propertyId, source: input.external.source,
-    externalId: input.external.external_id, observedAt: observed,
-    payloadHash: input.external.payload_hash ?? null,
-    metadata: input.external.metadata ?? {},
-  });
-
   return {
     output: {
       property_id: propertyId, created: true, updated: false,
@@ -463,8 +441,9 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
       accountId,
       subject: `property/${propertyId}`,
       data: {
-        property_id: propertyId, source: input.external.source,
-        external_id: input.external.external_id,
+        property_id: propertyId,
+        ref_source: ref?.source ?? null,
+        ref_id: ref?.id ?? null,
       },
     }],
   };
@@ -474,190 +453,7 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
 export async function loadNeutralProperty(
   tx: Tx, input: UpsertInput, ctx: CommandContext,
 ): Promise<Result> {
-  const known = input.property_id ?? (input.external
-    ? await findExternalRefPropertyId(
-      tx, ctx.accountId!, input.external.source, input.external.external_id,
-    )
-    : null);
-  return known ? upsertProperty(tx, input, ctx) : createProperty(tx, input, ctx);
-}
-
-/** Merge is user-initiated identity resolution: refs move, children dedupe by key, newest wins. */
-export async function mergeProperties(
-  tx: Tx, input: MergeInput, ctx: CommandContext,
-): Promise<{ output: z.infer<typeof propertyMerge.output>; events: EmittedEvent[] }> {
-  const accountId = ctx.accountId;
-  if (!accountId) throw new CommandError('forbidden');
-  const targetId = input.property_id;
-  const sourceId = input.source_property_id;
-
-  const rows = await tx.select({ id: properties.id }).from(properties).where(and(
-    eq(properties.accountId, accountId),
-    sql`${properties.id} in (${targetId}::uuid, ${sourceId}::uuid)`,
-  ));
-  if (rows.length !== 2) throw new CommandError('not_found', 'property_not_found');
-
-  const [child] = await tx.select({ id: properties.id }).from(properties).where(and(
-    eq(properties.accountId, accountId),
-    eq(properties.parentId, sourceId),
-  )).limit(1);
-  if (child) throw new CommandError('invalid_input', 'property_has_children');
-
-  // The charge limit is checked before anything moves: two valid properties can
-  // otherwise merge into a target the panel can no longer edit (max 10 charges;
-  // operations need no check — only 4 distinct keys exist). The union counts
-  // distinct keys: a source row conflicting with a target row collapses into it.
-  const targetChargeKeys = (await tx.select({
-    kind: propertyCharges.kind, operationType: propertyCharges.operationType,
-  }).from(propertyCharges).where(and(
-    eq(propertyCharges.accountId, accountId), eq(propertyCharges.propertyId, targetId),
-  ))).map((charge) => `${charge.kind}/${charge.operationType ?? ''}`);
-  const sourceCharges = await tx.select().from(propertyCharges)
-    .where(and(eq(propertyCharges.accountId, accountId), eq(propertyCharges.propertyId, sourceId)));
-  const chargeKeys = new Set([
-    ...targetChargeKeys,
-    ...sourceCharges.map((charge) => `${charge.kind}/${charge.operationType ?? ''}`),
-  ]);
-  if (chargeKeys.size > 10) {
-    throw new CommandError('invalid_input', 'property_charges_limit');
-  }
-  const sourceOps = await tx.select().from(propertyOperations)
-    .where(and(eq(propertyOperations.accountId, accountId), eq(propertyOperations.propertyId, sourceId)));
-
-  const sourceRefs = await tx.select().from(propertyExternalRefs)
-    .where(and(eq(propertyExternalRefs.accountId, accountId), eq(propertyExternalRefs.propertyId, sourceId)));
-  let movedRefs = 0;
-  for (const ref of sourceRefs) {
-    const [conflict] = await tx.select({ id: propertyExternalRefs.id }).from(propertyExternalRefs).where(and(
-      eq(propertyExternalRefs.accountId, accountId),
-      eq(propertyExternalRefs.propertyId, targetId),
-      eq(propertyExternalRefs.source, ref.source),
-      eq(propertyExternalRefs.externalId, ref.externalId),
-    )).limit(1);
-    if (conflict) {
-      await tx.delete(propertyExternalRefs).where(eq(propertyExternalRefs.id, ref.id));
-    } else {
-      await tx.update(propertyExternalRefs).set({ propertyId: targetId, updatedAt: new Date() })
-        .where(eq(propertyExternalRefs.id, ref.id));
-      movedRefs += 1;
-    }
-  }
-
-  for (const op of sourceOps) {
-    // one operation per type and rental period; the period decides which row conflicts
-    const conflictFilter = op.rentalPeriod === null
-      ? and(
-        eq(propertyOperations.accountId, accountId),
-        eq(propertyOperations.propertyId, targetId),
-        eq(propertyOperations.type, op.type),
-        sql`${propertyOperations.rentalPeriod} is null`,
-      )
-      : and(
-        eq(propertyOperations.accountId, accountId),
-        eq(propertyOperations.propertyId, targetId),
-        eq(propertyOperations.type, op.type),
-        eq(propertyOperations.rentalPeriod, op.rentalPeriod),
-      );
-    const [conflict] = await tx.select().from(propertyOperations).where(conflictFilter).limit(1);
-    // Moving or copying keeps the row's edit timestamp: "newest child wins" ranks
-    // by value edit, never by the moment a merge happened to move the row.
-    if (!conflict) {
-      await tx.update(propertyOperations).set({ propertyId: targetId })
-        .where(eq(propertyOperations.id, op.id));
-    } else if (op.updatedAt > conflict.updatedAt) {
-      await tx.update(propertyOperations).set({
-        price: op.price, priceOnRequest: op.priceOnRequest, currency: op.currency, priceBasis: op.priceBasis,
-        includes: op.includes, financing: op.financing, terms: op.terms, updatedAt: op.updatedAt,
-      }).where(eq(propertyOperations.id, conflict.id));
-      await tx.delete(propertyOperations).where(eq(propertyOperations.id, op.id));
-    } else {
-      await tx.delete(propertyOperations).where(eq(propertyOperations.id, op.id));
-    }
-  }
-
-  for (const charge of sourceCharges) {
-    // one charge per kind and tied operation; an untied charge conflicts only with an untied one
-    const conflictFilter = charge.operationType === null
-      ? and(
-        eq(propertyCharges.accountId, accountId),
-        eq(propertyCharges.propertyId, targetId),
-        eq(propertyCharges.kind, charge.kind),
-        sql`${propertyCharges.operationType} is null`,
-      )
-      : and(
-        eq(propertyCharges.accountId, accountId),
-        eq(propertyCharges.propertyId, targetId),
-        eq(propertyCharges.kind, charge.kind),
-        eq(propertyCharges.operationType, charge.operationType),
-      );
-    const [conflict] = await tx.select().from(propertyCharges).where(conflictFilter).limit(1);
-    if (!conflict) {
-      await tx.update(propertyCharges).set({ propertyId: targetId })
-        .where(eq(propertyCharges.id, charge.id));
-    } else if (charge.updatedAt > conflict.updatedAt) {
-      await tx.update(propertyCharges).set({
-        amount: charge.amount, currency: charge.currency, period: charge.period,
-        updatedAt: charge.updatedAt,
-      }).where(eq(propertyCharges.id, conflict.id));
-      await tx.delete(propertyCharges).where(eq(propertyCharges.id, charge.id));
-    } else {
-      await tx.delete(propertyCharges).where(eq(propertyCharges.id, charge.id));
-    }
-  }
-
-  // After moving operations and charges, the merge target must still satisfy the
-  // tied-charge rule; throwing here rolls the whole merge back.
-  const [types, tied] = await Promise.all([
-    tx.selectDistinct({ type: propertyOperations.type }).from(propertyOperations).where(and(
-      eq(propertyOperations.propertyId, targetId), eq(propertyOperations.accountId, accountId),
-    )),
-    tx.select({ operationType: propertyCharges.operationType }).from(propertyCharges).where(and(
-      eq(propertyCharges.propertyId, targetId), eq(propertyCharges.accountId, accountId),
-    )),
-  ]);
-  const offered = new Set(types.map((row) => row.type));
-  for (const charge of tied) {
-    if (charge.operationType && !offered.has(charge.operationType)) {
-      throw new CommandError('invalid_input', 'charge_operation_missing');
-    }
-  }
-
-  const sourceSpecs = await tx.select().from(propertySpecs)
-    .where(and(eq(propertySpecs.accountId, accountId), eq(propertySpecs.propertyId, sourceId)));
-  for (const spec of sourceSpecs) {
-    const [conflict] = await tx.select().from(propertySpecs).where(and(
-      eq(propertySpecs.accountId, accountId),
-      eq(propertySpecs.propertyId, targetId),
-      eq(propertySpecs.scope, spec.scope),
-      eq(propertySpecs.key, spec.key),
-    )).limit(1);
-    if (!conflict) {
-      await tx.update(propertySpecs).set({ propertyId: targetId, updatedAt: new Date() })
-        .where(eq(propertySpecs.id, spec.id));
-    } else if (spec.updatedAt > conflict.updatedAt) {
-      await tx.update(propertySpecs).set({
-        valueText: spec.valueText, valueNumber: spec.valueNumber,
-        valueBoolean: spec.valueBoolean, unit: spec.unit, updatedAt: new Date(),
-      }).where(eq(propertySpecs.id, conflict.id));
-      await tx.delete(propertySpecs).where(eq(propertySpecs.id, spec.id));
-    } else {
-      await tx.delete(propertySpecs).where(eq(propertySpecs.id, spec.id));
-    }
-  }
-
-  await tx.update(properties).set({ active: false, updatedAt: new Date(), parentId: null })
-    .where(eq(properties.id, sourceId));
-  await tx.update(properties).set({ updatedAt: new Date() }).where(eq(properties.id, targetId));
-
-  return {
-    output: { property_id: targetId, archived_property_id: sourceId, moved_refs: movedRefs },
-    events: [{
-      type: 'temari.property.merged.v1',
-      accountId,
-      subject: `property/${targetId}`,
-      data: { property_id: targetId, merged_property_id: sourceId },
-    }],
-  };
+  return upsertProperty(tx, input, ctx);
 }
 
 /** Read helpers for the query handlers. Group specs, delivery and location inherit from the parent at read time. */
@@ -675,7 +471,7 @@ export async function loadProperty(tx: Tx, accountId: string, propertyId: string
     deliveryDatePrecision: properties.deliveryDatePrecision,
     deliveryFinish: properties.deliveryFinish,
   };
-  const [ops, charges, specs, refs, parentRows] = await Promise.all([
+  const [ops, charges, specs, parentRows] = await Promise.all([
     tx.select().from(propertyOperations)
       .where(and(eq(propertyOperations.propertyId, propertyId), eq(propertyOperations.accountId, accountId)))
       .orderBy(asc(propertyOperations.type), asc(propertyOperations.rentalPeriod)),
@@ -695,8 +491,6 @@ export async function loadProperty(tx: Tx, accountId: string, propertyId: string
           : []),
       ),
     )),
-    tx.select().from(propertyExternalRefs)
-      .where(and(eq(propertyExternalRefs.propertyId, propertyId), eq(propertyExternalRefs.accountId, accountId))),
     row.parentId
       ? tx.select(parentColumns).from(properties).where(and(
         eq(properties.id, row.parentId), eq(properties.accountId, accountId),
@@ -744,11 +538,6 @@ export async function loadProperty(tx: Tx, accountId: string, propertyId: string
         : spec.valueText as string,
       unit: spec.unit, inherited: spec.propertyId !== propertyId,
     })),
-    external_refs: refs.map((ref) => ({
-      source: ref.source, external_id: ref.externalId,
-      observed_at: ref.observedAt ? ref.observedAt.toISOString() : null,
-      metadata: ref.metadata,
-    })),
     location: {
       latitude: locationSource.latitude, longitude: locationSource.longitude,
       address: locationSource.address,
@@ -768,7 +557,7 @@ export async function loadProperty(tx: Tx, accountId: string, propertyId: string
 }
 
 export function propertyFilters(accountId: string, filters: {
-  kind?: string; active?: boolean; source?: string;
+  kind?: string; active?: boolean; ref_source?: string;
   use?: string; subtype?: string; project_id?: string;
 }): SQL[] {
   const where: SQL[] = [eq(properties.accountId, accountId)];
@@ -777,9 +566,6 @@ export function propertyFilters(accountId: string, filters: {
   if (filters.use) where.push(eq(properties.use, filters.use));
   if (filters.subtype) where.push(eq(properties.subtype, filters.subtype));
   if (filters.project_id) where.push(eq(properties.projectId, filters.project_id));
-  if (filters.source) where.push(sql`exists (
-    select 1 from "property_external_refs" r
-    where r.account_id = ${accountId} and r.property_id = "properties"."id" and r.source = ${filters.source}
-  )`);
+  if (filters.ref_source) where.push(eq(properties.refSource, filters.ref_source));
   return where;
 }

@@ -4,87 +4,104 @@ import type { z } from 'zod';
 import { accounts, leadContacts, leadExternalRefs, leadInquiries, leads } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
+import { cleanMetadata, mergeMetadata } from '../metadata.ts';
 import type { CommandContext, EmittedEvent, Tx } from '../pipeline.ts';
 import { normalizeEmail, normalizePhone } from './normalize.ts';
 
-type Input = z.infer<typeof leadIngest.input>;
+type Input = z.input<typeof leadIngest.input>;
 type NormalizedContact = { kind: 'phone' | 'email'; value: string; label?: string };
 type Result = { output: { lead_id: string; created: boolean }; events: EmittedEvent[] };
+type LeadRef = { source: string; id: string };
 
-/** What a matched lead gets from the new inquiry: nothing (`merge`), only its blanks, or the new values. */
-export type IngestStrategy = 'merge' | 'fill_blanks' | 'overwrite';
+/** What a matched lead gets from the new inquiry: new metadata only (`append`), only its blanks, or the new values. */
+export type IngestStrategy = 'append' | 'fill_blanks' | 'overwrite';
+
+type StoredLead = {
+  name: string | null;
+  metadata: Record<string, unknown>;
+  refSource: string | null;
+  refId: string | null;
+};
 
 /** Fill or overwrite a matched lead; contacts are added, never removed or edited. */
 async function applyStrategy(
   tx: Tx,
   accountId: string,
   leadId: string,
+  lead: StoredLead,
   input: Input,
   contacts: NormalizedContact[],
   strategy: IngestStrategy,
-): Promise<void> {
-  const [lead] = await tx
-    .select({ name: leads.name, attributes: leads.attributes })
-    .from(leads)
-    .where(eq(leads.id, leadId))
-    .limit(1);
-  if (!lead) return;
+  ref: LeadRef | null,
+  leadRefPolicy: 'first' | 'latest',
+): Promise<{ refSource: string | null; refId: string | null }> {
+  const patch: {
+    name?: string;
+    metadata?: Record<string, unknown>;
+    refSource?: string | null;
+    refId?: string | null;
+    updatedAt?: Date;
+  } = {};
 
-  const stored = await tx
-    .select({ kind: leadContacts.kind, value: leadContacts.value })
-    .from(leadContacts)
-    .where(and(eq(leadContacts.accountId, accountId), eq(leadContacts.leadId, leadId)));
-  const held = new Set(stored.map((contact) => `${contact.kind}:${contact.value}`));
-  let fresh = contacts.filter((contact) => !held.has(`${contact.kind}:${contact.value}`));
-  if (fresh.length > 0) {
-    // A contact may already belong to another lead in this account: the unique key is
-    // (account, kind, value), so it cannot be copied onto this one.
-    const owned = await tx
+  if (strategy !== 'append') {
+    const stored = await tx
       .select({ kind: leadContacts.kind, value: leadContacts.value })
       .from(leadContacts)
-      .where(and(
-        eq(leadContacts.accountId, accountId),
-        or(...fresh.map((contact) => and(
-          eq(leadContacts.kind, contact.kind),
-          eq(leadContacts.value, contact.value),
-        ))),
-      ));
-    const taken = new Set(owned.map((contact) => `${contact.kind}:${contact.value}`));
-    fresh = fresh.filter((contact) => !taken.has(`${contact.kind}:${contact.value}`));
-  }
-  if (fresh.length > 0) {
-    const firstPhone = stored.some((contact) => contact.kind === 'phone')
-      ? null
-      : fresh.find((contact) => contact.kind === 'phone');
-    const firstEmail = stored.some((contact) => contact.kind === 'email')
-      ? null
-      : fresh.find((contact) => contact.kind === 'email');
-    await tx.insert(leadContacts).values(fresh.map((contact) => ({
-      id: newId(),
-      accountId,
-      leadId,
-      kind: contact.kind,
-      value: contact.value,
-      label: contact.label ?? null,
-      isPrimary: contact === firstPhone || contact === firstEmail,
-    })));
+      .where(and(eq(leadContacts.accountId, accountId), eq(leadContacts.leadId, leadId)));
+    const held = new Set(stored.map((contact) => `${contact.kind}:${contact.value}`));
+    let fresh = contacts.filter((contact) => !held.has(`${contact.kind}:${contact.value}`));
+    if (fresh.length > 0) {
+      // A contact may already belong to another lead in this account: the unique key is
+      // (account, kind, value), so it cannot be copied onto this one.
+      const owned = await tx
+        .select({ kind: leadContacts.kind, value: leadContacts.value })
+        .from(leadContacts)
+        .where(and(
+          eq(leadContacts.accountId, accountId),
+          or(...fresh.map((contact) => and(
+            eq(leadContacts.kind, contact.kind),
+            eq(leadContacts.value, contact.value),
+          ))),
+        ));
+      const taken = new Set(owned.map((contact) => `${contact.kind}:${contact.value}`));
+      fresh = fresh.filter((contact) => !taken.has(`${contact.kind}:${contact.value}`));
+    }
+    if (fresh.length > 0) {
+      const firstPhone = stored.some((contact) => contact.kind === 'phone')
+        ? null
+        : fresh.find((contact) => contact.kind === 'phone');
+      const firstEmail = stored.some((contact) => contact.kind === 'email')
+        ? null
+        : fresh.find((contact) => contact.kind === 'email');
+      await tx.insert(leadContacts).values(fresh.map((contact) => ({
+        id: newId(),
+        accountId,
+        leadId,
+        kind: contact.kind,
+        value: contact.value,
+        label: contact.label ?? null,
+        isPrimary: contact === firstPhone || contact === firstEmail,
+      })));
+    }
+
+    const currentName = lead.name ?? null;
+    const name = input.name ?? null;
+    if (strategy === 'overwrite' && name !== null && name !== currentName) patch.name = name;
+    if (strategy === 'fill_blanks' && !currentName && name) patch.name = name;
   }
 
-  const patch: { name?: string; attributes?: Record<string, unknown>; updatedAt?: Date } = {};
-  const currentName = lead.name ?? null;
-  const name = input.name ?? null;
-  if (strategy === 'overwrite' && name !== null && name !== currentName) patch.name = name;
-  if (strategy === 'fill_blanks' && !currentName && name) patch.name = name;
+  const metadata = mergeMetadata(lead.metadata, input.metadata ?? {});
+  if (JSON.stringify(metadata) !== JSON.stringify(lead.metadata)) patch.metadata = metadata;
 
-  const attributes = { ...(lead.attributes as Record<string, unknown>) };
-  for (const [key, value] of Object.entries(input.attributes ?? {})) {
-    if (value === null || value === undefined) continue;
-    const current = attributes[key];
-    const empty = current === null || current === undefined || current === '';
-    if (strategy === 'overwrite' || empty) attributes[key] = value;
-  }
-  if (JSON.stringify(attributes) !== JSON.stringify(lead.attributes)) {
-    patch.attributes = attributes;
+  let refSource = lead.refSource;
+  let refId = lead.refId;
+  if (ref && (leadRefPolicy === 'latest' || (lead.refSource === null && lead.refId === null))) {
+    if (lead.refSource !== ref.source || lead.refId !== ref.id) {
+      patch.refSource = ref.source;
+      patch.refId = ref.id;
+    }
+    refSource = ref.source;
+    refId = ref.id;
   }
 
   if (Object.keys(patch).length > 0) {
@@ -92,19 +109,20 @@ async function applyStrategy(
       .set({ ...patch, updatedAt: new Date() })
       .where(eq(leads.id, leadId));
   }
+  return { refSource, refId };
 }
 
 export async function ingestLead(
   tx: Tx,
   input: Input,
   ctx: CommandContext,
-  strategy: IngestStrategy = 'merge',
+  strategy: IngestStrategy = 'append',
 ): Promise<Result> {
   const accountId = ctx.accountId;
   if (!accountId) throw new CommandError('forbidden');
 
   const [account] = await tx
-    .select({ country: accounts.country })
+    .select({ country: accounts.country, leadRefPolicy: accounts.leadRefPolicy })
     .from(accounts)
     .where(eq(accounts.id, accountId))
     .limit(1);
@@ -138,15 +156,17 @@ export async function ingestLead(
       eq(leadContacts.value, contact.value),
     ))));
 
-  const external = input.external ?? null;
-  const [externalRef] = external
+  const ref: LeadRef | null = input.ref_source !== undefined && input.ref_id !== undefined
+    ? { source: input.ref_source, id: input.ref_id }
+    : null;
+  const [externalRef] = ref
     ? await tx
       .select({ leadId: leadExternalRefs.leadId })
       .from(leadExternalRefs)
       .where(and(
         eq(leadExternalRefs.accountId, accountId),
-        eq(leadExternalRefs.source, external.source),
-        eq(leadExternalRefs.externalId, external.external_id),
+        eq(leadExternalRefs.source, ref.source),
+        eq(leadExternalRefs.externalId, ref.id),
       ))
       .limit(1)
     : [];
@@ -158,20 +178,24 @@ export async function ingestLead(
     id: inquiryId,
     accountId,
     source: input.source,
-    sourceRef: input.source_ref ?? null,
+    refSource: ref?.source ?? null,
+    refId: ref?.id ?? null,
     inboundRecordId: input.inbound_record_id ?? null,
-    attributes: input.attributes ?? {},
+    metadata: cleanMetadata(input.metadata),
   };
 
   if (!externalRef && !phoneMatch && !emailMatch) {
     const leadId = newId();
+    const metadata = mergeMetadata({}, input.metadata ?? {});
     await tx.insert(leads).values({
       id: leadId,
       accountId,
       name: input.name ?? null,
       replyUntil: input.reply_until === undefined ? null : new Date(input.reply_until),
       consent: input.consent ?? {},
-      attributes: input.attributes ?? {},
+      metadata,
+      refSource: ref?.source ?? null,
+      refId: ref?.id ?? null,
     });
 
     const firstPhone = contacts.find((contact) => contact.kind === 'phone');
@@ -185,13 +209,13 @@ export async function ingestLead(
       label: contact.label ?? null,
       isPrimary: contact === firstPhone || contact === firstEmail,
     })));
-    if (external) {
+    if (ref) {
       await tx.insert(leadExternalRefs).values({
         id: newId(),
         accountId,
         leadId,
-        source: external.source,
-        externalId: external.external_id,
+        source: ref.source,
+        externalId: ref.id,
       });
     }
     await tx.insert(leadInquiries).values({ ...inquiry, leadId, conflictLeadIds: [] });
@@ -205,7 +229,8 @@ export async function ingestLead(
         data: {
           lead_id: leadId,
           source: input.source,
-          source_ref: input.source_ref,
+          ref_source: ref?.source ?? null,
+          ref_id: ref?.id ?? null,
           ...(input.first_contact === undefined ? {} : { first_contact: input.first_contact }),
         },
       }],
@@ -216,21 +241,40 @@ export async function ingestLead(
   const conflictLeadIds = [...new Set(
     matches.map((match) => match.leadId).filter((id) => id !== leadId),
   )];
-  if (strategy !== 'merge') {
-    await applyStrategy(tx, accountId, leadId, input, contacts, strategy);
-  }
+  const [stored] = await tx
+    .select({
+      name: leads.name,
+      metadata: leads.metadata,
+      refSource: leads.refSource,
+      refId: leads.refId,
+    })
+    .from(leads)
+    .where(eq(leads.id, leadId))
+    .limit(1);
+  const lead: StoredLead = stored ?? { name: null, metadata: {}, refSource: null, refId: null };
+  const writtenRef = await applyStrategy(
+    tx,
+    accountId,
+    leadId,
+    lead,
+    input,
+    contacts,
+    strategy,
+    ref,
+    account.leadRefPolicy,
+  );
   if (input.reply_until !== undefined) {
     await tx.update(leads)
       .set({ replyUntil: new Date(input.reply_until) })
       .where(eq(leads.id, leadId));
   }
-  if (external && !externalRef) {
+  if (ref && !externalRef) {
     await tx.insert(leadExternalRefs).values({
       id: newId(),
       accountId,
       leadId,
-      source: external.source,
-      externalId: external.external_id,
+      source: ref.source,
+      externalId: ref.id,
     });
   }
   await tx.insert(leadInquiries).values({ ...inquiry, leadId, conflictLeadIds });
@@ -245,7 +289,8 @@ export async function ingestLead(
         lead_id: leadId,
         inquiry_id: inquiryId,
         source: input.source,
-        source_ref: input.source_ref,
+        ref_source: writtenRef.refSource,
+        ref_id: writtenRef.refId,
         conflict_lead_ids: conflictLeadIds,
       },
     }],

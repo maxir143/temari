@@ -1,8 +1,5 @@
 import { z } from 'zod';
-import {
-  PropertySource,
-  PropertyMetadata,
-} from '../common.ts';
+import { MetadataPatch, RefId, RefSource, withRefPair } from '../common.ts';
 import {
   CanonicalSpecInput,
   PropertyDelivery,
@@ -16,16 +13,14 @@ import {
 
 export const propertyUpsert = {
   name: 'property.upsert',
-  input: z.object({
-    // One of property_id or external is required. External writes dedupe first.
+  input: withRefPair(z.object({
+    // One of property_id or ref is required on update; neither is fine on create.
     property_id: z.uuid().optional(),
-    external: z.object({
-      source: PropertySource,
-      external_id: z.string().trim().min(1).max(200),
-      observed_at: z.iso.datetime().optional(),
-      payload_hash: z.string().max(64).optional(),
-      metadata: PropertyMetadata.optional(),
-    }).optional(),
+    ref_source: RefSource.optional(),
+    ref_id: RefId.optional(),
+    observed_at: z.iso.datetime().optional(),
+    observed_scope: z.enum(['detail', 'lifecycle']).default('detail'),
+    metadata: MetadataPatch.optional(),
     parent_id: z.uuid().nullable().optional(),
     project_id: z.uuid().nullable().optional(),
     kind: PropertyKind,
@@ -40,10 +35,7 @@ export const propertyUpsert = {
     delivery: PropertyDelivery.nullable().optional(),
     financials: PropertyFinancials.optional(),
     specs: z.array(CanonicalSpecInput).max(100).optional(),
-  }).refine(
-    (value) => Boolean(value.property_id || value.external),
-    { message: 'property_id or external is required', path: ['external'] },
-  ).superRefine(
+  })).superRefine(
     (value, ctx) => {
       if (value.subtype !== undefined && value.subtype !== null && !subtypeAllowed(value.kind, value.subtype)) {
         ctx.addIssue({
@@ -67,18 +59,3 @@ export const propertyUpsert = {
   }),
 } as const;
 
-export const propertyMerge = {
-  name: 'property.merge',
-  input: z.object({
-    property_id: z.uuid(),
-    source_property_id: z.uuid(),
-  }).refine(
-    (value) => value.property_id !== value.source_property_id,
-    { message: 'cannot merge a property into itself', path: ['source_property_id'] },
-  ),
-  output: z.object({
-    property_id: z.uuid(),
-    archived_property_id: z.uuid(),
-    moved_refs: z.number().int().min(0),
-  }),
-} as const;

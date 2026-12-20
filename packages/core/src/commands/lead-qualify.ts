@@ -15,15 +15,19 @@ export const leadQualifyHandler: Handler = async (tx, input, ctx) => {
   if (!ctx.accountId) throw new CommandError('forbidden');
 
   const [lead] = await tx
-    .select({ id: leads.id, attributes: leads.attributes })
+    .select({
+      id: leads.id,
+      qualification: leads.qualification,
+      refSource: leads.refSource,
+      refId: leads.refId,
+    })
     .from(leads)
     .where(and(eq(leads.id, parsed.lead_id), eq(leads.accountId, ctx.accountId)))
     .limit(1)
     .for('update');
   if (!lead) throw new CommandError('invalid_input', 'lead not found');
 
-  const attributes = asRecord(lead.attributes);
-  const qualification = { ...asRecord(attributes.qualification) };
+  const qualification: Record<string, unknown> = { ...asRecord(lead.qualification) };
   const fields = QualificationFields.filter((field) => parsed[field] !== undefined);
   for (const field of fields) {
     qualification[field] = parsed[field];
@@ -37,7 +41,7 @@ export const leadQualifyHandler: Handler = async (tx, input, ctx) => {
 
   await tx.update(leads)
     .set({
-      attributes: { ...attributes, qualification },
+      qualification,
       updatedAt: new Date(),
     })
     .where(eq(leads.id, lead.id));
@@ -48,7 +52,12 @@ export const leadQualifyHandler: Handler = async (tx, input, ctx) => {
       type: 'temari.lead.qualified.v1',
       accountId: ctx.accountId,
       subject: `lead/${lead.id}`,
-      data: { lead_id: lead.id, fields },
+      data: {
+        lead_id: lead.id,
+        ref_source: lead.refSource,
+        ref_id: lead.refId,
+        fields,
+      },
     }],
   };
 };

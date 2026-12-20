@@ -10,7 +10,8 @@ export const leadIngestedV1 = {
   data: z.object({
     lead_id: z.uuid(),
     source: LeadSource,
-    source_ref: z.string().optional(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
     first_contact: z.boolean().optional(),
   }),
 } as const;
@@ -23,7 +24,8 @@ export const leadReinquiredV1 = {
     lead_id: z.uuid(),
     inquiry_id: z.uuid(),
     source: LeadSource,
-    source_ref: z.string().optional(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
     conflict_lead_ids: z.array(z.uuid()),
   }),
 } as const;
@@ -34,6 +36,8 @@ export const leadOptOutRequestedV1 = {
   group: 'Bajas',
   data: z.object({
     lead_id: z.uuid(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
     conversation_id: z.uuid(),
     message_id: z.uuid(),
   }),
@@ -45,6 +49,8 @@ export const leadOptedOutV1 = {
   group: 'Bajas',
   data: z.object({
     lead_id: z.uuid(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
     by: z.enum(['user', 'api_key', 'assistant']),
   }),
 } as const;
@@ -55,6 +61,8 @@ export const leadOptedInV1 = {
   group: 'Bajas',
   data: z.object({
     lead_id: z.uuid(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
     reason: z.string().min(1).max(500),
   }),
 } as const;
@@ -63,7 +71,11 @@ export const leadOptOutResolvedV1 = {
   type: 'temari.lead.opt_out_resolved.v1',
   label: 'Solicitud de baja resuelta',
   group: 'Bajas',
-  data: z.object({ lead_id: z.uuid() }),
+  data: z.object({
+    lead_id: z.uuid(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
+  }),
 } as const;
 
 export const leadQualifiedV1 = {
@@ -72,6 +84,8 @@ export const leadQualifiedV1 = {
   group: 'Leads',
   data: z.object({
     lead_id: z.uuid(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
     fields: z.array(QualificationField),
   }),
 } as const;
@@ -82,6 +96,8 @@ export const leadHandedOffV1 = {
   group: 'Leads',
   data: z.object({
     lead_id: z.uuid(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
     reason: z.string().min(1).max(500),
   }),
 } as const;
@@ -90,7 +106,11 @@ export const leadAssistantResumedV1 = {
   type: 'temari.lead.assistant_resumed.v1',
   label: 'Asistente reanudado',
   group: 'Leads',
-  data: z.object({ lead_id: z.uuid() }),
+  data: z.object({
+    lead_id: z.uuid(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
+  }),
 } as const;
 
 export const leadStageChangedV1 = {
@@ -99,6 +119,8 @@ export const leadStageChangedV1 = {
   group: 'Leads',
   data: z.object({
     lead_id: z.uuid(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
     from: LeadStage,
     to: LeadStage,
     reason: z.string().min(1).max(500).optional(),

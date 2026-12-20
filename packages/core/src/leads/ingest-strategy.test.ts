@@ -3,6 +3,7 @@ import type { Db } from '../db/client.ts';
 import { accounts, leadContacts, leadExternalRefs, leadInquiries, leads } from '../db/schema.ts';
 import { withAccount } from '../db/scope.ts';
 import type { CommandContext } from '../pipeline.ts';
+import { executeCommand } from '../pipeline.ts';
 import { newId } from '../ids.ts';
 import { createTestDb } from '../testing.ts';
 import { ingestLead, type IngestStrategy } from './ingest.ts';
@@ -18,13 +19,13 @@ function context(): CommandContext {
   };
 }
 
-/** A lead already known under an email, with a name and one attribute filled. */
+/** A lead already known under an email, with a name and one metadata key filled. */
 async function seedLead(db: Db): Promise<string> {
   const first = await withAccount(db, accountId, (tx) => ingestLead(tx, {
     name: 'Ana',
     contacts: [{ kind: 'email', value: 'ana@example.test' }],
     source: 'api',
-    attributes: { channel: 'web' },
+    metadata: { channel: 'web' },
   }, context()));
   return first.output.lead_id;
 }
@@ -34,7 +35,7 @@ function reinquire(db: Db, strategy: IngestStrategy, input: Record<string, unkno
     name: 'Ana María',
     contacts: [{ kind: 'email', value: 'ana@example.test' }, { kind: 'phone', value: '55 1234 5678' }],
     source: 'api',
-    attributes: { channel: 'portal', budget: 3 },
+    metadata: { channel: 'portal', budget: 3 },
     ...input,
   }, context(), strategy));
 }
@@ -49,20 +50,20 @@ describe('lead.ingest duplicate strategies', () => {
     });
   });
 
-  it('merge appends the inquiry and leaves the lead untouched', async () => {
+  it('append adds the inquiry and leaves the lead name untouched', async () => {
     const leadId = await seedLead(db);
 
-    const result = await reinquire(db, 'merge');
+    const result = await reinquire(db, 'append');
 
     expect(result.output).toEqual({ lead_id: leadId, created: false });
     const [lead] = await db.select().from(leads);
-    expect(lead).toMatchObject({ name: 'Ana', attributes: { channel: 'web' } });
-    // No contact is added either: merge only records the new inquiry.
+    expect(lead).toMatchObject({ name: 'Ana', metadata: { channel: 'portal', budget: 3 } });
+    // No contact is added either: append only records the new inquiry.
     expect(await db.select().from(leadContacts)).toHaveLength(1);
     expect(await db.select().from(leadInquiries)).toHaveLength(2);
   });
 
-  it('fill_blanks fills only what the lead did not have', async () => {
+  it('fill_blanks fills only the empty name', async () => {
     await seedLead(db);
 
     await reinquire(db, 'fill_blanks');
@@ -70,7 +71,7 @@ describe('lead.ingest duplicate strategies', () => {
     const [lead] = await db.select().from(leads);
     expect(lead).toMatchObject({
       name: 'Ana',
-      attributes: { channel: 'web', budget: 3 },
+      metadata: { channel: 'portal', budget: 3 },
     });
     const contacts = await db.select().from(leadContacts);
     expect(contacts.map((contact) => [contact.kind, contact.value])).toEqual([
@@ -78,6 +79,18 @@ describe('lead.ingest duplicate strategies', () => {
       ['phone', '+525512345678'],
     ]);
     expect(await db.select().from(leadInquiries)).toHaveLength(2);
+  });
+
+  it('fill_blanks sets the name when the lead has none', async () => {
+    await withAccount(db, accountId, (tx) => ingestLead(tx, {
+      contacts: [{ kind: 'email', value: 'ana@example.test' }],
+      source: 'api',
+    }, context()));
+
+    await reinquire(db, 'fill_blanks');
+
+    const [lead] = await db.select().from(leads);
+    expect(lead?.name).toBe('Ana María');
   });
 
   it('overwrite replaces the mutable fields with the new values', async () => {
@@ -88,10 +101,53 @@ describe('lead.ingest duplicate strategies', () => {
     const [lead] = await db.select().from(leads);
     expect(lead).toMatchObject({
       name: 'Ana María',
-      attributes: { channel: 'portal', budget: 3 },
+      metadata: { channel: 'portal', budget: 3 },
     });
     expect(await db.select().from(leadContacts)).toHaveLength(2);
     expect(await db.select().from(leadInquiries)).toHaveLength(2);
+  });
+
+  it('applies on_duplicate modes from the command input on a contact match', async () => {
+    const appendLead = await withAccount(db, accountId, (tx) => ingestLead(tx, {
+      name: 'Ana',
+      contacts: [{ kind: 'email', value: 'append@example.test' }],
+      source: 'api',
+    }, context()));
+    await withAccount(db, accountId, (tx) => ingestLead(tx, {
+      contacts: [{ kind: 'email', value: 'blank@example.test' }],
+      source: 'api',
+    }, context()));
+    const overwriteLead = await withAccount(db, accountId, (tx) => ingestLead(tx, {
+      name: 'Ana',
+      contacts: [{ kind: 'email', value: 'overwrite@example.test' }],
+      source: 'api',
+    }, context()));
+
+    await executeCommand(db, 'lead.ingest', {
+      name: 'Ana María',
+      contacts: [{ kind: 'email', value: 'append@example.test' }],
+      source: 'api',
+      on_duplicate: 'append',
+    }, context());
+    await executeCommand(db, 'lead.ingest', {
+      name: 'Luz',
+      contacts: [{ kind: 'email', value: 'blank@example.test' }],
+      source: 'api',
+      on_duplicate: 'fill_blanks',
+    }, context());
+    await executeCommand(db, 'lead.ingest', {
+      name: 'Ana María',
+      contacts: [{ kind: 'email', value: 'overwrite@example.test' }],
+      source: 'api',
+      on_duplicate: 'overwrite',
+    }, context());
+
+    const rows = await db.select({ id: leads.id, name: leads.name }).from(leads);
+    const nameOf = (id: string) => rows.find((row) => row.id === id)?.name;
+    expect(nameOf(appendLead.output.lead_id)).toBe('Ana');
+    expect(nameOf(overwriteLead.output.lead_id)).toBe('Ana María');
+    expect(rows.find((row) => row.name === 'Luz')).toBeDefined();
+    expect(await db.select().from(leadInquiries)).toHaveLength(6);
   });
 
   it('a new contact still creates a fresh lead under every strategy', async () => {
@@ -123,7 +179,8 @@ describe('lead.ingest duplicate strategies', () => {
       });
 
       const result = await reinquire(db, strategy, {
-        external: { source: 'host-app', external_id: 'ext-a' },
+        ref_source: 'host-app',
+        ref_id: 'ext-a',
         contacts: [
           { kind: 'email', value: 'ana@example.test' },
           { kind: 'phone', value: '55 9876 5432' },

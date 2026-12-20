@@ -179,12 +179,43 @@ describe('activities and agent availability', () => {
         user_id: agentMx,
         starts_at: result.starts_at,
         ends_at: result.ends_at,
+        ref_source: null,
+        ref_id: null,
       });
 
       const [stageEvent] = await db.select().from(outbox)
         .where(eq(outbox.type, 'temari.lead.stage_changed.v1'));
       expect(stageEvent?.envelope.data).toEqual({
-        lead_id: leadId, from: 'new', to: 'appointment',
+        lead_id: leadId, ref_source: null, ref_id: null, from: 'new', to: 'appointment',
+      });
+    });
+
+    it('returns the existing activity when retried with the same ref', async () => {
+      const input = {
+        lead_id: leadId,
+        user_id: agentMx,
+        starts_at: MX_MONDAY,
+        ref_source: 'host',
+        ref_id: 'appointment-1',
+        metadata: { source: 'web', ignored: null },
+      };
+      const first = await book(db, input);
+      const [activity] = await db.select().from(activities)
+        .where(eq(activities.id, first.activity_id));
+      expect(activity).toMatchObject({
+        refSource: 'host', refId: 'appointment-1', metadata: { source: 'web' },
+      });
+
+      const retry = await book(db, input);
+      expect(retry).toEqual(first);
+      expect(await db.select().from(activities)).toHaveLength(1);
+      const events = await db.select().from(outbox)
+        .where(eq(outbox.type, 'temari.appointment.booked.v1'));
+      expect(events).toHaveLength(1);
+      expect(events[0]?.envelope.data).toMatchObject({
+        activity_id: first.activity_id,
+        ref_source: 'host',
+        ref_id: 'appointment-1',
       });
     });
 
@@ -494,7 +525,12 @@ describe('activities and agent availability', () => {
         accountId: accountA,
         subject: `activity/${first.activity_id}`,
       });
-      expect(event?.envelope.data).toEqual({ activity_id: first.activity_id, lead_id: leadId });
+      expect(event?.envelope.data).toEqual({
+        activity_id: first.activity_id,
+        lead_id: leadId,
+        ref_source: null,
+        ref_id: null,
+      });
 
       await expect(book(db, {
         lead_id: leadId,
@@ -550,6 +586,8 @@ describe('activities and agent availability', () => {
         lead_id: leadId,
         user_id: agentMx,
         outcome: 'held',
+        ref_source: null,
+        ref_id: null,
       });
     });
 
@@ -559,6 +597,9 @@ describe('activities and agent availability', () => {
         leadPhone: '+525512345695',
         leadEmail: 'handoff-outcome@example.com',
       });
+      await db.update(leads)
+        .set({ refSource: 'host', refId: 'lead-handoff' })
+        .where(eq(leads.id, handoff.leadId));
       const booked = await book(db, {
         lead_id: handoff.leadId,
         user_id: agentMx,
@@ -582,10 +623,16 @@ describe('activities and agent availability', () => {
         lead_id: handoff.leadId,
         user_id: agentMx,
         outcome: 'no_show',
+        ref_source: null,
+        ref_id: null,
       });
       const [resumed] = await db.select().from(outbox)
         .where(eq(outbox.type, 'temari.lead.assistant_resumed.v1'));
-      expect(resumed?.envelope.data).toEqual({ lead_id: handoff.leadId });
+      expect(resumed?.envelope.data).toEqual({
+        lead_id: handoff.leadId,
+        ref_source: 'host',
+        ref_id: 'lead-handoff',
+      });
     });
 
     it('keeps a paused lead paused on no_show', async () => {

@@ -62,8 +62,8 @@ export async function loadInboundMessage(
     lead_id: leadId,
     body: message.body,
     channel: message.channel,
-    ...(message.transport_message_id
-      ? { transport_message_id: message.transport_message_id }
+    ...(message.ref_source !== undefined && message.ref_id !== undefined
+      ? { ref_source: message.ref_source, ref_id: message.ref_id }
       : {}),
     ...(message.transport_ref ? { transport_ref: message.transport_ref } : {}),
     ...(input.connectionId ? { connection_id: input.connectionId } : {}),

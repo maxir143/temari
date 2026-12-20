@@ -12,7 +12,7 @@ export const leadOptOutResolveHandler: Handler = async (tx, input, ctx) => {
   if (!ACTOR_TYPES.includes(ctx.actor.type)) throw new CommandError('forbidden');
 
   const [lead] = await tx
-    .select({ id: leads.id })
+    .select({ id: leads.id, refSource: leads.refSource, refId: leads.refId })
     .from(leads)
     .where(and(eq(leads.id, parsed.lead_id), eq(leads.accountId, ctx.accountId)))
     .limit(1);
@@ -32,7 +32,11 @@ export const leadOptOutResolveHandler: Handler = async (tx, input, ctx) => {
       type: 'temari.lead.opt_out_resolved.v1',
       accountId: ctx.accountId,
       subject: `lead/${lead.id}`,
-      data: { lead_id: lead.id },
+      data: {
+        lead_id: lead.id,
+        ref_source: lead.refSource,
+        ref_id: lead.refId,
+      },
     }],
   };
 };

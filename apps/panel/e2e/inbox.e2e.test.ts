@@ -56,7 +56,8 @@ async function seedLead(view: Bun.WebView, lead: Fixture): Promise<string> {
     name: lead.name,
     contacts: [{ kind: 'phone', value: lead.phone }],
     source: 'api',
-    source_ref: `e2e-inbox-${crypto.randomUUID()}`,
+    ref_source: 'e2e',
+    ref_id: `e2e-inbox-${crypto.randomUUID()}`,
   });
   expect(status).toBe(200);
   const leadId = (body as { lead_id?: string }).lead_id;

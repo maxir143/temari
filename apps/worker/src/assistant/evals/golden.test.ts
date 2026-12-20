@@ -415,7 +415,7 @@ async function checkCase(
     const lead = (await seedData.db.select().from(schema.leads))
       .find((row) => row.id === seedData.leadId);
     if (expectations.qualification) {
-      expect(asRecord(asRecord(lead?.attributes).qualification)).toMatchObject(
+      expect(asRecord(lead?.qualification)).toMatchObject(
         expectations.qualification);
     }
     if (expectations.finalState) expect(lead?.assistantState).toBe(expectations.finalState);

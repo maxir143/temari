@@ -155,14 +155,14 @@ describe('applyMapping', () => {
 
   it('applies a constant source to every row, ignoring any columns', () => {
     const mapping: CsvMapping = {
-      fields: [{ target: 'source_ref', columns: [], mode: 'constant', value: 'web' }],
+      fields: [{ target: 'ref_id', columns: [], mode: 'constant', value: 'web' }],
     };
 
     expect(map({ Otra: 'nombre' }, mapping)).toEqual({
-      values: { source_ref: 'web' },
+      values: { ref_id: 'web' },
       errors: [],
     });
-    expect(map({}, mapping).values).toEqual({ source_ref: 'web' });
+    expect(map({}, mapping).values).toEqual({ ref_id: 'web' });
   });
 
   it('remaps enum values and reports an unmapped value without a default', () => {
@@ -204,13 +204,13 @@ describe('applyMapping', () => {
     const mapping: CsvMapping = {
       fields: [
         { target: 'name', columns: ['_'], mode: 'single', transforms: [{ op: 'concat', separator: ' ', from: ['First', 'Last'] }] },
-        { target: 'source_ref', columns: ['Code'], mode: 'single', transforms: [{ op: 'split', separator: '-', index: 1 }] },
+        { target: 'ref_id', columns: ['Code'], mode: 'single', transforms: [{ op: 'split', separator: '-', index: 1 }] },
         { target: 'subtype', columns: ['Kind'], mode: 'single', transforms: [{ op: 'replace', find: 'Casa ', replaceWith: '' }] },
       ],
     };
 
     expect(map({ First: 'Adán', Last: 'López', Code: 'MX-42', Kind: 'Casa Roma' }, mapping).values)
-      .toEqual({ name: 'Adán López', source_ref: '42', subtype: 'Roma' });
+      .toEqual({ name: 'Adán López', ref_id: '42', subtype: 'Roma' });
   });
 
   it('reads the first non-empty column in chain mode', () => {

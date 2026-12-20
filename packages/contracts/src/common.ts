@@ -55,22 +55,12 @@ export type Scope = z.infer<typeof Scope>;
 export const LeadSource = z.enum(['csv', 'api', 'manual', 'whatsapp', 'sms', 'email']);
 export type LeadSource = z.infer<typeof LeadSource>;
 
-/** Speakers of inventory facts. A property can hold refs from several sources after a merge. */
-export const PropertySource = z.enum(['manual', 'api', 'csv']);
-export type PropertySource = z.infer<typeof PropertySource>;
-
 export const OperationType = z.enum(['sale', 'rental']);
 export type OperationType = z.infer<typeof OperationType>;
 
 /** `group` specs belong to the parent building; `unit` specs belong to the property itself. */
 export const SpecScope = z.enum(['unit', 'group']);
 export type SpecScope = z.infer<typeof SpecScope>;
-
-export const PropertyMetadata = z.record(
-  z.string().max(40),
-  z.union([z.string().max(500), z.number(), z.boolean()]),
-).refine((value) => Object.keys(value).length <= 12);
-export type PropertyMetadata = z.infer<typeof PropertyMetadata>;
 
 export const PropertyLabels = z.record(z.string().max(40), z.string().max(120))
   .refine((value) => Object.keys(value).length <= 8);
@@ -81,3 +71,50 @@ export type ConnectionSource = z.infer<typeof ConnectionSource>;
 /** Read-side sources: creates stay api|csv, but vendors can ingest on every channel. */
 export const ConnectionSourceRead = z.enum(['csv', 'api', 'whatsapp', 'sms', 'email']);
 export type ConnectionSourceRead = z.infer<typeof ConnectionSourceRead>;
+
+/** UTF-8 byte length of the serialized metadata object; cap is 16 KB per entity. */
+const metadataFits = (value: Record<string, unknown>) => {
+  try {
+    return new TextEncoder().encode(JSON.stringify(value)).length <= 16384;
+  } catch {
+    return false;
+  }
+};
+
+const jsonRoundTrips = (value: Record<string, unknown>) => {
+  try {
+    JSON.parse(JSON.stringify(value));
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Opaque host metadata bag; any JSON object up to 16 KB serialized. */
+export const Metadata = z.record(z.string(), z.unknown())
+  .refine(jsonRoundTrips, { message: 'metadata is not JSON serializable' })
+  .refine(metadataFits, { message: 'metadata exceeds 16 KB' });
+export type Metadata = z.infer<typeof Metadata>;
+
+/** Shallow-merge patch: `null` deletes a key, absent keys stay. */
+export const MetadataPatch = Metadata;
+export type MetadataPatch = z.infer<typeof MetadataPatch>;
+
+export const RefSource = z.string().trim().min(1).max(60);
+export type RefSource = z.infer<typeof RefSource>;
+
+export const RefId = z.string().trim().min(1).max(200);
+export type RefId = z.infer<typeof RefId>;
+
+/** Both-or-neither ref fields; one issue message and path on every write path. */
+export function withRefPair<T extends z.ZodType<{ ref_source?: string; ref_id?: string }>>(schema: T) {
+  return schema.refine(
+    (value) => (value.ref_source === undefined) === (value.ref_id === undefined),
+    { message: 'ref_source and ref_id must be sent together', path: ['ref_id'] },
+  );
+}
+
+export const MetadataEntity = z.enum([
+  'lead', 'property', 'project', 'activity', 'message', 'account',
+]);
+export type MetadataEntity = z.infer<typeof MetadataEntity>;

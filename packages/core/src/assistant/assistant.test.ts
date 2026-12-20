@@ -212,7 +212,7 @@ describe('loadAssistantContext', () => {
       name: 'Ana',
       stage: 'contacted',
       assistantState: 'paused',
-      attributes: { source_note: 'keep', qualification: { zone: 'Polanco' } },
+      qualification: { zone: 'Polanco' },
     }).where(eq(leads.id, leadId));
 
     // One session per lead: the whole conversation lives in a single row.
@@ -291,7 +291,7 @@ describe('loadAssistantContext', () => {
       leadEmail: 'b@example.com',
     });
     await db.update(leads)
-      .set({ name: 'Other', attributes: { qualification: { zone: 'secret' } } })
+      .set({ name: 'Other', qualification: { zone: 'secret' } })
       .where(eq(leads.id, other.leadId));
     const conversationId = newId();
     const messageId = newId();

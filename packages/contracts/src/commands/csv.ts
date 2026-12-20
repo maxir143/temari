@@ -243,14 +243,14 @@ export type CsvTargetField = {
 export const CSV_TARGET_FIELDS: Record<CsvTarget, CsvTargetField[]> = {
   lead: [
     { path: 'name', label: 'Nombre', type: 'string' },
-    { path: 'source_ref', label: 'Referencia de origen', type: 'string' },
+    { path: 'ref_id', label: 'ID externo', type: 'string' },
     { path: 'contacts.phone', label: 'Teléfono', type: 'string' },
     { path: 'contacts.email', label: 'Correo', type: 'string' },
     { path: 'consent.marketing', label: 'Consentimiento marketing', type: 'boolean' },
     { path: 'consent.whatsapp', label: 'Consentimiento WhatsApp', type: 'boolean' },
   ],
   property: [
-    { path: 'external.external_id', label: 'ID externo', type: 'string' },
+    { path: 'ref_id', label: 'ID externo', type: 'string' },
     { path: 'kind', label: 'Tipo', type: 'string' },
     { path: 'subtype', label: 'Subtipo', type: 'string' },
     { path: 'use', label: 'Uso', type: 'string' },

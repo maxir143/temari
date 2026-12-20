@@ -5,6 +5,7 @@ import { activities, agentAvailability, leads, memberships } from '../db/schema.
 import { moveLeadStage, type Stage } from '../leads/stage.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
+import { cleanMetadata } from '../metadata.ts';
 import type { Handler } from '../pipeline.ts';
 
 export const appointmentBookHandler: Handler = async (tx, input, ctx) => {
@@ -15,9 +16,6 @@ export const appointmentBookHandler: Handler = async (tx, input, ctx) => {
   const startsAt = new Date(parsed.starts_at);
   const endsAt = new Date(startsAt.getTime() + parsed.duration_minutes * 60_000);
   const now = new Date();
-  if (startsAt.getTime() < now.getTime() + 60 * 60_000) {
-    throw new CommandError('invalid_input', 'too soon');
-  }
 
   // Serializes bookings for this agent: every booking waits on the same membership row.
   const locked = await tx
@@ -29,6 +27,33 @@ export const appointmentBookHandler: Handler = async (tx, input, ctx) => {
     ))
     .for('update');
   if (locked.length === 0) throw new CommandError('invalid_input', 'user not a member');
+
+  if (parsed.ref_source !== undefined && parsed.ref_id !== undefined) {
+    const [existing] = await tx
+      .select({ id: activities.id, startsAt: activities.startsAt, endsAt: activities.endsAt })
+      .from(activities)
+      .where(and(
+        eq(activities.accountId, accountId),
+        eq(activities.refSource, parsed.ref_source),
+        eq(activities.refId, parsed.ref_id),
+      ))
+      .limit(1)
+      .for('update');
+    if (existing) {
+      return {
+        output: {
+          activity_id: existing.id,
+          starts_at: existing.startsAt.toISOString(),
+          ends_at: (existing.endsAt ?? existing.startsAt).toISOString(),
+        },
+        events: [],
+      };
+    }
+  }
+
+  if (startsAt.getTime() < now.getTime() + 60 * 60_000) {
+    throw new CommandError('invalid_input', 'too soon');
+  }
 
   // Lock the lead so a handoff cannot slip between the actor check and the booking.
   const [lead] = await tx
@@ -103,6 +128,9 @@ export const appointmentBookHandler: Handler = async (tx, input, ctx) => {
     startsAt,
     endsAt,
     note: parsed.note ?? null,
+    metadata: cleanMetadata(parsed.metadata),
+    refSource: parsed.ref_source ?? null,
+    refId: parsed.ref_id ?? null,
     createdBy: ctx.actor,
     createdAt: now,
     updatedAt: now,
@@ -132,6 +160,8 @@ export const appointmentBookHandler: Handler = async (tx, input, ctx) => {
           user_id: parsed.user_id,
           starts_at: startsAt.toISOString(),
           ends_at: endsAt.toISOString(),
+          ref_source: parsed.ref_source ?? null,
+          ref_id: parsed.ref_id ?? null,
         },
       },
       ...stageEvents,

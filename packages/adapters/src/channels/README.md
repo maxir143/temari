@@ -7,12 +7,15 @@ all onboarding, qualification and assistant code ever read.
 
 ## Inbound
 
-`mapInboundMessage(channel, payload)` returns `{fromAddress, body, transportMessageId, transportRef?}`.
-The worker maps the stored payload and calls `inbound.transform` with it as the `message`
-variant (`{channel, from_address, body, transport_message_id?, transport_ref?}`);
-`inbound.load` then resolves the lead from the address through `leads.contacts`; no match
-ingests the lead first. `message.receive` is a later step of that load path and expects a
-`lead_id`, so it is not the shape an adapter produces.
+`mapInboundMessage(channel, payload)` returns `{fromAddress, body, refId, transportRef?}`.
+Own transports set `ref_source` = channel and `ref_id` = the provider message id; a host
+sets its own ref on `message.receive`. The worker maps the stored payload and calls
+`inbound.transform` with it as the `message` variant (`{channel, from_address, body,
+ref_id, ref_source: channel, transport_ref?}`); `inbound.load` then resolves the lead from
+the address through `leads.contacts`; no match ingests the lead first. `message.receive` is a
+later step of that load path and expects a `lead_id`, so it is not the shape an adapter
+produces. An inbound whose ref is already stored for the account is a retry and stores
+nothing; without a ref, retry safety is the `Idempotency-Key` header.
 
 Payloads are deliberately simple JSON, not vendor webhooks:
 
@@ -29,8 +32,9 @@ runs it again once the payload or the mapper is fixed.
 
 `createFakeSenders()` is the only sender set that ships: deterministic ids
 (`test-<channel>-<message_id>`), no HTTP, no credentials. The worker delivers a `queued`
-message and calls `message.delivery` with the result. A real client replaces one entry of
-that record; the core does not change.
+message and calls `message.delivery` with the result keyed by the Temari `message_id`; the
+sender id is the provider ref. A real client replaces one entry of that record; the core
+does not change.
 
 An outbound message carries the `send:<connection_id>` lane only when the route captured
 at queue time has a connection. A fresh external reply has none, so its outbox row has no

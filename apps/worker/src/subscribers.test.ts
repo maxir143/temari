@@ -446,7 +446,13 @@ describe('createSubscribers', () => {
         source: `temari/accounts/${accountId}`,
         subject: `lead/${newId()}`,
         time: '2026-12-04T00:00:00.000Z',
-        data: { lead_id: newId(), conversation_id: newId(), message_id: newId() },
+        data: {
+          lead_id: newId(),
+          conversation_id: newId(),
+          message_id: newId(),
+          ref_source: null,
+          ref_id: null,
+        },
         temariactor: { type: 'system', id: 'worker' },
         temaricorrelation: 'cmd_test',
       });

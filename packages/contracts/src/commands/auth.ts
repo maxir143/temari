@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Country, Email } from '../common.ts';
+import { Country, Email, MetadataPatch, RefId, RefSource, withRefPair } from '../common.ts';
 
 export const authOtpRequest = {
   name: 'auth.otp_request',
@@ -16,12 +16,15 @@ export const authOtpVerify = {
     code: z.string().regex(/^[0-9]{6}$/),
     account_id: z.uuid().optional(),
     session: z.boolean().default(false),
-    account: z
+    account: withRefPair(z
       .object({
         name: z.string().trim().min(1).max(120),
         country: Country,
         timezone: z.string().min(1),
-      })
+        ref_source: RefSource.optional(),
+        ref_id: RefId.optional(),
+        metadata: MetadataPatch.optional(),
+      }))
       .optional(),
   }),
   output: z.object({

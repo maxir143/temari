@@ -19,14 +19,15 @@ const system = () => context(accountA, systemActor);
 function whatsappMessage(input: {
   from?: string;
   body?: string;
-  transportMessageId?: string;
+  refId?: string;
   transportRef?: string;
 }) {
   return {
     channel: 'whatsapp' as const,
     from_address: input.from ?? phone,
     body: input.body ?? 'Hola, ¿sigue disponible?',
-    transport_message_id: input.transportMessageId ?? 'wamid_1',
+    ref_source: 'whatsapp' as const,
+    ref_id: input.refId ?? 'wamid_1',
     ...(input.transportRef ? { transport_ref: input.transportRef } : {}),
   };
 }
@@ -68,7 +69,8 @@ describe('inbound conversation message', () => {
       direction: 'inbound',
       channel: 'whatsapp',
       body: 'Hola, ¿sigue disponible?',
-      transportMessageId: 'wamid_1',
+      refSource: 'whatsapp',
+      refId: 'wamid_1',
     });
     const session = await sessionOf(db, leadId);
     expect(session?.channel).toBe('whatsapp');
@@ -121,7 +123,8 @@ describe('inbound conversation message', () => {
       body: 'Hola',
       channel: 'whatsapp' as const,
       connection_id: connectionId,
-      transport_message_id: 'wamid_retry',
+      ref_source: 'whatsapp',
+      ref_id: 'wamid_retry',
     };
 
     const first = await executeCommand(db, 'message.receive', input, context(accountA, userActor)) as { message_id: string };

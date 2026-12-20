@@ -51,7 +51,7 @@ export const inboundLoadHandler: Handler = async (tx, input, ctx) => {
         tx,
         { ...lead.data, inbound_record_id: record.id },
         ctx,
-        parsed.duplicate_strategy,
+        parsed.duplicate_strategy ?? lead.data.on_duplicate ?? 'append',
       );
     } else {
       const property = propertyUpsert.input.safeParse(record.transformed);

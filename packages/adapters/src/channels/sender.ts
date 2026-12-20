@@ -14,7 +14,7 @@ export type OutboundMessage = {
   body: string;
 };
 
-export type SendResult = { transportMessageId: string };
+export type SendResult = { refId: string };
 
 /** One transport's outbound call. A failure throws; a retryable one throws RetryableError. */
 export type ChannelSender = {
@@ -38,7 +38,7 @@ export function createFakeSenders(sent: SentMessage[] = []): ChannelSenders {
   const sender = (channel: MessageChannel): ChannelSender => ({
     async send(conversation, message) {
       sent.push({ channel, conversation, message });
-      return { transportMessageId: `test-${channel}-${message.id}` };
+      return { refId: `test-${channel}-${message.id}` };
     },
   });
   return { whatsapp: sender('whatsapp'), sms: sender('sms'), email: sender('email') };
