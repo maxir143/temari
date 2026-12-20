@@ -44,7 +44,7 @@ describe('query routes', () => {
         name: 'Yolanda',
         contacts: [{ kind: 'phone', value: '+525512345678' }],
         source: 'api',
-      }),
+        }),
     });
     expect(ingested.status).toBe(200);
     leadId = ((await ingested.json()) as Lead).lead_id;
@@ -86,6 +86,7 @@ describe('query routes', () => {
         'vocabulary.search': { text: 'baño' },
         'knowledge.search': { text: 'baño' },
         'csv_file.get': { file_id: leadId },
+        'usage.summary': { from: '2026-12-01', to: '2026-12-02' },
       };
       const body = { ...(bodies[name] as Record<string, unknown> | undefined) };
       const res = await post(`/v1/queries/${name}`, body);

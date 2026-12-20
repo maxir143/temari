@@ -48,6 +48,7 @@ const app = createApp({
     origins: webOrigins(process.env.CORS_ORIGINS),
     secureCookie: Boolean(process.env.PUBLIC_URL?.startsWith('https://')),
   },
+  trustProxy: process.env.TRUST_PROXY === '1',
   handlers: createDefaultHandlers({
     secretsKey,
     allowPrivateWebhook: process.env.WEBHOOK_ALLOW_PRIVATE === '1',

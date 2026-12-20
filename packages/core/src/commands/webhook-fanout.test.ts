@@ -120,12 +120,8 @@ describe('webhook.fanout', () => {
   });
 
   it('never fans out an internal event', async () => {
-    await subscribe(db, accountA, ['temari.auth.otp_requested.v1']);
-    const event = envelope('temari.auth.otp_requested.v1', accountA, {
-      email: 'broker@example.com',
-      code: '123456',
-      expires_at: '2026-12-04T00:10:00.000Z',
-    });
+    await subscribe(db, accountA, ['temari.csv.file_load.v1']);
+    const event = envelope('temari.csv.file_load.v1', accountA, { file_id: leadId });
 
     expect(await executeCommand(db, 'webhook.fanout', { event }, context()))
       .toEqual({ deliveries: 0 });

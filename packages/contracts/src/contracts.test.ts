@@ -81,6 +81,14 @@ describe('contracts', () => {
     expect(leadIngest.input.safeParse({ contacts: [], source: 'api' }).success).toBe(false);
   });
 
+  it('accepts an optional per-lead first-contact override', () => {
+    const base = { contacts: [{ kind: 'phone', value: '570310133' }], source: 'api' };
+    expect(leadIngest.input.safeParse(base).success).toBe(true);
+    expect(leadIngest.input.safeParse({ ...base, first_contact: true }).success).toBe(true);
+    expect(leadIngest.input.safeParse({ ...base, first_contact: false }).success).toBe(true);
+    expect(leadIngest.input.safeParse({ ...base, first_contact: 'auto' }).success).toBe(false);
+  });
+
   it('accepts lead.ingest with a labeled phone and email', () => {
     expect(
       leadIngest.input.safeParse({
@@ -131,6 +139,17 @@ describe('contracts', () => {
     expect(field({ ...base, columns: ['A', 'B'], mode: 'concat', separator: '' })).toBe(true);
     expect(field({ ...base, columns: ['A', 'B'], mode: 'concat', separator: ', ' })).toBe(false);
     expect(field({ ...base, columns: ['A'], mode: 'concat', separator: ',' })).toBe(false);
+  });
+
+  it('allows a constant source only with an empty columns list and a value', () => {
+    const field = (value: unknown) => csvFieldMapping.safeParse(value).success;
+    const base = { target: 'source_ref' };
+
+    expect(field({ ...base, columns: [], mode: 'constant', value: 'web' })).toBe(true);
+    expect(field({ ...base, columns: ['Origen'], mode: 'constant', value: 'web' })).toBe(false);
+    expect(field({ ...base, columns: [], mode: 'constant' })).toBe(false);
+    expect(field({ ...base, columns: ['Origen'], value: 'web' })).toBe(false);
+    expect(field({ ...base, columns: [], value: 'web' })).toBe(false);
   });
 
   it('offers one labeled entry per allowed separator', () => {

@@ -96,6 +96,11 @@ export async function createAccount(
   return { accountId: verified.account_id, userId: verified.user_id, name, ...input };
 }
 
+/** Sets the account's first-contact policy through the command, like the panel does. */
+export async function setFirstContact(ctx: SeedContext, setting: 'auto' | 'off' = 'auto'): Promise<void> {
+  await run(ctx, 'account.first_contact_set', { setting });
+}
+
 export type ProjectHandle = { projectId: string; name: string };
 
 export async function createProject(ctx: SeedContext, overrides: { name?: string } = {}): Promise<ProjectHandle> {
@@ -183,6 +188,7 @@ export async function createConversation(
       lead_id: lead.leadId,
       body: `Hola ${lead.name.split(' ')[0]}, con gusto te ayudo. ${faker.lorem.sentence()}`,
     });
+    await run(ctx, 'message.delivery', { message_id: reply.message_id, status: 'sent' });
     messageIds.push(reply.message_id);
   }
   return { leadId: lead.leadId, conversationId: received.conversation_id, messageIds };

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Country, Email, Scope } from '../common.ts';
+import { Country, Email, FirstContact, OtpChannel, Scope } from '../common.ts';
 
 export const accountMe = {
   name: 'account.me',
@@ -10,6 +10,8 @@ export const accountMe = {
       name: z.string(),
       country: Country,
       timezone: z.string(),
+      otp_channel: OtpChannel,
+      first_contact: FirstContact,
     }),
     // An API key is operated by its creator.
     user: z.object({ id: z.uuid(), email: Email }).nullable(),

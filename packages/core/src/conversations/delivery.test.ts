@@ -60,7 +60,7 @@ describe('loadOutboundDelivery', () => {
     ) as { message_id: string };
 
     expect(await loadOutboundDelivery(db, accountA, reply.message_id))
-      .toMatchObject({ message: { id: reply.message_id, status: 'sent' } });
+      .toMatchObject({ message: { id: reply.message_id, status: 'queued' } });
     expect(await loadOutboundDelivery(db, accountB, reply.message_id)).toBeNull();
   });
 });

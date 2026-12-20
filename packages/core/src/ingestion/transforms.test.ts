@@ -153,6 +153,18 @@ describe('applyMapping', () => {
       .toEqual({ consent: { marketing: true, whatsapp: false } });
   });
 
+  it('applies a constant source to every row, ignoring any columns', () => {
+    const mapping: CsvMapping = {
+      fields: [{ target: 'source_ref', columns: [], mode: 'constant', value: 'web' }],
+    };
+
+    expect(map({ Otra: 'nombre' }, mapping)).toEqual({
+      values: { source_ref: 'web' },
+      errors: [],
+    });
+    expect(map({}, mapping).values).toEqual({ source_ref: 'web' });
+  });
+
   it('remaps enum values and reports an unmapped value without a default', () => {
     const mapping: CsvMapping = {
       fields: [{

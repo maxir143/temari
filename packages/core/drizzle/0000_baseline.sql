@@ -37,10 +37,14 @@ CREATE TABLE "accounts" (
 	"name" text NOT NULL,
 	"country" text NOT NULL,
 	"timezone" text NOT NULL,
+	"otp_channel" text DEFAULT 'log' NOT NULL,
+	"first_contact" text DEFAULT 'off' NOT NULL,
 	"assistant_rr_cursor" integer DEFAULT 0 NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "accounts_country_check" CHECK ("accounts"."country" in ('MX', 'ES'))
+	CONSTRAINT "accounts_country_check" CHECK ("accounts"."country" in ('MX', 'ES')),
+	CONSTRAINT "accounts_otp_channel_check" CHECK ("accounts"."otp_channel" in ('log', 'webhook')),
+	CONSTRAINT "accounts_first_contact_check" CHECK ("accounts"."first_contact" in ('auto', 'off'))
 );
 --> statement-breakpoint
 CREATE TABLE "activities" (
@@ -389,6 +393,9 @@ CREATE TABLE "model_calls" (
 	"prompt_version" text NOT NULL,
 	"input_tokens" integer NOT NULL,
 	"output_tokens" integer NOT NULL,
+	"cache_read_tokens" integer DEFAULT 0 NOT NULL,
+	"cache_write_tokens" integer DEFAULT 0 NOT NULL,
+	"reasoning_tokens" integer DEFAULT 0 NOT NULL,
 	"latency_ms" integer NOT NULL,
 	"outcome" text NOT NULL,
 	"error" text,

@@ -16,6 +16,7 @@ import {
   claimOutboundDelivery,
   CommandError,
   executeCommand,
+  hasActiveWebhookSubscription,
   loadInboundRecord,
   releaseOutboundClaim,
   type CommandContext,
@@ -75,6 +76,8 @@ export function createSubscribers({
     ],
     'temari.auth.otp_requested.v1': [
       async (envelope) => {
+        const accountId = accountFromSource(envelope.source);
+        if (accountId && await hasActiveWebhookSubscription(db, accountId, envelope.type)) return;
         const { email, code, expires_at } = authOtpRequestedV1.data.parse(envelope.data);
         await mailer.send({
           to: email,

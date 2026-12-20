@@ -388,11 +388,11 @@ test('walk 8 · canal interno: el lead escribe y el asistente responde en el cha
     reply.ok ? '' : reply.body.slice(0, 200));
 
   const status = await step(view, 'walk8-status', async () => {
-    const seen = await waitForBody(view, conversation, 'enviado');
+    const seen = await waitForBody(view, conversation, 'en cola');
     await checkAccessible(view, walk, 'walk8 chat con respuesta');
     return seen;
   });
-  check(walk, 'la respuesta muestra estado enviado', status.ok);
+  check(walk, 'la respuesta muestra estado en cola hasta que el host reporte entrega', status.ok);
 
   const db = await step(view, 'walk8-db', async () => {
     const row = await waitForDb(
@@ -425,7 +425,7 @@ test('walk 8 · canal interno: el lead escribe y el asistente responde en el cha
   });
   check(walk, 'DB: la respuesta es un mensaje outbound del asistente', db.row.ok,
     `count=${db.row.value}`);
-  check(walk, 'DB: la respuesta queda channel=internal status=sent', db.state === 'internal:sent', db.state);
+  check(walk, 'DB: la respuesta queda channel=internal status=queued', db.state === 'internal:queued', db.state);
   check(walk, 'DB: la conversación es internal', db.session === 'internal', db.session);
   check(walk, 'DB: sin temari.message.outbound_requested.v1 en el canal interno',
     db.events === '0', `count=${db.events}`);

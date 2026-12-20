@@ -28,6 +28,9 @@ const WebhooksTab = lazy(() =>
 const AccountTab = lazy(() =>
   import('./features/settings/AccountTab').then((m) => ({ default: m.AccountTab })),
 );
+const UsageTab = lazy(() =>
+  import('./features/settings/UsageTab').then((m) => ({ default: m.UsageTab })),
+);
 const AgentTab = lazy(() =>
   import('./features/settings/AgentTab').then((m) => ({ default: m.AgentTab })),
 );
@@ -104,6 +107,7 @@ export function App() {
           <Route path="webhooks" element={withLoading(<WebhooksTab />)} />
           <Route path="bloqueados" element={withLoading(<BlockedRecordsTab />)} />
           <Route path="cuenta" element={withLoading(<AccountTab />)} />
+          <Route path="uso" element={withLoading(<UsageTab />)} />
           <Route path="vocabulario" element={withLoading(<VocabularyPage />)} />
           <Route path="conocimiento" element={withLoading(<KnowledgeTab />)} />
           <Route path="*" element={<Navigate to="/ajustes/conectar" replace />} />

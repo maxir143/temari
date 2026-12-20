@@ -90,7 +90,7 @@ Every built edge is `command · actor · guard`. Actors follow the handler's `AC
 ```mermaid
 stateDiagram-v2
     [*] --> new : lead.ingest · user|api_key|system · valid contact
-    new --> contacted : message.reply · user|api_key|assistant · first delivered reply, not opted out
+    new --> contacted : message.delivery · user|api_key|system · first reply reported sent or delivered, not opted out
     contacted --> appointment : appointment.book · user|api_key|assistant · assistant active if automated, slot free
     new --> appointment : appointment.book · user|api_key|assistant · assistant active if automated, slot free
     new --> trash : lead.trash · user|api_key · reason required
@@ -116,7 +116,7 @@ stateDiagram-v2
 `paused`: no command sets it yet; it is a legal CHECK value only. The opt-out intent on a [Conversation](glossary.md) is orthogonal to this field: `lead.opt_out · user|api_key|assistant · clears intent, fails queued sends` and `lead.opt_out_resolve · user|api_key · clears intent` set and clear it ([lead-opt-out.ts:24](../packages/core/src/commands/lead-opt-out.ts#L24), [lead-opt-out-resolve.ts:20](../packages/core/src/commands/lead-opt-out-resolve.ts#L20)). A pending intent and a trashed lead blocked assistant sends when sends existed; the column keeps the record either way.
 
 ### 3.3 Message status — [conversations](domains/conversations.md)
-The owned channel writes two states only: `received` for an inbound (`message.receive`) and `sent` for a reply (`message.reply`), because it delivers on write. An external channel's reply is written `queued` and then moved by `message.delivery`: `queued → sending → sent → delivered → read`, `failed` reachable from every status and terminal (no `sent` or `delivered` from `failed`), any other backward step refused, and `sending` never resent automatically because the provider may have accepted the message. `message.delivery` on the first `sent` or `delivered` is what moves the lead to `contacted` for an external channel.
+An inbound is written `received` (`message.receive`). Every outbound reply is written `queued` (`message.reply`): on `internal` it emits `temari.message.delivery_requested.v1` for the host to send and report, on an external channel the worker's subscriber sends it and reports. `message.delivery` moves the row: `queued → sending → sent → delivered → read`, `failed` reachable from every status and terminal (no `sent` or `delivered` from `failed`), any other backward step refused, and `sending` never resent automatically because the provider may have accepted the message. `message.delivery` on the first `sent` or `delivered` is what moves the lead to `contacted`.
 ### 3.4 Outbox event — [architecture](architecture.md)
 ```mermaid
 stateDiagram-v2
@@ -157,7 +157,6 @@ stateDiagram-v2
     loading --> partial : csv_file.settle · some loaded, some failed
     loading --> failed : csv_file.settle · every row failed
 ```
-
 ### 3.7 Connection
 ```mermaid
 stateDiagram-v2
@@ -165,7 +164,6 @@ stateDiagram-v2
     active --> disabled : connection.disable · user|api_key|integration · was active
 ```
 `connection.create` inserts `active` and cannot re-enable a disabled row; no command re-enables one today, because no vendor link exists to fill credentials again ([connection-create.ts:22](../packages/core/src/commands/connection-create.ts#L22)). The only sources are `csv` and `api`.
-
 ### 3.8 Deal stage — planned P1; no table or handler, command names are target labels
 ```mermaid
 stateDiagram-v2
@@ -184,6 +182,7 @@ stateDiagram-v2
 | Every tenant row has `account_id`, access goes through the scoped helper; RLS is the backstop | A missed scope must still fail closed | [scope.ts:14](../packages/core/src/db/scope.ts#L14), [schema.ts](../packages/core/src/db/schema.ts) (`pgPolicy`), [security-pre.sql](../packages/core/src/db/security-pre.sql), [security.sql](../packages/core/src/db/security.sql), [architecture.md:96](architecture.md) |
 | [Lead stage](glossary.md) ≠ [assistant state](glossary.md) (D4) | Funnel progress and automation control change independently | [schema.ts:139](../packages/core/src/db/schema.ts#L139), [stage.ts](../packages/core/src/leads/stage.ts), [leads.md](domains/leads.md) |
 | Opt-out blocks every send until a human runs `lead.opt_in` | Legal exposure in MX and ES; renewed consent needs an actor and a reason | [lead-opt-in.ts](../packages/core/src/commands/lead-opt-in.ts) |
+| First contact starts only when the account's [first-contact](glossary.md) setting is `auto` or the lead carries `first_contact: true`; `false` blocks it, and opt-out still wins | Proactive contact is an account choice; answering an inbound the lead started is not | [lead.ts](../packages/contracts/src/commands/lead.ts), [triggers.ts](../apps/worker/src/assistant/triggers.ts), [assistant.md](domains/assistant.md) |
 | One per-lead [assistant run](glossary.md) lease keeps one run in flight per lead | A run spans a model call, so a row lock would block its own commands | [lead-assistant-claim.ts](../packages/core/src/commands/lead-assistant-claim.ts), [assistant.md](domains/assistant.md) |
 | One session per lead (`conversations` unique on account + lead) | The whole conversation is one context; a transport must not split one person across threads | [schema.ts](../packages/core/src/db/schema.ts), [conversation.ts](../packages/core/src/conversations/conversation.ts), [conversations.md](domains/conversations.md) |
 | A send is refused for an opted-out lead, and for a trashed lead or an open opt-out intent when the actor is the assistant | Legal exposure and a runaway loop must fail before a message is stored | [message-reply.ts](../packages/core/src/commands/message-reply.ts), [leads.md](domains/leads.md) |
@@ -191,6 +190,8 @@ stateDiagram-v2
 | Raw inbound is stored before mapping | A mapper bug must never lose the payload | [inbound-accept.ts](../packages/core/src/commands/inbound-accept.ts), [ingestion.md](domains/ingestion.md) |
 | A paused lane loses nothing — rows wait unclaimed | A vendor outage must not burn attempts or hide work | [outbox.ts](../packages/core/src/outbox.ts), [lanes.ts](../apps/worker/src/lanes.ts), [architecture.md](architecture.md) |
 | Quarantine is the only row without `account_id` | The account is unknown until the body parses; an operator must still see unparseable leads | [ingestion.md](domains/ingestion.md) |
+| An Account's OTP channel is `log` or `webhook`; webhook delivery uses an active `temari.auth.otp_requested.v1` subscription and falls back to log otherwise | A missing subscription must not lock users out, and core ships no email vendor (D7) | [schema.ts](../packages/core/src/db/schema.ts), [auth-otp-request.ts](../packages/core/src/commands/auth-otp-request.ts), [identity.md](domains/identity.md) |
+
 ## 5. Planned (not built)
 - Phase 1 — [Deal](glossary.md): no deal table; [Deal stage](glossary.md): target machine in §3.8, no transition config; [Owner](glossary.md): no owner table or property FK. Lead assignment: no assignee field or command on a lead; Activity on a [Deal](glossary.md): activities are lead-only (`lead_id NOT NULL`); Activity `done`/complete outside appointments: CHECK allows `done`, no command sets it. Activity `call` and `notification` kinds: CHECK allows them, only `appointment` is written.
 - Phase 1 — per-account declarative mapping (JSONata): adapters map in code today; MCP server: no surface; every conversation transport beyond the owned channel: only `internal` ships, `channel` and `meta` are the adaptation points ([Channel](glossary.md)).

@@ -253,6 +253,46 @@ describe('runAssistant', () => {
     await assertLeaseReleased(seedData);
   });
 
+  it('sums cache and reasoning token breakdown across steps', async () => {
+    let step = 0;
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async () => {
+        step += 1;
+        if (step === 1) {
+          return {
+            ...toolStep([toolCall('qualify', { zone: 'Polanco' })]),
+            usage: {
+              inputTokens: { total: 12, noCache: 6, cacheRead: 4, cacheWrite: 2 },
+              outputTokens: { total: 5, text: 3, reasoning: 2 },
+            },
+          };
+        }
+        return {
+          ...toolStep([toolCall('handoff', { reason: 'listo' })]),
+          usage: {
+            inputTokens: { total: 20, noCache: 15, cacheRead: 5, cacheWrite: 0 },
+            outputTokens: { total: 9, text: 6, reasoning: 3 },
+          },
+        };
+      },
+    });
+
+    const result = await runAssistant({
+      db: seedData.db, model, modelId: MODEL_ID,
+    }, jobFor(seedData));
+
+    expect(result).toEqual({ status: 'handed_off' });
+    const calls = await seedData.db.select().from(schema.modelCalls);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]).toMatchObject({
+      inputTokens: 32, outputTokens: 14,
+      cacheReadTokens: 9, cacheWriteTokens: 2, reasoningTokens: 5,
+      outcome: 'ok', error: null,
+    });
+    await assertLeaseReleased(seedData);
+  });
+
   it('offers host MCP tools and passes their data to the reply step', async () => {
     let toolNames: string[] = [];
     let seenResult: Record<string, unknown> | undefined;

@@ -1,4 +1,4 @@
-import type { EventEnvelope } from '@temari/contracts';
+import { EventEnvelope } from '@temari/contracts';
 import { executeCommand, newId, type CommandContext, type Db } from '@temari/core';
 import { outbox, schema, type Tx } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
@@ -81,15 +81,33 @@ describe('drainOnce', () => {
   });
 
   it('scrubs internal event data after draining and keeps public event data', async () => {
-    await executeCommand(db, 'auth.otp_request', { email: 'drain-otp@temari.local' }, ctx);
+    const internalId = newId();
+    const internal = EventEnvelope.parse({
+      specversion: '1.0',
+      id: internalId,
+      type: 'temari.csv.file_load.v1',
+      source: 'temari/system',
+      subject: `csv_file/${internalId}`,
+      time: '2026-12-03T18:00:00Z',
+      data: { file_id: internalId },
+      temariactor: { type: 'system', id: 'test_runner' },
+      temaricorrelation: 'cmd_test',
+    });
+    await db.insert(schema.outbox).values({
+      id: internalId,
+      accountId: null,
+      type: internal.type,
+      subject: internal.subject,
+      envelope: internal,
+    });
     const accountId = await seedEvent(db, 'Kept broker');
 
     expect(await drainOnce(db, {})).toBe(2);
 
     const rows = await db.select().from(outbox);
-    const otp = rows.find((row) => row.type === 'temari.auth.otp_requested.v1');
-    expect(otp?.status).toBe('done');
-    expect(otp?.envelope.data).toBeNull();
+    const load = rows.find((row) => row.type === 'temari.csv.file_load.v1');
+    expect(load?.status).toBe('done');
+    expect(load?.envelope.data).toBeNull();
     const created = rows.find((row) => row.accountId === accountId);
     expect(created?.status).toBe('done');
     expect(created?.envelope.data).toMatchObject({ account_id: accountId, name: 'Kept broker' });

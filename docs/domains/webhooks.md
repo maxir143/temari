@@ -8,7 +8,7 @@ consumers is in [apps/worker/src/WEBHOOKS.md](../../apps/worker/src/WEBHOOKS.md)
 - **A subscription belongs to one account and names an HTTPS URL plus public event types** — an account must not be able to listen to another account's events.
 - **The secret is returned once and stored encrypted** — a stored plaintext secret turns a database read into a delivery forgery key.
 - **The body is the original event envelope and `webhook-id` is its `id`** — a consumer must be able to correlate a delivery with the event that caused it, not with an internal delivery job.
-- **A host reads internal replies from `temari.message.sent.v1`** — `body` is filled only for `internal` and the copied `external_source` / `external_channel` tags ride the event, because no transport carried the reply and the host has no other copy; receipts include the tags without a body.
+- **A host delivers internal replies from `temari.message.delivery_requested.v1`** — the event carries `body` and the copied `external_source` / `external_channel` tags; the host sends, then reports with `message.delivery`, and the resulting `temari.message.sent.v1` receipt carries the tags without a body.
 - **Signing follows Standard Webhooks: `v1,<base64 HMAC-SHA256>` over `id.timestamp.rawBody`** — a portable scheme lets consumers verify with a standard library and keeps replay within a timestamp tolerance.
 - **Fan-out runs in a separate worker command (`webhook.fanout`, idempotency key `webhook.fanout:<event id>`) and emits one delivery event per matching active subscription** — one failing endpoint must never cause the same source event to be re-sent to the other subscribers.
 - **Delivery to a subscription runs in its own [lane](../glossary.md)** — a failing endpoint opens only its own lane, not every account's deliveries.
@@ -16,7 +16,7 @@ consumers is in [apps/worker/src/WEBHOOKS.md](../../apps/worker/src/WEBHOOKS.md)
 - **A delivery is retried with capped exponential backoff for about 9 hours (up to about 11 hours with jitter) and stops after 20 attempts** — why: TODO(owner).
 - **Delivery is at least once and out of order** — retries on timeouts and non-2xx responses can repeat an id, so consumers dedupe on `webhook-id` and read `time` instead of arrival order.
 - **Non-2xx and timeouts throw and let the outbox retry with capped backoff** — silently dropping a delivery would make the at-least-once promise false.
-- **Internal events are never subscribable** — OTP codes and delivery requests carry secrets or would loop the fan-out back into itself.
+- **Internal events are never subscribable** — outbox commands and webhook delivery requests carry secrets or would loop the fan-out back into itself. `temari.auth.otp_requested.v1` is public but carries a code: it is delivered only as an Account-scoped event when that Account's OTP channel is `webhook` and a subscription matches; otherwise the worker logs it.
 - **The event picker comes from the catalog through `event.list`** — a hand-copied panel list goes stale when a new public event ships.
 - **Caller-supplied URLs are checked at save time and again at fetch time** — DNS and route ownership can change after a subscription is accepted.
 - **One checked address is the address connected to** — a second lookup between validation and connect reopens DNS rebinding.

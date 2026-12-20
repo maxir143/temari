@@ -202,7 +202,12 @@ export async function ingestLead(
         type: 'temari.lead.ingested.v1',
         accountId,
         subject: `lead/${leadId}`,
-        data: { lead_id: leadId, source: input.source, source_ref: input.source_ref },
+        data: {
+          lead_id: leadId,
+          source: input.source,
+          source_ref: input.source_ref,
+          ...(input.first_contact === undefined ? {} : { first_contact: input.first_contact }),
+        },
       }],
     };
   }

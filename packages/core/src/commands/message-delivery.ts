@@ -103,10 +103,9 @@ export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
   };
   const events: EmittedEvent[] = [];
   if (parsed.status === 'sent' || parsed.status === 'delivered') {
-    // First successful delivery is what moves the funnel for an external channel:
-    // a queued or failed reply proves nothing reached the lead. An internal message
-    // was never carried by a transport, so a receipt for it must not move the funnel.
-    if (lead.stage === 'new' && stored.channel !== 'internal') {
+    // First successful delivery is what moves the funnel: a queued or failed reply
+    // proves nothing reached the lead, whichever channel carried it.
+    if (lead.stage === 'new') {
       events.push(...await moveLeadStage(tx, {
         accountId,
         leadId: located.leadId,

@@ -35,8 +35,9 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  // Console is the only mailer: there is no transactional email vendor any more.
-  console.log(JSON.stringify({ event: 'mailer.configured', provider: 'console' }));
+  // OTP channel rule (D7): each account picks log (this worker mailer prints the code)
+  // or webhook (signed event through subscriptions); there is no email vendor.
+  console.log(JSON.stringify({ event: 'mailer.configured', provider: 'log' }));
 
   const configured = process.env.POLL_MS;
   const pollMs = configured === undefined ? 1000 : Number(configured);

@@ -164,6 +164,8 @@ describe('query pipeline and lead queries', () => {
         name: 'Test broker',
         country: 'MX',
         timezone: 'America/Mexico_City',
+        otp_channel: 'log',
+        first_contact: 'off',
       },
       user: { id: key.user_id, email: people[1]!.email },
       role: 'owner',

@@ -1,6 +1,7 @@
 export * from './actor.ts';
 export * from './catalog.ts';
 export * from './commands/activity.ts';
+export * from './commands/account.ts';
 export * from './commands/assistant.ts';
 export * from './commands/assistant-config.ts';
 export * from './commands/apikey.ts';
@@ -65,3 +66,4 @@ export * from './queries/lead-get.ts';
 export * from './queries/lead-list.ts';
 export * from './queries/lead-messages.ts';
 export * from './queries/webhook-list.ts';
+export * from './queries/usage.ts';

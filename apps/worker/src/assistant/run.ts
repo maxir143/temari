@@ -608,6 +608,9 @@ export async function runAssistant(
     const recordCall = async (outcome: 'ok' | 'error', error: string | null, tokens?: {
       inputTokens?: number;
       outputTokens?: number;
+      cacheReadTokens?: number;
+      cacheWriteTokens?: number;
+      reasoningTokens?: number;
     }) => {
       await executeCommand(deps.db, 'model_call.record', {
         lead_id: job.leadId,
@@ -618,6 +621,9 @@ export async function runAssistant(
         prompt_version: REPLY_PROMPT.version,
         input_tokens: tokens?.inputTokens ?? 0,
         output_tokens: tokens?.outputTokens ?? 0,
+        cache_read_tokens: tokens?.cacheReadTokens ?? 0,
+        cache_write_tokens: tokens?.cacheWriteTokens ?? 0,
+        reasoning_tokens: tokens?.reasoningTokens ?? 0,
         latency_ms: Math.max(0, Date.now() - startedAt),
         outcome,
         error,
@@ -625,16 +631,26 @@ export async function runAssistant(
     };
     let inputTokens = 0;
     let outputTokens = 0;
+    let cacheReadTokens = 0;
+    let cacheWriteTokens = 0;
+    let reasoningTokens = 0;
+    const tokens = () => ({
+      inputTokens,
+      outputTokens,
+      cacheReadTokens,
+      cacheWriteTokens,
+      reasoningTokens,
+    });
     const recordError = async (error: unknown) => {
       try {
-        await recordCall('error', errorLabel(error), { inputTokens, outputTokens });
+        await recordCall('error', errorLabel(error), tokens());
       } catch {
         console.log(JSON.stringify({ event: 'model_call.record_failed' }));
       }
     };
-    const recordOk = async (usage: { inputTokens?: number; outputTokens?: number }) => {
+    const recordOk = async () => {
       try {
-        await recordCall('ok', null, usage);
+        await recordCall('ok', null, tokens());
       } catch {
         console.log(JSON.stringify({ event: 'model_call.record_failed' }));
       }
@@ -664,6 +680,9 @@ export async function runAssistant(
         onStepFinish: ({ usage }) => {
           inputTokens += usage.inputTokens ?? 0;
           outputTokens += usage.outputTokens ?? 0;
+          cacheReadTokens += usage.inputTokenDetails?.cacheReadTokens ?? 0;
+          cacheWriteTokens += usage.inputTokenDetails?.cacheWriteTokens ?? 0;
+          reasoningTokens += usage.outputTokenDetails?.reasoningTokens ?? 0;
         },
         stopWhen: [
           hasToolCall('handoff'),
@@ -688,7 +707,7 @@ export async function runAssistant(
       await recordError(fatal);
       throw fatal;
     }
-    await recordOk(completion.totalUsage);
+    await recordOk();
 
     // A successful opt-out ends the turn, but the turn's facts still compact: a later
     // inbound to an opted-out lead must not lose what this run learned.
@@ -717,7 +736,7 @@ export async function runAssistant(
       booked && bookedSlot ? `Visita agendada: ${formatSlot(bookedSlot, renderLocale, timeZone)}.` : null,
       handedOff ? 'Un agente te escribirá por aquí.' : null,
     ].filter((line): line is string => line !== null);
-    // The reply lands through message.reply: internal stores sent, a channel transport queues.
+    // The reply lands through message.reply: every channel queues, then the host or transport delivers.
     const reply = [modelReply, ...confirmations].filter(function (line) { return line !== ''; }).join('\n\n');
     const replied = reply !== '' && !optOutPending;
     let messageId: string | undefined;

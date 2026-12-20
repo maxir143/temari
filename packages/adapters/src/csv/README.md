@@ -52,6 +52,11 @@ The `csv_file.*` path maps only the targets its mapping names: a column with no
 target is dropped by the engine and never reaches `lead.ingest` or
 `property.upsert` (no attributes, no external metadata).
 
+A field source is `single`, `chain`, `concat` or `constant`: `constant` carries
+a `value` and no columns and applies it to every row, covering a target whose
+column is missing from the CSV, while a column can use the `default` transform
+for empty cells.
+
 Empty contact cells are skipped. With no phone or email the mapper throws
 `sin teléfono ni correo`, so that row ends `blocked` and can be replayed after the
 mapping is fixed. Headers named in the mapping must exist in the file; an unknown

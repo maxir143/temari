@@ -1,4 +1,4 @@
-import type { Actor, MessageMeta } from '@temari/contracts';
+import type { Actor, FirstContact, MessageMeta } from '@temari/contracts';
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import {
@@ -27,6 +27,7 @@ export type AssistantMessage = {
 };
 export type AssistantContext = {
   timezone: string;
+  firstContact: FirstContact;
   lead: {
     id: string;
     name: string | null;
@@ -303,7 +304,7 @@ async function readContext(
     .limit(1);
   if (!lead) return null;
   const [account] = await tx
-    .select({ timezone: accounts.timezone })
+    .select({ timezone: accounts.timezone, firstContact: accounts.firstContact })
     .from(accounts)
     .where(eq(accounts.id, accountId))
     .limit(1);
@@ -385,6 +386,7 @@ async function readContext(
 
   return {
     timezone: account.timezone,
+    firstContact: account.firstContact,
     lead: {
       id: lead.id,
       name: lead.name,

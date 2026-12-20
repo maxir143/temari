@@ -30,6 +30,7 @@ FROM build AS migrate
 CMD ["pnpm", "--filter", "@temari/core", "db:migrate"]
 
 FROM node:24-slim AS api
+ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build /repo/apps/api/dist/server.js ./server.js
 USER node
@@ -37,6 +38,7 @@ EXPOSE 3100
 CMD ["node", "server.js"]
 
 FROM node:24-slim AS worker
+ENV NODE_ENV=production
 WORKDIR /app
 COPY --from=build /repo/apps/worker/dist/main.js ./main.js
 USER node

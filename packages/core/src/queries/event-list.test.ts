@@ -23,12 +23,13 @@ describe('event.list', () => {
     expect(values).toContain('temari.lead.ingested.v1');
     expect(values).toContain('temari.property.ingested.v1');
     expect(values).not.toContain('temari.inbound.received.v1');
-    expect(values).not.toContain('temari.auth.otp_requested.v1');
+    expect(values).toContain('temari.auth.otp_requested.v1');
     expect(result.groups.map((group) => group.label)).toEqual([
       'Leads', 'Citas', 'Mensajes', 'Bajas', 'Sistema', 'Propiedades', 'Proyectos',
     ]);
     expect(result.groups[2]?.events.map((event) => event.value)).toEqual([
       'temari.message.received.v1',
+      'temari.message.delivery_requested.v1',
       'temari.message.sent.v1',
       'temari.message.failed.v1',
       'temari.message.withheld.v1',

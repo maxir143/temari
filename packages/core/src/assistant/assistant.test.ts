@@ -134,7 +134,7 @@ describe('loadAssistantContext', () => {
 
     await db.insert(messages).values({
       id: newId(), accountId: accountA, conversationId: session, direction: 'outbound',
-      body: 'respuesta', status: 'sent', sentBy: assistantActor, createdAt: new Date(base + 6000),
+      body: 'respuesta', status: 'queued', sentBy: assistantActor, createdAt: new Date(base + 6000),
       meta: { reply_to_message_id: inboundId },
     });
     expect((await loadAssistantTurn(db, accountA, leadId, { messageLimit: 2 }))?.answered)
@@ -183,7 +183,7 @@ describe('loadAssistantContext', () => {
         conversationId,
         direction: 'outbound',
         body: `reply ${index}`,
-        status: 'sent',
+        status: index % 2 === 0 ? 'sent' : 'queued',
         sentBy: assistantActor,
         createdAt: new Date(now - index * 1000),
       })),

@@ -15,6 +15,7 @@ export const settingsKeys = {
   setupStatus: ['settings', 'setup-status'] as const,
   blockedRecords: ['import', 'records', 'blocked'] as const,
   knowledge: ['knowledge', 'list'] as const,
+  usage: (from: string, to: string) => ['settings', 'usage', from, to] as const,
 };
 
 export const fetchConnections = () => query('connection.list', {});

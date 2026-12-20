@@ -32,6 +32,22 @@ export const messageOutboundRequestedV1 = {
   internal: true,
 } as const;
 
+/** Asks the host to deliver an internal reply: the owned channel has no sender. */
+export const messageDeliveryRequestedV1 = {
+  type: 'temari.message.delivery_requested.v1',
+  label: 'Mensaje por entregar',
+  group: 'Mensajes',
+  data: z.object({
+    lead_id: z.uuid(),
+    conversation_id: z.uuid(),
+    message_id: z.uuid(),
+    channel: MessageChannel,
+    body: z.string(),
+    external_source: z.string().max(60).optional(),
+    external_channel: z.enum(['whatsapp', 'sms', 'email']).optional(),
+  }),
+} as const;
+
 export const messageSentV1 = {
   type: 'temari.message.sent.v1',
   label: 'Mensaje enviado',
@@ -42,7 +58,7 @@ export const messageSentV1 = {
     message_id: z.uuid(),
     channel: MessageChannel,
     status: z.enum(['sent', 'delivered']),
-    // Filled only for the owned channel: a host has no other copy of the reply.
+    // Legacy field: the host receives the body in delivery_requested, not in receipts.
     body: z.string().optional(),
     external_source: z.string().max(60).optional(),
     external_channel: z.enum(['whatsapp', 'sms', 'email']).optional(),

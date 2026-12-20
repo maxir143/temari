@@ -68,8 +68,12 @@ logs. Rotate by creating a new subscription and deleting the old one.
 - DNS resolution is capped at 3s and the POST at 10s (at most 15s per
   delivery) so a hostile endpoint cannot hold the shared outbox batch past its
   five-minute lease. A timed-out delivery is retried like a failed one.
-- Internal events (OTP codes, outbox commands, delivery requests) are never
+- Internal events (outbox commands, webhook delivery requests) are never
   subscribable. The subscribable types are the non-internal types in the event
   catalog (`packages/contracts/src/catalog.ts`, also served as command/event
   schemas by `/openapi.json`). Read them from the catalog; do not hand-copy a
   list that can drift.
+- `temari.auth.otp_requested.v1` is a subscribable event but carries the OTP
+  code. Only Account-scoped events from an Account on the `webhook` OTP channel
+  are emitted for fan-out; an Account on `log`, or a webhook channel with no
+  active subscription, gets the worker log line instead.

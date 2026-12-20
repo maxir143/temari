@@ -1,13 +1,34 @@
 import { randomInt } from 'node:crypto';
 import { authOtpRequest } from '@temari/contracts';
-import { and, eq, gte, lt, sql } from 'drizzle-orm';
-import { otpCodes } from '../db/schema.ts';
+import { and, eq, gte, isNull, lt, sql } from 'drizzle-orm';
+import { accounts, memberships, otpCodes, users, webhookSubscriptions } from '../db/schema.ts';
 import type { OtpHasher } from '../identity.ts';
 import { newId } from '../ids.ts';
-import type { Handler } from '../pipeline.ts';
+import type { EmittedEvent, Handler, Tx } from '../pipeline.ts';
 
 const WINDOW_MS = 10 * 60_000;
 const MAX_CODES = 3;
+const OTP_EVENT = 'temari.auth.otp_requested.v1';
+
+/** Public command runs without a tenant scope; probe one account's webhook under its RLS scope. */
+async function hasActiveOtpSubscription(tx: Tx, accountId: string): Promise<boolean> {
+  await tx.execute(sql`SELECT set_config('app.account_id', ${accountId}, true)`);
+  try {
+    const [row] = await tx
+      .select({ one: sql<number>`1` })
+      .from(webhookSubscriptions)
+      .where(and(
+        eq(webhookSubscriptions.accountId, accountId),
+        eq(webhookSubscriptions.status, 'active'),
+        isNull(webhookSubscriptions.deletedAt),
+        sql`${webhookSubscriptions.eventTypes} @> ARRAY[${OTP_EVENT}]::text[]`,
+      ))
+      .limit(1);
+    return Boolean(row);
+  } finally {
+    await tx.execute(sql`SELECT set_config('app.account_id', '', true)`);
+  }
+}
 
 export type AuthOtpRequestConfig = { otpHash: OtpHasher };
 
@@ -42,16 +63,36 @@ export function createAuthOtpRequestHandler(config: AuthOtpRequestConfig): Handl
       expiresAt,
     });
 
-    return {
-      output: { ok: true },
-      events: [
-        {
-          type: 'temari.auth.otp_requested.v1',
-          accountId: null,
-          subject: `otp/${id}`,
-          data: { email, code, expires_at: expiresAt.toISOString() },
-        },
-      ],
+    const scope = await tx
+      .select({ accountId: accounts.id, otpChannel: accounts.otpChannel })
+      .from(users)
+      .innerJoin(memberships, eq(memberships.userId, users.id))
+      .innerJoin(accounts, eq(accounts.id, memberships.accountId))
+      .where(eq(users.email, email));
+
+    const webhookAccounts: string[] = [];
+    let logFallback = scope.length === 0;
+    for (const row of scope) {
+      if (row.otpChannel === 'webhook' && await hasActiveOtpSubscription(tx, row.accountId)) {
+        webhookAccounts.push(row.accountId);
+      } else {
+        logFallback = true;
+      }
+    }
+
+    const event = {
+      type: 'temari.auth.otp_requested.v1' as const,
+      subject: `otp/${id}`,
+      data: { email, code, expires_at: expiresAt.toISOString() },
     };
+    const events: EmittedEvent[] = [];
+    if (logFallback || webhookAccounts.length === 0) {
+      events.push({ ...event, accountId: null });
+    }
+    for (const accountId of webhookAccounts) {
+      events.push({ ...event, accountId });
+    }
+
+    return { output: { ok: true }, events };
   };
 }
