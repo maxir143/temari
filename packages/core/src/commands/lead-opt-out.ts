@@ -1,15 +1,16 @@
-import { leadOptOut } from '@temari/contracts';
+import { leadOptOut, leadOptedOutV1 } from '@temari/contracts';
 import { and, eq, inArray, isNotNull } from 'drizzle-orm';
 import { conversations, leads, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { Handler } from '../pipeline.ts';
 
-const ACTOR_TYPES = ['api_key', 'operator', 'assistant'];
+const OPT_OUT_ACTORS = leadOptedOutV1.data.shape.by.options;
+type OptOutActor = (typeof OPT_OUT_ACTORS)[number];
 
 export const leadOptOutHandler: Handler = async (tx, input, ctx) => {
   const parsed = leadOptOut.input.parse(input);
   if (!ctx.accountId) throw new CommandError('forbidden');
-  if (!ACTOR_TYPES.includes(ctx.actor.type)) throw new CommandError('forbidden');
+  if (!(OPT_OUT_ACTORS as readonly string[]).includes(ctx.actor.type)) throw new CommandError('forbidden');
 
   const [lead] = await tx
     .select({ id: leads.id, refSource: leads.refSource, refId: leads.refId })
@@ -55,7 +56,7 @@ export const leadOptOutHandler: Handler = async (tx, input, ctx) => {
         lead_id: lead.id,
         ref_source: lead.refSource,
         ref_id: lead.refId,
-        by: ctx.actor.type as 'api_key' | 'operator' | 'assistant',
+        by: ctx.actor.type as OptOutActor,
       },
     }],
   };
