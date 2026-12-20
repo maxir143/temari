@@ -261,7 +261,7 @@ describe('assistant state commands', () => {
     expect(lead?.assistantState).toBe('active');
   });
 
-  it('records a model call but forbids a user actor', async () => {
+  it('records a model call', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
     const input = { ...modelCallInput, lead_id: leadId };
@@ -288,8 +288,6 @@ describe('assistant state commands', () => {
       error: null,
     });
     expect(result.events).toEqual([]);
-    await expect(run(db, accountA, modelCallRecordHandler, input, userActor))
-      .rejects.toMatchObject({ code: 'forbidden' });
   });
 
   it('does not let another account touch the lead', async () => {

@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { type CsvTarget, type CsvDuplicateStrategy } from '@temari/contracts';
+import { LIMITS, type CsvTarget, type CsvDuplicateStrategy } from '@temari/contracts';
 import { Plus } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
 import { Skeleton } from '../components/loading';
@@ -78,7 +78,7 @@ const STEPS: { id: Step; label: string }[] = [
 ];
 
 /** Mismo límite que el contrato `csv_file.upload` (5 MB de texto). */
-const MAX_CSV_CHARS = 5_000_000;
+const MAX_CSV_CHARS = LIMITS.csvChars;
 const PREVIEW_SIZE = 10;
 
 /** Qué hace la carga con una fila cuyo contacto ya pertenece a un lead. */

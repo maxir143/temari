@@ -1,47 +1,26 @@
 import { EventEnvelope } from '@temari/contracts';
 import { executeCommand, newId, type CommandContext, type Db } from '@temari/core';
-import { outbox, schema, type Tx } from '@temari/core/testing';;
-import { createTestDb } from '@temari/core/testing';
+import { createTestDb, outbox, schema } from '@temari/core/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { drainOnce } from './drain.ts';
 import type { Subscriber } from './subscribers.ts';
 
 const ctx: CommandContext = {
   accountId: null,
-  actor: { type: 'system', id: 'test_runner' },
+  actor: { type: 'operator', id: 'operator' },
   correlationId: 'cmd_test_correlation',
+  scopes: [],
 };
 
 async function seedEvent(db: Db, name: string): Promise<string> {
-  const accountId = newId();
-  await executeCommand(
-    db,
-    'auth.otp_request',
-    { email: `${name.toLowerCase().replace(/\s+/g, '-')}@temari.local` },
-    ctx,
-    {
-      'auth.otp_request': async (tx: Tx) => {
-        await tx.insert(schema.accounts).values({
-          id: accountId,
-          name,
-          country: 'MX',
-          timezone: 'America/Mexico_City',
-        });
-        return {
-          output: { ok: true },
-          events: [
-            {
-              type: 'temari.account.created.v1',
-              accountId,
-              subject: `account/${accountId}`,
-              data: { account_id: accountId, name, country: 'MX', ref_source: null, ref_id: null },
-            },
-          ],
-        };
-      },
-    },
-  );
-  return accountId;
+  const email = `${name.toLowerCase().replace(/\s+/g, '-')}@temari.local`;
+  const result = await executeCommand(db, 'account.create', {
+    email,
+    name,
+    country: 'MX',
+    timezone: 'America/Mexico_City',
+  }, ctx) as { account_id: string };
+  return result.account_id;
 }
 
 async function statusesByAccount(db: Db): Promise<Map<string | null, string>> {

@@ -1,19 +1,11 @@
-import { authOtpRequestedV1 } from '@temari/contracts';
-import { executeCommand, type Db } from '@temari/core';
-import { createTestDb, outbox } from '@temari/core/testing';
+import { commands, queries } from '@temari/contracts';
+import { type Db } from '@temari/core';
+import { createTestAccount, createTestDb, schema } from '@temari/core/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createApp } from './app.ts';
 import { MCP_PATH } from './mcp.ts';
 
 const json = { 'Content-Type': 'application/json' };
-const email = 'mcp_setup_agent@corpfolder.com';
-const systemCtx = {
-  accountId: null,
-  actor: { type: 'system', id: 'test_runner' },
-  correlationId: 'mcp_setup',
-} as const;
-
-type Signup = { api_key: string; account_id: string };
 
 describe('MCP endpoint', () => {
   let db: Db;
@@ -24,24 +16,7 @@ describe('MCP endpoint', () => {
     db = await createTestDb();
     app = createApp({ db });
 
-    await executeCommand(db, 'waitlist.join', { email }, systemCtx);
-    expect((await app.request('/v1/commands/auth.otp_request', {
-      method: 'POST', headers: json, body: JSON.stringify({ email }),
-    })).status).toBe(200);
-    const events = await db.select().from(outbox);
-    const event = events.find((row) => row.type === 'temari.auth.otp_requested.v1');
-    const code = authOtpRequestedV1.data.parse(event?.envelope.data).code;
-    const verified = await app.request('/v1/commands/auth.otp_verify', {
-      method: 'POST',
-      headers: json,
-      body: JSON.stringify({
-        email,
-        code,
-        account: { name: 'MCP broker', country: 'MX', timezone: 'America/Mexico_City' },
-      }),
-    });
-    expect(verified.status).toBe(200);
-    key = ((await verified.json()) as Signup).api_key;
+    key = (await createTestAccount(db, { name: 'MCP broker' })).apiKey;
   });
 
   const rpc = (body: Record<string, unknown>, apiKey?: string) =>
@@ -70,12 +45,25 @@ describe('MCP endpoint', () => {
     return response.json();
   };
 
+  const callTool = async (id: number, name: string, args: Record<string, unknown>) => {
+    const response = await rpc({
+      jsonrpc: '2.0',
+      id,
+      method: 'tools/call',
+      params: { name, arguments: args },
+    }, key);
+    expect(response.status).toBe(200);
+    return response.json() as Promise<{
+      result?: { isError?: boolean; content: { text: string }[] };
+    }>;
+  };
+
   it('requires a bearer key', async () => {
     const response = await rpc({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
     expect(response.status).toBe(401);
   });
 
-  it('initializes and lists the generated tools without public or internal ones', async () => {
+  it('initializes and lists the generated tools without operator, internal or key-lifecycle ones', async () => {
     const init = (await initialize()) as { result?: { serverInfo?: { name?: string } } };
     expect(init.result?.serverInfo?.name).toBe('temari');
 
@@ -84,34 +72,105 @@ describe('MCP endpoint', () => {
     }>;
     const names = (await listed).result.tools.map((tool) => tool.name);
     expect(names).toContain('lead.ingest');
-    expect(names).toContain('setup.start');
     expect(names).toContain('setup.status');
-    expect(names).toContain('apikey.setup_issue');
+    expect(names).toContain('account.me');
     expect(names).not.toContain('auth.otp_request');
+    expect(names).not.toContain('waitlist.join');
+    expect(names).not.toContain('account.create');
+    expect(names).not.toContain('apikey.issue');
+    expect(names).not.toContain('apikey.revoke');
     expect(names).not.toContain('lead.assistant_claim');
     expect(names).not.toContain('webhook.fanout');
+  });
+
+  it('uses the contract description for every tool and never mentions Temari', async () => {
+    await initialize();
+    const response = await rpc({ jsonrpc: '2.0', id: 2, method: 'tools/list' }, key);
+    const body = await response.json() as {
+      result: { tools: { name: string; description?: string }[] };
+    };
+    for (const tool of body.result.tools) {
+      const contract = (commands as Record<string, { description: string }>)[tool.name]
+        ?? (queries as Record<string, { description: string }>)[tool.name];
+      expect(contract, tool.name).toBeDefined();
+      expect(tool.description, tool.name).toBe(contract!.description);
+      expect(tool.description, tool.name).not.toContain('Temari');
+    }
   });
 
   it('calls a command as the authenticated key', async () => {
     await initialize();
 
+    const body = await callTool(3, 'lead.ingest', {
+      name: 'Ana',
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+    });
+    expect(body.result?.isError).toBeFalsy();
+    const output = JSON.parse(body.result!.content[0]!.text) as { lead_id: string; created: boolean };
+    expect(output.created).toBe(true);
+    expect(output.lead_id).toEqual(expect.any(String));
+  });
+
+  it('creates one lead for two tools/call requests with the same JSON-RPC id and args', async () => {
+    await initialize();
+    const args = {
+      name: 'Ana',
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+    };
+
+    const first = await callTool(10, 'lead.ingest', args);
+    const second = await callTool(10, 'lead.ingest', args);
+
+    expect(first.result?.isError).toBeFalsy();
+    expect(second.result?.isError).toBeFalsy();
+    expect(second.result!.content[0]!.text).toBe(first.result!.content[0]!.text);
+    expect(JSON.parse(first.result!.content[0]!.text)).toMatchObject({ created: true });
+    expect(await db.select().from(schema.leads)).toHaveLength(1);
+  });
+
+  it('creates two leads for the same JSON-RPC id with different args', async () => {
+    await initialize();
+
+    const first = await callTool(11, 'lead.ingest', {
+      name: 'Ana',
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+    });
+    const second = await callTool(11, 'lead.ingest', {
+      name: 'Luis',
+      contacts: [{ kind: 'phone', value: '55 8765 4321' }],
+      source: 'api',
+    });
+
+    const firstOutput = JSON.parse(first.result!.content[0]!.text) as { lead_id: string; created: boolean };
+    const secondOutput = JSON.parse(second.result!.content[0]!.text) as { lead_id: string; created: boolean };
+    expect(firstOutput.created).toBe(true);
+    expect(secondOutput.created).toBe(true);
+    expect(firstOutput.lead_id).not.toBe(secondOutput.lead_id);
+    expect(await db.select().from(schema.leads)).toHaveLength(2);
+  });
+
+  it('accepts a csv_file.upload tool call between 1 MB and 6 MB', async () => {
+    await initialize();
+
     const response = await rpc({
       jsonrpc: '2.0',
-      id: 3,
+      id: 12,
       method: 'tools/call',
-      params: { name: 'setup.start', arguments: {} },
+      params: {
+        name: 'csv_file.upload',
+        arguments: {
+          name: 'big.csv',
+          category: 'lead',
+          csv: 'a'.repeat(1_500_000),
+        },
+      },
     }, key);
     expect(response.status).toBe(200);
-    const body = await response.json() as {
-      result: { isError?: boolean; content: { text: string }[] };
-    };
-    expect(body.result.isError).toBeFalsy();
-    const output = JSON.parse(body.result.content[0]!.text) as {
-      started_at: string;
-      already_started: boolean;
-    };
-    expect(output.already_started).toBe(false);
-    expect(new Date(output.started_at).getTime()).not.toBeNaN();
+    const body = await response.json() as { result?: { isError?: boolean; content: { text: string }[] } };
+    expect(body.result?.isError).toBeFalsy();
   });
 
   it('reads the setup guide resource', async () => {
@@ -128,7 +187,44 @@ describe('MCP endpoint', () => {
       result: { contents: { uri: string; text: string }[] };
     };
     expect(body.result.contents[0]!.uri).toBe('setup://guide');
-    expect(body.result.contents[0]!.text).toContain('setup.status');
-    expect(body.result.contents[0]!.text).toContain('/ajustes/agente');
+    const guide = body.result.contents[0]!.text;
+    expect(guide).toContain('setup.status');
+    expect(guide).toContain('secret.set');
+    expect(guide).toContain('model_slot.set');
+    expect(guide).toContain('availability.set');
+    expect(guide).toContain('account.visit_capacity_set');
+    expect(guide).toContain('webhook.create');
+    expect(guide).toContain('lead.ingest');
+    expect(guide).toContain('csv_file.upload');
+    expect(guide).toContain('csv_file.start');
+    expect(guide).toContain('never ask for or print a key');
+    expect(guide).not.toContain('setup.start');
+    expect(guide).not.toContain('/ajustes/agente');
+  });
+
+  it('keeps resource titles and text free of panel or product references', async () => {
+    await initialize();
+
+    const listedResponse = await rpc({ jsonrpc: '2.0', id: 13, method: 'resources/list' }, key);
+    expect(listedResponse.status).toBe(200);
+    const listed = await listedResponse.json() as {
+      result: { resources: { uri: string }[] };
+    };
+    const texts = [JSON.stringify(listed)];
+    for (const resource of listed.result.resources) {
+      const response = await rpc({
+        jsonrpc: '2.0',
+        id: 14,
+        method: 'resources/read',
+        params: { uri: resource.uri },
+      }, key);
+      expect(response.status).toBe(200);
+      const body = await response.json() as { result: { contents: { text: string }[] } };
+      texts.push(body.result.contents.map((content) => content.text).join('\n'));
+    }
+    const all = texts.join('\n');
+    expect(all).not.toContain('/ajustes');
+    expect(all).not.toContain('panel');
+    expect(all).not.toContain('Temari');
   });
 });

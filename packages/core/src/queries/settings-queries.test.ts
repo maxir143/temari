@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { accountA, accountB, context, freshDb } from '../conversations/test-support.ts';
+import { context } from '../conversations/test-support.ts';
 import type { Db } from '../db/client.ts';
-import { agentAvailability, apiKeys, connections, memberships, users } from '../db/schema.ts';
-import { authenticateApiKey, sha256Hex } from '../identity.ts';
+import { agentAvailability, connections } from '../db/schema.ts';
 import { newId } from '../ids.ts';
 import { executeCommand, type CommandContext } from '../pipeline.ts';
+import { createTestAccount, createTestDb } from '../testing.ts';
 import { executeQuery } from './pipeline.ts';
 
 const brokerEmail = 'Irene_CarriondeAlaniz@gmail.com';
@@ -15,17 +15,9 @@ function queryCtx(accountId: string): CommandContext {
   return { ...context(accountId), scopes: ['leads:read'] };
 }
 
-async function seedMember(db: Db, accountId: string, email: string): Promise<string> {
-  const userId = newId();
-  await db.insert(users).values({ id: userId, email });
-  await db.insert(memberships).values({ accountId, userId, role: 'agent' });
-  return userId;
-}
-
 async function seedSlot(
   db: Db,
   accountId: string,
-  userId: string,
   weekday: number,
   startMinute: number,
   endMinute: number,
@@ -33,7 +25,6 @@ async function seedSlot(
   await db.insert(agentAvailability).values({
     id: newId(),
     accountId,
-    userId,
     weekday,
     startMinute,
     endMinute,
@@ -43,9 +34,13 @@ async function seedSlot(
 
 describe('settings queries', () => {
   let db: Db;
+  let accountA: string;
+  let accountB: string;
 
   beforeEach(async () => {
-    db = await freshDb();
+    db = await createTestDb();
+    accountA = (await createTestAccount(db)).accountId;
+    accountB = (await createTestAccount(db)).accountId;
   });
 
   it('lists connections without credentials or secret hashes', async () => {
@@ -182,100 +177,56 @@ describe('settings queries', () => {
     }
   });
 
-  it('lists availability written by availability.set in the same minute format', async () => {
-    const userA = await seedMember(db, accountA, brokerEmail);
-    const otherUserA = await seedMember(db, accountA, mailboxEmail);
+  it('lists the account availability written by availability.set in the same minute format', async () => {
     await executeCommand(db, 'availability.set', {
-      user_id: userA,
       timezone: 'Europe/Madrid',
       slots: [
         { weekday: 1, start_minute: 540, end_minute: 720 },
         { weekday: 3, start_minute: 0, end_minute: 60 },
       ],
     }, context(accountA));
+
+    const listed = await executeQuery(db, 'availability.list', {}, queryCtx(accountA)) as {
+      items: Array<Record<string, unknown>>;
+    };
+    expect(listed.items).toEqual([
+      { weekday: 1, start: 540, end: 720, timezone: 'Europe/Madrid' },
+      { weekday: 3, start: 0, end: 60, timezone: 'Europe/Madrid' },
+    ]);
+
     await executeCommand(db, 'availability.set', {
-      user_id: otherUserA,
       timezone: 'America/Mexico_City',
       slots: [{ weekday: 5, start_minute: 600, end_minute: 660 }],
     }, context(accountA));
 
-    const all = await executeQuery(db, 'availability.list', {}, queryCtx(accountA)) as {
+    const replaced = await executeQuery(db, 'availability.list', {}, queryCtx(accountA)) as {
       items: Array<Record<string, unknown>>;
     };
-    expect(all.items).toEqual([
-      { user_id: userA, weekday: 1, start: 540, end: 720, timezone: 'Europe/Madrid' },
-      { user_id: userA, weekday: 3, start: 0, end: 60, timezone: 'Europe/Madrid' },
-      { user_id: otherUserA, weekday: 5, start: 600, end: 660, timezone: 'America/Mexico_City' },
+    expect(replaced.items).toEqual([
+      { weekday: 5, start: 600, end: 660, timezone: 'America/Mexico_City' },
     ]);
-
-    const filtered = await executeQuery(
-      db, 'availability.list', { user_id: userA }, queryCtx(accountA),
-    ) as { items: Array<Record<string, unknown>> };
-    expect(filtered.items).toEqual(all.items.slice(0, 2));
   });
 
-  it('refuses webhook.list to an agent-role key', async () => {
-    const userId = await seedMember(db, accountA, 'Agente@Test.example.com');
-    const keyId = newId();
-    const rawKey = `tmr_${'agentreview'.repeat(6)}`;
-    await db.insert(apiKeys).values({
-      id: keyId,
-      accountId: accountA,
-      createdByUserId: userId,
-      name: 'agent',
-      prefix: rawKey.slice(0, 12),
-      keyHash: sha256Hex(rawKey),
-      scopes: ['webhooks:write', 'leads:read'],
-    });
-    const auth = await authenticateApiKey(db, rawKey);
-    expect(auth?.scopes).not.toContain('webhooks:write');
-
-    const ctx: CommandContext = {
-      accountId: accountA,
-      actor: auth!.actor,
-      correlationId: 'review',
-      scopes: auth!.scopes,
-    };
-    await expect(executeQuery(db, 'webhook.list', {}, ctx))
-      .rejects.toMatchObject({ code: 'forbidden' });
-  });
-
-  it('lists availability in the stored minute format, filtered by user and account', async () => {
-    const userA = await seedMember(db, accountA, brokerEmail);
-    const otherUserA = await seedMember(db, accountA, mailboxEmail);
-    const userB = await seedMember(db, accountB, 'MariaCristina59@nearbpo.com');
-    await seedSlot(db, accountA, userA, 1, 540, 720);
-    await seedSlot(db, accountA, userA, 2, 600, 780);
-    await seedSlot(db, accountA, otherUserA, 3, 480, 660);
-    await seedSlot(db, accountB, userB, 4, 900, 1080);
+  it('lists availability in the stored minute format, scoped to the account', async () => {
+    await seedSlot(db, accountA, 1, 540, 720);
+    await seedSlot(db, accountA, 2, 600, 780);
+    await seedSlot(db, accountA, 3, 480, 660);
+    await seedSlot(db, accountB, 4, 900, 1080);
 
     const all = await executeQuery(db, 'availability.list', {}, queryCtx(accountA)) as {
       items: Array<Record<string, unknown>>;
     };
     expect(all.items).toEqual([
-      { user_id: userA, weekday: 1, start: 540, end: 720, timezone: 'America/Mexico_City' },
-      { user_id: userA, weekday: 2, start: 600, end: 780, timezone: 'America/Mexico_City' },
-      { user_id: otherUserA, weekday: 3, start: 480, end: 660, timezone: 'America/Mexico_City' },
+      { weekday: 1, start: 540, end: 720, timezone: 'America/Mexico_City' },
+      { weekday: 2, start: 600, end: 780, timezone: 'America/Mexico_City' },
+      { weekday: 3, start: 480, end: 660, timezone: 'America/Mexico_City' },
     ]);
-
-    const filtered = await executeQuery(
-      db,
-      'availability.list',
-      { user_id: userA },
-      queryCtx(accountA),
-    ) as { items: Array<{ user_id: string }> };
-    expect(filtered.items.map((item) => item.user_id)).toEqual([userA, userA]);
 
     const otherAccount = await executeQuery(db, 'availability.list', {}, queryCtx(accountB)) as {
-      items: Array<{ user_id: string }>;
+      items: Array<Record<string, unknown>>;
     };
-    expect(otherAccount.items.map((item) => item.user_id)).toEqual([userB]);
-
-    await expect(executeQuery(
-      db,
-      'availability.list',
-      { user_id: userB },
-      queryCtx(accountA),
-    )).resolves.toEqual({ items: [] });
+    expect(otherAccount.items).toEqual([
+      { weekday: 4, start: 900, end: 1080, timezone: 'America/Mexico_City' },
+    ]);
   });
 });

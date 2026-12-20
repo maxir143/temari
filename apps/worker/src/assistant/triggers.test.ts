@@ -91,7 +91,8 @@ async function seedNewLead(
   options: { assistantState?: string; firstContact?: 'auto' | 'off' } = {},
 ): Promise<string> {
   await db.insert(schema.accounts).values({
-    id: ACCOUNT, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+    id: ACCOUNT, email: 'test-broker@example.test', name: 'Test broker',
+    country: 'MX', timezone: 'America/Mexico_City',
     ...(options.firstContact === undefined ? {} : { firstContact: options.firstContact }),
   });
   const leadId = newId();
@@ -188,7 +189,8 @@ async function seed(
   options: { assistantState?: string; messageCreatedAt?: Date } = {},
 ): Promise<Seed> {
   await db.insert(schema.accounts).values({
-    id: ACCOUNT, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+    id: ACCOUNT, email: 'test-broker@example.test', name: 'Test broker',
+    country: 'MX', timezone: 'America/Mexico_City',
   });
   const leadId = newId();
   await db.insert(schema.leads).values({
@@ -713,7 +715,7 @@ describe('assistant triggers', () => {
     await db.insert(schema.messages).values({
       id: newId(), accountId: ACCOUNT, conversationId: seeded.conversationId,
       direction: 'outbound', body: 'Yo le escribo', status: 'sent',
-      sentBy: { type: 'user', id: 'agent' },
+      sentBy: { type: 'api_key', id: 'agent' },
       createdAt: new Date('2026-12-18T15:00:00.000Z'),
     });
     const atDay1 = () => new Date('2026-12-18T16:00:00.000Z');
@@ -901,8 +903,6 @@ describe('assistant triggers', () => {
   });
 });
 
-const AGENT = '018f0000-0000-7000-8000-0000000000c1';
-
 function bookedEvent(
   activityId: string,
   leadId: string,
@@ -919,7 +919,6 @@ function bookedEvent(
     data: {
       activity_id: activityId,
       lead_id: leadId,
-      user_id: AGENT,
       starts_at: startsAt.toISOString(),
       ends_at: endsAt.toISOString(),
       ref_source: null,
@@ -936,12 +935,10 @@ async function seedAppointment(
   options: { startsAt: Date; status?: string },
 ): Promise<string> {
   const activityId = newId();
-  await db.insert(schema.users).values({ id: AGENT, email: 'agent@example.test' });
   await db.insert(schema.activities).values({
     id: activityId,
     accountId: ACCOUNT,
     leadId,
-    userId: AGENT,
     kind: 'appointment',
     status: options.status ?? 'scheduled',
     startsAt: options.startsAt,

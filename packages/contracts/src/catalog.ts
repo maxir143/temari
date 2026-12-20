@@ -1,4 +1,6 @@
-import { accountFirstContactSet, accountLeadRefPolicySet, accountOtpChannelSet } from './commands/account.ts';
+import {
+  accountCreate, accountFirstContactSet, accountLeadRefPolicySet, accountVisitCapacitySet,
+} from './commands/account.ts';
 import {
   appointmentBook, appointmentCancel, appointmentOutcome, availabilitySet,
 } from './commands/activity.ts';
@@ -31,13 +33,11 @@ import {
 import { laneResume } from './commands/lane.ts';
 import { messageDelivery, messageReceive, messageReply } from './commands/message.ts';
 import { conversationEnsure, conversationRemember } from './commands/conversation.ts';
-import { apikeyIssue, apikeyRevoke, apikeySetupIssue, apikeyExchange } from './commands/apikey.ts';
-import { authLogout, authOtpRequest, authOtpVerify } from './commands/auth.ts';
+import { apikeyIssue, apikeyRevoke } from './commands/apikey.ts';
 import { connectionCreate, connectionDisable } from './commands/connection.ts';
 import { inboundAccept, inboundLoad, inboundReplay, inboundTransform } from './commands/inbound.ts';
 import { leadOptIn, leadOptOut, leadOptOutResolve } from './commands/lead-opt-out.ts';
 import { leadIngest, leadReopen, leadTrash } from './commands/lead.ts';
-import { waitlistJoin } from './commands/waitlist.ts';
 import { webhookCreate, webhookDelete, webhookFanout } from './commands/webhook.ts';
 import { mcpServerList } from './queries/mcp-server.ts';
 import { metadataGet } from './queries/metadata.ts';
@@ -45,7 +45,6 @@ import { accountMe } from './queries/account-me.ts';
 import { assistantConfigList } from './queries/assistant-config.ts';
 import { setupStatus } from './queries/setup.ts';
 import { apikeyList } from './queries/apikey-list.ts';
-import { setupStart } from './commands/setup.ts';
 import { modelSlotList } from './queries/model-slot.ts';
 import { propertyBrief, propertyGet, propertyList, propertySearch } from './queries/property.ts';
 import { projectGet, projectList } from './queries/project.ts';
@@ -64,13 +63,13 @@ import { leadList } from './queries/lead-list.ts';
 import { leadMessages } from './queries/lead-messages.ts';
 import { webhookList } from './queries/webhook-list.ts';
 import { usageSummary } from './queries/usage.ts';
+import { referenceGet } from './queries/reference.ts';
 import { accountCreatedV1 } from './events/account.ts';
 import {
   appointmentBookedV1, appointmentCancelledV1, appointmentCompletedV1,
 } from './events/activity.ts';
 import { assistantDueV1 } from './events/assistant.ts';
 import { laneClosedV1, laneOpenedV1 } from './events/lane.ts';
-import { authOtpRequestedV1 } from './events/auth.ts';
 import { inboundBlockedV1, inboundReceivedV1, inboundTransformedV1 } from './events/inbound.ts';
 import { csvFileLoadV1 } from './events/csv.ts';
 import {
@@ -98,9 +97,10 @@ import {
 } from './events/message.ts';
 
 export const commands = {
-  [accountOtpChannelSet.name]: accountOtpChannelSet,
+  [accountCreate.name]: accountCreate,
   [accountFirstContactSet.name]: accountFirstContactSet,
   [accountLeadRefPolicySet.name]: accountLeadRefPolicySet,
+  [accountVisitCapacitySet.name]: accountVisitCapacitySet,
   [secretSet.name]: secretSet,
   [secretRotate.name]: secretRotate,
   [secretRemove.name]: secretRemove,
@@ -120,14 +120,8 @@ export const commands = {
   [appointmentBook.name]: appointmentBook,
   [appointmentCancel.name]: appointmentCancel,
   [appointmentOutcome.name]: appointmentOutcome,
-  [authOtpRequest.name]: authOtpRequest,
-  [authOtpVerify.name]: authOtpVerify,
-  [authLogout.name]: authLogout,
   [apikeyIssue.name]: apikeyIssue,
   [apikeyRevoke.name]: apikeyRevoke,
-  [apikeySetupIssue.name]: apikeySetupIssue,
-  [apikeyExchange.name]: apikeyExchange,
-  [setupStart.name]: setupStart,
   [leadIngest.name]: leadIngest,
   [csvMappingSave.name]: csvMappingSave,
   [csvMappingDelete.name]: csvMappingDelete,
@@ -162,7 +156,6 @@ export const commands = {
   [inboundTransform.name]: inboundTransform,
   [inboundLoad.name]: inboundLoad,
   [inboundReplay.name]: inboundReplay,
-  [waitlistJoin.name]: waitlistJoin,
   [webhookCreate.name]: webhookCreate,
   [webhookDelete.name]: webhookDelete,
   [webhookFanout.name]: webhookFanout,
@@ -205,6 +198,7 @@ export const queries = {
   [csvFileGet.name]: csvFileGet,
   [importRecords.name]: importRecords,
   [usageSummary.name]: usageSummary,
+  [referenceGet.name]: referenceGet,
 };
 
 export const events = {
@@ -229,7 +223,6 @@ export const events = {
   [messageSentV1.type]: messageSentV1,
   [messageFailedV1.type]: messageFailedV1,
   [messageWithheldV1.type]: messageWithheldV1,
-  [authOtpRequestedV1.type]: authOtpRequestedV1,
   [inboundReceivedV1.type]: inboundReceivedV1,
   [inboundTransformedV1.type]: inboundTransformedV1,
   [inboundBlockedV1.type]: inboundBlockedV1,

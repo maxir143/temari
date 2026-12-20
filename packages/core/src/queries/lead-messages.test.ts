@@ -15,8 +15,8 @@ async function seed(): Promise<Seed> {
   const leadId = newId();
   const conversationId = newId();
   await db.insert(accounts).values([
-    { id: ACCOUNT, name: 'Broker', country: 'MX', timezone: 'America/Mexico_City' },
-    { id: OTHER_ACCOUNT, name: 'Otro', country: 'MX', timezone: 'America/Mexico_City' },
+    { id: ACCOUNT, email: 'broker@example.test', name: 'Broker', country: 'MX', timezone: 'America/Mexico_City' },
+    { id: OTHER_ACCOUNT, email: 'otro@example.test', name: 'Otro', country: 'MX', timezone: 'America/Mexico_City' },
   ]);
   await db.insert(leads).values({ id: leadId, accountId: ACCOUNT, stage: 'new' });
   await db.insert(conversations).values({
@@ -173,7 +173,7 @@ describe('lead.messages', () => {
     const seeded = await seed();
     const hostCtx: CommandContext = {
       ...ctx(),
-      actor: { type: 'user', id: 'host-user' },
+      actor: { type: 'api_key', id: 'host-user' },
       scopes: ['leads:read', 'leads:write'],
     };
     await executeCommand(seeded.db, 'message.receive', {

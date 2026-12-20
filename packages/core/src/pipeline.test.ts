@@ -1,25 +1,23 @@
-import { authOtpRequestedV1, commands, EventEnvelope, type CommandName, type Scope } from '@temari/contracts';
+import { commands, EventEnvelope, type CommandName, type Scope } from '@temari/contracts';
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from './db/client.ts';
-import { accounts, apiKeys, idempotencyKeys, memberships, outbox, users } from './db/schema.ts';
+import { accounts, idempotencyKeys, outbox } from './db/schema.ts';
 import { CommandError } from './errors.ts';
 import { COMMAND_ACCESS } from './identity.ts';
 import { newId } from './ids.ts';
 import { executeCommand, type CommandContext, type Handler, type Tx } from './pipeline.ts';
-import { createTestDb } from './testing.ts';
+import { createTestAccount, createTestDb } from './testing.ts';
 
-// account.create is no longer in the catalog; these pipeline tests use a
-// public catalog command with an explicit handler that still writes an account.
-const command: CommandName = 'auth.otp_request';
-const validInput = { email: 'broker@temari.local' };
+const probeAccountId = '018f0000-0000-7000-8000-00000000000a';
+const command: CommandName = 'conversation.ensure';
+const validInput = { lead_id: probeAccountId };
 
 const ctx: CommandContext = {
   accountId: null,
   actor: { type: 'system', id: 'test_runner' },
   correlationId: 'cmd_test_correlation',
 };
-const probeAccountId = '018f0000-0000-7000-8000-00000000000a';
 const probeEmail = 'broker@temari.local';
 
 type SecretProbe = {
@@ -30,16 +28,20 @@ type SecretProbe = {
 };
 
 const oneTimeProbes: Record<string, SecretProbe> = {
-  'auth.otp_verify': {
-    input: { email: probeEmail, code: '123456' },
+  'account.create': {
+    input: {
+      email: 'probe-create@temari.local',
+      name: 'Probe',
+      country: 'MX',
+      timezone: 'America/Mexico_City',
+    },
     output: {
-      api_key: 'tmr_probe_otp',
+      api_key: 'tmr_probe_account',
       account_id: probeAccountId,
-      user_id: newId(),
-      created: false,
+      api_key_id: newId(),
     },
     scopes: [],
-    secret: 'tmr_probe_otp',
+    secret: 'tmr_probe_account',
   },
   'connection.create': {
     input: { source: 'api', name: 'probe' },
@@ -64,12 +66,13 @@ function accountHandler(name: string): Handler {
     const accountId = newId();
     await tx.insert(accounts).values({
       id: accountId,
+      email: `${accountId}@example.test`,
       name,
       country: 'MX',
       timezone: 'America/Mexico_City',
     });
     return {
-      output: { ok: true },
+      output: { conversation_id: newId() },
       events: [
         {
           type: 'temari.account.created.v1',
@@ -101,7 +104,7 @@ describe('executeCommand', () => {
       [command]: accountHandler('Test broker'),
     });
 
-    expect(output).toEqual({ ok: true });
+    expect(output).toEqual({ conversation_id: expect.any(String) });
     expect(await rowCounts(db)).toEqual({ accounts: 1, outbox: 1 });
 
     const [account] = await db.select().from(accounts);
@@ -138,6 +141,7 @@ describe('executeCommand', () => {
       [command]: async (tx: Tx) => {
         await tx.insert(accounts).values({
           id: newId(),
+          email: `broken-${newId()}@example.test`,
           name: 'Broken',
           country: 'ES',
           timezone: 'Europe/Madrid',
@@ -161,11 +165,12 @@ describe('executeCommand', () => {
         if (calls === 1) {
           throw Object.assign(new Error('duplicate'), { cause: { code: '23505' } });
         }
-        return { output: { ok: true }, events: [] };
+        return { output: { conversation_id: newId() }, events: [] };
       },
     } satisfies Partial<Record<CommandName, Handler>>;
 
-    await expect(executeCommand(db, command, validInput, ctx, handlers)).resolves.toEqual({ ok: true });
+    await expect(executeCommand(db, command, validInput, ctx, handlers))
+      .resolves.toEqual({ conversation_id: expect.any(String) });
     expect(calls).toBe(2);
   });
 
@@ -189,6 +194,7 @@ describe('executeCommand', () => {
     const accountId = newId();
     await db.insert(accounts).values({
       id: accountId,
+      email: `${accountId}@example.test`,
       name: 'Existing broker',
       country: 'MX',
       timezone: 'America/Mexico_City',
@@ -199,6 +205,7 @@ describe('executeCommand', () => {
         const createdId = newId();
         await tx.insert(accounts).values({
           id: createdId,
+          email: `${createdId}@example.test`,
           name: 'Committed failure',
           country: 'MX',
           timezone: 'America/Mexico_City',
@@ -213,7 +220,7 @@ describe('executeCommand', () => {
               data: { account_id: createdId, name: 'Committed failure', country: 'MX', ref_source: null, ref_id: null },
             },
           ],
-          fail: new CommandError('invalid_code'),
+          fail: new CommandError('invalid_input'),
         };
       },
     } satisfies Partial<Record<CommandName, Handler>>;
@@ -227,7 +234,7 @@ describe('executeCommand', () => {
     ).catch((cause: unknown) => cause);
 
     expect(error).toBeInstanceOf(CommandError);
-    expect((error as CommandError).code).toBe('invalid_code');
+    expect((error as CommandError).code).toBe('invalid_input');
     expect(await rowCounts(db)).toEqual({ accounts: 2, outbox: 0 });
     expect(await db.select().from(idempotencyKeys)).toEqual([]);
   });
@@ -238,6 +245,7 @@ describe('executeCommand', () => {
         const accountId = newId();
         await tx.insert(accounts).values({
           id: accountId,
+          email: `${accountId}@example.test`,
           name: 'Broken after insert',
           country: 'MX',
           timezone: 'America/Mexico_City',
@@ -285,6 +293,7 @@ describe('executeCommand', () => {
     const accountId = newId();
     await db.insert(accounts).values({
       id: accountId,
+      email: `${accountId}@example.test`,
       name: 'Existing broker',
       country: 'MX',
       timezone: 'America/Mexico_City',
@@ -297,12 +306,13 @@ describe('executeCommand', () => {
         const createdId = newId();
         await tx.insert(accounts).values({
           id: createdId,
+          email: `${createdId}@example.test`,
           name: 'Idempotent',
           country: 'MX',
           timezone: 'America/Mexico_City',
         });
         return {
-          output: { ok: true },
+          output: { conversation_id: newId() },
           events: [
             {
               type: 'temari.account.created.v1',
@@ -335,33 +345,41 @@ describe('executeCommand', () => {
     });
   });
 
-  it('never stores a one-time api key in idempotency results', async () => {
+  it('runs again and replaces the row when the idempotency row is older than 24h', async () => {
     const accountId = newId();
-    const userId = newId();
-    const keyId = newId();
     await db.insert(accounts).values({
       id: accountId,
+      email: `${accountId}@example.test`,
       name: 'Existing broker',
       country: 'MX',
       timezone: 'America/Mexico_City',
     });
-    await db.insert(users).values({ id: userId, email: 'owner@example.com' });
-    await db.insert(memberships).values({ accountId, userId, role: 'owner' });
-    await db.insert(apiKeys).values({
-      id: keyId,
-      accountId,
-      createdByUserId: userId,
-      name: 'owner',
-      prefix: 'tmr_owner',
-      keyHash: 'owner-key-hash',
+
+    const scopedCtx: CommandContext = { ...ctx, accountId, idempotencyKey: 'idem-expired' };
+    const handler = accountHandler('Expired');
+    const first = await executeCommand(db, command, validInput, scopedCtx, { [command]: handler });
+
+    await db.update(idempotencyKeys)
+      .set({ createdAt: new Date(Date.now() - 25 * 60 * 60 * 1000) })
+      .where(eq(idempotencyKeys.key, 'idem-expired'));
+
+    const second = await executeCommand(db, command, validInput, scopedCtx, { [command]: handler });
+
+    expect(second).not.toEqual(first);
+    expect(await rowCounts(db)).toEqual({ accounts: 3, outbox: 2 });
+    const rows = await db.select().from(idempotencyKeys);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ accountId, key: 'idem-expired', command, result: second });
+    expect(rows[0]!.createdAt.getTime()).toBeGreaterThan(Date.now() - 60_000);
+  });
+
+  it('never stores a one-time api key in idempotency results', async () => {
+    const { ctx: ownerCtx } = await createTestAccount(db, {
       scopes: ['apikeys:write', 'leads:read'],
     });
 
     const issuerCtx: CommandContext = {
-      accountId,
-      actor: { type: 'api_key', id: keyId },
-      correlationId: 'cmd_test_correlation',
-      scopes: ['apikeys:write', 'leads:read'],
+      ...ownerCtx,
       idempotencyKey: 'issue-once',
     };
     const input = { name: 'ops', scopes: ['leads:read'] };
@@ -385,6 +403,7 @@ describe('executeCommand', () => {
     const accountId = newId();
     await db.insert(accounts).values({
       id: accountId,
+      email: `${accountId}@example.test`,
       name: 'Existing broker',
       country: 'MX',
       timezone: 'America/Mexico_City',
@@ -394,7 +413,7 @@ describe('executeCommand', () => {
     const allCommands = commands as Record<string, unknown>;
     const access = COMMAND_ACCESS as Record<string, string>;
     allCommands[otherName] = { ...commands[command], name: otherName };
-    access[otherName] = 'public';
+    access[otherName] = 'internal';
 
     try {
       let otherCalls = 0;
@@ -402,7 +421,7 @@ describe('executeCommand', () => {
         [command]: accountHandler('Conflict'),
         [otherName]: async () => {
           otherCalls += 1;
-          return { output: { ok: true }, events: [] };
+          return { output: { conversation_id: newId() }, events: [] };
         },
       } as unknown as Record<CommandName, Handler>;
 
@@ -431,6 +450,7 @@ describe('executeCommand', () => {
     beforeEach(async () => {
       await db.insert(accounts).values({
         id: probeAccountId,
+        email: probeEmail,
         name: 'Probe broker',
         country: 'MX',
         timezone: 'America/Mexico_City',
@@ -439,10 +459,8 @@ describe('executeCommand', () => {
 
     it('lists exactly the commands whose output can carry a secret or key', () => {
       expect(commandsWithSecretOutput()).toEqual([
-        'apikey.exchange',
+        'account.create',
         'apikey.issue',
-        'apikey.setup_issue',
-        'auth.otp_verify',
         'connection.create',
         'webhook.create',
       ]);
@@ -452,7 +470,7 @@ describe('executeCommand', () => {
       it(`never stores or replays the secret from ${name}`, async () => {
         const secretCtx: CommandContext = {
           accountId: probeAccountId,
-          actor: { type: 'api_key', id: newId() },
+          actor: { type: 'operator', id: 'test_runner' },
           scopes: probe.scopes,
           correlationId: ctx.correlationId,
           idempotencyKey: `once-${name}`,
@@ -480,28 +498,20 @@ describe('executeCommand', () => {
       });
     }
 
-    it('does not persist the real key issued by auth.otp_verify', async () => {
-      const userId = newId();
-      await db.insert(users).values({ id: userId, email: probeEmail });
-      await db.insert(memberships).values({ accountId: probeAccountId, userId, role: 'owner' });
-
-      const systemCtx: CommandContext = {
+    it('does not persist the real key issued by account.create', async () => {
+      const operatorCtx: CommandContext = {
         accountId: probeAccountId,
-        actor: { type: 'system', id: 'test_runner' },
+        actor: { type: 'operator', id: 'test_runner' },
         correlationId: ctx.correlationId,
+        idempotencyKey: 'create-once',
       };
-      await executeCommand(db, 'waitlist.join', { email: probeEmail }, systemCtx);
-      await executeCommand(db, 'auth.otp_request', { email: probeEmail }, systemCtx);
-
-      const [otpEvent] = await db.select().from(outbox)
-        .where(eq(outbox.type, 'temari.auth.otp_requested.v1'));
-      const { code } = authOtpRequestedV1.data.parse(otpEvent?.envelope.data);
-      const otpCtx: CommandContext = {
-        ...systemCtx,
-        idempotencyKey: 'otp-once',
+      const input = {
+        email: 'created-once@example.test',
+        name: 'Created once',
+        country: 'MX',
+        timezone: 'America/Mexico_City',
       };
-
-      const issued = await executeCommand(db, 'auth.otp_verify', { email: probeEmail, code }, otpCtx) as {
+      const issued = await executeCommand(db, 'account.create', input, operatorCtx) as {
         api_key: string;
       };
       expect(issued.api_key).toMatch(/^tmr_/);
@@ -511,9 +521,12 @@ describe('executeCommand', () => {
       expect(stored[0]?.result).toBeNull();
       expect(JSON.stringify(stored)).not.toContain(issued.api_key);
 
-      const replay = await executeCommand(db, 'auth.otp_verify', { email: probeEmail, code }, otpCtx)
+      const replay = await executeCommand(db, 'account.create', input, operatorCtx)
         .catch((cause: unknown) => cause);
-      expect(replay).toMatchObject({ code: 'idempotency_conflict' });
+      expect(replay).toMatchObject({
+        code: 'idempotency_conflict',
+        message: 'one-time secret cannot be replayed',
+      });
     });
   });
 });

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js';
 import { commands, queries, type CommandName, type QueryName } from '@temari/contracts';
@@ -13,6 +14,23 @@ import {
 } from '@temari/core';
 
 export const MCP_PATH = '/v1/mcp';
+
+function canonical(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonical(item) ?? 'null').join(',')}]`;
+  }
+  const object = value as Record<string, unknown>;
+  const entries = Object.keys(object)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${canonical(object[key])}`);
+  return `{${entries.join(',')}}`;
+}
+
+function idempotencyKey(actorId: string, requestId: unknown, name: string, args: unknown): string {
+  const payload = JSON.stringify([actorId, String(requestId), name, canonical(args)]);
+  return `mcp:${createHash('sha256').update(payload).digest('hex')}`;
+}
 
 /** One server per request: the agent's key is the whole session, so nothing to resume. */
 export function createMcpServer(
@@ -38,15 +56,19 @@ export function createMcpServer(
   // Tools are generated from the catalogs; a contract change reaches MCP with no edit here.
   for (const name of Object.keys(commands) as CommandName[]) {
     const access = COMMAND_ACCESS[name];
-    if (access === 'public' || access === 'system' || access === 'internal') continue;
+    if (access === 'system' || access === 'internal' || access === 'operator' || access === 'apikeys:write') continue;
     if (!ctx.scopes.includes(access)) continue;
     server.registerTool(name, {
-      description: `Temari command ${name}`,
+      description: commands[name].description,
       inputSchema: commands[name].input,
       annotations: { readOnlyHint: false },
-    }, async (args: Record<string, unknown>) => {
+    }, async (args: Record<string, unknown>, extra: { requestId: unknown }) => {
       try {
-        const result = await executeCommand(db, name, args, ctx, handlers);
+        const callCtx = {
+          ...ctx,
+          idempotencyKey: idempotencyKey(ctx.actor.id, extra.requestId, name, args),
+        };
+        const result = await executeCommand(db, name, args, callCtx, handlers);
         return toolResult(result);
       } catch (error) {
         return toolError(error);
@@ -57,10 +79,10 @@ export function createMcpServer(
   for (const name of Object.keys(queries) as QueryName[]) {
     if (!ctx.scopes.includes(QUERY_ACCESS[name])) continue;
     server.registerTool(name, {
-      description: `Temari query ${name}`,
+      description: queries[name].description,
       inputSchema: queries[name].input,
       annotations: { readOnlyHint: true },
-    }, async (args: Record<string, unknown>) => {
+    }, async (args: Record<string, unknown>, _extra: { requestId: unknown }) => {
       try {
         return toolResult(await executeQuery(db, name, args, ctx));
       } catch (error) {
@@ -74,8 +96,8 @@ export function createMcpServer(
   });
 
   server.registerResource('setup-guide', 'setup://guide', {
-    title: 'Guía de arranque',
-    description: 'Orden de configuración de una cuenta nueva y acción humana final.',
+    title: 'Setup guide',
+    description: 'Configuration order for a new account, checked against real state.',
   }, (uri) => text(uri.toString(), SETUP_GUIDE));
 
   for (const [name, resource] of Object.entries(DOMAIN_RESOURCES)) {
@@ -88,44 +110,43 @@ export function createMcpServer(
   return server;
 }
 
-const SETUP_GUIDE = `1. Llama setup.start una vez: marca el arranque y es idempotente.
-2. Configura el modelo: secret.set con la clave del proveedor y luego model_slot.set con slot "chat".
-3. Define horarios con availability.set.
-4. Crea un webhook con webhook.create para recibir eventos.
-5. Carga el primer lead con lead.ingest o sube un CSV en Importaciones.
-6. Pide a una persona que intercambie tu clave de configuración por una permanente en /ajustes/agente; no puedes hacerlo tú.
-Consulta setup.status después de cada paso: los pasos se derivan del estado real de la cuenta.`;
+const SETUP_GUIDE = `1. Configure the chat model: secret.set with the provider key, then model_slot.set with slot "chat".
+2. Set hours with availability.set and the overlap limit with account.visit_capacity_set.
+3. Subscribe to events with webhook.create.
+4. Add the first lead with lead.ingest, or upload a CSV with csv_file.upload and load it with csv_file.start.
+Check setup.status after each step: its steps are derived from the account's real state.
+Keys are issued and rotated by the operator through the HTTP API, outside this session; never ask for or print a key.`;
 
 const DOMAIN_RESOURCES = {
   'imports-guide': {
     uri: 'temari://imports',
-    title: 'Importar leads',
-    description: 'CSV y alta de leads',
-    body: 'csv_file.upload guarda las filas y csv_file.start las carga con una plantilla de mapeo; lead.ingest crea un lead suelto.',
+    title: 'Import leads',
+    description: 'CSV upload and lead ingest',
+    body: 'csv_file.upload stores the rows and csv_file.start loads them with a tested mapping; lead.ingest creates a single lead. Use csv_file.test to preview up to 100 rows before loading, csv_mapping.save to store a template, and csv_file.list or import.records to check progress.',
   },
   'byok-guide': {
     uri: 'temari://byok',
-    title: 'Modelo propio',
-    description: 'Clave del proveedor y slot de modelo',
-    body: 'secret.set guarda la clave cifrada del proveedor; model_slot.set la ata al slot "chat". secret.list y model_slot.list no devuelven la clave.',
+    title: 'Bring your own model',
+    description: 'Provider key and model slot',
+    body: 'secret.set stores the encrypted provider key; model_slot.set binds it to the "chat" slot. secret.list and model_slot.list never return the key; secret.rotate replaces it in place.',
   },
   'conversations-guide': {
     uri: 'temari://conversations',
-    title: 'Conversaciones',
-    description: 'Leads y mensajes',
-    body: 'lead.ingest crea el lead, lead.list lo lista, message.reply responde en el canal y lead.messages lee el historial.',
+    title: 'Conversations',
+    description: 'Leads and messages',
+    body: 'lead.ingest creates the lead, lead.list lists leads, message.reply responds on the lead channel and lead.messages reads the history. setup.status summarizes what is configured.',
   },
   'schedule-guide': {
     uri: 'temari://schedule',
-    title: 'Agenda',
-    description: 'Disponibilidad y citas',
-    body: 'availability.set define horarios por persona y weekday; appointment.book agenda y appointment.cancel libera el hueco.',
+    title: 'Schedule',
+    description: 'Availability and appointments',
+    body: 'One calendar per account: availability.set defines the weekday hours and account.visit_capacity_set sets how many scheduled appointments may overlap (visit_capacity, default 1). appointment.book books a slot and appointment.cancel frees it; availability.list shows the calendar.',
   },
   'webhooks-guide': {
     uri: 'temari://webhooks',
     title: 'Webhooks',
-    description: 'Suscripciones y eventos',
-    body: 'webhook.create guarda la URL y devuelve el secreto una sola vez; event.list muestra lo entregado y webhook.list lo activo.',
+    description: 'Subscriptions and events',
+    body: 'webhook.create stores the URL and returns the signing secret once; event.list shows delivered events and webhook.list shows active subscriptions; webhook.delete stops one.',
   },
 } as const;
 

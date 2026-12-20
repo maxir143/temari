@@ -17,7 +17,6 @@ import {
 import {
   CommandError,
   countRecentAssistantReplies,
-  countScheduledVisitsByUser,
   executeCommand,
   executeQuery,
   findOpenSlots,
@@ -58,7 +57,7 @@ import { REPLY_PROMPT } from './prompts.ts';
 import { listMessages, listMessagesInput, searchMessages, searchMessagesInput } from './thread.ts';
 
 /** Same shape as core `OpenSlot`; the type itself stays private to core. */
-type OpenSlot = { userId: string; startsAt: Date; endsAt: Date };
+type OpenSlot = { startsAt: Date; endsAt: Date };
 
 type VocabEntry = { key: string; label: string };
 
@@ -212,7 +211,7 @@ export async function runAssistant(
 
     /** Tool payload in the offers mode's shape: discrete slots for `one`/`three`,
       * merged ranges for `five`/`full_day`. Labels in the account's locale and
-      * timezone; never a `user_id` — the model picks times, not agents. */
+      * timezone. */
     function offersPayload(slots: OpenSlot[], day?: string): {
       slots?: Array<{ label: string; starts_at: string }>;
       ranges?: Array<{ label: string; day: string }>;
@@ -235,21 +234,14 @@ export async function runAssistant(
       };
     }
 
-    /** Scheduled appointments per agent on a local day, for the load-spreading
-      * agent pick. */
-    function dayVisits(dayStart: Date, dayEnd: Date): Promise<Record<string, number>> {
-      return countScheduledVisitsByUser(deps.db, job.accountId, dayStart, dayEnd);
-    }
-
     /** Start of a local day as an instant in the account timezone. */
     function dayStartOf(day: string): Date {
       return localInstant(`${day}T00:00`, timeZone);
     }
 
     /**
-     * One/three offers name distinct start times, but many agents free at the same
-     * minute can fill a fixed row limit with one time. Widen until every offer exists
-     * or the search runs out of rows.
+     * One/three offers need distinct start times, so widen the search until every
+     * offer exists or the search runs out of rows.
      */
     async function offerSlots(
       search: { from: Date; days: number; until?: Date; durationMinutes: number },
@@ -386,7 +378,7 @@ export async function runAssistant(
       }),
       find_slots: tool({
         description:
-          'Devuelve horarios libres de los agentes para ofrecer una visita, en el modo de ofertas configurado.',
+          'Devuelve horarios libres para ofrecer una visita, en el modo de ofertas configurado.',
         inputSchema: z.object({
           days: z.int().min(1).max(14).optional(),
           day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
@@ -482,15 +474,7 @@ export async function runAssistant(
             durationMinutes: 60,
             limit: 500,
           });
-          // The snap can land on the next local day (23:45 → 00:00), so the load
-          // spread counts the booked day, not the requested one.
-          const probe = snapRequest(requested, slots, 60);
-          const snappedDay = probe ? localDay(probe.startsAt.getTime(), timeZone) : null;
-          const snapped = probe && snappedDay
-            ? snapRequest(requested, slots, 60, await dayVisits(
-                dayStartOf(snappedDay), dayStartOf(nextDay(snappedDay)),
-              ))
-            : null;
+          const snapped = snapRequest(requested, slots, 60);
           if (!snapped) {
             // Nothing fits: the day's offers (or the next day's) give the model
             // real alternatives to offer again.
@@ -509,7 +493,6 @@ export async function runAssistant(
           }
           const result = await runCommand('appointment.book', {
             lead_id: job.leadId,
-            user_id: snapped.userId,
             starts_at: snapped.startsAt.toISOString(),
             duration_minutes: 60,
           });

@@ -7,6 +7,7 @@ import { ConnectionSourceRead } from '../common.ts';
  */
 export const connectionList = {
   name: 'connection.list',
+  description: 'Call to see which sources are linked and active before routing an import or a send. Credentials and secret hashes are never returned.',
   input: z.object({}),
   output: z.object({
     items: z.array(z.object({

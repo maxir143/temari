@@ -1,7 +1,6 @@
 export { loadModelSlot } from './secrets.ts';
 export {
   countRecentAssistantReplies,
-  countScheduledVisitsByUser,
   loadAssistantContext,
   loadAssistantTurn,
   loadAppointment,

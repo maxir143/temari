@@ -25,6 +25,7 @@ import { secretGetHandler, secretListHandler } from './secret.ts';
 import { setupStatusHandler } from './setup-status.ts';
 import { webhookListHandler } from './webhook-list.ts';
 import { usageSummaryHandler } from './usage-summary.ts';
+import { referenceGetHandler } from './reference-get.ts';
 import type { QueryHandler } from './pipeline.ts';
 
 export const defaultQueryHandlers = {
@@ -60,4 +61,5 @@ export const defaultQueryHandlers = {
   'lane.list': laneListHandler,
   'usage.summary': usageSummaryHandler,
   'metadata.get': metadataGetHandler,
+  'reference.get': referenceGetHandler,
 } satisfies Record<QueryName, QueryHandler>;

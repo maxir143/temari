@@ -14,6 +14,7 @@ const ProjectReadFields = z.object({
 
 export const projectGet = {
   name: 'project.get',
+  description: 'Call to inspect one Project and how many properties belong to it. Metadata is omitted unless requested; a project outside the account is not found.',
   input: z.object({
     project_id: z.uuid(),
     include_metadata: z.boolean().optional(),
@@ -26,6 +27,7 @@ export const projectGet = {
 
 export const projectList = {
   name: 'project.list',
+  description: 'Call to browse the account\'s Projects newest-updated first. Includes metadata only when requested; pass the returned cursor to fetch the next page.',
   input: z.object({
     include_metadata: z.boolean().optional(),
     cursor: z.string().max(1000).optional(),

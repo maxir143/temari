@@ -1,12 +1,9 @@
 import { z } from 'zod';
+import { LIMITS } from './limits.ts';
 
 export const Email = z.string().trim().toLowerCase().pipe(z.email().max(254));
 
 export const Country = z.enum(['MX', 'ES']);
-
-/** Per-account delivery route for login OTP codes. */
-export const OtpChannel = z.enum(['log', 'webhook']);
-export type OtpChannel = z.infer<typeof OtpChannel>;
 
 /** Per-account first-contact policy: auto starts the conversation, off only answers inbound. */
 export const FirstContact = z.enum(['auto', 'off']);
@@ -39,7 +36,7 @@ export const SecretMetadata = z.record(
 ).refine((value) => Object.keys(value).length <= 12);
 export type SecretMetadata = z.infer<typeof SecretMetadata>;
 
-/** Grants on an API key. Intersected with the creator's role at authentication. */
+/** Rights are exactly the key's stored scopes. */
 export const Scope = z.enum([
   'leads:write',
   'leads:read',
@@ -75,7 +72,7 @@ export type ConnectionSourceRead = z.infer<typeof ConnectionSourceRead>;
 /** UTF-8 byte length of the serialized metadata object; cap is 16 KB per entity. */
 const metadataFits = (value: Record<string, unknown>) => {
   try {
-    return new TextEncoder().encode(JSON.stringify(value)).length <= 16384;
+    return new TextEncoder().encode(JSON.stringify(value)).length <= LIMITS.metadataBytes;
   } catch {
     return false;
   }

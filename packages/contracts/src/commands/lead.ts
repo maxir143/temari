@@ -6,6 +6,7 @@ export type IngestStrategy = z.infer<typeof IngestStrategy>;
 
 export const leadIngest = {
   name: 'lead.ingest',
+  description: 'Call when an inquiry arrives from a channel or import. Matches leads by normalized phone or email, so repeats update that lead instead of duplicating it; on_duplicate picks append (default), fill_blanks or overwrite.',
   input: withRefPair(z.object({
     name: z.string().trim().max(200).optional(),
     contacts: z
@@ -40,6 +41,7 @@ export const leadIngest = {
 
 export const leadTrash = {
   name: 'lead.trash',
+  description: 'Call when a lead must leave the funnel. Moves it to the trash stage with a required reason; only lead.reopen brings it back to new.',
   input: z.object({
     lead_id: z.uuid(),
     reason: z.string().trim().min(1).max(500),
@@ -49,6 +51,7 @@ export const leadTrash = {
 
 export const leadReopen = {
   name: 'lead.reopen',
+  description: 'Call to return a trashed lead to the new stage. Only works from trash; leads in other stages are rejected.',
   input: z.object({ lead_id: z.uuid() }),
   output: z.object({ lead_id: z.uuid() }),
 } as const;

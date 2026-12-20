@@ -1,7 +1,6 @@
 ---
 import '../styles/global.css';
 
-const PANEL_URL = import.meta.env.PUBLIC_PANEL_URL ?? 'http://localhost:8080';
 const LANDING_URL = import.meta.env.VITE_LANDING_URL ?? 'http://localhost:8081';
 ---
 
@@ -27,8 +26,6 @@ const LANDING_URL = import.meta.env.VITE_LANDING_URL ?? 'http://localhost:8081';
         <nav class="site-nav" aria-label="Navegación principal">
           <a class="nav-secondary" href="#como-funciona">Cómo funciona</a>
           <a class="nav-secondary" href="#conexiones">Conexiones</a>
-          <a href="#lista-de-espera">Lista de espera</a>
-          <a href={`${PANEL_URL}/login`}>Entrar</a>
         </nav>
       </div>
     </header>
@@ -42,56 +39,6 @@ const LANDING_URL = import.meta.env.VITE_LANDING_URL ?? 'http://localhost:8081';
               Tus leads, tu CRM. Temari los atiende, los perfila y agenda citas sin cambiar tu
               forma de trabajar.
             </p>
-          </div>
-
-          <div class="demo-panel" id="lista-de-espera">
-            <div class="chat-head">
-              <strong><img src="/brand/avatar-ready.svg" alt="" width="28" height="28" />Asistente virtual · Inmobiliaria Sierra</strong>
-            </div>
-
-            <div class="transcript" id="demo-transcript" role="log" aria-label="Conversación de ejemplo">
-              <p class="msg msg-lead">
-                <span class="msg-meta">Lead · Meta Lead Ads</span>
-                Hola, busco renta en Polanco.
-              </p>
-              <p class="msg msg-assistant">
-                <span class="msg-meta">Asistente virtual · 00:04</span>
-                <img src="/brand/avatar-ready.svg" alt="" width="20" height="20" />Soy el asistente virtual de Sierra. ¿Algo indispensable?
-              </p>
-              <p class="msg msg-lead">
-                <span class="msg-meta">Lead · WhatsApp</span>
-                Dos recámaras.
-              </p>
-              <p class="msg msg-assistant">
-                <span class="msg-meta">Asistente virtual · 00:31</span>
-                <img src="/brand/avatar-ready.svg" alt="" width="20" height="20" />Tengo tres opciones. ¿Mañana a las 11:00?
-              </p>
-              <p class="stamp" id="demo-stamp"><img src="/brand/avatar-success.svg" alt="" width="20" height="20" />Cita confirmada · 00:58</p>
-              <p class="msg msg-assistant">
-                <span class="msg-meta">Asistente virtual · ahora</span>
-                <img src="/brand/avatar-ready.svg" alt="" width="20" height="20" />¿A qué correo enviamos la información y la confirmación?
-              </p>
-              <p class="typing" id="demo-typing" aria-hidden="true" hidden><img src="/brand/avatar-thinking.svg" alt="" width="28" height="28" /></p>
-            </div>
-
-            <form class="chat-form" id="demo-chat-form" novalidate>
-              <label for="demo-input">Correo electrónico para recibir la información</label>
-              <input
-                class="chat-input"
-                id="demo-input"
-                name="email"
-                type="email"
-                placeholder="tu@correo.com"
-                autocomplete="email"
-                maxlength="254"
-              />
-              <button class="chat-send" id="demo-send" type="submit">Enviar</button>
-              <p class="chat-note">
-                Acceso por lista de espera: abrimos a un grupo reducido y te escribimos cuando haya
-                lugar. <a href="/privacidad">Aviso de privacidad</a>
-              </p>
-            </form>
-            <p class="chat-status" id="demo-status" role="status" aria-live="polite"></p>
           </div>
         </div>
       </section>
@@ -183,79 +130,9 @@ const LANDING_URL = import.meta.env.VITE_LANDING_URL ?? 'http://localhost:8081';
       <div class="container">
         <span><img src="/brand/avatar-ready.svg" alt="" width="28" height="28" />© Temari</span>
         <a href="/privacidad">Aviso de privacidad</a>
-        <a href={`${PANEL_URL}/login`}>Ya tengo acceso</a>
       </div>
     </footer>
 
-    <script>
-      const API_URL = import.meta.env.PUBLIC_API_URL ?? 'http://localhost:3100';
-      const ERROR_MESSAGE = 'No pudimos registrarte. Intenta de nuevo.';
 
-      const demoForm = document.querySelector<HTMLFormElement>('#demo-chat-form');
-      const demoInput = document.querySelector<HTMLInputElement>('#demo-input');
-      const demoSend = document.querySelector<HTMLButtonElement>('#demo-send');
-      const demoStatus = document.getElementById('demo-status');
-      const transcript = document.getElementById('demo-transcript');
-      const typing = document.getElementById('demo-typing');
-
-      if (!demoForm || !demoInput || !demoSend || !demoStatus || !transcript || !typing) {
-        throw new Error('Faltan elementos de la demo del asistente.');
-      }
-
-      // Lines start hidden only when JS runs and motion is allowed; without either, the full transcript shows.
-      if (!window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        const lines = Array.from(transcript.querySelectorAll<HTMLElement>('.msg, .stamp'));
-        transcript.classList.add('is-playing');
-        let at = 500;
-        for (const line of lines) {
-          if (line.classList.contains('msg-assistant')) {
-            window.setTimeout(() => {
-              transcript.insertBefore(typing, line);
-              typing.hidden = false;
-            }, at);
-            at += 1100;
-          }
-          window.setTimeout(() => {
-            typing.hidden = true;
-            line.classList.add('is-in');
-          }, at);
-          at += line.classList.contains('msg-lead') ? 900 : 600;
-        }
-      }
-
-      demoForm.addEventListener('submit', async (event) => {
-        event.preventDefault();
-        const email = demoInput!.value.trim();
-        demoStatus!.textContent = '';
-        delete demoStatus!.dataset.kind;
-
-        if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
-          demoStatus!.textContent = 'Escribe un correo válido para recibir la información.';
-          demoStatus!.dataset.kind = 'error';
-          demoInput!.focus();
-          return;
-        }
-
-        demoSend!.disabled = true;
-        demoSend!.setAttribute('aria-busy', 'true');
-        try {
-          const response = await fetch(`${API_URL}/v1/commands/waitlist.join`, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ email }),
-          });
-          if (response.status !== 200) throw new Error('waitlist.join failed');
-          demoStatus!.textContent = '¡Listo! Te escribiremos cuando haya lugar.';
-          demoStatus!.dataset.kind = 'success';
-          demoForm!.hidden = true;
-        } catch {
-          demoStatus!.textContent = ERROR_MESSAGE;
-          demoStatus!.dataset.kind = 'error';
-        } finally {
-          demoSend!.disabled = false;
-          demoSend!.removeAttribute('aria-busy');
-        }
-      });
-    </script>
   </body>
 </html>

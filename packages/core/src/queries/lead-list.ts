@@ -29,7 +29,7 @@ function primaryContact(kind: 'phone' | 'email', alias: string) {
 const lastMessage = sql<{
   body: string;
   direction: 'inbound' | 'outbound';
-  actor_type: 'user' | 'assistant' | 'api_key' | 'system' | 'integration';
+  actor_type: 'assistant' | 'api_key' | 'operator' | 'system' | 'integration';
   created_at: string;
 } | null>`
   (select jsonb_build_object(

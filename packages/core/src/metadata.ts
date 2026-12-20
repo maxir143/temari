@@ -1,7 +1,6 @@
+import { LIMITS } from '@temari/contracts';
 import { CommandError } from './errors.ts';
 import { activities, leads, messages, projects, properties } from './db/schema.ts';
-
-const MAX_METADATA_BYTES = 16384;
 
 type TenantMetadataTable =
   | typeof leads
@@ -23,7 +22,7 @@ export const metadataTables: Record<
 };
 
 function assertSize(metadata: Record<string, unknown>): void {
-  if (new TextEncoder().encode(JSON.stringify(metadata)).length > MAX_METADATA_BYTES) {
+  if (new TextEncoder().encode(JSON.stringify(metadata)).length > LIMITS.metadataBytes) {
     throw new CommandError('invalid_input', 'metadata exceeds 16 KB');
   }
 }

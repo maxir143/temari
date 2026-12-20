@@ -13,10 +13,10 @@ pnpm 12 via corepack (`corepack enable`). Node 24.
 - `pnpm install --frozen-lockfile` — install. pnpm blocks packages younger than its minimum release age: pin the previous version, never add `minimumReleaseAgeExclude`. Build scripts need an `allowBuilds` entry in `pnpm-workspace.yaml`.
 - `pnpm test` / `pnpm typecheck` — the only gates agents run, once at the end of a task (see Testing below). Packages test in parallel; CI runs one job per package, core and worker split in shards.
 - `pnpm lint` — oxlint (correctness rules). CI owns it; agents never run it. `pnpm format` (oxfmt) is manual only.
-- OTP delivery follows each account's OTP channel: `log` (default) prints in the worker log; `webhook` sends `temari.auth.otp_requested.v1` through an active subscription, falling back to log. `scripts/dev.sh` derives `DATABASE_URL`; do not put it in `.env`.
-- `CORS_ORIGINS` — comma-separated origins allowed to use the session cookie; panel and API must be same-site for `SameSite=Strict`.
+- `scripts/dev.sh` derives `DATABASE_URL`; do not put it in `.env`.
+- `OPERATOR_KEY` — root credential that creates accounts and, with `X-Account`, acts on any account; unset disables the operator surface. `scripts/stack.sh` requires it in `.env`; the panel dev proxy and e2e use it.
 - `WEBHOOK_ALLOW_PRIVATE` — `1` for local dev: allows http and private webhook URLs at save and fetch time. `pnpm e2e` forces it empty.
-- `SEED_EMAIL`, `LLM_PROVIDER` / `LLM_APIKEY` / `LLM_MODEL` (`LLM_BASE_URL` only for `openai_compatible`) — read only by `pnpm seed` / `pnpm db:reset <scenario>`: the seeded account logs in as `SEED_EMAIL` (default `seed-<scenario>@ejemplo.test`) and gets its chat model bound. e2e never reads them.
+- `SEED_EMAIL`, `LLM_PROVIDER` / `LLM_APIKEY` / `LLM_MODEL` (`LLM_BASE_URL` only for `openai_compatible`) — read only by `pnpm seed` / `pnpm db:reset <scenario>`: the seeded account's email is `SEED_EMAIL` (default `seed-<scenario>@ejemplo.test`) and gets its chat model bound. e2e never reads them.
 - `pnpm e2e` — the single local E2E surface: real Postgres, API, worker and panel driven by Bun.WebView. Runs only locally; CI runs typecheck and unit tests. It owns ports `3100/8080/8081` and Postgres `5433`.
 
 ## Dev environment
@@ -24,9 +24,9 @@ pnpm 12 via corepack (`corepack enable`). Node 24.
 Setup, reset and seed always run through these commands, in this order. Do not start Postgres, migrate or seed by any other path.
 
 1. First time: `corepack enable && pnpm install --frozen-lockfile`, `cp .env.example .env`, set fresh `POSTGRES_PASSWORD`, `APP_DB_PASSWORD` and `SECRETS_KEY` (`openssl rand -base64 32`). One `.env` serves dev and e2e; there is no `.env.dev`. Optional: `SEED_EMAIL` and `LLM_*` for the dev seed. Never put `DATABASE_URL` in `.env`: the scripts derive it.
-2. On: `pnpm dev` — each worktree gets a dev slot N (1–5) on first `pnpm dev`; ports api `31N0`, panel `31N1`, landing `31N2`, Postgres `31N3` (api serves `/openapi.json`). OTP codes print in the worker output. Off: `pnpm down` (watchers, dev Postgres, e2e stack). State: `pnpm stack` shows the slot and ports. `pnpm stack release` frees the slot and drops its DB. Max 5 slots across all worktrees; a deleted worktree's slot is reclaimed automatically.
+2. On: `pnpm dev` — each worktree gets a dev slot N (1–5) on first `pnpm dev`; ports api `31N0`, panel `31N1`, landing `31N2`, Postgres `31N3` (api serves `/openapi.json`). Off: `pnpm down` (watchers, dev Postgres, e2e stack). State: `pnpm stack` shows the slot and ports. `pnpm stack release` frees the slot and drops its DB. Max 5 slots across all worktrees; a deleted worktree's slot is reclaimed automatically.
 3. Reset: `pnpm db:reset [scenario]` — wipe the dev DB, migrate, and seed the scenario if given. Run it after any change to `packages/core/drizzle/` (yours or pulled). The dev DB is disposable; never write a backfill.
-4. Seed: `pnpm seed` lists scenarios; `pnpm seed <scenario>` seeds the dev DB. Once per reset: a second run fails by design. Seeds write only through commands; rules in `docs/seeding.md`. Log in to the seeded account with `SEED_EMAIL` (or `seed-<scenario>@ejemplo.test`); the OTP code prints in the worker output.
+4. Seed: `pnpm seed` lists scenarios; `pnpm seed <scenario>` seeds the dev DB. Once per reset: a second run fails by design. Seeds write only through commands; rules in `docs/seeding.md`. Login: the seed prints the account email and API key; the email is `SEED_EMAIL` (or `seed-<scenario>@ejemplo.test`).
 5. Schema change: edit `packages/core/src/db/schema.ts`, then `pnpm --filter @temari/core db:squash` (one baseline migration until prod; never hand-edit generated SQL), then `pnpm db:reset <scenario>`. Tenant RLS lives in `schema.ts` (`pgPolicy`); what drizzle cannot express lives in `packages/core/src/db/security-pre.sql` and `security.sql`.
 6. A new creatable entity ships with its seed factory in the same change.
 7. E2E owns ports `3100/8080/8081` and Postgres `5433`; dev slots never use them.
@@ -45,8 +45,8 @@ Setup, reset and seed always run through these commands, in this order. Do not s
 - `packages/adapters` — edge mapping code: channel mappers and fake senders (whatsapp, sms, email) and CSV mapping. No vendor connectors; vendor connectors are the SaaS layer.
 - `apps/api` — Hono. Generates one `POST /v1/commands/<name>` route per contract command.
 - `apps/worker` — drains the outbox into `subscribers.ts` and polls leased mailboxes.
-- `apps/panel` — Vite React SPA, Spanish UI, session-cookie login.
-- `apps/landing` — Astro waitlist page.
+- `apps/panel` — Vite React SPA, Spanish UI, private dev helper (no auth, account by email).
+- `apps/landing` — Astro landing page.
 - A new command needs: a contract in `contracts` plus a catalog entry, and a handler in `core/src/commands`. The typecheck fails if the handler is missing. The API route appears automatically.
 
 ## Read before working

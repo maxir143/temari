@@ -23,6 +23,7 @@ const envelope = EventEnvelope.parse({
 async function insertEvent(db: Db) {
   await db.insert(accounts).values({
     id: accountId,
+    email: `${accountId}@example.test`,
     name: 'Test',
     country: 'MX',
     timezone: 'America/Mexico_City',

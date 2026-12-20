@@ -1,12 +1,11 @@
 import type { CommandName } from '@temari/contracts';
-import { createOtpHasher } from '../identity.ts';
 import type { Handler } from '../pipeline.ts';
 import type { SecretKey } from '../secrets.ts';
-import { accountOtpChannelSetHandler } from './account-otp-channel-set.ts';
+import { accountCreateHandler } from './account-create.ts';
 import { accountFirstContactSetHandler } from './account-first-contact-set.ts';
 import { accountLeadRefPolicySetHandler } from './account-lead-ref-policy-set.ts';
+import { accountVisitCapacitySetHandler } from './account-visit-capacity-set.ts';
 import { apikeyIssueHandler } from './apikey-issue.ts';
-import { apikeyExchangeHandler, apikeySetupIssueHandler } from './apikey-setup.ts';
 import { appointmentBookHandler } from './appointment-book.ts';
 import { appointmentCancelHandler } from './appointment-cancel.ts';
 import { appointmentOutcomeHandler } from './appointment-outcome.ts';
@@ -14,8 +13,6 @@ import { assistantConfigCreateHandler } from './assistant-config-create.ts';
 import { assistantScheduleHandler } from './assistant-schedule.ts';
 import { assistantConfigOverwriteHandler } from './assistant-config-overwrite.ts';
 import { assistantConfigSetActiveHandler } from './assistant-config-set-active.ts';
-import { createAuthOtpRequestHandler } from './auth-otp-request.ts';
-import { createAuthOtpVerifyHandler } from './auth-otp-verify.ts';
 import { connectionCreateHandler } from './connection-create.ts';
 import { connectionDisableHandler } from './connection-disable.ts';
 import { csvMappingDeleteHandler, csvMappingSaveHandler } from './csv-mapping.ts';
@@ -67,12 +64,9 @@ import {
 } from './mcp-server.ts';
 import { availabilitySetHandler } from './availability-set.ts';
 import { apikeyRevokeHandler } from './apikey-revoke.ts';
-import { setupStartHandler } from './setup-start.ts';
-import { authLogoutHandler } from './auth-logout.ts';
 import { secretRemoveHandler } from './secret-remove.ts';
 import { createSecretRotateHandler } from './secret-rotate.ts';
 import { createSecretSetHandler } from './secret-set.ts';
-import { waitlistJoinHandler } from './waitlist-join.ts';
 import { createWebhookCreateHandler } from './webhook-create.ts';
 import { webhookDeleteHandler } from './webhook-delete.ts';
 import { webhookFanoutHandler } from './webhook-fanout.ts';
@@ -84,11 +78,11 @@ export type DefaultHandlersConfig = {
 
 /** One config style for every configured handler. Apps pass this into executeCommand. */
 export function createDefaultHandlers(config: DefaultHandlersConfig): Record<CommandName, Handler> {
-  const otpHash = createOtpHasher(config.secretsKey);
   return {
-    'account.otp_channel_set': accountOtpChannelSetHandler,
+    'account.create': accountCreateHandler,
     'account.first_contact_set': accountFirstContactSetHandler,
     'account.lead_ref_policy_set': accountLeadRefPolicySetHandler,
+    'account.visit_capacity_set': accountVisitCapacitySetHandler,
     'secret.set': createSecretSetHandler(config),
     'secret.rotate': createSecretRotateHandler(config),
     'secret.remove': secretRemoveHandler,
@@ -109,14 +103,8 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
       allowPrivate: config.allowPrivateWebhook ?? false,
     }),
     'mcp_server.delete': mcpServerDeleteHandler,
-    'auth.otp_request': createAuthOtpRequestHandler({ ...config, otpHash }),
-    'auth.otp_verify': createAuthOtpVerifyHandler({ ...config, otpHash }),
-    'auth.logout': authLogoutHandler,
     'apikey.issue': apikeyIssueHandler,
     'apikey.revoke': apikeyRevokeHandler,
-    'apikey.setup_issue': apikeySetupIssueHandler,
-    'apikey.exchange': apikeyExchangeHandler,
-    'setup.start': setupStartHandler,
     'availability.set': availabilitySetHandler,
     'appointment.book': appointmentBookHandler,
     'appointment.cancel': appointmentCancelHandler,
@@ -155,7 +143,6 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'inbound.transform': inboundTransformHandler,
     'inbound.load': inboundLoadHandler,
     'inbound.replay': inboundReplayHandler,
-    'waitlist.join': waitlistJoinHandler,
     'webhook.create': createWebhookCreateHandler({
       secretsKey: config.secretsKey,
       allowPrivate: config.allowPrivateWebhook ?? false,

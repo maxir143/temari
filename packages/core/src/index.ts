@@ -11,9 +11,9 @@ export { decryptSecret } from './secrets.ts';
 export {
   apiKeyCanConnect,
   authenticateApiKey,
-  consumeOAuthNonce,
   COMMAND_ACCESS,
   QUERY_ACCESS,
+  resolveAccount,
 } from './identity/index.ts';
 export { claimBatch, markDone, markFailed } from './outbox.ts';
 export {
@@ -51,7 +51,6 @@ export { applyMapping } from './ingestion/transforms.ts';
 export {
   loadModelSlot,
   countRecentAssistantReplies,
-  countScheduledVisitsByUser,
   loadAssistantContext,
   loadAssistantTurn,
   loadAppointment,

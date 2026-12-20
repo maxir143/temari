@@ -44,14 +44,14 @@ Prefer deep modules: a narrow public interface hiding auth, retries, mapping and
 
 - Read `apps/panel/e2e/README.md` first; drive local dev only — no credentials path exists elsewhere.
 - Use the port of record: `E2E_BASE_URL` when set, otherwise the ports `scripts/e2e.sh` boots. Never assume a literal `localhost:3100` — parallel stacks own their ports.
-- Login reads the OTP from the worker/dev log, never from the DB or a dev-only bypass.
+- E2E login creates the account through `account.create` (operator API, `OPERATOR_KEY` from env), then stores the email in `localStorage['temari.account']` on `/cuenta`; never reads the DB or a dev-only panel bypass.
 - Zero edits to `src/`, no commit/push, no tests/build/lint/format inside a drive — the drive is report-only.
 - Plan branches before driving; an assertion is the contract — never loosen one to make a run pass; a wrong assertion is a finding.
 - Prefer creating data through the UI; insert rows directly only when the UI cannot produce the shape; never touch a row you did not create.
 - Confirm persistence in the DB, not just the toast.
 - Every step leaves a screenshot and a replayable artifact (`step()` writes PNG + HTML).
 - Flows are improvised per task; a flow earns a committed file only when other flows depend on it (login, picker) — one-off flows rot.
-- Triage every failure with exactly one label, backed by evidence: **app bug** (app does wrong thing, or DB disagrees with UI — caller fixes `src/`), **bad flow** (wrong label, order, missing wait — driver fixes the flow), **fixture trap** (data missing/malformed, or found row ≠ made row — driver fixes the seed), **environment** (stack down, port mismatch, expired session — driver fixes prep), **unlabeled** (cannot label — report what you ruled out).
+- Triage every failure with exactly one label, backed by evidence: **app bug** (app does wrong thing, or DB disagrees with UI — caller fixes `src/`), **bad flow** (wrong label, order, missing wait — driver fixes the flow), **fixture trap** (data missing/malformed, or found row ≠ made row — driver fixes the seed), **environment** (stack down, port mismatch, stale stack state — driver fixes prep), **unlabeled** (cannot label — report what you ruled out).
 - Severity floor: blocking and major are bugs; minor, UX, UI, copy, i18n, a11y and perf go to deferred findings.
 - Report sections: Scope tested / Passed / Bugs / Unlabeled / Deferred findings / Artifacts. `None` when empty; each bug carries severity, one-line repro, evidence and suspected `file:line` — the caller owns root cause.
 - Cap three rounds; then stop and report what still fails.

@@ -1,7 +1,7 @@
 export {
   apiKeyCanConnect,
   authenticateApiKey,
-  consumeOAuthNonce,
   COMMAND_ACCESS,
   QUERY_ACCESS,
+  resolveAccount,
 } from '../identity.ts';

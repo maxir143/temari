@@ -81,8 +81,8 @@ describe('webhook delivery', () => {
   beforeEach(async () => {
     db = await createTestDb();
     await db.insert(schema.accounts).values([
-      { id: accountId, name: 'A', country: 'MX', timezone: 'America/Mexico_City' },
-      { id: otherAccount, name: 'B', country: 'MX', timezone: 'America/Mexico_City' },
+      { id: accountId, email: 'a@example.test', name: 'A', country: 'MX', timezone: 'America/Mexico_City' },
+      { id: otherAccount, email: 'b@example.test', name: 'B', country: 'MX', timezone: 'America/Mexico_City' },
     ]);
   }, 30_000);
 

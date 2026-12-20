@@ -6,13 +6,10 @@ Structure (relations, state machines) lives in model.md.
 
 ## Tenancy
 
-- **Account** — the tenant: a brokerage or an independent agent. Every business row carries `account_id`.
-- **User** — a person who logs into an account. One user can belong to several accounts through a membership with a role (`owner | admin | agent`).
-- **API key** — a credential scoped to one account. Its rights are its grants intersected with the creator's current rights.
-- **OTP channel** — per-account delivery route for login codes: `log` (worker log, default) or `webhook` (signed `temari.auth.otp_requested.v1` event through active subscriptions; falls back to `log` when no subscription matches).
-- **Session** — a short-lived API key for the panel, held in the `tmr_session` (dev slots suffix the name per port) httpOnly cookie and trusted only with an allowlisted Origin.
-- **Waitlist entry** — an email that records interest from the landing form; it has no effect on who can create a User.
-- **Actor** — whoever issued a command: `user | assistant | api_key | system | integration`. It is stamped on every event.
+- **Account** — the tenant: a brokerage or an independent agent, identified by its email; the pivot of every setting. Every business row carries `account_id`.
+- **Operator key** — the root credential from env `OPERATOR_KEY`: creates accounts and, with `X-Account`, acts on any account with all scopes; disabled when unset and never accepted on MCP.
+- **API key** — a credential scoped to one account. Its rights are its stored scopes.
+- **Actor** — whoever issued a command: `assistant | api_key | operator | system | integration`. It is stamped on every event.
 
 ## CRM
 
@@ -22,11 +19,12 @@ Structure (relations, state machines) lives in model.md.
 - **Deal** — a commercial opportunity that links a lead to a property. Created when a lead moves past appointment. (planned, phase 1)
 - **Deal stage** — `proposal → legal → win | lost`. `lost` requires a reason. `win` and `lost` are terminal. (planned, phase 1)
 - **Activity** — a scheduled or logged item on a lead or deal: `call | appointment | notification`. In the original brief this was called an "event". It was renamed so that "event" can keep its meaning below.
-- **Visit outcome** — how a started appointment ended: `held` or `no_show`, recorded by a `user` or `api_key` on a scheduled appointment whose start time has passed.
+- **Visit outcome** — how a started appointment ended: `held` or `no_show`, recorded by an `api_key` or `operator` on a scheduled appointment whose start time has passed.
+- **Visit capacity** — how many scheduled appointments may overlap in one account calendar (1–50, default 1); set by `account.visit_capacity_set`.
 - **No-show** — a visit outcome of `no_show`; on it a `handoff` lead returns to `active`, the same effect as `lead.assistant_resume`.
-- **Availability** — an agent's weekly open slots (weekday, local start/end, IANA timezone) that appointments must fit inside.
-- **Availability slot** — one weekly open window in an agent's availability; appointments must fit inside it.
-- **Owner** — the person or company that owns a property (propietario). An owner is not a user. (planned, phase 1)
+- **Availability** — the account's weekly open slots (weekday, local start/end, IANA timezone) that appointments must fit inside; one calendar per account.
+- **Availability slot** — one weekly open window in the account's availability; appointments must fit inside it.
+- **Owner** — the person or company that owns a property (propietario). An owner is not an account. (planned, phase 1)
 - **Property** — one inventory row with kind `terrain | house | building | unit | development`, a nullable parent (see [domains/properties.md](domains/properties.md) for the parent rules) and an active flag: an inactive property never reaches search, rollups or the assistant.
 - **Development** — a container for a horizontal or mixed project; parent of houses, terrains, units or buildings; never has a parent; may belong to a [project](#project).
 - **Project** — the top grouping above developments: a named commercial umbrella with a description and developer name over root properties (developments, buildings, houses, terrains). Never holds units directly.
@@ -61,7 +59,7 @@ Structure (relations, state machines) lives in model.md.
 - **Message** — one inbound or outbound item in a conversation. It carries the sender's [Ref](#ref) for dedup.
 - **Session memory** — short text fragments of durable facts (budget, zone, timing, stage moves) appended to a conversation after a turn by [compaction](domains/memory.md) and fed back to the assistant.
 - **Compaction** — turning finished turns into session memory fragments, so the next run reads facts instead of re-deriving them.
-- **Assistant state** — orthogonal to lead stage: `active | paused | handoff | opted_out`. Never merge it into the funnel stage; `opted_out` ends only by a human `lead.opt_in`.
+- **Assistant state** — orthogonal to lead stage: `active | paused | handoff | opted_out`. Never merge it into the funnel stage; `lead.opt_in` is the only exit from `opted_out`.
 - **Assistant config** — a versioned set of closed knobs (goal, tone, required fields, handoff triggers, pace, scheduling and offers presets) that one assistant run reads. Each save is a new version; overwrite is the discouraged exception. Panel words: "Configuración del asistente", "Versión", "Activa", "En prueba".
 - **Active set** — the assistant config versions currently serving new conversations: one or more, split evenly by round-robin. Only `assistant_config.set_active` changes it.
 - **Pin** — the assistant config version a conversation was created with. A pin never moves on its own; only a manual repin or an overwrite moves it.

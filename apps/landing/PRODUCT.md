@@ -10,11 +10,11 @@ web
 
 ## Users
 
-Independent agents and small brokerages (1–30 seats) in Mexico and Spain who lose leads because nobody answers in the first five minutes. On this surface they evaluate Temari and join a restricted-access waitlist. Existing customers have a separate path to the panel login.
+Independent agents and small brokerages (1–30 seats) in Mexico and Spain who lose leads because nobody answers in the first five minutes. On this surface they understand how Temari works and self-host it: Temari is open source and plug-and-play, with no restricted-access list or sign-up flow on the page.
 
 ## Product Purpose
 
-Temari is a headless real-estate CRM whose core is an autonomous AI lead assistant: it contacts, qualifies and books leads on top of the tools customers already use. The landing page exists to capture waitlist emails and explain this mechanism; it does not sell inventory. Success for the landing is qualified waitlist entries; success for the product is time to first contact, contact rate and appointments booked per 100 leads (Phase 0 metric).
+Temari is a headless real-estate CRM whose core is an autonomous AI lead assistant: it contacts, qualifies and books leads on top of the tools customers already use. The landing page explains this mechanism; it does not sell inventory, capture emails or gate access. Success for the product is time to first contact, contact rate and appointments booked per 100 leads (Phase 0 metric).
 
 ## Positioning
 
@@ -22,11 +22,11 @@ Temari is a headless real-estate CRM whose core is an autonomous AI lead assista
 
 ## Operating Context
 
-Spanish-language site (`lang="es"`) with hero, how-it-works, audience, waitlist form and privacy link. The explained workflow connects Meta Lead Ads, Google Ads lead forms and portal email; the assistant replies by WhatsApp or email, qualifies the lead, books a visit and hands it back to a human. The landing posts an email only to `POST /v1/commands/waitlist.join` on `PUBLIC_API_URL`, uncredentialed, and links existing users to `${PUBLIC_PANEL_URL}/login`. Access opens to a reduced group; timing is not promised.
+Spanish-language static site (`lang="es"`) with hero, how-it-works, system/connections and privacy link. The explained workflow connects Meta Lead Ads, Google Ads lead forms and portal email; the assistant replies by WhatsApp or email, qualifies the lead, books a visit and hands it back to a human. The landing is a public static page: no forms, no signup or login, no link to the panel, no API calls and no public commands. Running it means deploying the API, worker and storage as described in `docs/deploy.md`.
 
 ## Capabilities and Constraints
 
-Confirmed: email-only waitlist form; repeated joins store one entry; the waitlist command accepts public CORS without a session cookie; landing has no self-serve signup yet (explicitly deferred, despite the vision's mention of signup). Undecided: waitlist-to-access timing, signup on this surface, hosting region for EU personal data.
+Confirmed: static marketing page only; the landing form and its API call are gone. Open source and plug-and-play: anyone can self-host; there is no approval step. Undecided: hosting region for EU personal data.
 
 Legal constraints that shape copy and behavior in both markets: the assistant must disclose that it is a virtual assistant (EU AI Act Art. 50 in ES, default in both), every conversation honors STOP / BAJA immediately, WhatsApp requires opt-in and approved templates outside the 24h service window, and Mexico requires an aviso de privacidad.
 
@@ -36,7 +36,7 @@ Name: Temari. Spanish voice, plain and factual. The assistant is presented as th
 
 ## Evidence on Hand
 
-Product truth from `docs/vision.md`, `docs/architecture.md` and the landing copy in `apps/landing/src/pages/index.astro`; behavior covered by `apps/panel/e2e/landing.e2e.test.ts` and `apps/api/src/waitlist.test.ts`. No real customers, testimonials, logos, case studies, benchmarks or press are on hand — future work must not fabricate them. `apps/landing/src/pages/privacidad.astro` is still a placeholder ("próximamente").
+Product truth from `docs/vision.md`, `docs/architecture.md` and the landing copy in `apps/landing/src/pages/index.astro`. No real customers, testimonials, logos, case studies, benchmarks or press are on hand — future work must not fabricate them. `apps/landing/src/pages/privacidad.astro` is still a placeholder ("próximamente").
 
 ## Product Principles
 

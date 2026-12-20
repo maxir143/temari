@@ -108,7 +108,7 @@ describe('csv_files gate columns', () => {
   it('defaults the test state to untested and rejects an unknown state', async () => {
     const db = await createTestDb();
     await db.insert(accounts).values({
-      id: accountId, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+      id: accountId, email: `${accountId}@example.test`, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
     });
     await db.insert(csvFiles).values({
       id: crypto.randomUUID(),
@@ -144,7 +144,7 @@ describe('csv_file.upload', () => {
   beforeEach(async () => {
     db = await createTestDb();
     await db.insert(accounts).values({
-      id: accountId, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+      id: accountId, email: `${accountId}@example.test`, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
     });
   });
 
@@ -338,7 +338,7 @@ describe('csv_file.test', () => {
   beforeEach(async () => {
     db = await createTestDb();
     await db.insert(accounts).values({
-      id: accountId, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+      id: accountId, email: `${accountId}@example.test`, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
     });
   });
 
@@ -562,7 +562,7 @@ describe('csv_file.set_strategy', () => {
   beforeEach(async () => {
     db = await createTestDb();
     await db.insert(accounts).values({
-      id: accountId, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+      id: accountId, email: `${accountId}@example.test`, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
     });
   });
 
@@ -597,7 +597,7 @@ describe('csv.transform_preview', () => {
   beforeEach(async () => {
     db = await createTestDb();
     await db.insert(accounts).values({
-      id: accountId, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+      id: accountId, email: `${accountId}@example.test`, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
     });
   });
 
@@ -688,7 +688,7 @@ describe('csv_file start, retag and retry', () => {
   beforeEach(async () => {
     db = await createTestDb();
     await db.insert(accounts).values({
-      id: accountId, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+      id: accountId, email: `${accountId}@example.test`, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
     });
   });
 

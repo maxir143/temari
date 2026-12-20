@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { and, eq, gt, isNull, lt, or } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
-import { activities, agentAvailability } from '../db/schema.ts';
+import { accounts, activities, agentAvailability } from '../db/schema.ts';
 import { withAccount } from '../db/scope.ts';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -110,7 +110,7 @@ const slotSearch = z.object({
   limit: z.number().int().min(1).max(500).default(10),
 });
 
-export type OpenSlot = { userId: string; startsAt: Date; endsAt: Date };
+export type OpenSlot = { startsAt: Date; endsAt: Date };
 
 /**
  * Read upcoming bookable windows inside the account's availability, on the
@@ -131,11 +131,18 @@ export async function findOpenSlots(
       .where(eq(agentAvailability.accountId, accountId));
     if (availability.length === 0) return [];
 
+    const [account] = await tx
+      .select({ visitCapacity: accounts.visitCapacity })
+      .from(accounts)
+      .where(eq(accounts.id, accountId))
+      .limit(1);
+    if (!account) return [];
+
     const fromMs = parsed.from.getTime();
     const windowEndMs = parsed.until?.getTime() ?? fromMs + parsed.days * 86_400_000;
     const nowMs = Date.now();
     const appointments = await tx
-      .select({ userId: activities.userId, startsAt: activities.startsAt, endsAt: activities.endsAt })
+      .select({ startsAt: activities.startsAt, endsAt: activities.endsAt })
       .from(activities)
       .where(and(
         eq(activities.accountId, accountId),
@@ -173,10 +180,10 @@ export async function findOpenSlots(
             if (endLocal.weekday !== (wallEnd === 1440 ? (weekday + 1) % 7 : weekday)) continue;
             if (endLocal.minute !== wallEnd % 1440) continue;
 
-            const taken = appointments.some((appointment) => appointment.userId === availabilityRow.userId
-              && appointment.startsAt.getTime() < endMs
-              && (appointment.endsAt === null || appointment.endsAt.getTime() > startMs));
-            if (!taken) open.push({ userId: availabilityRow.userId, startsAt, endsAt });
+            const overlapping = appointments.filter((appointment) =>
+              appointment.startsAt.getTime() < endMs
+              && (appointment.endsAt === null || appointment.endsAt.getTime() > startMs)).length;
+            if (overlapping < account.visitCapacity) open.push({ startsAt, endsAt });
           }
         }
         calendar = addDays(calendar, 1);
@@ -184,7 +191,8 @@ export async function findOpenSlots(
     }
 
     return open
-      .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime() || a.userId.localeCompare(b.userId))
+      .sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime()
+        || a.endsAt.getTime() - b.endsAt.getTime())
       .slice(0, parsed.limit);
   });
 }

@@ -1,12 +1,9 @@
 import { eq, sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  accountA,
-  accountB,
   apiKeyActor,
   context,
-  freshDb,
-  seedLead,
+  seedLead as baseSeedLead,
 } from '../conversations/test-support.ts';
 import type { Db } from '../db/client.ts';
 import {
@@ -17,16 +14,22 @@ import {
   leadContacts,
   leadInquiries,
   leads,
-  memberships,
   messages,
   outbox,
-  users,
 } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { executeCommand, type CommandContext } from '../pipeline.ts';
 import { newId } from '../ids.ts';
+import { createTestAccount, createTestDb } from '../testing.ts';
 import { encodeCursor } from './cursor.ts';
 import { executeQuery } from './pipeline.ts';
+
+let accountA: string;
+let accountB: string;
+
+function seedLead(db: Db, input: Parameters<typeof baseSeedLead>[1] = {}) {
+  return baseSeedLead(db, { ...input, accountId: input.accountId ?? accountA });
+}
 
 // Faker fixtures (es_MX, seed 32): unique contact values per lead.
 const people = [
@@ -43,23 +46,17 @@ const people = [
 async function seedApiKey(
   db: Db,
   accountId: string,
-  email: string,
-  role: 'owner' | 'agent' = 'owner',
-): Promise<{ user_id: string; api_key_id: string }> {
-  const userId = newId();
+): Promise<{ api_key_id: string }> {
   const keyId = newId();
-  await db.insert(users).values({ id: userId, email });
-  await db.insert(memberships).values({ accountId, userId, role });
   await db.insert(apiKeys).values({
     id: keyId,
     accountId,
-    createdByUserId: userId,
     name: 'Test key',
     prefix: 'tmr_test',
     keyHash: `hash-${keyId}`,
     scopes: ['leads:read', 'leads:write'],
   });
-  return { user_id: userId, api_key_id: keyId };
+  return { api_key_id: keyId };
 }
 
 function queryCtx(accountId: string, actorId = 'test_key'): CommandContext {
@@ -136,7 +133,9 @@ describe('query pipeline and lead queries', () => {
   let db: Db;
 
   beforeEach(async () => {
-    db = await freshDb();
+    db = await createTestDb();
+    accountA = (await createTestAccount(db, { email: 'broker-a@example.test' })).accountId;
+    accountB = (await createTestAccount(db, { email: 'broker-b@example.test' })).accountId;
   });
 
   it('validates input, scopes reads and rejects a missing handler', async () => {
@@ -155,24 +154,23 @@ describe('query pipeline and lead queries', () => {
     expect(await db.select().from(outbox)).toEqual([]);
   });
 
-  it('returns the account and the API key creator from account.me', async () => {
-    const key = await seedApiKey(db, accountA, people[1]!.email);
+  it('returns the account email and scopes from account.me', async () => {
+    const key = await seedApiKey(db, accountA);
     const result = await executeQuery(db, 'account.me', {}, queryCtx(accountA, key.api_key_id));
 
     expect(result).toEqual({
       account: {
         id: accountA,
+        email: 'broker-a@example.test',
         name: 'Test broker',
         country: 'MX',
         timezone: 'America/Mexico_City',
-        otp_channel: 'log',
         first_contact: 'off',
         lead_ref_policy: 'first',
+        visit_capacity: 1,
         ref_source: null,
         ref_id: null,
       },
-      user: { id: key.user_id, email: people[1]!.email },
-      role: 'owner',
       scopes: ['leads:read'],
     });
 
@@ -186,7 +184,7 @@ describe('query pipeline and lead queries', () => {
   });
 
   it('account.me exposes account refs and metadata only on request', async () => {
-    const key = await seedApiKey(db, accountA, people[1]!.email);
+    const key = await seedApiKey(db, accountA);
     await db.update(accounts).set({
       refSource: 'host',
       refId: 'account-1',
@@ -772,8 +770,7 @@ describe('query pipeline and lead queries', () => {
   });
 
   it('never lets account B read account A leads through any query', async () => {
-    const aKey = await seedApiKey(db, accountA, people[0]!.email);
-    const bKey = await seedApiKey(db, accountB, people[1]!.email);
+    const bKey = await seedApiKey(db, accountB);
     const { leadId } = await seedListLead(db, people[2]!, { message: 'Hola' });
     const bCtx = queryCtx(accountB, bKey.api_key_id);
 
@@ -787,12 +784,10 @@ describe('query pipeline and lead queries', () => {
       next_cursor: null,
     });
     const accountBMe = await executeQuery(db, 'account.me', {}, bCtx) as {
-      account: { id: string };
-      user: { id: string };
+      account: { id: string; email: string };
     };
     expect(accountBMe.account.id).toBe(accountB);
-    expect(accountBMe.user.id).toBe(bKey.user_id);
-    expect(accountBMe.user.id).not.toBe(aKey.user_id);
+    expect(accountBMe.account.email).toBe('broker-b@example.test');
   });
 
   it('finds a lead by ref, returns its refs and not_found for an unknown ref', async () => {

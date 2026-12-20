@@ -82,7 +82,10 @@ try {
     ...(model ? { model, secretsKey } : {}),
   });
   if (model) console.error(`model: chat = ${model.provider} ${model.modelId}`);
-  console.log(JSON.stringify(handle, null, 2));
+  const { apiKey, ...account } = handle.account;
+  console.log(JSON.stringify({ ...handle, account }, null, 2));
+  console.log(`account: ${handle.account.email}`);
+  console.log(`api_key: ${apiKey}`);
   process.exit(0);
 } catch (error) {
   console.error(error);

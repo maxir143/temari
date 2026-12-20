@@ -11,7 +11,7 @@ import { fetchMcpServers, fetchWebhooks, isForbidden, settingsKeys } from './key
 import { McpServersSection } from './McpServersSection';
 
 function stepErrorMessage(error: unknown, fallback: string): string {
-  if (isForbidden(error)) return 'Solo el dueño o un admin puede ver este paso.';
+  if (isForbidden(error)) return 'No tienes permiso para ver este paso.';
   return fallback;
 }
 
@@ -106,15 +106,14 @@ export function ConnectTab() {
           </p>
         </div>
         <p role="alert" className="text-sm text-destructive">
-          Solo el dueño o un admin puede conectar un host.
+          No tienes permiso para conectar un host.
         </p>
       </section>
     );
   }
 
-  // Panel session keys expire; host keys from apikey.exchange/issue never do.
   const keysDone = keys.data?.items.some(
-    (item) => item.kind === 'permanent' && item.revoked_at === null && item.expires_at === null,
+    (item) => item.revoked_at === null && item.expires_at === null,
   ) ?? false;
   const webhooksDone = webhooks.data?.items.some((item) => item.status === 'active') ?? false;
   const serversDone = servers.data?.servers.some((item) => item.status === 'active') ?? false;
@@ -138,7 +137,7 @@ export function ConnectTab() {
           errorFallback="No pudimos cargar las claves de API."
         >
           <p className="text-sm text-muted-foreground">
-            El host y su agente usan esta clave para la API y el MCP.
+            Crea una clave permanente en Agente para la API y el MCP.
           </p>
           {!keysDone && (
             <Link

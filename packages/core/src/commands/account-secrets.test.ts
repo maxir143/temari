@@ -33,7 +33,7 @@ const modelId = 'gpt-6-luna';
 function context(accountId: string): CommandContext {
   return {
     accountId,
-    actor: { type: 'user', id: 'user_test' },
+    actor: { type: 'api_key', id: 'user_test' },
     correlationId: 'cmd_test',
     scopes: ['connections:write'],
   };

@@ -11,6 +11,7 @@ const vocabularyKeyRefine = z.string().refine(
 
 export const vocabularySet = {
   name: 'vocabulary.set',
+  description: "Call to customize a catalog label, plural or aliases in one locale for the account. Adds or replaces the account's override for that locale and key; labels must stay unique within their domain.",
   input: z.object({
     locale: VocabularyLocale,
     key: vocabularyKeyRefine,
@@ -30,6 +31,7 @@ export const vocabularySet = {
 
 export const vocabularyReset = {
   name: 'vocabulary.reset',
+  description: "Call to drop the account's custom label for a catalog key and restore the base one. Nothing changes if no override exists; reset is rejected when another key in the same domain now carries the base label.",
   input: z.object({
     locale: VocabularyLocale,
     key: vocabularyKeyRefine,

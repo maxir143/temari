@@ -4,6 +4,7 @@ import { AssistantKnobs } from '../commands/assistant-config.ts';
 /** Newest version first, so the panel can render the version list without sorting. */
 export const assistantConfigList = {
   name: 'assistant_config.list',
+  description: 'Call to compare the account\'s assistant config versions before repinning a conversation. Newest version first; is_active marks the versions serving new conversations.',
   input: z.object({}),
   output: z.object({
     items: z.array(z.object({

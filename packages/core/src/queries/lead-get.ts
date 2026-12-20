@@ -99,7 +99,6 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
       startsAt: activities.startsAt,
       endsAt: activities.endsAt,
       note: activities.note,
-      userId: activities.userId,
       refSource: activities.refSource,
       refId: activities.refId,
     })
@@ -155,7 +154,6 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
       starts_at: appointment.startsAt.toISOString(),
       ends_at: appointment.endsAt?.toISOString() ?? null,
       note: appointment.note,
-      user_id: appointment.userId,
       ref_source: appointment.refSource,
       ref_id: appointment.refId,
     })),

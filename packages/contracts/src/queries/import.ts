@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 export const importRecords = {
   name: 'import.records',
+  description: 'Call to trace inbound records from a connection through the ETL phases. Raw payloads are never returned; page backwards with before_updated_at and before_id.',
   input: z.object({
     connection_id: z.uuid().optional(),
     status: z.enum(['received', 'mapped', 'transformed', 'loaded', 'blocked']).optional(),

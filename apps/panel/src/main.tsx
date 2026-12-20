@@ -3,14 +3,14 @@ import { StrictMode, useEffect } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BrowserRouter, useNavigate } from 'react-router';
 import { App } from './App';
-import { setUnauthorizedHandler } from './lib/api';
+import { setAccountMissingHandler } from './lib/api';
 import { queryClient } from './lib/query';
 import './index.css';
 
-function SessionRedirect() {
+function AccountRedirect() {
   const navigate = useNavigate();
   useEffect(
-    () => setUnauthorizedHandler(() => navigate('/login', { replace: true })),
+    () => setAccountMissingHandler(() => navigate('/cuenta', { replace: true })),
     [navigate],
   );
   return null;
@@ -23,7 +23,7 @@ createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
-        <SessionRedirect />
+        <AccountRedirect />
         <App />
       </BrowserRouter>
     </QueryClientProvider>

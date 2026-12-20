@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   accountA,
   accountB,
+  apiKeyActor,
   assistantActor,
   context,
   freshDb,
@@ -16,7 +17,7 @@ import { messages } from '../db/schema.ts';
 // A reply replies on the channel the lead last wrote on, so an inbound opens the session
 // and the queued message; `optsOutAfter` adds the unresolved "baja" the claim must see.
 async function queuedWhatsappReply(
-  actor: 'user' | 'assistant',
+  actor: 'api_key' | 'assistant',
   optsOutAfter = false,
 ) {
   const db = await freshDb();
@@ -33,14 +34,14 @@ async function queuedWhatsappReply(
       ref_id: refId,
       lead_address: phone,
     },
-    context(accountA, userActor),
+    context(accountA, apiKeyActor),
   );
   await receive('Hola', 'wamid_1');
   const reply = await executeCommand(
     db,
     'message.reply',
     { lead_id: leadId, body: 'Te ayudo' },
-    context(accountA, actor === 'assistant' ? assistantActor : userActor),
+    context(accountA, actor === 'assistant' ? assistantActor : apiKeyActor),
   ) as { message_id: string };
   // The intent arrives after the reply queued: that is the only way it can coexist.
   if (optsOutAfter) await receive('baja', 'wamid_2');
@@ -71,7 +72,7 @@ describe('claimOutboundDelivery', () => {
   // second transaction could throw after the claim committed, stranding the message in
   // `sending` with nothing left to dispatch it.
   it('claims and returns what the sender needs, for its own account only', async () => {
-    const { db, messageId } = await queuedWhatsappReply('user');
+    const { db, messageId } = await queuedWhatsappReply('api_key');
 
     expect(await claimOutboundDelivery(db, accountA, messageId)).toMatchObject({
       result: 'claimed',
@@ -86,7 +87,7 @@ describe('claimOutboundDelivery', () => {
   });
 
   it('leaves the message queued when anything in the claim transaction throws', async () => {
-    const { db, messageId } = await queuedWhatsappReply('user');
+    const { db, messageId } = await queuedWhatsappReply('api_key');
     // Throws after the claim's work, the way a load error inside the transaction would.
     const failing = new Proxy(db, {
       get(target, property) {
@@ -115,7 +116,7 @@ describe('claimOutboundDelivery pending opt-out intent', () => {
   // Regression: the claim rejected every queued message, so a human reply to a lead with
   // an unresolved "baja" was failed by the worker even though `message.reply` allows it.
   it('claims a human reply while an opt-out request is pending', async () => {
-    const { db, messageId } = await queuedWhatsappReply('user', true);
+    const { db, messageId } = await queuedWhatsappReply('api_key', true);
     expect(await claimOutboundDelivery(db, accountA, messageId))
       .toMatchObject({ result: 'claimed' });
   });
@@ -127,7 +128,7 @@ describe('claimOutboundDelivery pending opt-out intent', () => {
   });
 
   it('refuses a human reply once the lead opted out and the opt-out failed it', async () => {
-    const { db, leadId, messageId } = await queuedWhatsappReply('user', true);
+    const { db, leadId, messageId } = await queuedWhatsappReply('api_key', true);
     await executeCommand(
       db,
       'lead.opt_out',

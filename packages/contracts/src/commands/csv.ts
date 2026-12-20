@@ -314,6 +314,7 @@ export type CsvTrace = z.infer<typeof csvTrace>;
  */
 export const csvMappingSave = {
   name: 'csv_mapping.save',
+  description: 'Call to define how CSV columns fill lead or property fields. Without an id it upserts by name, or by columns_hash when one is given.',
   input: z.object({
     mapping_id: z.uuid().optional(),
     target: CsvTarget,
@@ -327,6 +328,7 @@ export const csvMappingSave = {
 
 export const csvMappingDelete = {
   name: 'csv_mapping.delete',
+  description: 'Call to drop a CSV template that is no longer used. Already loaded rows are untouched.',
   input: z.object({ mapping_id: z.uuid() }),
   output: z.object({ deleted: z.literal(true) }),
 } as const;

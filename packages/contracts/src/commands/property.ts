@@ -13,6 +13,7 @@ import {
 
 export const propertyUpsert = {
   name: 'property.upsert',
+  description: 'Call to import or refresh one inventory row. A matching id or ref updates the same property; new rows start inactive with a private address, kind is immutable, and supplied operations, charges and specs replace the old ones.',
   input: withRefPair(z.object({
     // One of property_id or ref is required on update; neither is fine on create.
     property_id: z.uuid().optional(),

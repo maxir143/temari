@@ -4,7 +4,7 @@ import { leads } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { Handler } from '../pipeline.ts';
 
-const ACTOR_TYPES = ['user', 'api_key'];
+const ACTOR_TYPES = ['api_key', 'operator'];
 
 export const leadAssistantResumeHandler: Handler = async (tx, input, ctx) => {
   const parsed = leadAssistantResume.input.parse(input);
@@ -24,7 +24,7 @@ export const leadAssistantResumeHandler: Handler = async (tx, input, ctx) => {
     .for('update');
   if (!lead) throw new CommandError('invalid_input', 'lead not found');
   if (lead.assistantState === 'opted_out') {
-    throw new CommandError('invalid_input', 'use lead.opt_out_resolve');
+    throw new CommandError('invalid_input', 'use lead.opt_in');
   }
   // Already active: nothing to resume, no event to deliver.
   if (lead.assistantState === 'active') {

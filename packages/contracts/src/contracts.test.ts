@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { events, queries } from './catalog.ts';
-import { accountLeadRefPolicySet } from './commands/account.ts';
-import { authOtpVerify } from './commands/auth.ts';
+import { commands, events, queries } from './catalog.ts';
+import { accountCreate, accountLeadRefPolicySet } from './commands/account.ts';
 import { connectionCreate } from './commands/connection.ts';
 import { CSV_REQUIRED_GROUPS, CSV_SEPARATOR_OPTIONS, csvFieldMapping } from './commands/csv.ts';
 import { csvFileStart, csvFileTest, csvFileUpload } from './commands/csv-file.ts';
@@ -49,16 +48,26 @@ describe('contracts', () => {
     }
   });
 
-  it('rejects an unsupported country on auth.otp_verify', () => {
+  it('gives every command and query a non-empty, non-restating description', () => {
+    for (const [name, contract] of Object.entries({ ...commands, ...queries })) {
+      const description = contract.description;
+      expect(description.trim(), name).not.toBe('');
+      expect(description.length, name).toBeLessThanOrEqual(240);
+      expect(description.toLowerCase(), name).not.toContain('temari');
+      // Restating the name is rejected: the first 3 words must not contain both name parts.
+      const words = description.toLowerCase().split(/\s+/).slice(0, 3);
+      const restates = name.split('.').every((part) => words.some((word) => word.includes(part)));
+      expect(restates, `${name}: ${description}`).toBe(false);
+    }
+  });
+
+  it('rejects an unsupported country on account.create', () => {
     expect(
-      authOtpVerify.input.safeParse({
+      accountCreate.input.safeParse({
         email: 'test@example.com',
-        code: '123456',
-        account: {
-          name: 'Test',
-          country: 'US',
-          timezone: 'America/Mexico_City',
-        },
+        name: 'Test',
+        country: 'US',
+        timezone: 'America/Mexico_City',
       }).success,
     ).toBe(false);
   });
@@ -107,14 +116,6 @@ describe('contracts', () => {
     ).toBe(true);
   });
 
-  it('rejects a 5-digit code on auth.otp_verify', () => {
-    expect(
-      authOtpVerify.input.safeParse({
-        email: 'MariadelosAngeles.AlcantardePedroza55@hotmail.com',
-        code: '12345',
-      }).success,
-    ).toBe(false);
-  });
 
   it('registers queries with bounded limits', () => {
     expect(queries['lead.list'].input.parse({}).limit).toBe(50);
@@ -308,18 +309,12 @@ describe('contracts', () => {
     }).success).toBe(true);
   });
 
-  it('requires auth.otp_verify account ref_source and ref_id together', () => {
-    const base = { email: 'test@example.com', code: '123456' };
-    expect(authOtpVerify.input.safeParse({
+  it('requires account.create ref_source and ref_id together', () => {
+    const base = { email: 'test@example.com', name: 'Test', country: 'MX', timezone: 'America/Mexico_City' };
+    expect(accountCreate.input.safeParse({ ...base, ref_source: 'host' }).success).toBe(false);
+    expect(accountCreate.input.safeParse({
       ...base,
-      account: { name: 'Test', country: 'MX', timezone: 'America/Mexico_City', ref_source: 'host' },
-    }).success).toBe(false);
-    expect(authOtpVerify.input.safeParse({
-      ...base,
-      account: {
-        name: 'Test', country: 'MX', timezone: 'America/Mexico_City',
-        ref_source: 'host', ref_id: 'one', metadata: { a: 1 },
-      },
+      ref_source: 'host', ref_id: 'one', metadata: { a: 1 },
     }).success).toBe(true);
   });
 

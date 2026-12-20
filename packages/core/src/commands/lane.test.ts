@@ -77,7 +77,7 @@ describe('outbox lanes', () => {
 
   beforeEach(async () => {
     db = await createTestDb();
-    await db.insert(accounts).values({ id: accountId, name: 'Test', country: 'MX', timezone: 'America/Mexico_City' });
+    await db.insert(accounts).values({ id: accountId, email: `${accountId}@example.test`, name: 'Test', country: 'MX', timezone: 'America/Mexico_City' });
   });
 
   it('opens after 5 retryable failures and stops claiming the lane', async () => {
@@ -280,13 +280,13 @@ describe('outbox lanes', () => {
 
 describe('lane.resume and lane.list', () => {
   let db: Db;
-  const ctx = (type: 'user' | 'assistant', scopes: CommandContext['scopes'] = ['connections:write']): CommandContext => ({
+  const ctx = (type: 'operator' | 'assistant' | 'api_key', scopes: CommandContext['scopes'] = ['connections:write']): CommandContext => ({
     accountId, actor: { type, id: 'actor_1' }, correlationId: 'cmd_test_correlation', scopes,
   });
 
   beforeEach(async () => {
     db = await createTestDb();
-    await db.insert(accounts).values({ id: accountId, name: 'Test', country: 'MX', timezone: 'America/Mexico_City' });
+    await db.insert(accounts).values({ id: accountId, email: `${accountId}@example.test`, name: 'Test', country: 'MX', timezone: 'America/Mexico_City' });
   });
 
   it('closes the lane, emits, and makes queued rows claimable now', async () => {
@@ -294,7 +294,7 @@ describe('lane.resume and lane.list', () => {
     await openLane(db);
     await db.update(outbox).set({ availableAt: new Date(Date.now() + 3_600_000) }).where(eq(outbox.status, 'queued'));
 
-    await expect(executeCommand(db, 'lane.resume', { lane: LANE }, ctx('user')))
+    await expect(executeCommand(db, 'lane.resume', { lane: LANE }, ctx('operator')))
       .resolves.toEqual({ lane: LANE, resumed: true });
 
     expect(await laneRow(db)).toMatchObject({ state: 'closed', consecutiveFailures: 0, cooldownSeconds: 900 });
@@ -305,19 +305,19 @@ describe('lane.resume and lane.list', () => {
   it('is a no-op without an event on a closed lane', async () => {
     await seedRow(db, LANE);
     await failOnce(db);
-    await expect(executeCommand(db, 'lane.resume', { lane: LANE }, ctx('user')))
+    await expect(executeCommand(db, 'lane.resume', { lane: LANE }, ctx('operator')))
       .resolves.toEqual({ lane: LANE, resumed: false });
     expect(await laneEvents(db, 'temari.lane.closed.v1')).toEqual([]);
   });
 
-  it('refuses assistant actors and agent-role scopes, and unknown lanes', async () => {
+  it('refuses assistant actors and keys without connections:write, and unknown lanes', async () => {
     await seedRow(db, LANE);
     await openLane(db);
     await expect(executeCommand(db, 'lane.resume', { lane: LANE }, ctx('assistant')))
       .rejects.toMatchObject({ code: 'forbidden' });
-    await expect(executeCommand(db, 'lane.resume', { lane: LANE }, ctx('user', ['leads:read', 'leads:write'])))
+    await expect(executeCommand(db, 'lane.resume', { lane: LANE }, ctx('api_key', ['leads:read', 'leads:write'])))
       .rejects.toBeInstanceOf(CommandError);
-    await expect(executeCommand(db, 'lane.resume', { lane: 'nope' }, ctx('user')))
+    await expect(executeCommand(db, 'lane.resume', { lane: 'nope' }, ctx('operator')))
       .rejects.toMatchObject({ code: 'not_found' });
     expect((await laneRow(db))?.state).toBe('open');
   });
@@ -327,12 +327,12 @@ describe('lane.resume and lane.list', () => {
     await seedRow(db, LANE);
     await openLane(db);
 
-    const { items } = await executeQuery(db, 'lane.list', {}, ctx('user')) as { items: Record<string, unknown>[] };
+    const { items } = await executeQuery(db, 'lane.list', {}, ctx('operator')) as { items: Record<string, unknown>[] };
     expect(items).toMatchObject([{
       lane: LANE, state: 'open', consecutive_failures: 5, queued: 2, last_error: 'error',
     }]);
     expect(items[0]?.oldest_queued_at).toEqual(expect.any(String));
-    await expect(executeQuery(db, 'lane.list', {}, ctx('user', ['leads:read'])))
+    await expect(executeQuery(db, 'lane.list', {}, ctx('api_key', ['leads:read'])))
       .rejects.toMatchObject({ code: 'forbidden' });
   });
 });

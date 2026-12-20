@@ -4,7 +4,7 @@ import { leads } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { Handler } from '../pipeline.ts';
 
-const ACTOR_TYPES = ['user', 'api_key', 'assistant'];
+const ACTOR_TYPES = ['api_key', 'operator', 'assistant'];
 
 export const leadHandoffHandler: Handler = async (tx, input, ctx) => {
   const parsed = leadHandoff.input.parse(input);
