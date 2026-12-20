@@ -43,6 +43,8 @@ export async function seedLead(
     leadPhone?: string;
     leadEmail?: string | null;
     assistantState?: string;
+    ref_source?: string;
+    ref_id?: string;
     connectionSource?: 'csv' | 'api' | 'whatsapp' | 'sms' | 'email';
     connectionStatus?: 'active' | 'disabled';
   } = {},
@@ -54,6 +56,8 @@ export async function seedLead(
     id: leadId,
     accountId,
     assistantState: input.assistantState ?? 'active',
+    refSource: input.ref_source ?? null,
+    refId: input.ref_id ?? null,
   });
   await db.insert(leadContacts).values([
     {

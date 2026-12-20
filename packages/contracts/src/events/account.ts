@@ -8,5 +8,7 @@ export const accountCreatedV1 = {
     account_id: z.uuid(),
     name: z.string(),
     country: z.enum(['MX', 'ES']),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
   }),
 } as const;

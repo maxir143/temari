@@ -297,7 +297,7 @@ async function readContext(
       name: leads.name,
       stage: leads.stage,
       assistantState: leads.assistantState,
-      attributes: leads.attributes,
+      qualification: leads.qualification,
     })
     .from(leads)
     .where(and(eq(leads.id, leadId), eq(leads.accountId, accountId)))
@@ -392,7 +392,7 @@ async function readContext(
       name: lead.name,
       stage: lead.stage,
       assistantState: lead.assistantState,
-      qualification: asRecord(asRecord(lead.attributes).qualification),
+      qualification: asRecord(lead.qualification),
     },
     contacts,
     conversations: conversationsForLead,

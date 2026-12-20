@@ -86,6 +86,7 @@ describe('query routes', () => {
         'vocabulary.search': { text: 'baño' },
         'knowledge.search': { text: 'baño' },
         'csv_file.get': { file_id: leadId },
+        'metadata.get': { entity: 'lead', id: leadId },
         'usage.summary': { from: '2026-12-01', to: '2026-12-02' },
       };
       const body = { ...(bodies[name] as Record<string, unknown> | undefined) };
@@ -129,7 +130,8 @@ describe('query routes', () => {
 
   it('serves property queries in the canonical shape', async () => {
     const upserted = await post('/v1/commands/property.upsert', {
-      external: { source: 'csv', external_id: 'CSV-1' },
+      ref_source: 'csv',
+      ref_id: 'CSV-1',
       kind: 'unit',
       subtype: 'apartment',
       use: 'residential',

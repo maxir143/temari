@@ -120,6 +120,10 @@ export function AssistantTab() {
     mutationFn: (setting: 'auto' | 'off') => command('account.first_contact_set', { setting }),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsKeys.account }),
   });
+  const setLeadRefPolicy = useMutation({
+    mutationFn: (policy: 'first' | 'latest') => command('account.lead_ref_policy_set', { policy }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: settingsKeys.account }),
+  });
 
   const [knobs, setKnobs] = useState<Knobs>(DEFAULT_ASSISTANT_KNOBS);
   const [activation, setActivation] = useState<'replace' | 'add'>('replace');
@@ -241,6 +245,34 @@ export function AssistantTab() {
           {setFirstContact.error && (
             <p role="alert" className="text-sm text-destructive">
               {friendlyError(setFirstContact.error, 'No pudimos guardar el primer contacto. Inténtalo de nuevo.')}
+            </p>
+          )}
+        </div>
+      </section>
+
+      <section aria-labelledby="asistente-referencia-title" className="border-t border-foreground pt-4 space-y-4">
+        <h2 id="asistente-referencia-title" className="text-base font-semibold">Referencia del lead</h2>
+        <div className="space-y-1.5">
+          <Label htmlFor="asistente-referencia">Referencia del lead</Label>
+          <Select
+            value={account.data?.account.lead_ref_policy ?? 'first'}
+            onValueChange={(value) => setLeadRefPolicy.mutate(value as 'first' | 'latest')}
+            disabled={!account.data || setLeadRefPolicy.isPending}
+          >
+            <SelectTrigger id="asistente-referencia" className="w-full max-w-sm">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="first">Conservar la primera fuente</SelectItem>
+              <SelectItem value="latest">Usar la última fuente</SelectItem>
+            </SelectContent>
+          </Select>
+          <p className="text-sm text-muted-foreground">
+            Conservar la primera fuente: el lead mantiene la referencia con la que se creó. Usar la última fuente: cada nuevo ingreso actualiza la referencia.
+          </p>
+          {setLeadRefPolicy.error && (
+            <p role="alert" className="text-sm text-destructive">
+              {friendlyError(setLeadRefPolicy.error, 'No pudimos guardar la referencia del lead. Inténtalo de nuevo.')}
             </p>
           )}
         </div>

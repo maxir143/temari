@@ -34,7 +34,7 @@ async function seedEvent(db: Db, name: string): Promise<string> {
               type: 'temari.account.created.v1',
               accountId,
               subject: `account/${accountId}`,
-              data: { account_id: accountId, name, country: 'MX' },
+              data: { account_id: accountId, name, country: 'MX', ref_source: null, ref_id: null },
             },
           ],
         };

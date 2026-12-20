@@ -26,7 +26,8 @@ function channelMapper(channel: MessageChannel): Mapper {
         channel,
         from_address: neutral.fromAddress,
         body: neutral.body,
-        transport_message_id: neutral.transportMessageId,
+        ref_source: channel,
+        ref_id: neutral.refId,
         ...(neutral.transportRef ? { transport_ref: neutral.transportRef } : {}),
       },
     };

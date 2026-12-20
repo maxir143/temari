@@ -11,7 +11,7 @@ describe('mapInboundMessage', () => {
     })).toEqual({
       fromAddress: '+525512345678',
       body: 'Hola',
-      transportMessageId: 'wamid_1',
+      refId: 'wamid_1',
       transportRef: 'wa_thread_1',
     });
   });
@@ -24,7 +24,7 @@ describe('mapInboundMessage', () => {
     })).toEqual({
       fromAddress: '+525512345678',
       body: 'Sigo interesado',
-      transportMessageId: 'SM1',
+      refId: 'SM1',
     });
   });
 
@@ -37,7 +37,7 @@ describe('mapInboundMessage', () => {
     })).toEqual({
       fromAddress: 'ana@example.com',
       body: '¿Sigue disponible?',
-      transportMessageId: '<abc@mail>',
+      refId: '<abc@mail>',
       transportRef: 'thr_1',
     });
   });

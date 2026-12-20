@@ -10,12 +10,16 @@ const Cursor = z.object({ updated_at: z.iso.datetime(), id: z.uuid() });
 
 const readFields = (row: {
   id: string; name: string; description: string | null; developerName: string | null;
+  refSource: string | null; refId: string | null; metadata: Record<string, unknown>;
   createdAt: Date; updatedAt: Date;
-}) => ({
+}, includeMetadata: boolean) => ({
   id: row.id,
   name: row.name,
   description: row.description,
   developer_name: row.developerName,
+  ref_source: row.refSource,
+  ref_id: row.refId,
+  ...(includeMetadata ? { metadata: row.metadata } : {}),
   created_at: row.createdAt.toISOString(),
   updated_at: row.updatedAt.toISOString(),
 });
@@ -31,7 +35,10 @@ export const projectGetHandler: QueryHandler = async (tx, input, ctx) => {
   const [members] = await tx.select({ count: sql<number>`count(*)::int` })
     .from(properties)
     .where(and(eq(properties.accountId, ctx.accountId), eq(properties.projectId, row.id)));
-  return { ...readFields(row), member_count: members?.count ?? 0 };
+  return {
+    ...readFields(row, parsed.include_metadata === true),
+    member_count: members?.count ?? 0,
+  };
 };
 
 export const projectListHandler: QueryHandler = async (tx, input, ctx) => {
@@ -49,6 +56,9 @@ export const projectListHandler: QueryHandler = async (tx, input, ctx) => {
     name: projects.name,
     description: projects.description,
     developerName: projects.developerName,
+    refSource: projects.refSource,
+    refId: projects.refId,
+    metadata: projects.metadata,
     createdAt: projects.createdAt,
     updatedAt: projects.updatedAt,
     cursorUpdatedAt: sql<string>`to_char(${projects.updatedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
@@ -59,7 +69,7 @@ export const projectListHandler: QueryHandler = async (tx, input, ctx) => {
   const page = rows.slice(0, parsed.limit);
   const last = page.at(-1);
   return {
-    items: page.map(readFields),
+    items: page.map((row) => readFields(row, parsed.include_metadata === true)),
     next_cursor: rows.length > parsed.limit && last
       ? encodeCursor({ updated_at: last.cursorUpdatedAt, id: last.id })
       : null,

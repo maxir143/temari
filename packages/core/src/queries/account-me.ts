@@ -5,7 +5,7 @@ import { CommandError } from '../errors.ts';
 import type { QueryHandler } from './pipeline.ts';
 
 export const accountMeHandler: QueryHandler = async (tx, input, ctx) => {
-  accountMe.input.parse(input);
+  const parsed = accountMe.input.parse(input);
 
   const [account] = await tx
     .select({
@@ -15,6 +15,10 @@ export const accountMeHandler: QueryHandler = async (tx, input, ctx) => {
       timezone: accounts.timezone,
       otpChannel: accounts.otpChannel,
       firstContact: accounts.firstContact,
+      leadRefPolicy: accounts.leadRefPolicy,
+      refSource: accounts.refSource,
+      refId: accounts.refId,
+      metadata: accounts.metadata,
     })
     .from(accounts)
     .where(eq(accounts.id, ctx.accountId))
@@ -53,6 +57,10 @@ export const accountMeHandler: QueryHandler = async (tx, input, ctx) => {
       timezone: account.timezone,
       otp_channel: account.otpChannel,
       first_contact: account.firstContact,
+      lead_ref_policy: account.leadRefPolicy,
+      ref_source: account.refSource,
+      ref_id: account.refId,
+      ...(parsed.include_metadata === true ? { metadata: account.metadata } : {}),
     },
     user,
     role,

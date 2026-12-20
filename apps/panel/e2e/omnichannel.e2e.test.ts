@@ -282,7 +282,8 @@ async function seedLead(
     name: lead.name,
     contacts: [lead.contact],
     source: 'api',
-    source_ref: `e2e-omni-${crypto.randomUUID()}`,
+    ref_source: 'e2e',
+    ref_id: `e2e-omni-${crypto.randomUUID()}`,
   });
   if (status !== 200) throw new Error(`lead.ingest devolvió ${status}: ${JSON.stringify(body)}`);
   const leadId = (body as { lead_id?: string }).lead_id;
@@ -524,7 +525,7 @@ test('walk 9 · whatsapp: entrante → un solo hilo → respuesta del asistente 
          and m.sent_by->>'type' = 'assistant'`,
     );
     const transport = await dbScalar(
-      `select coalesce(min(m.transport_message_id), '')
+      `select coalesce(min(m.ref_id), '')
        from messages m join conversations c on c.id = m.conversation_id
        where c.lead_id = '${lead.leadId}' and m.direction = 'outbound'
          and m.sent_by->>'type' = 'assistant'`,
@@ -537,7 +538,7 @@ test('walk 9 · whatsapp: entrante → un solo hilo → respuesta del asistente 
     reply.state === 'whatsapp:sent' || reply.state === 'whatsapp:delivered', reply.state);
   check(walk, 'DB: la respuesta lleva reply_to_message_id del entrante',
     reply.linked === '1', `count=${reply.linked}`);
-  check(walk, 'DB: el sender falso escribió el transport_message_id',
+  check(walk, 'DB: el sender falso escribió el ref_id',
     reply.transport.startsWith('test-whatsapp-'), reply.transport);
 
   const events = await step(view, 'walk9-outbox-db', async () => {

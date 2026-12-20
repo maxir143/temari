@@ -14,14 +14,14 @@ import {
 const EXAMPLES: Record<CsvTarget, Record<string, [string, string]>> = {
   lead: {
     name: ['Ana Gómez Ruiz', 'Carlos Pérez'],
-    source_ref: ['web-2026-001', 'meta-2026-042'],
+    ref_id: ['web-2026-001', 'meta-2026-042'],
     'contacts.phone': ['+34600111222', '+5215512345678'],
     'contacts.email': ['ana.gomez@example.com', 'carlos.perez@example.com'],
     'consent.marketing': ['true', 'false'],
     'consent.whatsapp': ['true', 'true'],
   },
   property: {
-    'external.external_id': ['PISO-001', 'CASA-014'],
+    ref_id: ['PISO-001', 'CASA-014'],
     kind: ['piso', 'casa'],
     subtype: ['ático', 'independiente'],
     use: ['residencial', 'residencial'],

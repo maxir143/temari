@@ -364,7 +364,6 @@ function deliveryPatch(values: PropertyFormValues, initial: PropertyFormValues, 
 
 export function buildCreateInput(values: PropertyFormValues): PropertyUpsertInput {
   const input: Record<string, unknown> = {
-    external: { source: 'manual', external_id: crypto.randomUUID() },
     kind: values.kind,
     parent_id: values.parent_id || undefined,
     project_id: values.project_id || undefined,

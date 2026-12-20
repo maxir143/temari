@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MetadataPatch, RefId, RefSource, withRefPair } from '../common.ts';
 
 const availabilitySlot = z.object({
   weekday: z.int().min(0).max(6),
@@ -18,13 +19,16 @@ export const availabilitySet = {
 
 export const appointmentBook = {
   name: 'appointment.book',
-  input: z.object({
+  input: withRefPair(z.object({
     lead_id: z.uuid(),
     user_id: z.uuid(),
     starts_at: z.iso.datetime({ offset: true }),
     duration_minutes: z.int().min(15).max(240).default(60),
     note: z.string().max(500).optional(),
-  }),
+    ref_source: RefSource.optional(),
+    ref_id: RefId.optional(),
+    metadata: MetadataPatch.optional(),
+  })),
   output: z.object({
     activity_id: z.uuid(),
     starts_at: z.iso.datetime({ offset: true }),

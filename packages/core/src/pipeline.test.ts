@@ -75,7 +75,7 @@ function accountHandler(name: string): Handler {
           type: 'temari.account.created.v1',
           accountId,
           subject: `account/${accountId}`,
-          data: { account_id: accountId, name, country: 'MX' },
+          data: { account_id: accountId, name, country: 'MX', ref_source: null, ref_id: null },
         },
       ],
     };
@@ -118,6 +118,8 @@ describe('executeCommand', () => {
       account_id: account?.id,
       name: 'Test broker',
       country: 'MX',
+      ref_source: null,
+      ref_id: null,
     });
   });
 
@@ -208,7 +210,7 @@ describe('executeCommand', () => {
               type: 'temari.account.created.v1',
               accountId: createdId,
               subject: `account/${createdId}`,
-              data: { account_id: createdId, name: 'Committed failure', country: 'MX' },
+              data: { account_id: createdId, name: 'Committed failure', country: 'MX', ref_source: null, ref_id: null },
             },
           ],
           fail: new CommandError('invalid_code'),
@@ -247,7 +249,7 @@ describe('executeCommand', () => {
               type: 'temari.account.created.v1',
               accountId,
               subject: `account/${accountId}`,
-              data: { account_id: accountId, name: 'Broken after insert', country: 'MX' },
+              data: { account_id: accountId, name: 'Broken after insert', country: 'MX', ref_source: null, ref_id: null },
             },
           ],
         };
@@ -306,7 +308,7 @@ describe('executeCommand', () => {
               type: 'temari.account.created.v1',
               accountId: createdId,
               subject: `account/${createdId}`,
-              data: { account_id: createdId, name: 'Idempotent', country: 'MX' },
+              data: { account_id: createdId, name: 'Idempotent', country: 'MX', ref_source: null, ref_id: null },
             },
           ],
         };

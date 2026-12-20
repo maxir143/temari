@@ -13,6 +13,8 @@ These rules are for problems that kept recurring in nolab-marketplace, nolab-lam
 - **Don't add schema for a feature that does not exist yet** — axia dropped tables 18 days after creating them. Its 408 migrations came from speculative schema.
 - **Until launch, stored data is disposable: a schema change may drop non-canonical data or need a database reset, and no compatibility or data-migration code is written** — no customer data exists yet, and compatibility code outlives its reason.
 - **Until launch, public commands and queries change in place and every in-repo caller moves in the same change** — there are no external integrators to protect; versioning now would carry dead shapes.
+- **Core stores only what the brain and the app read; every other host field goes to `metadata`** — a host field in a typed column becomes a contract Temari must keep, and a host field in an internal bag leaks into the assistant.
+- **Metadata is never read by core, the assistant, search or matching, and never travels in an event** — opaque data cannot change behaviour, and events stay small.
 
 ## Async and integrations
 

@@ -54,7 +54,8 @@ export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
       channel: messages.channel,
       direction: messages.direction,
       conversationId: messages.conversationId,
-      meta: messages.meta,
+      refSource: messages.refSource,
+      refId: messages.refId,
     })
     .from(messages)
     .where(and(eq(messages.id, parsed.message_id), eq(messages.accountId, accountId)))
@@ -84,13 +85,17 @@ export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
   await tx.update(messages)
     .set({
       status: parsed.status,
-      ...(parsed.transport_message_id ? { transportMessageId: parsed.transport_message_id } : {}),
+      ...(parsed.ref_source !== undefined && parsed.ref_id !== undefined
+        ? { refSource: parsed.ref_source, refId: parsed.ref_id }
+        : {}),
       // A message that reached the lead is not a failed one: drop the old reason.
       error: parsed.status === 'failed' ? (parsed.error ?? 'delivery failed') : null,
       updatedAt: now,
     })
     .where(and(eq(messages.id, stored.id), eq(messages.accountId, accountId)));
 
+  const refSource = parsed.ref_source ?? stored.refSource;
+  const refId = parsed.ref_id ?? stored.refId;
   const base = {
     accountId,
     subject: `lead/${located.leadId}`,
@@ -99,6 +104,8 @@ export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
       conversation_id: stored.conversationId,
       message_id: stored.id,
       channel: stored.channel,
+      ref_source: refSource,
+      ref_id: refId,
     },
   };
   const events: EmittedEvent[] = [];
@@ -120,12 +127,6 @@ export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
       data: {
         ...base.data,
         status: parsed.status,
-        ...(stored.meta.external_source !== undefined
-          ? { external_source: stored.meta.external_source }
-          : {}),
-        ...(stored.meta.external_channel !== undefined
-          ? { external_channel: stored.meta.external_channel }
-          : {}),
       },
     });
   } else if (parsed.status === 'failed') {

@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../db/client.ts';
 import { accountA, accountB, freshDb } from '../conversations/test-support.ts';
-import { outbox } from '../db/schema.ts';
+import { outbox, projects } from '../db/schema.ts';
 import { executeCommand } from '../index.ts';
 import type { CommandContext } from '../pipeline.ts';
 
@@ -42,7 +42,7 @@ describe('project.upsert', () => {
     expect(createdEvents.map((row) => row.envelope.subject))
       .toEqual([`project/${created.project_id}`]);
     expect(createdEvents.map((row) => row.envelope.data))
-      .toEqual([{ project_id: created.project_id }]);
+      .toEqual([{ project_id: created.project_id, ref_source: null, ref_id: null }]);
   });
 
   it('updates provided fields and emits only the changed field names', async () => {
@@ -61,6 +61,8 @@ describe('project.upsert', () => {
     expect(updatedEvents).toHaveLength(1);
     expect(updatedEvents.map((row) => row.envelope.data)).toEqual([{
       project_id: created.project_id,
+      ref_source: null,
+      ref_id: null,
       fields: ['developer_name'],
     }]);
 
@@ -83,6 +85,55 @@ describe('project.upsert', () => {
 
     const events = await db.select().from(outbox);
     expect(events.filter((row) => row.type === 'temari.project.updated.v1')).toEqual([]);
+  });
+
+  it('resolves by ref within the account and creates separately in another account', async () => {
+    const ref = { ref_source: 'host', ref_id: 'project-1' };
+    const first = await executeCommand(db, 'project.upsert', {
+      ...fields('Torres del Sol'), ...ref,
+    }, context(accountA)) as { project_id: string; created: boolean };
+    const replay = await executeCommand(db, 'project.upsert', {
+      ...fields('Torres del Sol'), ...ref,
+    }, context(accountA)) as { project_id: string; created: boolean };
+    expect(replay).toMatchObject({ project_id: first.project_id, created: false });
+    expect(await db.select().from(projects)).toHaveLength(1);
+
+    const other = await executeCommand(db, 'project.upsert', {
+      ...fields('Torres del Sol'), ...ref,
+    }, context(accountB)) as { project_id: string; created: boolean };
+    expect(other.created).toBe(true);
+    expect(other.project_id).not.toBe(first.project_id);
+    expect(await db.select().from(projects)).toHaveLength(2);
+
+    const otherRef = await executeCommand(db, 'project.upsert', {
+      ...fields('Otro'), ref_source: 'host', ref_id: 'project-2',
+    }, context(accountA)) as { project_id: string };
+    await expect(executeCommand(db, 'project.upsert', {
+      ...fields('Torres del Sol'), project_id: otherRef.project_id, ...ref,
+    }, context(accountA))).rejects.toMatchObject({
+      code: 'invalid_input', message: 'project_ref_mismatch',
+    });
+  });
+
+  it('stores clean metadata on create and shallow-merges updates', async () => {
+    const created = await executeCommand(db, 'project.upsert', {
+      ...fields('Torres del Sol'),
+      ref_source: 'host',
+      ref_id: 'project-meta',
+      metadata: { a: 1, drop: null },
+    }, context(accountA)) as { project_id: string };
+    let row = await db.query.projects.findFirst();
+    expect(row).toMatchObject({
+      refSource: 'host', refId: 'project-meta', metadata: { a: 1 },
+    });
+
+    await executeCommand(db, 'project.upsert', {
+      ...fields('Torres del Sol'),
+      project_id: created.project_id,
+      metadata: { a: null, b: 2 },
+    }, context(accountA));
+    row = await db.query.projects.findFirst();
+    expect(row).toMatchObject({ metadata: { b: 2 } });
   });
 
   it('is not_found for a project of another account', async () => {

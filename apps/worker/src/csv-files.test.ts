@@ -161,7 +161,7 @@ describe('CSV file load through the worker', () => {
       ],
     };
 
-    for (const strategy of ['merge', 'fill_blanks', 'overwrite'] as const) {
+    for (const strategy of ['append', 'fill_blanks', 'overwrite'] as const) {
       const local = await createTestDb();
       await local.insert(schema.accounts).values({
         id: accountId, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
@@ -188,7 +188,7 @@ describe('CSV file load through the worker', () => {
       expect([strategy, lead?.name, contacts.length]).toEqual([
         strategy,
         strategy === 'overwrite' ? 'Marta Escobar' : 'Ana',
-        strategy === 'merge' ? 1 : 2,
+        strategy === 'append' ? 1 : 2,
       ]);
       const [file] = await local.select().from(schema.csvFiles);
       expect(file).toMatchObject({ status: 'loaded', loadedCount: 1 });

@@ -42,7 +42,7 @@ describe('lead.opt_in', () => {
 
     expect(await stateOf(db, leadId)).toBe('active');
     expect(await eventsOf(db, 'temari.lead.opted_in.v1')).toEqual([
-      { lead_id: leadId, reason },
+      { lead_id: leadId, ref_source: null, ref_id: null, reason },
     ]);
   });
 

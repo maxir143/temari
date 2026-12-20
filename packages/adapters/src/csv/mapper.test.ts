@@ -29,7 +29,7 @@ describe('csvMapper', () => {
         { kind: 'email', value: EMAIL, label: 'email' },
       ],
       source: 'csv',
-      attributes: { Budget: '3M' },
+      metadata: { Budget: '3M' },
     });
   });
 
@@ -91,18 +91,56 @@ describe('csvSourceMapper', () => {
     });
   });
 
-  it('maps pre-mapped values to a property neutral shape with a synthetic external id', () => {
+  it('maps a lead ref_id to ref_source csv', () => {
+    expect(csvSourceMapper({
+      row_index: 1,
+      target: 'lead',
+      values: {
+        name: 'Marta',
+        ref_id: 'CSV-7',
+        contacts: { email: 'marta@example.test' },
+      },
+    })).toEqual({
+      lead: {
+        name: 'Marta',
+        ref_source: 'csv',
+        ref_id: 'CSV-7',
+        contacts: [{ kind: 'email', value: 'marta@example.test' }],
+        source: 'csv',
+      },
+    });
+  });
+
+  it('maps pre-mapped values to a property neutral shape without a ref when ref_id is absent', () => {
     const mapped = csvSourceMapper({ ...values, target: 'property' }) as {
       property: Record<string, unknown>;
     };
 
     expect(mapped.property).toMatchObject({
-      external: { source: 'csv', external_id: 'csv:7' },
       kind: 'house',
       name: 'Casa Roma',
       active: false,
     });
+    expect(mapped.property).not.toHaveProperty('ref_source');
+    expect(mapped.property).not.toHaveProperty('ref_id');
     expect(mapped.property).not.toHaveProperty('metadata');
+  });
+
+  it('maps a property ref_id to ref_source csv', () => {
+    expect(csvSourceMapper({
+      row_index: 1,
+      target: 'property',
+      values: { name: 'Casa Roma', kind: 'casa', ref_id: 'CSV-7' },
+    })).toEqual({
+      property: {
+        observed_at: expect.any(String),
+        observed_scope: 'detail',
+        ref_source: 'csv',
+        ref_id: 'CSV-7',
+        kind: 'house',
+        name: 'Casa Roma',
+      },
+    });
   });
 
   it('maps vendido to inactive, Disponible to active and an empty cell to no flag', () => {
@@ -177,7 +215,8 @@ describe('csvSourceMapper', () => {
     }) as { property: Record<string, unknown> };
 
     expect(mapped.property).toEqual({
-      external: { source: 'csv', external_id: 'csv:3', observed_at: expect.any(String) },
+      observed_at: expect.any(String),
+      observed_scope: 'detail',
       kind: 'unit',
       subtype: 'apartment',
       use: 'residential',

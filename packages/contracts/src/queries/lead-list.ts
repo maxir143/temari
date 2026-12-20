@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { Metadata, RefId, RefSource } from '../common.ts';
 import { Actor } from '../actor.ts';
 
 export const MessageDirection = z.enum(['inbound', 'outbound']);
@@ -13,6 +14,8 @@ export const LeadFields = z.object({
   assistant_state: AssistantState,
   primary_phone: z.string().nullable(),
   primary_email: z.string().nullable(),
+  ref_source: z.string().nullable(),
+  ref_id: z.string().nullable(),
   updated_at: z.iso.datetime(),
   created_at: z.iso.datetime(),
 });
@@ -24,16 +27,18 @@ export const leadList = {
     assistant_state: AssistantState.optional(),
     attention: Attention.optional(),
     q: z.string().trim().max(200).optional(),
-    external_source: z.string().trim().min(1).max(60).optional(),
-    external_id: z.string().trim().min(1).max(200).optional(),
+    ref_source: RefSource.optional(),
+    ref_id: RefId.optional(),
+    include_metadata: z.boolean().optional(),
     cursor: z.string().max(1000).optional(),
     limit: z.number().int().min(1).max(100).default(50),
   }).refine(
-    (value) => !value.external_id || Boolean(value.external_source),
-    { message: 'external_id requires external_source', path: ['external_id'] },
+    (value) => !value.ref_id || Boolean(value.ref_source),
+    { message: 'ref_id requires ref_source', path: ['ref_id'] },
   ),
   output: z.object({
     items: z.array(LeadFields.extend({
+      metadata: Metadata.optional(),
       last_message: z.object({
         body: z.string().max(200),
         direction: MessageDirection,

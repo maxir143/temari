@@ -1,9 +1,12 @@
 import { z } from 'zod';
-import { LeadSource } from '../common.ts';
+import { LeadSource, MetadataPatch, RefId, RefSource, withRefPair } from '../common.ts';
+
+export const IngestStrategy = z.enum(['append', 'fill_blanks', 'overwrite']);
+export type IngestStrategy = z.infer<typeof IngestStrategy>;
 
 export const leadIngest = {
   name: 'lead.ingest',
-  input: z.object({
+  input: withRefPair(z.object({
     name: z.string().trim().max(200).optional(),
     contacts: z
       .array(
@@ -16,11 +19,8 @@ export const leadIngest = {
       .min(1)
       .max(10),
     source: LeadSource,
-    source_ref: z.string().max(200).optional(),
-    external: z.object({
-      source: z.string().trim().min(1).max(60),
-      external_id: z.string().trim().min(1).max(200),
-    }).optional(),
+    ref_source: RefSource.optional(),
+    ref_id: RefId.optional(),
     inbound_record_id: z.uuid().optional(),
     consent: z
       .object({
@@ -30,10 +30,11 @@ export const leadIngest = {
       .optional(),
     /** Per-lead first-contact override; absent follows the account setting. */
     first_contact: z.boolean().optional(),
-    attributes: z.record(z.string(), z.unknown()).optional(),
+    metadata: MetadataPatch.optional(),
+    on_duplicate: IngestStrategy.optional(),
     /** Host send window; absent leaves the stored value unchanged. */
     reply_until: z.iso.datetime({ offset: true }).optional(),
-  }),
+  })),
   output: z.object({ lead_id: z.uuid(), created: z.boolean() }),
 } as const;
 

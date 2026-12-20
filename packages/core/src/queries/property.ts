@@ -115,6 +115,9 @@ export const propertyGetHandler: QueryHandler = async (tx, input, ctx) => {
     name: row.name,
     description: row.description,
     active: row.active,
+    ref_source: row.refSource,
+    ref_id: row.refId,
+    ...(parsed.include_metadata === true ? { metadata: row.metadata } : {}),
     location: {
       latitude: found.location.latitude,
       longitude: found.location.longitude,
@@ -133,7 +136,6 @@ export const propertyGetHandler: QueryHandler = async (tx, input, ctx) => {
     },
     financials: { operations: found.operations, charges: found.charges },
     specs: found.specs,
-    external_refs: found.external_refs,
   };
 };
 
@@ -157,6 +159,9 @@ export const propertyListHandler: QueryHandler = async (tx, input, ctx) => {
     name: properties.name,
     description: properties.description,
     active: properties.active,
+    refSource: properties.refSource,
+    refId: properties.refId,
+    metadata: properties.metadata,
     latitude: properties.latitude,
     longitude: properties.longitude,
     address: properties.address,
@@ -164,10 +169,6 @@ export const propertyListHandler: QueryHandler = async (tx, input, ctx) => {
     createdAt: properties.createdAt,
     updatedAt: properties.updatedAt,
     cursorUpdatedAt: sql<string>`to_char(${properties.updatedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
-    sources: sql<string[]>`coalesce((
-      select array_agg(distinct r.source) from "property_external_refs" r
-      where r.account_id = ${ctx.accountId} and r.property_id = "properties"."id"
-    ), '{}'::text[])`,
   }).from(properties).where(and(...where))
     .orderBy(desc(properties.updatedAt), desc(properties.id))
     .limit(parsed.limit + 1);
@@ -192,6 +193,9 @@ export const propertyListHandler: QueryHandler = async (tx, input, ctx) => {
       name: row.name,
       description: row.description,
       active: row.active,
+      ref_source: row.refSource,
+      ref_id: row.refId,
+      ...(parsed.include_metadata === true ? { metadata: row.metadata } : {}),
       location: {
         latitude: row.latitude,
         longitude: row.longitude,
@@ -200,7 +204,6 @@ export const propertyListHandler: QueryHandler = async (tx, input, ctx) => {
       },
       created_at: row.createdAt.toISOString(),
       updated_at: row.updatedAt.toISOString(),
-      sources: row.sources,
     })),
     next_cursor: rows.length > parsed.limit && last
       ? encodeCursor({ updated_at: last.cursorUpdatedAt, id: last.id })

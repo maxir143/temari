@@ -42,7 +42,9 @@ Structure (relations, state machines) lives in model.md.
 - **Rollup** — the read-time summary of a container's units: totals, availability and from-price.
 - **Property card** — the compact, labeled property summary a search returns to the assistant.
 - **Property brief** — the full, labeled property detail the assistant reads; core builds it with privacy applied.
-- **External ref** — the external-source identity of a property, unique per account and source. Several refs can point to one property after a user merge.
+- **Metadata** — the host-owned JSON object on a lead, property, project, activity, message or account; Temari stores and returns it and never reads it.
+- **Ref** — the host's identity of an entity: `ref_source` (the host app or channel name) plus `ref_id` (its id there), both or neither.
+- **External ref** — for leads, the history row of every source that sent the lead (`lead_external_refs`); properties no longer have external refs.
 - **Location** — a property's coordinates (search key, never sent to the assistant) plus one free-text address with a private flag; place names derive from the coordinates.
 - **Place** — a named area or point in the places database (country, state, municipality, neighborhood, point of interest) with a boundary when it has one; shared by all accounts.
 - **Knowledge note** — account-written plain-text note (title and body) the assistant searches with `knowledge_search` for answers; tenant-scoped, no files or embeddings.
@@ -52,11 +54,11 @@ Structure (relations, state machines) lives in model.md.
 - **Channel** — the transport a conversation rides on: `internal | whatsapp | sms | email`. `internal` is the chat entity Temari owns and the only one built; the rest are transports that adapt over it.
 - **Session** — the single [Conversation](#) a lead has. Transport differences (body cap, async delivery, provider thread) live in its `meta`, never in agent logic.
 - **Lead contact** — a phone or email on a lead, unique per account and normalized value, with one primary of each kind.
-- **Lead inquiry** — one inbound arrival appended to a lead, carrying source, source ref, the optional inbound record and any conflict lead ids.
+- **Lead inquiry** — one inbound arrival appended to a lead, carrying source, `ref_source`, `ref_id`, `metadata`, the optional inbound record and any conflict lead ids.
 - **Conflict lead** — another lead whose contacts matched the same inquiry; the phone match wins and the conflict is recorded on the inquiry.
 - **Opt-out intent** — an open baja request on a lead, closed only by `lead.opt_out` or `lead.opt_out_resolve`.
 - **Conversation** — the session between one lead and the account: one row per lead, channel plus transport metadata.
-- **Message** — one inbound or outbound item in a conversation. It carries the transport's message ID for dedup.
+- **Message** — one inbound or outbound item in a conversation. It carries the sender's [Ref](#ref) for dedup.
 - **Session memory** — short text fragments of durable facts (budget, zone, timing, stage moves) appended to a conversation after a turn by [compaction](domains/memory.md) and fed back to the assistant.
 - **Compaction** — turning finished turns into session memory fragments, so the next run reads facts instead of re-deriving them.
 - **Assistant state** — orthogonal to lead stage: `active | paused | handoff | opted_out`. Never merge it into the funnel stage; `opted_out` ends only by a human `lead.opt_in`.

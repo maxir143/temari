@@ -46,7 +46,8 @@ async function eventTypes(db: Db): Promise<string[]> {
 const delivery = (db: Db, input: {
   message_id: string;
   status: 'sent' | 'delivered' | 'read' | 'failed';
-  transport_message_id?: string;
+  ref_source?: string;
+  ref_id?: string;
   error?: string;
 }) => executeCommand(db, 'message.delivery', input, context(accountA, systemActor));
 
@@ -158,10 +159,12 @@ describe('message.reply on a channel session', () => {
       message_id: reply.message_id,
       channel: 'internal',
       body: 'Nota interna',
+      ref_source: null,
+      ref_id: null,
     });
   });
 
-  it('copies host tags onto an internal reply and its delivery request', async () => {
+  it('starts an internal reply with no ref and emits null refs', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
     await executeCommand(
@@ -171,7 +174,8 @@ describe('message.reply on a channel session', () => {
         lead_id: leadId,
         body: 'Hola',
         channel: 'internal',
-        external: { source: 'marketplace', channel: 'sms' },
+        ref_source: 'marketplace',
+        ref_id: 'm-1',
       },
       context(accountA, userActor),
     );
@@ -183,9 +187,10 @@ describe('message.reply on a channel session', () => {
       context(accountA, userActor),
     ) as { message_id: string };
 
-    expect((await stored(db, reply.message_id))?.meta).toEqual({
-      external_source: 'marketplace',
-      external_channel: 'sms',
+    expect(await stored(db, reply.message_id)).toMatchObject({
+      refSource: null,
+      refId: null,
+      meta: {},
     });
     const requested = await db.select().from(outbox)
       .where(eq(outbox.type, 'temari.message.delivery_requested.v1'));
@@ -194,8 +199,8 @@ describe('message.reply on a channel session', () => {
       message_id: reply.message_id,
       channel: 'internal',
       body: 'Te atiendo por aquí',
-      external_source: 'marketplace',
-      external_channel: 'sms',
+      ref_source: null,
+      ref_id: null,
     });
   });
 
@@ -324,6 +329,8 @@ describe('message.reply send window', () => {
       reason: 'window_closed',
       reply_until: replyUntil,
       body: 'Te atiendo por aquí',
+      ref_source: null,
+      ref_id: null,
     });
   });
 
@@ -446,20 +453,32 @@ describe('message.delivery', () => {
     const result = await delivery(db, {
       message_id: reply.message_id,
       status: 'sent',
-      transport_message_id: 'test-whatsapp-1',
+      ref_source: 'whatsapp',
+      ref_id: 'test-whatsapp-1',
     });
 
     expect(result).toEqual({ message_id: reply.message_id, status: 'sent' });
     expect(await stored(db, reply.message_id)).toMatchObject({
       status: 'sent',
-      transportMessageId: 'test-whatsapp-1',
+      refSource: 'whatsapp',
+      refId: 'test-whatsapp-1',
     });
     const sent = await db.select().from(outbox).where(eq(outbox.type, 'temari.message.sent.v1'));
     expect(sent).toHaveLength(1);
-    expect(sent[0]?.envelope.data).toMatchObject({ message_id: reply.message_id, status: 'sent' });
+    expect(sent[0]?.envelope.data).toMatchObject({
+      message_id: reply.message_id,
+      status: 'sent',
+      ref_source: 'whatsapp',
+      ref_id: 'test-whatsapp-1',
+    });
+    expect(sent[0]?.envelope.data).not.toHaveProperty('body');
 
     await delivery(db, { message_id: reply.message_id, status: 'delivered' });
-    expect(await stored(db, reply.message_id)).toMatchObject({ status: 'delivered' });
+    expect(await stored(db, reply.message_id)).toMatchObject({
+      status: 'delivered',
+      refSource: 'whatsapp',
+      refId: 'test-whatsapp-1',
+    });
     expect(await eventTypes(db)).toContain('temari.message.sent.v1');
   });
 
@@ -650,7 +669,8 @@ describe('message.delivery by a host api key', () => {
       channel: 'internal',
       body: 'Respuesta',
       status: 'sent',
-      meta: { external_source: 'marketplace', external_channel: 'whatsapp' },
+      refSource: 'marketplace',
+      refId: 'm-1',
       sentBy: apiKeyActor,
     });
     const hostCtx = context(accountA, apiKeyActor);
@@ -667,8 +687,8 @@ describe('message.delivery by a host api key', () => {
       message_id: messageId,
       channel: 'internal',
       status: 'delivered',
-      external_source: 'marketplace',
-      external_channel: 'whatsapp',
+      ref_source: 'marketplace',
+      ref_id: 'm-1',
     });
     expect(sent[0]?.envelope.data).not.toHaveProperty('body');
     expect(await leadStage(db, leadId)).toBe('contacted');
@@ -837,7 +857,7 @@ describe('message.delivery by a host api key', () => {
     await expect(executeCommand(
       db,
       'message.delivery',
-      { message_id: reply.message_id, status: 'sent', transport_message_id: 'wamid_2' },
+      { message_id: reply.message_id, status: 'sent', ref_source: 'whatsapp', ref_id: 'wamid_2' },
       workerCtx,
     )).resolves.toEqual({ message_id: reply.message_id, status: 'sent' });
   });

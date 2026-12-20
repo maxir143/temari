@@ -49,6 +49,15 @@ function run(ctx: SeedContext, name: CommandName, input: unknown): Promise<any> 
   return executeCommand(ctx.db, name, input, commandContext(ctx));
 }
 
+/** Spreads the defined provenance/metadata overrides into a command payload. */
+function refOverrides(o: { ref_source?: string; ref_id?: string; metadata?: Record<string, unknown> }) {
+  return {
+    ...(o.ref_source === undefined ? {} : { ref_source: o.ref_source }),
+    ...(o.ref_id === undefined ? {} : { ref_id: o.ref_id }),
+    ...(o.metadata === undefined ? {} : { metadata: o.metadata }),
+  };
+}
+
 /** Binds the seeded account's chat slot to the given provider key through the commands. */
 export async function setChatModel(ctx: SeedContext, model: SeedModel, secretsKey: SecretKey): Promise<void> {
   const handlers = {
@@ -75,7 +84,14 @@ export type AccountHandle = { accountId: string; userId: string; name: string; e
 export async function createAccount(
   db: Db,
   faker: Faker,
-  input: { email: string; country: Country; timezone: string },
+  input: {
+    email: string;
+    country: Country;
+    timezone: string;
+    ref_source?: string;
+    ref_id?: string;
+    metadata?: Record<string, unknown>;
+  },
 ): Promise<AccountHandle> {
   const system = { accountId: null, actor: { type: 'system', id: 'seed' }, correlationId: 'seed' } as const;
   await executeCommand(db, 'auth.otp_request', { email: input.email }, system);
@@ -91,7 +107,12 @@ export async function createAccount(
   const verified = await executeCommand(db, 'auth.otp_verify', {
     email: input.email,
     code,
-    account: { name, country: input.country, timezone: input.timezone },
+    account: {
+      name,
+      country: input.country,
+      timezone: input.timezone,
+      ...refOverrides(input),
+    },
   }, system) as { account_id: string; user_id: string };
   return { accountId: verified.account_id, userId: verified.user_id, name, ...input };
 }
@@ -103,12 +124,21 @@ export async function setFirstContact(ctx: SeedContext, setting: 'auto' | 'off' 
 
 export type ProjectHandle = { projectId: string; name: string };
 
-export async function createProject(ctx: SeedContext, overrides: { name?: string } = {}): Promise<ProjectHandle> {
+export async function createProject(
+  ctx: SeedContext,
+  overrides: {
+    name?: string;
+    ref_source?: string;
+    ref_id?: string;
+    metadata?: Record<string, unknown>;
+  } = {},
+): Promise<ProjectHandle> {
   const name = overrides.name ?? `Residencial ${ctx.faker.location.street()}`;
   const out = await run(ctx, 'project.upsert', {
     name,
     developer_name: ctx.faker.company.name(),
     description: ctx.faker.lorem.sentences(2),
+    ...refOverrides(overrides),
   });
   return { projectId: out.project_id, name };
 }
@@ -117,13 +147,20 @@ export type PropertyHandle = { propertyId: string; name: string; price: number; 
 
 export async function createProperty(
   ctx: SeedContext,
-  overrides: { name?: string; projectId?: string; price?: number } = {},
+  overrides: {
+    name?: string;
+    projectId?: string;
+    price?: number;
+    ref_source?: string;
+    ref_id?: string;
+    metadata?: Record<string, unknown>;
+  } = {},
 ): Promise<PropertyHandle> {
   const { faker } = ctx;
   const name = overrides.name ?? `Casa ${faker.location.street()}`;
   const price = overrides.price ?? faker.number.int({ min: 800, max: 9000 }) * 1000;
   const out = await run(ctx, 'property.upsert', {
-    external: { source: 'manual', external_id: faker.string.alphanumeric(12) },
+    ...refOverrides(overrides),
     kind: 'house',
     subtype: 'detached',
     name,
@@ -149,7 +186,15 @@ export async function createProperty(
 
 export type LeadHandle = { leadId: string; name: string; phone: string; email: string };
 
-export async function createLead(ctx: SeedContext, overrides: { name?: string } = {}): Promise<LeadHandle> {
+export async function createLead(
+  ctx: SeedContext,
+  overrides: {
+    name?: string;
+    ref_source?: string;
+    ref_id?: string;
+    metadata?: Record<string, unknown>;
+  } = {},
+): Promise<LeadHandle> {
   const { faker } = ctx;
   const first = faker.person.firstName();
   const last = faker.person.lastName();
@@ -161,6 +206,7 @@ export async function createLead(ctx: SeedContext, overrides: { name?: string } 
     name,
     contacts: [{ kind: 'phone', value: phone }, { kind: 'email', value: email }],
     source: 'manual',
+    ...refOverrides(overrides),
   });
   return { leadId: out.lead_id, name, phone, email };
 }
@@ -171,7 +217,7 @@ export type ConversationHandle = { leadId: string; conversationId: string; messa
 export async function createConversation(
   ctx: SeedContext,
   lead: LeadHandle,
-  options: { reply?: boolean } = {},
+  options: { reply?: boolean; ref_source?: string; ref_id?: string } = {},
 ): Promise<ConversationHandle> {
   const { faker } = ctx;
   const received = await run(ctx, 'message.receive', {
@@ -181,6 +227,7 @@ export async function createConversation(
       '¿Me puede compartir el precio final?',
       'Quisiera agendar una visita.',
     ])}`,
+    ...refOverrides(options),
   });
   const messageIds = [received.message_id as string];
   if (options.reply) {
@@ -195,7 +242,16 @@ export async function createConversation(
 }
 
 /** Opens the agent's whole week, then books the lead three days out (appointment stage). */
-export async function bookAppointment(ctx: SeedContext, lead: LeadHandle, daysAhead = 3): Promise<{ activityId: string; startsAt: string }> {
+export async function bookAppointment(
+  ctx: SeedContext,
+  lead: LeadHandle,
+  daysAhead = 3,
+  overrides: {
+    ref_source?: string;
+    ref_id?: string;
+    metadata?: Record<string, unknown>;
+  } = {},
+): Promise<{ activityId: string; startsAt: string }> {
   await run(ctx, 'availability.set', {
     user_id: ctx.userId,
     timezone: ctx.timezone,
@@ -207,6 +263,7 @@ export async function bookAppointment(ctx: SeedContext, lead: LeadHandle, daysAh
     lead_id: lead.leadId,
     user_id: ctx.userId,
     starts_at: start.toISOString(),
+    ...refOverrides(overrides),
   });
   return { activityId: out.activity_id, startsAt: out.starts_at };
 }

@@ -21,6 +21,8 @@ export const appointmentOutcomeHandler: Handler = async (tx, input, ctx) => {
       kind: activities.kind,
       status: activities.status,
       startsAt: activities.startsAt,
+      refSource: activities.refSource,
+      refId: activities.refId,
     })
     .from(activities)
     .where(and(eq(activities.id, parsed.activity_id), eq(activities.accountId, accountId)))
@@ -50,13 +52,20 @@ export const appointmentOutcomeHandler: Handler = async (tx, input, ctx) => {
       lead_id: appointment.leadId,
       user_id: appointment.userId,
       outcome: parsed.outcome,
+      ref_source: appointment.refSource,
+      ref_id: appointment.refId,
     },
   }];
 
   // Same effect as lead.assistant_resume, only for handoff and only on no_show.
   if (parsed.outcome === 'no_show') {
     const [lead] = await tx
-      .select({ id: leads.id, assistantState: leads.assistantState })
+      .select({
+        id: leads.id,
+        assistantState: leads.assistantState,
+        refSource: leads.refSource,
+        refId: leads.refId,
+      })
       .from(leads)
       .where(and(eq(leads.id, appointment.leadId), eq(leads.accountId, accountId)))
       .limit(1)
@@ -69,7 +78,11 @@ export const appointmentOutcomeHandler: Handler = async (tx, input, ctx) => {
         type: 'temari.lead.assistant_resumed.v1',
         accountId,
         subject: `lead/${lead.id}`,
-        data: { lead_id: lead.id },
+        data: {
+          lead_id: lead.id,
+          ref_source: lead.refSource,
+          ref_id: lead.refId,
+        },
       });
     }
   }

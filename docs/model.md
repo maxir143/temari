@@ -3,6 +3,7 @@
 How Temari's concepts relate and which state changes are legal. Terms: [glossary](glossary.md). Single-domain rules: [docs/domains/](domains/). This doc owns structure and cross-domain invariants. Solid = built: tables in [schema.ts](../packages/core/src/db/schema.ts), handlers in [commands/](../packages/core/src/commands/), commands in [catalog.ts](../packages/contracts/src/catalog.ts); dashed = planned with phase from [vision](vision.md). Phase 1: [Deal](glossary.md), deal stage, [Owner](glossary.md), lead assignment, MCP, per-account declarative mapping, activity on a deal, activity `call`/`notification` kinds; `paused` is a built state with no command setting it, and `assistant.ask`, send rate limits, commercial soft delete and Telegram are planned (§5). Mermaid ER entities cannot be dashed: planned entities carry `(planned P1)` in the relationship label and are listed in §5; single-domain rules are linked, never copied here.
 ## 2. Concept map
 Relations and cardinality only; columns live in the schema. [Deal](glossary.md) and [Owner](glossary.md) are target shapes, not tables.
+Lead, property, project, activity, message and account carry `metadata`, `ref_source` and `ref_id`; a lead ref is not unique and `lead_external_refs` keeps every source.
 ```mermaid
 erDiagram
   ACCOUNT["Account"]
@@ -26,7 +27,7 @@ erDiagram
   KNOWLEDGE_NOTE["Knowledge note"]
   PROPERTY_OPERATION["Property operation"]
   PROPERTY_SPEC["Spec / Amenity"]
-  EXTERNAL_REF["External ref"]
+  LEAD_EXTERNAL_REF["Lead external ref"]
   WEBHOOK_SUBSCRIPTION["Webhook subscription"]
   MCP_SERVER["Host MCP server"]
   ACCOUNT_SECRET["Account secret"]
@@ -67,7 +68,6 @@ erDiagram
   PROPERTY ||--o{ PROPERTY_OPERATION : offers
   PROPERTY ||--o{ CHARGE : costs
   PROPERTY ||--o{ PROPERTY_SPEC : describes
-  PROPERTY ||--o{ EXTERNAL_REF : identified_by
   ACCOUNT ||--o{ WEBHOOK_SUBSCRIPTION : registers
   ACCOUNT ||--o{ MCP_SERVER : registers
   ACCOUNT ||--o{ ACCOUNT_SECRET : stores

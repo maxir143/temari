@@ -1,10 +1,5 @@
 import { z } from 'zod';
-import {
-  OperationType,
-  PropertySource,
-  PropertyMetadata,
-  SpecScope,
-} from '../common.ts';
+import { Metadata, OperationType, RefSource, SpecScope } from '../common.ts';
 import {
   CHARGE_KINDS,
   CHARGE_PERIODS,
@@ -75,6 +70,8 @@ export const PropertyFields = z.object({
   name: z.string(),
   description: z.string().nullable(),
   active: z.boolean(),
+  ref_source: z.string().nullable(),
+  ref_id: z.string().nullable(),
   location: z.object({
     latitude: z.number().nullable(),
     longitude: z.number().nullable(),
@@ -87,8 +84,12 @@ export const PropertyFields = z.object({
 
 export const propertyGet = {
   name: 'property.get',
-  input: z.object({ property_id: z.uuid() }),
+  input: z.object({
+    property_id: z.uuid(),
+    include_metadata: z.boolean().optional(),
+  }),
   output: PropertyFields.extend({
+    metadata: Metadata.optional(),
     rollup: Rollup.nullable(),
     location_inherited: z.boolean(),
     delivery: z.object({
@@ -124,12 +125,6 @@ export const propertyGet = {
       value: z.union([z.number(), z.string(), z.boolean()]),
       unit: z.string().nullable(),
       inherited: z.boolean(),
-    })),
-    external_refs: z.array(z.object({
-      source: PropertySource,
-      external_id: z.string(),
-      observed_at: z.iso.datetime().nullable(),
-      metadata: PropertyMetadata,
     })),
   }),
 } as const;
@@ -222,13 +217,14 @@ export const propertyList = {
     subtype: z.string().max(60).optional(),
     project_id: z.uuid().optional(),
     active: z.boolean().optional(),
-    source: PropertySource.optional(),
+    ref_source: RefSource.optional(),
+    include_metadata: z.boolean().optional(),
     cursor: z.string().max(1000).optional(),
     limit: z.number().int().min(1).max(100).default(50),
   }),
   output: z.object({
     items: z.array(PropertyFields.extend({
-      sources: z.array(PropertySource),
+      metadata: Metadata.optional(),
       rollup: Rollup.nullable(),
     })),
     next_cursor: z.string().nullable(),

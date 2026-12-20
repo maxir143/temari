@@ -1,13 +1,14 @@
-import { accountFirstContactSet, accountOtpChannelSet } from './commands/account.ts';
+import { accountFirstContactSet, accountLeadRefPolicySet, accountOtpChannelSet } from './commands/account.ts';
 import {
   appointmentBook, appointmentCancel, appointmentOutcome, availabilitySet,
 } from './commands/activity.ts';
 import { modelSlotClear, modelSlotSet } from './commands/model-slot.ts';
-import { propertyMerge, propertyUpsert } from './commands/property.ts';
+import { propertyUpsert } from './commands/property.ts';
 import { projectUpsert } from './commands/project.ts';
 import { vocabularyReset, vocabularySet } from './commands/vocabulary.ts';
 import { knowledgeDelete, knowledgeUpsert } from './commands/knowledge.ts';
 import { mcpServerCreate, mcpServerDelete, mcpServerUpdate } from './commands/mcp-server.ts';
+import { metadataSet } from './commands/metadata.ts';
 import { csvMappingDelete, csvMappingSave } from './commands/csv.ts';
 import {
   csvFileRetag, csvFileRetry, csvFileSettle, csvFileSetStrategy, csvFileStart, csvFileTest,
@@ -39,6 +40,7 @@ import { leadIngest, leadReopen, leadTrash } from './commands/lead.ts';
 import { waitlistJoin } from './commands/waitlist.ts';
 import { webhookCreate, webhookDelete, webhookFanout } from './commands/webhook.ts';
 import { mcpServerList } from './queries/mcp-server.ts';
+import { metadataGet } from './queries/metadata.ts';
 import { accountMe } from './queries/account-me.ts';
 import { assistantConfigList } from './queries/assistant-config.ts';
 import { setupStatus } from './queries/setup.ts';
@@ -83,9 +85,7 @@ import {
   leadReinquiredV1,
   leadStageChangedV1,
 } from './events/lead.ts';
-import {
-  propertyIngestedV1, propertyMergedV1, propertyUpdatedV1,
-} from './events/property.ts';
+import { propertyIngestedV1, propertyUpdatedV1 } from './events/property.ts';
 import { projectCreatedV1, projectUpdatedV1 } from './events/project.ts';
 import { webhookDeliveryRequestedV1 } from './events/webhook.ts';
 import {
@@ -100,13 +100,13 @@ import {
 export const commands = {
   [accountOtpChannelSet.name]: accountOtpChannelSet,
   [accountFirstContactSet.name]: accountFirstContactSet,
+  [accountLeadRefPolicySet.name]: accountLeadRefPolicySet,
   [secretSet.name]: secretSet,
   [secretRotate.name]: secretRotate,
   [secretRemove.name]: secretRemove,
   [modelSlotSet.name]: modelSlotSet,
   [modelSlotClear.name]: modelSlotClear,
   [propertyUpsert.name]: propertyUpsert,
-  [propertyMerge.name]: propertyMerge,
   [projectUpsert.name]: projectUpsert,
   [vocabularySet.name]: vocabularySet,
   [vocabularyReset.name]: vocabularyReset,
@@ -115,6 +115,7 @@ export const commands = {
   [mcpServerCreate.name]: mcpServerCreate,
   [mcpServerUpdate.name]: mcpServerUpdate,
   [mcpServerDelete.name]: mcpServerDelete,
+  [metadataSet.name]: metadataSet,
   [availabilitySet.name]: availabilitySet,
   [appointmentBook.name]: appointmentBook,
   [appointmentCancel.name]: appointmentCancel,
@@ -197,6 +198,7 @@ export const queries = {
   [leadMessages.name]: leadMessages,
   [webhookList.name]: webhookList,
   [mcpServerList.name]: mcpServerList,
+  [metadataGet.name]: metadataGet,
   [laneList.name]: laneList,
   [csvMappingList.name]: csvMappingList,
   [csvFileList.name]: csvFileList,
@@ -234,7 +236,6 @@ export const events = {
   [csvFileLoadV1.type]: csvFileLoadV1,
   [propertyIngestedV1.type]: propertyIngestedV1,
   [propertyUpdatedV1.type]: propertyUpdatedV1,
-  [propertyMergedV1.type]: propertyMergedV1,
   [projectCreatedV1.type]: projectCreatedV1,
   [projectUpdatedV1.type]: projectUpdatedV1,
   [webhookDeliveryRequestedV1.type]: webhookDeliveryRequestedV1,

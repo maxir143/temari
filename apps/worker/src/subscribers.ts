@@ -187,9 +187,9 @@ export function createSubscribers({
           return;
         }
 
-        let transportMessageId: string;
+        let refId: string;
         try {
-          ({ transportMessageId } = await sender.send(conversation, delivery.message));
+          ({ refId } = await sender.send(conversation, delivery.message));
         } catch (error) {
           // A transient provider failure retries the lane; anything else fails the message now.
           if (error instanceof RetryableError) {
@@ -209,7 +209,8 @@ export function createSubscribers({
         await executeCommand(db, 'message.delivery', {
           message_id,
           status: 'sent',
-          transport_message_id: transportMessageId,
+          ref_source: channel,
+          ref_id: refId,
         }, ctx, handlers);
       },
     ],

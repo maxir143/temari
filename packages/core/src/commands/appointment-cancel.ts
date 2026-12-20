@@ -10,7 +10,12 @@ export const appointmentCancelHandler: Handler = async (tx, input, ctx) => {
   const accountId = ctx.accountId;
 
   const [appointment] = await tx
-    .select({ id: activities.id, leadId: activities.leadId })
+    .select({
+      id: activities.id,
+      leadId: activities.leadId,
+      refSource: activities.refSource,
+      refId: activities.refId,
+    })
     .from(activities)
     .where(and(
       eq(activities.id, parsed.activity_id),
@@ -31,7 +36,12 @@ export const appointmentCancelHandler: Handler = async (tx, input, ctx) => {
       type: 'temari.appointment.cancelled.v1',
       accountId,
       subject: `activity/${appointment.id}`,
-      data: { activity_id: appointment.id, lead_id: appointment.leadId },
+      data: {
+        activity_id: appointment.id,
+        lead_id: appointment.leadId,
+        ref_source: appointment.refSource,
+        ref_id: appointment.refId,
+      },
     }],
   };
 };
