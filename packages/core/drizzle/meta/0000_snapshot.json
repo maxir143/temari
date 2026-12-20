@@ -1,5 +1,5 @@
 {
-  "id": "6309a579-78e4-4960-9fd3-4c29b58f417b",
+  "id": "f88aefec-3c4a-4b47-8835-17641c7b128a",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -254,6 +254,12 @@
           "primaryKey": true,
           "notNull": true
         },
+        "email": {
+          "name": "email",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
         "name": {
           "name": "name",
           "type": "text",
@@ -272,13 +278,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "otp_channel": {
-          "name": "otp_channel",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'log'"
-        },
         "first_contact": {
           "name": "first_contact",
           "type": "text",
@@ -292,6 +291,13 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'first'"
+        },
+        "visit_capacity": {
+          "name": "visit_capacity",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
         },
         "assistant_rr_cursor": {
           "name": "assistant_rr_cursor",
@@ -338,6 +344,13 @@
       "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
+        "accounts_email_unique": {
+          "name": "accounts_email_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "email"
+          ]
+        },
         "accounts_ref_key": {
           "name": "accounts_ref_key",
           "nullsNotDistinct": false,
@@ -353,10 +366,6 @@
           "name": "accounts_country_check",
           "value": "\"accounts\".\"country\" in ('MX', 'ES')"
         },
-        "accounts_otp_channel_check": {
-          "name": "accounts_otp_channel_check",
-          "value": "\"accounts\".\"otp_channel\" in ('log', 'webhook')"
-        },
         "accounts_first_contact_check": {
           "name": "accounts_first_contact_check",
           "value": "\"accounts\".\"first_contact\" in ('auto', 'off')"
@@ -364,6 +373,10 @@
         "accounts_lead_ref_policy_check": {
           "name": "accounts_lead_ref_policy_check",
           "value": "\"accounts\".\"lead_ref_policy\" in ('first', 'latest')"
+        },
+        "accounts_visit_capacity_check": {
+          "name": "accounts_visit_capacity_check",
+          "value": "\"accounts\".\"visit_capacity\" between 1 and 50"
         },
         "accounts_ref_pair_check": {
           "name": "accounts_ref_pair_check",
@@ -393,12 +406,6 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
         },
         "kind": {
           "name": "kind",
@@ -476,35 +483,7 @@
           "default": "now()"
         }
       },
-      "indexes": {
-        "activities_account_user_starts_at_idx": {
-          "name": "activities_account_user_starts_at_idx",
-          "columns": [
-            {
-              "expression": "account_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "starts_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "activities_account_id_accounts_id_fk": {
           "name": "activities_account_id_accounts_id_fk",
@@ -525,19 +504,6 @@
           "tableTo": "leads",
           "columnsFrom": [
             "lead_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "activities_user_id_users_id_fk": {
-          "name": "activities_user_id_users_id_fk",
-          "tableFrom": "activities",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
           ],
           "columnsTo": [
             "id"
@@ -614,12 +580,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
         "weekday": {
           "name": "weekday",
           "type": "smallint",
@@ -666,29 +626,15 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
-        },
-        "agent_availability_user_id_users_id_fk": {
-          "name": "agent_availability_user_id_users_id_fk",
-          "tableFrom": "agent_availability",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "agent_availability_account_user_weekday_start_key": {
-          "name": "agent_availability_account_user_weekday_start_key",
+        "agent_availability_account_weekday_start_key": {
+          "name": "agent_availability_account_weekday_start_key",
           "nullsNotDistinct": false,
           "columns": [
             "account_id",
-            "user_id",
             "weekday",
             "start_minute"
           ]
@@ -742,12 +688,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "created_by_user_id": {
-          "name": "created_by_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
         "name": {
           "name": "name",
           "type": "text",
@@ -771,13 +711,6 @@
           "type": "text[]",
           "primaryKey": false,
           "notNull": true
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'permanent'"
         },
         "last_used_at": {
           "name": "last_used_at",
@@ -819,19 +752,6 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
-        },
-        "api_keys_created_by_user_id_users_id_fk": {
-          "name": "api_keys_created_by_user_id_users_id_fk",
-          "tableFrom": "api_keys",
-          "tableTo": "users",
-          "columnsFrom": [
-            "created_by_user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -845,12 +765,7 @@
         }
       },
       "policies": {},
-      "checkConstraints": {
-        "api_keys_kind_check": {
-          "name": "api_keys_kind_check",
-          "value": "\"api_keys\".\"kind\" in ('permanent', 'setup')"
-        }
-      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.assistant_configs": {
@@ -2957,84 +2872,6 @@
       },
       "isRLSEnabled": false
     },
-    "public.memberships": {
-      "name": "memberships",
-      "schema": "",
-      "columns": {
-        "account_id": {
-          "name": "account_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "role": {
-          "name": "role",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "memberships_account_id_accounts_id_fk": {
-          "name": "memberships_account_id_accounts_id_fk",
-          "tableFrom": "memberships",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "memberships_user_id_users_id_fk": {
-          "name": "memberships_user_id_users_id_fk",
-          "tableFrom": "memberships",
-          "tableTo": "users",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "memberships_account_id_user_id_pk": {
-          "name": "memberships_account_id_user_id_pk",
-          "columns": [
-            "account_id",
-            "user_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "memberships_role_check": {
-          "name": "memberships_role_check",
-          "value": "\"memberships\".\"role\" in ('owner', 'admin', 'agent')"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.messages": {
       "name": "messages",
       "schema": "",
@@ -3546,117 +3383,6 @@
           "value": "length(\"model_slots\".\"model_id\") between 1 and 200"
         }
       },
-      "isRLSEnabled": false
-    },
-    "public.oauth_nonces": {
-      "name": "oauth_nonces",
-      "schema": "",
-      "columns": {
-        "nonce": {
-          "name": "nonce",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.otp_codes": {
-      "name": "otp_codes",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "code_hash": {
-          "name": "code_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "expires_at": {
-          "name": "expires_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "attempts": {
-          "name": "attempts",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "consumed_at": {
-          "name": "consumed_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "otp_codes_email_created_at_idx": {
-          "name": "otp_codes_email_created_at_idx",
-          "columns": [
-            {
-              "expression": "email",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.outbox": {
@@ -4841,156 +4567,6 @@
           "value": "(\"property_specs\".\"value_text\" is not null)::int + (\"property_specs\".\"value_number\" is not null)::int + (\"property_specs\".\"value_boolean\" is not null)::int = 1"
         }
       },
-      "isRLSEnabled": false
-    },
-    "public.setup_state": {
-      "name": "setup_state",
-      "schema": "",
-      "columns": {
-        "account_id": {
-          "name": "account_id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "guide_started_at": {
-          "name": "guide_started_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "exchanged_at": {
-          "name": "exchanged_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "setup_state_account_id_accounts_id_fk": {
-          "name": "setup_state_account_id_accounts_id_fk",
-          "tableFrom": "setup_state",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {
-        "tenant_isolation": {
-          "name": "tenant_isolation",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "temari_app"
-          ],
-          "using": "account_id = nullif(current_setting('app.account_id', true), '')::uuid",
-          "withCheck": "account_id = nullif(current_setting('app.account_id', true), '')::uuid"
-        }
-      },
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.users": {
-      "name": "users",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "users_email_unique": {
-          "name": "users_email_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "email"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
-      "isRLSEnabled": false
-    },
-    "public.waitlist_entries": {
-      "name": "waitlist_entries",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "email": {
-          "name": "email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "waitlist_entries_email_unique": {
-          "name": "waitlist_entries_email_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "email"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.webhook_subscriptions": {

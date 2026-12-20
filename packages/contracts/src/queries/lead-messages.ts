@@ -5,6 +5,7 @@ import { MessageChannel } from '../message.ts';
 
 export const leadMessages = {
   name: 'lead.messages',
+  description: 'Call to read a lead\'s conversations and messages. Newest first; search matches body text and since keeps only messages at or after that time, the assistant\'s cutover mark.',
   input: z.object({
     lead_id: z.uuid(),
     channel: MessageChannel.optional(),

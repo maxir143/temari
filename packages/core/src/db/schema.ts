@@ -36,12 +36,13 @@ const tenantIsolation = () => {
 
 export const accounts = pgTable('accounts', {
   id: uuid('id').primaryKey(),
+  email: text('email').notNull().unique(),
   name: text('name').notNull(),
   country: text('country').notNull(),
   timezone: text('timezone').notNull(),
-  otpChannel: text('otp_channel').notNull().default('log'),
   firstContact: text('first_contact').$type<'auto' | 'off'>().notNull().default('off'),
   leadRefPolicy: text('lead_ref_policy').$type<'first' | 'latest'>().notNull().default('first'),
+  visitCapacity: integer('visit_capacity').notNull().default(1),
   assistantRrCursor: integer('assistant_rr_cursor').notNull().default(0),
   metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
   refSource: text('ref_source'),
@@ -50,9 +51,9 @@ export const accounts = pgTable('accounts', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   check('accounts_country_check', sql`${t.country} in ('MX', 'ES')`),
-  check('accounts_otp_channel_check', sql`${t.otpChannel} in ('log', 'webhook')`),
   check('accounts_first_contact_check', sql`${t.firstContact} in ('auto', 'off')`),
   check('accounts_lead_ref_policy_check', sql`${t.leadRefPolicy} in ('first', 'latest')`),
+  check('accounts_visit_capacity_check', sql`${t.visitCapacity} between 1 and 50`),
   check('accounts_ref_pair_check', sql`(${t.refSource} is null) = (${t.refId} is null)`),
   unique('accounts_ref_key').on(t.refSource, t.refId),
 ]);
@@ -167,44 +168,11 @@ export const knowledgeNotes = pgTable('knowledge_notes', {
   index('knowledge_notes_account_updated_at_idx').on(t.accountId, t.updatedAt),
 ]);
 
-export const users = pgTable('users', {
-  id: uuid('id').primaryKey(),
-  email: text('email').notNull().unique(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
-
-export const waitlistEntries = pgTable('waitlist_entries', {
-  id: uuid('id').primaryKey(),
-  email: text('email').notNull().unique(),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-});
-
-export const memberships = pgTable(
-  'memberships',
-  {
-    accountId: uuid('account_id')
-      .notNull()
-      .references(() => accounts.id),
-    userId: uuid('user_id')
-      .notNull()
-      .references(() => users.id),
-    role: text('role').notNull(),
-    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [
-    primaryKey({ columns: [t.accountId, t.userId] }),
-    check('memberships_role_check', sql`${t.role} in ('owner', 'admin', 'agent')`),
-  ],
-);
-
 export const agentAvailability = pgTable('agent_availability', {
   id: uuid('id').primaryKey(),
   accountId: uuid('account_id')
     .notNull()
     .references(() => accounts.id),
-  userId: uuid('user_id')
-    .notNull()
-    .references(() => users.id),
   weekday: smallint('weekday').notNull(),
   startMinute: integer('start_minute').notNull(),
   endMinute: integer('end_minute').notNull(),
@@ -216,8 +184,8 @@ export const agentAvailability = pgTable('agent_availability', {
   check('agent_availability_start_minute_check', sql`${t.startMinute} between 0 and 1440`),
   check('agent_availability_end_minute_check', sql`${t.endMinute} between 0 and 1440`),
   check('agent_availability_range_check', sql`${t.startMinute} < ${t.endMinute}`),
-  unique('agent_availability_account_user_weekday_start_key').on(
-    t.accountId, t.userId, t.weekday, t.startMinute,
+  unique('agent_availability_account_weekday_start_key').on(
+    t.accountId, t.weekday, t.startMinute,
   ),
 ]);
 
@@ -226,49 +194,13 @@ export const apiKeys = pgTable('api_keys', {
   accountId: uuid('account_id')
     .notNull()
     .references(() => accounts.id),
-  createdByUserId: uuid('created_by_user_id')
-    .notNull()
-    .references(() => users.id),
   name: text('name').notNull(),
   prefix: text('prefix').notNull(),
   keyHash: text('key_hash').notNull().unique(),
   scopes: text('scopes').array().notNull(),
-  // `setup` keys are disposable agent bootstrap keys: 24h, exchanged by a human.
-  kind: text('kind').notNull().default('permanent'),
   lastUsedAt: timestamp('last_used_at', { withTimezone: true }),
   revokedAt: timestamp('revoked_at', { withTimezone: true }),
   expiresAt: timestamp('expires_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-}, (t) => [
-  check('api_keys_kind_check', sql`${t.kind} in ('permanent', 'setup')`),
-]);
-
-/** One row per account: when the agent guide started and when the setup key was exchanged. */
-export const setupState = pgTable('setup_state', {
-  accountId: uuid('account_id').primaryKey().references(() => accounts.id),
-  guideStartedAt: timestamp('guide_started_at', { withTimezone: true }).notNull(),
-  exchangedAt: timestamp('exchanged_at', { withTimezone: true }),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
-}, () => [tenantIsolation()]);
-
-export const otpCodes = pgTable(
-  'otp_codes',
-  {
-    id: uuid('id').primaryKey(),
-    email: text('email').notNull(),
-    codeHash: text('code_hash').notNull(),
-    expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
-    attempts: integer('attempts').notNull().default(0),
-    consumedAt: timestamp('consumed_at', { withTimezone: true }),
-    createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
-  },
-  (t) => [index('otp_codes_email_created_at_idx').on(t.email, t.createdAt)],
-);
-
-export const oauthNonces = pgTable('oauth_nonces', {
-  nonce: text('nonce').primaryKey(),
-  expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -325,7 +257,6 @@ export const activities = pgTable('activities', {
   leadId: uuid('lead_id')
     .notNull()
     .references(() => leads.id),
-  userId: uuid('user_id').references(() => users.id),
   kind: text('kind').notNull(),
   status: text('status').notNull(),
   outcome: text('outcome'),
@@ -350,7 +281,6 @@ export const activities = pgTable('activities', {
   check('activities_ends_at_check', sql`${t.endsAt} is null or ${t.endsAt} > ${t.startsAt}`),
   check('activities_ref_pair_check', sql`(${t.refSource} is null) = (${t.refId} is null)`),
   unique('activities_account_ref_key').on(t.accountId, t.refSource, t.refId),
-  index('activities_account_user_starts_at_idx').on(t.accountId, t.userId, t.startsAt),
 ]);
 
 export const modelCalls = pgTable('model_calls', {

@@ -75,12 +75,10 @@ function initialDays(items: Slot[]): DayState[] {
 }
 
 export function AvailabilityEditor({
-  userId,
   country,
   accountTimezone,
   items,
 }: {
-  userId: string;
   country: CountryCode;
   accountTimezone: string;
   items: Slot[];
@@ -88,14 +86,13 @@ export function AvailabilityEditor({
   const queryClient = useQueryClient();
   const [days, setDays] = useState(() => initialDays(items));
   const [timezone, setTimezone] = useState(
-    () => items.find((item) => item.user_id === userId)?.timezone ?? accountTimezone,
+    () => items[0]?.timezone ?? accountTimezone,
   );
   const [formError, setFormError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
 
   const mutation = useMutation({
     mutationFn: () => command('availability.set', {
-      user_id: userId,
       timezone,
       slots: days.filter((day) => day.enabled).map((day) => ({
         weekday: day.value,
@@ -104,7 +101,7 @@ export function AvailabilityEditor({
       })),
     }),
     onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: settingsKeys.availability(userId) });
+      await queryClient.invalidateQueries({ queryKey: settingsKeys.availability });
       setSaved(true);
     },
   });

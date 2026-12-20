@@ -3,9 +3,7 @@ export type CommandErrorCode =
   | 'invalid_input'
   | 'forbidden'
   | 'idempotency_conflict'
-  | 'invalid_code'
-  | 'account_required'
-  | 'account_choice_required'
+  | 'conflict'
   | 'not_found';
 
 export class CommandError extends Error {

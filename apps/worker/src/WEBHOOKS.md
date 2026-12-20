@@ -73,7 +73,3 @@ logs. Rotate by creating a new subscription and deleting the old one.
   catalog (`packages/contracts/src/catalog.ts`, also served as command/event
   schemas by `/openapi.json`). Read them from the catalog; do not hand-copy a
   list that can drift.
-- `temari.auth.otp_requested.v1` is a subscribable event but carries the OTP
-  code. Only Account-scoped events from an Account on the `webhook` OTP channel
-  are emitted for fan-out; an Account on `log`, or a webhook channel with no
-  active subscription, gets the worker log line instead.

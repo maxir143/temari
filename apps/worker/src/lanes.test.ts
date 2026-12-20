@@ -8,10 +8,8 @@ import { createLaneSubscribers } from './lanes.ts';
 const accountId = '018f0000-0000-7000-8000-00000000000a';
 const otherAccount = '018f0000-0000-7000-8000-00000000000b';
 const emails = {
-  owner: 'Juana94@corpfolder.com',
-  admin: 'Soledad.OrdonezAlarcon31@nearbpo.com',
-  agent: 'Gael_ArroyoQuintana@nearbpo.com',
-  other: 'Mariano23@hotmail.com',
+  account: 'juana94@corpfolder.com',
+  other: 'mariano23@hotmail.com',
 };
 const probeAt = '2026-12-04T00:15:00.000Z';
 const rawError = 'Bearer secret123 provider said webhook delivery failed with status 503';
@@ -41,45 +39,37 @@ describe('lane alerts', () => {
     vi.restoreAllMocks();
     db = await createTestDb();
     await db.insert(schema.accounts).values([
-      { id: accountId, name: 'A', country: 'MX', timezone: 'America/Mexico_City' },
-      { id: otherAccount, name: 'B', country: 'MX', timezone: 'America/Mexico_City' },
+      {
+        id: accountId, email: emails.account, name: 'A',
+        country: 'MX', timezone: 'America/Mexico_City',
+      },
+      {
+        id: otherAccount, email: emails.other, name: 'B',
+        country: 'MX', timezone: 'America/Mexico_City',
+      },
     ]);
-    const members = [
-      { account: accountId, role: 'owner', email: emails.owner },
-      { account: accountId, role: 'admin', email: emails.admin },
-      { account: accountId, role: 'agent', email: emails.agent },
-      { account: otherAccount, role: 'owner', email: emails.other },
-    ];
-    for (const member of members) {
-      const userId = newId();
-      await db.insert(schema.users).values({ id: userId, email: member.email });
-      await db.insert(schema.memberships).values({
-        accountId: member.account, userId, role: member.role,
-      });
-    }
     mails = [];
     mailer = { send: async (mail) => { mails.push(mail); } };
   }, 30_000);
 
-  it('mails only owners and admins once per opening, without vendor error text', async () => {
+  it('mails the account email once per opening, without vendor error text', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const opened = envelope('temari.lane.opened.v1', 'send:conn-1');
     const subs = createLaneSubscribers({ db, mailer });
 
     await subs['temari.lane.opened.v1']?.[0]!(opened);
 
-    expect(mails.map((mail) => mail.to).sort()).toEqual([emails.admin, emails.owner].sort());
+    expect(mails.map((mail) => mail.to)).toEqual([emails.account]);
     expect(mails[0]).toMatchObject({ subject: 'Algunos eventos están en pausa' });
-    expect(mails.map((mail) => mail.idempotencyKey).sort()).toEqual(
-      mails.map((mail) => `${opened.id}:${mail.to}`).sort(),
-    );
-    expect(new Set(mails.map((mail) => mail.idempotencyKey)).size).toBe(2);
+    expect(mails.map((mail) => mail.idempotencyKey)).toEqual([
+      `${opened.id}:${emails.account}`,
+    ]);
     for (const mail of mails) {
       expect(mail.text).toContain('envío');
       expect(mail.text).toContain(probeAt);
       expect(mail.text).toContain('No se pierde ningún dato');
-      expect(mail.text).toContain('panel');
-      expect(mail.text).toContain('administrador de la plataforma');
+      expect(mail.text).toContain('revisar la conversación');
+      expect(mail.text).not.toContain('panel');
       expect(mail.text).not.toContain(rawError);
       expect(mail.text).not.toContain('Bearer');
       expect(mail.text).not.toContain('503');
@@ -100,7 +90,6 @@ describe('lane alerts', () => {
       envelope('temari.lane.opened.v1', lane),
     );
     expect(mails.map((mail) => mail.text)).toEqual([
-      expect.stringContaining(label),
       expect.stringContaining(label),
     ]);
   });

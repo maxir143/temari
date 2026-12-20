@@ -4,7 +4,7 @@ import { leads } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { Handler } from '../pipeline.ts';
 
-const ACTOR_TYPES = ['user', 'api_key'];
+const ACTOR_TYPES = ['api_key', 'operator'];
 
 export const leadOptInHandler: Handler = async (tx, input, ctx) => {
   const parsed = leadOptIn.input.parse(input);

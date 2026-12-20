@@ -1,25 +1,37 @@
 import type { commands, queries, CommandName, QueryName } from '@temari/contracts';
 import type { z } from 'zod';
-import { API_URL } from '../config';
 import { ApiError, type ApiIssue } from './api-error';
-import { queryClient } from './query';
 
 export { ApiError } from './api-error';
 
-let unauthorizedHandler: (() => void) | undefined;
+export const ACCOUNT_STORAGE_KEY = 'temari.account';
 
-/** The router installs this so a 401 becomes an in-app navigation, not a reload. */
-export function setUnauthorizedHandler(handler: () => void): () => void {
-  unauthorizedHandler = handler;
+export function getStoredAccount(): string | null {
+  return localStorage.getItem(ACCOUNT_STORAGE_KEY);
+}
+
+export function setStoredAccount(email: string): void {
+  localStorage.setItem(ACCOUNT_STORAGE_KEY, email);
+}
+
+export function clearStoredAccount(): void {
+  localStorage.removeItem(ACCOUNT_STORAGE_KEY);
+}
+
+let accountMissingHandler: (() => void) | undefined;
+
+/** The router installs this so a missing account becomes an in-app navigation, not a reload. */
+export function setAccountMissingHandler(handler: () => void): () => void {
+  accountMissingHandler = handler;
   return () => {
-    if (unauthorizedHandler === handler) unauthorizedHandler = undefined;
+    if (accountMissingHandler === handler) accountMissingHandler = undefined;
   };
 }
 
-function unauthorized(): void {
-  void queryClient.clear();
-  if (unauthorizedHandler) unauthorizedHandler();
-  else window.location.replace('/login');
+function accountMissing(): void {
+  if (window.location.pathname === '/cuenta') return;
+  if (accountMissingHandler) accountMissingHandler();
+  else window.location.replace('/cuenta');
 }
 
 function parseError(status: number, body: unknown): ApiError {
@@ -35,49 +47,38 @@ function parseError(status: number, body: unknown): ApiError {
   return new ApiError(status, code, reason, issues);
 }
 
-async function post(
-  path: string,
-  input: unknown,
-  authCall: boolean,
-  headers: Record<string, string> = {},
-): Promise<unknown> {
-  const response = await fetch(`${API_URL}${path}`, {
+async function post(path: string, input: unknown, sendAccount: boolean): Promise<unknown> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if (sendAccount) {
+    const account = getStoredAccount();
+    if (!account) {
+      accountMissing();
+      throw new ApiError(404, 'account_not_found');
+    }
+    headers['X-Account'] = account;
+  }
+
+  const response = await fetch(path, {
     method: 'POST',
-    credentials: 'include',
-    headers: { 'Content-Type': 'application/json', ...headers },
+    headers,
     body: JSON.stringify(input),
   });
 
   if (!response.ok) {
     const body: unknown = await response.json().catch(() => null);
     const error = parseError(response.status, body);
-    if (response.status === 401 && !authCall) unauthorized();
+    if (response.status === 404 && error.code === 'account_not_found') accountMissing();
     throw error;
   }
   return response.json();
-}
-
-export type ConnectKind = 'meta' | 'gmail' | 'outlook';
-
-/** OAuth start routes are plain endpoints, not commands: cookie auth, never a bearer contract. */
-export async function connectStart(kind: ConnectKind): Promise<{ url: string }> {
-  const result = await post(`/v1/connect/${kind}/start`, {}, false);
-  if (
-    result && typeof result === 'object' && 'url' in result
-    && typeof (result as { url?: unknown }).url === 'string'
-  ) {
-    return { url: (result as { url: string }).url };
-  }
-  throw new ApiError(500, 'invalid_response');
 }
 
 /** Write path: every mutation goes through a contract command. */
 export function command<N extends CommandName>(
   name: N,
   input: z.input<(typeof commands)[N]['input']>,
-  headers?: Record<string, string>,
 ): Promise<z.output<(typeof commands)[N]['output']>> {
-  return post(`/v1/commands/${name}`, input, name.startsWith('auth.'), headers) as Promise<
+  return post(`/v1/commands/${name}`, input, name !== 'account.create') as Promise<
     z.output<(typeof commands)[N]['output']>
   >;
 }
@@ -87,7 +88,7 @@ export function query<N extends QueryName>(
   name: N,
   input: z.input<(typeof queries)[N]['input']>,
 ): Promise<z.output<(typeof queries)[N]['output']>> {
-  return post(`/v1/queries/${name}`, input, false) as Promise<
+  return post(`/v1/queries/${name}`, input, true) as Promise<
     z.output<(typeof queries)[N]['output']>
   >;
 }

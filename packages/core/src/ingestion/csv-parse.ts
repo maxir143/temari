@@ -1,9 +1,10 @@
+import { LIMITS } from '@temari/contracts';
 import { CommandError } from '../errors.ts';
 import { sha256Hex } from '../identity.ts';
 
 export type ParsedCsv = { headers: string[]; rows: Record<string, string>[] };
 
-export const MAX_CSV_ROWS = 5000;
+export const MAX_CSV_ROWS = LIMITS.csvRows;
 
 /**
  * The template key for one header set: sha256 over the trimmed header names joined

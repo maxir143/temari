@@ -7,16 +7,13 @@ import {
 } from '@temari/contracts';
 import { drainOnce } from './drain.ts';
 import { executeCommand, newId, type CommandContext, type Db, type SecretKey } from '@temari/core';
-import { encryptSecret, schema } from '@temari/core/testing';;
-import { createTestDb } from '@temari/core/testing';
+import { createTestAccount, createTestDb, encryptSecret, schema } from '@temari/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Mail } from './email.ts';
 import { createMappers } from './mappers.ts';
 import { createSubscribers } from './subscribers.ts';
 
-const expiresAt = '2026-12-03T00:10:00.000Z';
-const accountId = '018f0000-0000-7000-8000-00000000000a';
-const otherAccountId = '018f0000-0000-7000-8000-00000000000b';
+let accountId = '018f0000-0000-7000-8000-00000000000a';
+let otherAccountId = '018f0000-0000-7000-8000-00000000000b';
 const secretsKey: SecretKey = `${'a'.repeat(43)}=`;
 const webhookSecret = `whsec_${Buffer.alloc(32, 7).toString('base64')}`;
 
@@ -32,16 +29,20 @@ const leadEnvelope = EventEnvelope.parse({
   temaricorrelation: 'cmd_test',
 });
 
+function context(account: string | null): CommandContext {
+  return {
+    accountId: account,
+    actor: account ? { type: 'api_key', id: 'test_key' } : { type: 'system', id: 'test_runner' },
+    correlationId: 'cmd_test',
+    ...(account ? { scopes: ['connections:write' as const] } : {}),
+  };
+}
+
 async function seedWebhookSubscription(
   db: Db,
   eventTypes: string[] = ['temari.lead.ingested.v1'],
 ): Promise<void> {
-  await db.insert(schema.accounts).values({
-    id: accountId,
-    name: 'Test broker',
-    country: 'MX',
-    timezone: 'America/Mexico_City',
-  });
+  accountId = (await createTestAccount(db, { name: 'Test broker' })).accountId;
   await db.insert(schema.webhookSubscriptions).values({
     id: newId(),
     accountId,
@@ -53,35 +54,12 @@ async function seedWebhookSubscription(
   });
 }
 
-const envelope = EventEnvelope.parse({
-  specversion: '1.0',
-  id: 'evt_otp_test',
-  type: 'temari.auth.otp_requested.v1',
-  source: 'https://temari.local',
-  subject: 'user/test',
-  time: '2026-12-03T00:00:00.000Z',
-  data: { email: 'kevin60@hotmail.com', code: '123456', expires_at: expiresAt },
-  temariactor: { type: 'system', id: 'test_runner' },
-  temaricorrelation: 'cmd_test',
-});
-
-function context(account: string | null): CommandContext {
-  return {
-    accountId: account,
-    actor: account ? { type: 'api_key', id: 'test_key' } : { type: 'system', id: 'test_runner' },
-    correlationId: 'cmd_test',
-    ...(account ? { scopes: ['connections:write' as const] } : {}),
-  };
-}
-
 async function seedInbound(
   db: Db,
   payload: unknown = { form_id: 'lead-form' },
 ): Promise<{ connectionId: string; inboundRecordId: string }> {
-  await db.insert(schema.accounts).values([
-    { id: accountId, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City' },
-    { id: otherAccountId, name: 'Other broker', country: 'MX', timezone: 'America/Mexico_City' },
-  ]);
+  accountId = (await createTestAccount(db, { name: 'Test broker' })).accountId;
+  otherAccountId = (await createTestAccount(db, { name: 'Other broker' })).accountId;
   const connection = await executeCommand(
     db,
     'connection.create',
@@ -132,58 +110,6 @@ describe('createSubscribers', () => {
 
   beforeEach(async () => {
     db = await createTestDb();
-  });
-
-  it('logs the OTP code and expiry to data.email for the log channel', async () => {
-    const send = vi.fn(async (_mail: Mail) => undefined);
-    const subscribers = createSubscribers({ db, mailer: { send }, mappers: createMappers() });
-    const handlers = subscribers['temari.auth.otp_requested.v1'] ?? [];
-    expect(handlers.length).toBeGreaterThan(0);
-    const otp = handlers.at(-1);
-    expect(otp).toBeDefined();
-
-    await otp?.(envelope);
-
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(send).toHaveBeenCalledWith({
-      to: 'kevin60@hotmail.com',
-      subject: 'Tu código de Temari / Your Temari code',
-      text: expect.stringContaining('123456'),
-      idempotencyKey: 'evt_otp_test',
-    });
-    expect(send.mock.calls[0]?.[0].text).toContain(expiresAt);
-  });
-
-  it('skips the log mailer and fans out an account-scoped OTP with an active subscription', async () => {
-    await seedWebhookSubscription(db, ['temari.auth.otp_requested.v1']);
-    const send = vi.fn(async (_mail: Mail) => undefined);
-    const subscribers = createSubscribers({ db, mailer: { send }, mappers: createMappers() });
-    const scoped = EventEnvelope.parse({
-      ...envelope,
-      source: `temari/accounts/${accountId}`,
-    });
-
-    for (const handler of subscribers['temari.auth.otp_requested.v1'] ?? []) await handler(scoped);
-
-    expect(send).not.toHaveBeenCalled();
-    const types = (await db.select().from(schema.outbox)).map((row) => row.type);
-    expect(types).toContain('temari.webhook.delivery_requested.v1');
-  });
-
-  it('falls back to the log mailer when an account-scoped OTP has no active subscription', async () => {
-    await seedWebhookSubscription(db, ['temari.auth.otp_requested.v1']);
-    await db.update(schema.webhookSubscriptions).set({ status: 'disabled' });
-    const send = vi.fn(async (_mail: Mail) => undefined);
-    const subscribers = createSubscribers({ db, mailer: { send }, mappers: createMappers() });
-    const scoped = EventEnvelope.parse({
-      ...envelope,
-      source: `temari/accounts/${accountId}`,
-    });
-
-    for (const handler of subscribers['temari.auth.otp_requested.v1'] ?? []) await handler(scoped);
-
-    expect(send).toHaveBeenCalledTimes(1);
-    expect(send.mock.calls[0]?.[0].to).toBe('kevin60@hotmail.com');
   });
 
   it('transforms then loads a received event with a fake mapper', async () => {

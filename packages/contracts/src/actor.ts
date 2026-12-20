@@ -1,7 +1,7 @@
 import { z } from 'zod';
 
 export const Actor = z.object({
-  type: z.enum(['user', 'assistant', 'api_key', 'system', 'integration']),
+  type: z.enum(['assistant', 'api_key', 'operator', 'system', 'integration']),
   id: z.string().min(1),
 });
 

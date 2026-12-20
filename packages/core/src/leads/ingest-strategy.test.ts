@@ -46,7 +46,7 @@ describe('lead.ingest duplicate strategies', () => {
   beforeEach(async () => {
     db = await createTestDb();
     await db.insert(accounts).values({
-      id: accountId, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
+      id: accountId, email: `${accountId}@example.test`, name: 'Test broker', country: 'MX', timezone: 'America/Mexico_City',
     });
   });
 

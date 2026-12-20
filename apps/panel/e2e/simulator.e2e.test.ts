@@ -12,7 +12,6 @@ import {
   step,
 } from './lib';
 
-// Fixed account; OTP verify is IP-rate-limited.
 const simulatorEmail = 'e2e-simulator@ejemplo.test';
 
 function escaped(value: string): string {

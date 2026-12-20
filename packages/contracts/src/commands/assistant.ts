@@ -45,6 +45,7 @@ const kindSubtypeRefine = (value: { kind?: PropertyKind; subtype?: string }, ctx
 
 export const leadQualify = {
   name: 'lead.qualify',
+  description: 'Call to record budget, zone, timing or property criteria learned about a lead. Only supplied fields are merged into qualification, which stays separate from lead stage.',
   input: qualificationFields.extend({ lead_id: z.uuid() }).superRefine(kindSubtypeRefine).refine(
     (value) => QualificationFields.some((field) => value[field] !== undefined),
     { message: 'at least one qualification field is required' },
@@ -54,6 +55,7 @@ export const leadQualify = {
 
 export const leadHandoff = {
   name: 'lead.handoff',
+  description: 'Call when a human must take over a lead conversation, for example on price negotiation. Sets assistant state to handoff; a repeated handoff emits no event.',
   input: z.object({
     lead_id: z.uuid(),
     reason: z.string().trim().min(1).max(500),
@@ -66,6 +68,7 @@ export type AssistantDuePurpose = z.infer<typeof AssistantDuePurpose>;
 
 export const assistantSchedule = {
   name: 'assistant.schedule',
+  description: 'Call to queue a future assistant due event for a lead: first contact, follow-up, visit reminder or rebook. System actors only; `at` decides when it becomes available.',
   input: z.object({
     lead_id: z.uuid(),
     purpose: AssistantDuePurpose,
@@ -82,6 +85,7 @@ export const assistantSchedule = {
 
 export const leadAssistantResume = {
   name: 'lead.assistant_resume',
+  description: 'Call to give a paused or handed-off lead back to the assistant. An already active lead is a no-op; an opted-out lead can only return through lead.opt_in.',
   input: z.object({ lead_id: z.uuid() }),
   output: z.object({ lead_id: z.uuid() }),
 } as const;
@@ -92,6 +96,7 @@ export const leadAssistantResume = {
  */
 export const leadAssistantClaim = {
   name: 'lead.assistant_claim',
+  description: 'Internal: fence one assistant run per lead with a lease. A second claimant gets a null run id while the lease lives; it expires after the TTL so a crashed run cannot block later ones.',
   input: z.object({
     lead_id: z.uuid(),
     ttl_seconds: z.number().int().min(10).max(600).default(120),
@@ -102,6 +107,7 @@ export const leadAssistantClaim = {
 /** Internal: hand the lead back only while this run still owns the lease. */
 export const leadAssistantRelease = {
   name: 'lead.assistant_release',
+  description: 'Internal: release a claimed assistant lease when the run ends. The release is fenced by run id, so a stale run cannot free a newer one.',
   input: z.object({
     lead_id: z.uuid(),
     run_id: z.uuid(),
@@ -112,6 +118,7 @@ export const leadAssistantRelease = {
 /** Internal: one row per model call. Prompts and replies are never part of the input. */
 export const modelCallRecord = {
   name: 'model_call.record',
+  description: 'Call to log one LLM call with provider, model, slot, token counts and latency. Prompts and replies are never stored; use usage summaries for aggregates.',
   input: z.object({
     lead_id: z.uuid().nullable().optional(),
     purpose: z.string().trim().min(1).max(100),

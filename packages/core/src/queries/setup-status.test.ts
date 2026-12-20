@@ -7,42 +7,36 @@ import {
   agentAvailability,
   leads,
   modelSlots,
-  setupState,
-  users,
   webhookSubscriptions,
 } from '../db/schema.ts';
-import { ROLE_SCOPES } from '../identity.ts';
+import { ALL_SCOPES } from '../identity.ts';
 import { newId } from '../ids.ts';
-import { executeCommand, type CommandContext } from '../pipeline.ts';
 import { executeQuery } from '../queries/pipeline.ts';
 import { createTestDb } from '../testing.ts';
 
 type Status = {
-  guide_started_at: string | null;
-  steps: { key: string; done: boolean; human_action: string | null; hint: string }[];
+  steps: { key: string; done: boolean; hint: string }[];
   next_step: string | null;
 };
 
-type Seeded = { accountId: string; userId: string; ctx: CommandContext };
+type Seeded = { accountId: string; ctx: Parameters<typeof executeQuery>[3] };
 
 async function seed(db: Db): Promise<Seeded> {
   const accountId = newId();
-  const userId = newId();
   await db.insert(accounts).values({
     id: accountId,
+    email: `${accountId}@example.test`,
     name: 'Status broker',
     country: 'MX',
     timezone: 'America/Mexico_City',
   });
-  await db.insert(users).values({ id: userId, email: `${userId}@example.com` });
   return {
     accountId,
-    userId,
     ctx: {
       accountId,
       actor: { type: 'api_key', id: newId() },
       correlationId: 'setup_status_test',
-      scopes: ROLE_SCOPES.owner,
+      scopes: ALL_SCOPES,
     },
   };
 }
@@ -57,7 +51,7 @@ async function configure(db: Db, seeded: Seeded): Promise<void> {
     keyCiphertext: 'ciphertext',
     last4: '1234',
     version: 1,
-    createdBy: seeded.userId,
+    createdBy: newId(),
   });
   await db.insert(modelSlots).values({
     accountId: seeded.accountId,
@@ -68,7 +62,6 @@ async function configure(db: Db, seeded: Seeded): Promise<void> {
   await db.insert(agentAvailability).values({
     id: newId(),
     accountId: seeded.accountId,
-    userId: seeded.userId,
     weekday: 1,
     startMinute: 540,
     endMinute: 1080,
@@ -99,68 +92,33 @@ describe('setup.status', () => {
 
   it('derives each step from account state, in enum order', async () => {
     const empty = await status(db, seeded);
-    expect(empty.guide_started_at).toBeNull();
     expect(empty.steps.map((step) => step.key)).toEqual([
-      'guide_started',
       'model_configured',
       'availability_set',
       'webhook_created',
       'first_lead',
-      'key_exchanged',
     ]);
     expect(empty.steps.every((step) => !step.done)).toBe(true);
-    expect(empty.next_step).toBe('guide_started');
-    expect(empty.steps.at(-1)?.human_action).toBe('/ajustes/agente');
+    expect(empty.next_step).toBe('model_configured');
+    for (const step of empty.steps) {
+      expect(step).not.toHaveProperty('human_action');
+      expect(step.hint).toMatch(/\b(secret\.set|availability\.set|webhook\.create|lead\.ingest)\b/);
+    }
   });
 
-  it('advances one step at a time and points the human at the exchange', async () => {
-    const started = (await executeCommand(db, 'setup.start', {}, seeded.ctx)) as {
-      started_at: string;
-    };
-    const afterStart = await status(db, seeded);
-    expect(afterStart.guide_started_at).toBe(started.started_at);
-    expect(afterStart.next_step).toBe('model_configured');
-
+  it('advances one step at a time', async () => {
     await configure(db, seeded);
-    const configured = await status(db, seeded);
-    expect(configured.steps.filter((step) => step.done).map((step) => step.key)).toEqual([
-      'guide_started',
-      'model_configured',
-      'availability_set',
-      'webhook_created',
-      'first_lead',
-    ]);
-    expect(configured.next_step).toBe('key_exchanged');
-    expect(configured.steps.at(-1)).toMatchObject({
-      key: 'key_exchanged',
-      done: false,
-      human_action: '/ajustes/agente',
-    });
-  });
-
-  it('reports all steps done once the setup key was exchanged', async () => {
-    await configure(db, seeded);
-    await db.insert(setupState).values({
-      accountId: seeded.accountId,
-      guideStartedAt: new Date(),
-      exchangedAt: new Date(),
-    });
-
     const result = await status(db, seeded);
     expect(result.steps.every((step) => step.done)).toBe(true);
-    expect(result.steps.at(-1)?.human_action).toBeNull();
     expect(result.next_step).toBeNull();
   });
 
-  it('ignores another account setup state', async () => {
+  it('ignores another account state', async () => {
     const other = await seed(db);
-    await executeCommand(db, 'setup.start', {}, other.ctx);
-
-    expect((await status(db, seeded)).guide_started_at).toBeNull();
-    const [row] = await db
-      .select()
-      .from(setupState)
-      .where(eq(setupState.accountId, other.accountId));
-    expect(row).toBeDefined();
+    await configure(db, other);
+    const result = await status(db, seeded);
+    expect(result.steps.every((step) => !step.done)).toBe(true);
+    const [account] = await db.select().from(accounts).where(eq(accounts.id, other.accountId));
+    expect(account).toBeDefined();
   });
 });

@@ -4,7 +4,7 @@ import { conversations, leads, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { Handler } from '../pipeline.ts';
 
-const ACTOR_TYPES = ['user', 'api_key', 'assistant'];
+const ACTOR_TYPES = ['api_key', 'operator', 'assistant'];
 
 export const leadOptOutHandler: Handler = async (tx, input, ctx) => {
   const parsed = leadOptOut.input.parse(input);
@@ -55,7 +55,7 @@ export const leadOptOutHandler: Handler = async (tx, input, ctx) => {
         lead_id: lead.id,
         ref_source: lead.refSource,
         ref_id: lead.refId,
-        by: ctx.actor.type as 'user' | 'api_key' | 'assistant',
+        by: ctx.actor.type as 'api_key' | 'operator' | 'assistant',
       },
     }],
   };

@@ -4,7 +4,7 @@ import { activities, leads } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { EmittedEvent, Handler } from '../pipeline.ts';
 
-const ACTOR_TYPES = ['user', 'api_key'];
+const ACTOR_TYPES = ['api_key', 'operator'];
 
 export const appointmentOutcomeHandler: Handler = async (tx, input, ctx) => {
   const parsed = appointmentOutcome.input.parse(input);
@@ -17,7 +17,6 @@ export const appointmentOutcomeHandler: Handler = async (tx, input, ctx) => {
     .select({
       id: activities.id,
       leadId: activities.leadId,
-      userId: activities.userId,
       kind: activities.kind,
       status: activities.status,
       startsAt: activities.startsAt,
@@ -50,7 +49,6 @@ export const appointmentOutcomeHandler: Handler = async (tx, input, ctx) => {
     data: {
       activity_id: appointment.id,
       lead_id: appointment.leadId,
-      user_id: appointment.userId,
       outcome: parsed.outcome,
       ref_source: appointment.refSource,
       ref_id: appointment.refId,

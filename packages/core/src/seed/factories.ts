@@ -1,10 +1,7 @@
 import { Scope, type SecretProvider } from '@temari/contracts';
 import type { CommandName } from '@temari/contracts';
 import type { Faker } from '@faker-js/faker';
-import { sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
-import { outbox } from '../db/schema.ts';
-import { withSystem } from '../db/scope.ts';
 import { createSecretSetHandler } from '../commands/secret-set.ts';
 import { modelSlotSetHandler } from '../commands/model-slot-set.ts';
 import { executeCommand, type CommandContext } from '../pipeline.ts';
@@ -12,13 +9,12 @@ import type { SecretKey } from '../secrets.ts';
 
 export type Country = 'MX' | 'ES';
 
-/** What every factory needs. `accountId` and `userId` exist once `createAccount` has run. */
+/** What every factory needs. `accountId` exists once `createAccount` has run. */
 export type SeedContext = {
   db: Db;
   faker: Faker;
   country: Country;
   accountId: string;
-  userId: string;
   timezone: string;
 };
 
@@ -39,7 +35,7 @@ export type SeedModel = {
 function commandContext(ctx: SeedContext): CommandContext {
   return {
     accountId: ctx.accountId,
-    actor: { type: 'user', id: ctx.userId },
+    actor: { type: 'api_key', id: 'seed' },
     correlationId: 'seed',
     scopes: [...SCOPES],
   };
@@ -78,9 +74,9 @@ export async function setChatModel(ctx: SeedContext, model: SeedModel, secretsKe
   }, commandCtx, handlers);
 }
 
-export type AccountHandle = { accountId: string; userId: string; name: string; email: string; country: Country; timezone: string };
+export type AccountHandle = { accountId: string; apiKey: string; name: string; email: string; country: Country; timezone: string };
 
-/** Signs up through the OTP commands, like a person on the panel; the code is read from the outbox. */
+/** Creates the account through the operator command and returns its owner key once. */
 export async function createAccount(
   db: Db,
   faker: Faker,
@@ -93,28 +89,20 @@ export async function createAccount(
     metadata?: Record<string, unknown>;
   },
 ): Promise<AccountHandle> {
-  const system = { accountId: null, actor: { type: 'system', id: 'seed' }, correlationId: 'seed' } as const;
-  await executeCommand(db, 'auth.otp_request', { email: input.email }, system);
-  const [row] = await withSystem(db, (tx) => tx
-    .select({ envelope: outbox.envelope })
-    .from(outbox)
-    .where(sql`${outbox.type} = 'temari.auth.otp_requested.v1' and ${outbox.envelope}->'data'->>'email' = ${input.email}`)
-    .orderBy(sql`${outbox.id} desc`)
-    .limit(1));
-  const code = (row?.envelope as { data: { code: string } } | undefined)?.data.code;
-  if (!code) throw new Error(`no otp emitted for ${input.email}`);
+  const operator = {
+    accountId: null,
+    actor: { type: 'operator', id: 'seed' },
+    correlationId: 'seed',
+  } as const;
   const name = faker.company.name();
-  const verified = await executeCommand(db, 'auth.otp_verify', {
+  const created = await executeCommand(db, 'account.create', {
     email: input.email,
-    code,
-    account: {
-      name,
-      country: input.country,
-      timezone: input.timezone,
-      ...refOverrides(input),
-    },
-  }, system) as { account_id: string; user_id: string };
-  return { accountId: verified.account_id, userId: verified.user_id, name, ...input };
+    name,
+    country: input.country,
+    timezone: input.timezone,
+    ...refOverrides(input),
+  }, operator) as { account_id: string; api_key: string };
+  return { accountId: created.account_id, apiKey: created.api_key, name, ...input };
 }
 
 /** Sets the account's first-contact policy through the command, like the panel does. */
@@ -253,7 +241,6 @@ export async function bookAppointment(
   } = {},
 ): Promise<{ activityId: string; startsAt: string }> {
   await run(ctx, 'availability.set', {
-    user_id: ctx.userId,
     timezone: ctx.timezone,
     slots: [0, 1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, start_minute: 0, end_minute: 1440 })),
   });
@@ -261,7 +248,6 @@ export async function bookAppointment(
   start.setUTCMinutes(0, 0, 0);
   const out = await run(ctx, 'appointment.book', {
     lead_id: lead.leadId,
-    user_id: ctx.userId,
     starts_at: start.toISOString(),
     ...refOverrides(overrides),
   });

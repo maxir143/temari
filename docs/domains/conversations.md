@@ -27,8 +27,8 @@ transport; whatsapp, sms and email adapt over it with a sender and stamp each me
 - **A caller-supplied connection must belong to the account, be active and carry the message channel** — a cross-account or mismatched connection is refused, and the owned channel carries none.
 - **`assistantState: opted_out` blocks every send until a human runs `lead.opt_in`** — a final opt-out is a lead-level fact, not a per-channel setting.
 - **An opt-out keyword is an intent, not an opt-out** — `message.receive` sets `optOutRequestedAt` and emits `lead.opt_out_requested`; only a human or the agent executes `lead.opt_out`.
-- **`lead.opt_in` moves `opted_out → active` only, accepts user and api_key actors only, and requires a reason** — reversing an opt-out is legal exposure in both markets.
-- **`lead.opt_out_resolve` accepts user and api_key actors only** — dismissing an opt-out request is a human decision.
+- **`lead.opt_in` is the only exit from `opted_out`, moves it to `active` only, accepts `api_key` and `operator` actors only, and requires a reason** — reversing an opt-out is legal exposure in both markets.
+- **`lead.opt_out_resolve` accepts `api_key` and `operator` actors only** — dismissing an opt-out request is a human decision.
 
 ## Transport adaptation points
 

@@ -13,7 +13,7 @@ Give every other module one narrow way to store and find inventory. Domain rules
 ## Rules
 
 - **A project groups root properties: developments, buildings, houses and terrains with no parent; it never holds a unit directly** — a project is the commercial umbrella, units belong to their building or development.
-- **A property belongs to at most one project; children reach it through their root** — one membership per tree, no copy to drift.
+- **A property belongs to at most one project; children reach it through their root** — one parent path per tree, no copy to drift.
 - **A project carries only its name, description and developer name** — location, specs, amenities, operations and delivery stay on the properties that own them.
 - **A project is created and edited only through project commands; a property joins one through its project id** — one write path per entity (D1).
 - **A property kind is terrain, house, building, unit or development** — a closed kind vocabulary keeps matching, feeds and agent words stable.

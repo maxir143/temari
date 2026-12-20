@@ -3,6 +3,7 @@ import { VocabularyLocale } from '../vocabulary/keys.ts';
 
 export const vocabularySearch = {
   name: 'vocabulary.search',
+  description: 'Call to map free wording from a lead or host to a catalog key. Exact normalized match on labels, plurals and aliases, including account overrides; at most ten keys, optional domain.',
   input: z.object({
     text: z.string().trim().min(1).max(120),
     domain: z.string().trim().max(60).optional(),
@@ -19,6 +20,7 @@ export const vocabularySearch = {
 
 export const vocabularyGet = {
   name: 'vocabulary.get',
+  description: 'Call to read the account\'s catalog labels for one locale. Entries include plural, aliases and whether the account overrode the base label.',
   input: z.object({
     locale: VocabularyLocale,
   }),

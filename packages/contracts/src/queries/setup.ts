@@ -7,24 +7,20 @@ import { z } from 'zod';
  */
 const step = z.object({
   key: z.enum([
-    'guide_started',
     'model_configured', // BYOK secret + chat model slot
     'availability_set',
     'webhook_created',
     'first_lead', // any lead ingested/imported
-    'key_exchanged', // setup key rotated to a permanent key by a human
   ]),
   done: z.boolean(),
-  // Panel or MCP URL the human must visit for human-only steps (key exchange).
-  human_action: z.string().nullable(),
   hint: z.string(),
 });
 
 export const setupStatus = {
   name: 'setup.status',
+  description: 'Call to see which first-time steps remain for the account. Derived from real state (chat model slot, availability, webhook, first lead or uploaded CSV), never from agent marks.',
   input: z.object({}),
   output: z.object({
-    guide_started_at: z.iso.datetime().nullable(),
     steps: z.array(step),
     next_step: z.string().nullable(),
   }),

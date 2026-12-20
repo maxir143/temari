@@ -1,6 +1,6 @@
 import { availabilitySet } from '@temari/contracts';
-import { and, eq } from 'drizzle-orm';
-import { agentAvailability, memberships } from '../db/schema.ts';
+import { eq } from 'drizzle-orm';
+import { agentAvailability } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { Handler } from '../pipeline.ts';
@@ -19,16 +19,6 @@ export const availabilitySetHandler: Handler = async (tx, input, ctx) => {
   const accountId = ctx.accountId;
   assertTimezone(parsed.timezone);
 
-  const [member] = await tx
-    .select({ userId: memberships.userId })
-    .from(memberships)
-    .where(and(
-      eq(memberships.accountId, accountId),
-      eq(memberships.userId, parsed.user_id),
-    ))
-    .limit(1);
-  if (!member) throw new CommandError('invalid_input', 'user not a member');
-
   const slots = [...parsed.slots].sort(
     (a, b) => a.weekday - b.weekday || a.start_minute - b.start_minute,
   );
@@ -46,15 +36,11 @@ export const availabilitySetHandler: Handler = async (tx, input, ctx) => {
   }
 
   await tx.delete(agentAvailability)
-    .where(and(
-      eq(agentAvailability.accountId, accountId),
-      eq(agentAvailability.userId, parsed.user_id),
-    ));
+    .where(eq(agentAvailability.accountId, accountId));
   if (slots.length > 0) {
     await tx.insert(agentAvailability).values(slots.map((slot) => ({
       id: newId(),
       accountId,
-      userId: parsed.user_id,
       weekday: slot.weekday,
       startMinute: slot.start_minute,
       endMinute: slot.end_minute,
@@ -62,5 +48,5 @@ export const availabilitySetHandler: Handler = async (tx, input, ctx) => {
     })));
   }
 
-  return { output: { user_id: parsed.user_id, slots: slots.length }, events: [] };
+  return { output: { slots: slots.length }, events: [] };
 };

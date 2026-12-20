@@ -19,7 +19,6 @@ type Seed = {
   db: Db;
   leadId: string;
   connectionId: string;
-  agentId: string;
 };
 
 async function seed(options: {
@@ -34,9 +33,8 @@ async function seed(options: {
   const db = await createTestDb();
   const leadId = newId();
   const connectionId = newId();
-  const agentId = newId();
   await db.insert(schema.accounts).values({
-    id: ACCOUNT, name: 'Test broker',
+    id: ACCOUNT, email: 'test-broker@example.test', name: 'Test broker',
     country: options.country ?? 'MX', timezone: options.timezone ?? 'America/Mexico_City',
   });
   await db.insert(schema.leads).values({
@@ -62,18 +60,14 @@ async function seed(options: {
     });
   }
   if (options.agent) {
-    await db.insert(schema.users).values({ id: agentId, email: `agent-${agentId}@example.com` });
-    await db.insert(schema.memberships).values({
-      accountId: ACCOUNT, userId: agentId, role: 'agent',
-    });
     await db.insert(schema.agentAvailability).values(
       Array.from({ length: 7 }, (_, weekday) => ({
-        id: newId(), accountId: ACCOUNT, userId: agentId,
+        id: newId(), accountId: ACCOUNT,
         weekday, startMinute: 0, endMinute: 1440, timezone: 'UTC',
       })),
     );
   }
-  return { db, leadId, connectionId, agentId };
+  return { db, leadId, connectionId };
 }
 
 function jobFor(seedData: Seed): AssistantRunJob {
@@ -195,37 +189,6 @@ async function addHistory(seedData: Seed, rows: HistoryRow[]): Promise<string[]>
     });
   }
   return ids;
-}
-
-async function addAgent(seedData: Seed, endMinute = 1440): Promise<string> {
-  const agentId = newId();
-  await seedData.db.insert(schema.users).values({
-    id: agentId, email: `agent-${agentId}@example.com`,
-  });
-  await seedData.db.insert(schema.memberships).values({
-    accountId: ACCOUNT, userId: agentId, role: 'agent',
-  });
-  await seedData.db.insert(schema.agentAvailability).values(
-    Array.from({ length: 7 }, (_, weekday) => ({
-      id: newId(), accountId: ACCOUNT, userId: agentId,
-      weekday, startMinute: 0, endMinute, timezone: 'UTC',
-    })),
-  );
-  return agentId;
-}
-
-async function addVisit(
-  seedData: Seed,
-  userId: string,
-  iso: string,
-  leadId = seedData.leadId,
-): Promise<void> {
-  await seedData.db.insert(schema.activities).values({
-    id: newId(), accountId: ACCOUNT, leadId, userId,
-    kind: 'appointment', status: 'scheduled',
-    startsAt: new Date(iso), endsAt: new Date(Date.parse(iso) + 3_600_000),
-    createdBy: { type: 'system', id: 'test' },
-  });
 }
 
 describe('runAssistant', () => {
@@ -507,7 +470,7 @@ describe('runAssistant', () => {
     expect(step).toBe(3);
     const [activity] = await booked.db.select().from(schema.activities);
     expect(activity).toMatchObject({
-      kind: 'appointment', status: 'scheduled', leadId: booked.leadId, userId: booked.agentId,
+      kind: 'appointment', status: 'scheduled', leadId: booked.leadId,
       startsAt: new Date(offered!),
     });
     await assertLeaseReleased(booked);
@@ -536,10 +499,8 @@ describe('runAssistant', () => {
     }
   });
 
-  it('offers three distinct start times when agents share the earliest one', async () => {
+  it('offers three distinct start times from the account calendar', async () => {
     const seeded = await seed({ agent: true });
-    // Ten agents free at the same minute would fill a ten-row search with one time.
-    for (let index = 0; index < 9; index++) await addAgent(seeded);
     let offered: OfferedSlot[] = [];
     const model = new MockLanguageModelV4({
       modelId: MODEL_ID,
@@ -555,20 +516,10 @@ describe('runAssistant', () => {
     expect(new Set(offered.map((slot) => slot.starts_at)).size).toBe(3);
   });
 
-  it('counts visits on the day the snap actually books', async () => {
+  it('snaps past the end of the requested day into the next available slot', async () => {
     const booked = await seed({ agent: true, timezone: 'UTC' });
     // Availability ends at 23:00, so a 23:45 request only fits at 00:00 the next day.
     await booked.db.update(schema.agentAvailability).set({ startMinute: 0, endMinute: 1380 });
-    const other = await addAgent(booked, 1380);
-    // Visits on a decoy lead: the booked lead must not already have an appointment.
-    const decoyLeadId = newId();
-    await booked.db.insert(schema.leads).values({
-      id: decoyLeadId, accountId: ACCOUNT, stage: 'new',
-    });
-    // The requested day favours the first agent, the booked day the second one.
-    await addVisit(booked, booked.agentId, '2033-05-11T10:00:00Z', decoyLeadId);
-    await addVisit(booked, booked.agentId, '2033-05-11T12:00:00Z', decoyLeadId);
-    await addVisit(booked, other, '2033-05-10T09:00:00Z', decoyLeadId);
     const model = modelWith(
       toolStep([toolCall('book_appointment', { requested_at: '2033-05-10T23:45' })]),
       textStep('Listo, te espero.'),
@@ -578,7 +529,7 @@ describe('runAssistant', () => {
 
     const [visit] = (await booked.db.select().from(schema.activities))
       .filter((activity) => activity.startsAt.toISOString() === '2033-05-11T00:00:00.000Z');
-    expect(visit).toMatchObject({ userId: other, status: 'scheduled' });
+    expect(visit).toMatchObject({ status: 'scheduled' });
   });
 
   it('compacts the turn that booked a visit', async () => {
@@ -762,20 +713,14 @@ describe('runAssistant', () => {
     const otherLeadId = newId();
     const otherAccount = '018f0000-0000-7000-8000-00000000000b';
     const foreignLeadId = newId();
-    const foreignUserId = newId();
     await injected.db.insert(schema.accounts).values({
-      id: otherAccount, name: 'Other broker', country: 'ES', timezone: 'Europe/Madrid',
+      id: otherAccount, email: 'other-broker@example.test', name: 'Other broker',
+      country: 'ES', timezone: 'Europe/Madrid',
     });
     await injected.db.insert(schema.leads).values([
       { id: otherLeadId, accountId: ACCOUNT, assistantState: 'active' },
       { id: foreignLeadId, accountId: otherAccount, assistantState: 'active' },
     ]);
-    await injected.db.insert(schema.users).values({
-      id: foreignUserId, email: `foreign-${foreignUserId}@example.com`,
-    });
-    await injected.db.insert(schema.memberships).values({
-      accountId: otherAccount, userId: foreignUserId, role: 'agent',
-    });
     const conversationId = newId();
     await injected.db.insert(schema.conversations).values({
       id: conversationId, accountId: ACCOUNT, leadId: injected.leadId, channel: 'email',
@@ -1315,7 +1260,7 @@ describe('runAssistant', () => {
     expect(result).toEqual({ status: 'handed_off' });
     const [activity] = await booking.db.select().from(schema.activities);
     expect(activity).toMatchObject({
-      kind: 'appointment', status: 'scheduled', userId: booking.agentId,
+      kind: 'appointment', status: 'scheduled',
       startsAt: new Date('2030-01-07T17:15:00Z'),
     });
   });
@@ -1362,7 +1307,7 @@ describe('runAssistant', () => {
     expect(result).toEqual({ status: 'handed_off' });
     const [activity] = await booking.db.select().from(schema.activities);
     expect(activity).toMatchObject({
-      kind: 'appointment', status: 'scheduled', userId: booking.agentId,
+      kind: 'appointment', status: 'scheduled',
       startsAt: new Date('2030-01-07T19:15:00Z'),
     });
   });
@@ -1487,7 +1432,8 @@ describe('runAssistant', () => {
   it('never returns another account knowledge note from knowledge_search', async () => {
     const otherAccount = newId();
     await seedData.db.insert(schema.accounts).values({
-      id: otherAccount, name: 'Otro corredor', country: 'MX', timezone: 'America/Mexico_City',
+      id: otherAccount, email: 'otro-corredor@example.test', name: 'Otro corredor',
+      country: 'MX', timezone: 'America/Mexico_City',
     });
     await executeCommand(seedData.db, 'knowledge.upsert', {
       title: 'Mantenimiento ajeno',
@@ -1932,7 +1878,7 @@ describe('runAssistant', () => {
           direction: 'outbound' as const,
           body: `Te contesto yo ${index}`,
           status: 'sent',
-          sentBy: { type: 'user' as const, id: 'broker' },
+          sentBy: { type: 'api_key' as const, id: 'broker' },
           createdAt: new Date(Date.now() - (12 - index) * 60_000),
         })),
       ]);
@@ -2014,7 +1960,7 @@ describe('runAssistant', () => {
       expect(offered.every((slot) => Date.parse(slot.starts_at) >= earliest - 1000)).toBe(true);
     });
 
-    it('offers one returns exactly one slot, with a label and no user_id', async () => {
+    it('offers one returns exactly one slot, with a label', async () => {
       const one = await seed({ agent: true });
       await addHistory(one, [inbound('¿Hay visitas?', new Date(Date.now() - 60_000))]);
       await pinConfig(one, { offers: 'one' });
@@ -2038,7 +1984,7 @@ describe('runAssistant', () => {
       expect(Object.keys(offered[0]!)).toEqual(['label', 'starts_at']);
     });
 
-    it('offers five returns ranges with labels and days, never a user_id', async () => {
+    it('offers five returns ranges with labels and days', async () => {
       const five = await seed({ agent: true });
       await addHistory(five, [inbound('¿Hay visitas?', new Date(Date.now() - 60_000))]);
       await pinConfig(five, { offers: 'five' });
@@ -2063,7 +2009,6 @@ describe('runAssistant', () => {
         expect(range.label).toMatch(/ de \d{2}:\d{2} a \d{2}:\d{2}$/);
         expect(range.day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
       }
-      expect(JSON.stringify(ranges)).not.toContain('user_id');
     });
 
     it('offers five with full-day availability returns 5 ranges on 5 different days', async () => {
@@ -2093,23 +2038,14 @@ describe('runAssistant', () => {
       }
     });
 
-    it('books the requested 17:00 when three agents fill the day (snap sees every slot)', async () => {
+    it('books the requested 17:00 when the day has more than ten slots', async () => {
       const snapped = await seed();
-      const agentIds = Array.from({ length: 3 }, () => newId());
-      await snapped.db.insert(schema.users).values(
-        agentIds.map((id) => ({ id, email: `agent-${id}@example.com` })),
-      );
-      await snapped.db.insert(schema.memberships).values(
-        agentIds.map((userId) => ({ accountId: ACCOUNT, userId, role: 'agent' })),
-      );
       // 09:00–18:00 local, every weekday: 27 slots a day, more than the old cap of ten.
       await snapped.db.insert(schema.agentAvailability).values(
-        agentIds.flatMap((userId) =>
-          Array.from({ length: 7 }, (_, weekday) => ({
-            id: newId(), accountId: ACCOUNT, userId, weekday,
-            startMinute: 540, endMinute: 1080, timezone: 'America/Mexico_City',
-          })),
-        ),
+        Array.from({ length: 7 }, (_, weekday) => ({
+          id: newId(), accountId: ACCOUNT, weekday,
+          startMinute: 540, endMinute: 1080, timezone: 'America/Mexico_City',
+        })),
       );
       await addHistory(snapped, [inbound('¿Puedo visitar el inmueble a las cinco?', new Date(Date.now() - 60_000))]);
       await pinConfig(snapped, {});

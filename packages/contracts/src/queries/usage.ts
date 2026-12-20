@@ -15,6 +15,7 @@ const UsageCounters = {
 
 export const usageSummary = {
   name: 'usage.summary',
+  description: 'Call to review model call counts and token totals by UTC day, provider, model and slot. The date range is inclusive and capped at 90 days; no prompt or reply text is stored.',
   input: z.object({
     from: z.iso.date(),
     to: z.iso.date(),

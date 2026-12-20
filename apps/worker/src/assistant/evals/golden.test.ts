@@ -21,7 +21,7 @@ const LEAD_EMAIL = {
 const LEAD_NAME = { 'es-MX': 'María José', 'es-ES': 'Amalia' } as const;
 const CASE_TZ = { 'es-MX': 'America/Mexico_City', 'es-ES': 'Europe/Madrid' } as const;
 
-/** A slot or range of a find_slots result: labelled, never a user_id. */
+/** A slot or range of a find_slots result: labelled, not tied to a person. */
 type OfferSlot = { label?: string; starts_at: string };
 type FindSlotsPayload = {
   slots?: OfferSlot[];
@@ -70,6 +70,7 @@ async function seed(golden: GoldenCase): Promise<Seed> {
   const leadEmail = LEAD_EMAIL[golden.locale];
   await db.insert(schema.accounts).values({
     id: accountId,
+    email: `golden-${accountId}@example.test`,
     name: golden.locale === 'es-ES' ? 'Varela Cadena S.L.' : 'Ponce Angulo Hermanos',
     country: golden.locale === 'es-ES' ? 'ES' : 'MX',
     timezone: golden.locale === 'es-ES' ? 'Europe/Madrid' : 'America/Mexico_City',
@@ -151,16 +152,13 @@ async function seed(golden: GoldenCase): Promise<Seed> {
   }
 
   if (golden.availability) {
-    const agentId = newId();
-    await db.insert(schema.users).values({ id: agentId, email: `agente-${agentId}@example.com` });
-    await db.insert(schema.memberships).values({ accountId, userId: agentId, role: 'agent' });
     const window = golden.availability === true
       ? { startMinute: 0, endMinute: 1440 }
       : golden.availability;
     await db.insert(schema.agentAvailability).values(
       // find_slots enforces a two-hour notice; every weekday keeps the fixture clock-independent.
       Array.from({ length: 7 }, (_, weekday) => ({
-        id: newId(), accountId, userId: agentId,
+        id: newId(), accountId,
         weekday, ...window, timezone: 'UTC',
       })),
     );

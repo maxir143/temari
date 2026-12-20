@@ -7,6 +7,7 @@ import {
   context,
   freshDb,
   integrationActor,
+  operatorActor,
   phone,
   seedLead,
   userActor,
@@ -46,7 +47,7 @@ function resolve(db: Awaited<ReturnType<typeof freshDb>>, leadId: string) {
 
 describe('lead.opt_out', () => {
   it.each([
-    ['user', userActor],
+    ['operator', operatorActor],
     ['api_key', apiKeyActor],
     ['assistant', assistantActor],
   ] as const)('sets opted_out and clears the intent for %s', async (type, actor) => {

@@ -26,12 +26,12 @@ export type CommandContext = {
   scopes?: Scope[];
 };
 
+export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+
 /** One-time secrets must never be replayed or stored in the idempotency result. */
 const SECRET_OUTPUT_COMMANDS = new Set<CommandName>([
+  'account.create',
   'apikey.issue',
-  'apikey.setup_issue',
-  'apikey.exchange',
-  'auth.otp_verify',
   'connection.create',
   'webhook.create',
 ]);
@@ -117,7 +117,11 @@ async function executeOnce(
   const run = async (tx: Tx): Promise<unknown> => {
     if (idempotency) {
       const [existing] = await tx
-        .select({ command: idempotencyKeys.command, result: idempotencyKeys.result })
+        .select({
+          command: idempotencyKeys.command,
+          result: idempotencyKeys.result,
+          createdAt: idempotencyKeys.createdAt,
+        })
         .from(idempotencyKeys)
         .where(
           and(
@@ -133,10 +137,18 @@ async function executeOnce(
             `Idempotency key ${idempotency.key} was used for ${existing.command}`,
           );
         }
-        if (SECRET_OUTPUT_COMMANDS.has(name)) {
-          throw new CommandError('idempotency_conflict', 'one-time secret cannot be replayed');
+        if (existing.createdAt.getTime() > Date.now() - IDEMPOTENCY_TTL_MS) {
+          if (SECRET_OUTPUT_COMMANDS.has(name)) {
+            throw new CommandError('idempotency_conflict', 'one-time secret cannot be replayed');
+          }
+          return (commands[name].output as { parse(value: unknown): unknown }).parse(existing.result);
         }
-        return (commands[name].output as { parse(value: unknown): unknown }).parse(existing.result);
+        await tx.delete(idempotencyKeys).where(
+          and(
+            eq(idempotencyKeys.accountId, idempotency.accountId),
+            eq(idempotencyKeys.key, idempotency.key),
+          ),
+        );
       }
     }
 
@@ -150,6 +162,7 @@ async function executeOnce(
 
     const output = (commands[name].output as { parse(value: unknown): unknown }).parse(result.output);
     if (idempotency) {
+      // shortcut: idempotency_keys rows are never purged (each MCP write adds one), add a periodic delete of rows older than IDEMPOTENCY_TTL_MS when the table grows
       await tx.insert(idempotencyKeys).values({
         ...idempotency,
         command: name,

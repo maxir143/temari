@@ -17,7 +17,7 @@ E2E_BASE_URL=http://localhost:8080 E2E_API_URL=http://localhost:3100 pnpm e2e  #
 `E2E_API_URL` is the API origin the tests call (webhook signatures, injected commands).
 It defaults to `http://localhost:3100` when unset. External stacks must set **both**
 `E2E_BASE_URL` (panel origin) and `E2E_API_URL` (API origin), since their ports are not
-fixed. The worker must run with `EMAIL_PROVIDER=console` in a compose project named
+fixed. The worker must run with the fake senders in a compose project named
 `temari-e2e` (override with `E2E_COMPOSE_PROJECT`). The exit code of `pnpm e2e` is the
 exit code of `bun test`. The committed flow files (`*.e2e.test.ts`) assert for real
 with `test()`/`expect`, so that exit code is the gate — a nonzero exit fails the run.
@@ -59,7 +59,7 @@ The incrementing suffix keeps repeated step names from clobbering each other.
 Zero edits to `src/`, no commit or push, no tests/build/lint/format while driving. The caller fixes and re-drives; cap at 3 rounds, then report what still fails.
 
 - Use the ports of record — `E2E_BASE_URL` and `E2E_API_URL` when set, otherwise the ports `scripts/e2e.sh` boots; never assume a literal `localhost:3100` (parallel stacks own their ports).
-- OTP comes from the worker log (`EMAIL_PROVIDER=console`), never from the DB or a bypass.
+- Accounts come from `account.create` through the operator API (`OPERATOR_KEY` from env), never from the DB or a bypass.
 - Plan branches before driving. An assertion is the contract: never loosen one to make a run pass — a wrong assertion is a finding.
 - Create data through the UI; insert rows directly only when the UI cannot produce the shape, and never touch a row you did not create.
 - Confirm persistence in the DB, not just the toast. `step()` leaves a screenshot and HTML for every step (success or failure); that plus the DB read is the evidence.
@@ -70,7 +70,7 @@ Triage every failure with exactly one label, backed by evidence:
 - **app bug** — tape shows the app doing the wrong thing, or DB disagrees with UI; caller fixes `src/`.
 - **bad flow** — wrong step: label, order, missing wait, stale-render assert; fix the flow, re-drive that branch.
 - **fixture trap** — data missing/malformed, or found row ≠ made row; fix the seed, re-drive.
-- **environment** — stack down, port mismatch, expired session; fix prep, re-drive.
+- **environment** — stack down, port mismatch, stale stack state; fix prep, re-drive.
 - **unlabeled** — cannot label; report what you ruled out.
 
 Severity floor: blocking and major are bugs; minor, UX, UI, copy, i18n, a11y and perf go to deferred findings.
@@ -81,9 +81,8 @@ Report sections, in order: Scope tested / Passed / Bugs / Unlabeled / Deferred f
 
 1. Add `<flow>.e2e.test.ts` here and import the helpers from `./lib`; `bun test
    apps/panel/e2e` discovers every flow file.
-2. Use `login(view, email)` for authenticated flows; it creates the account if
-   the OTP response asks for one. Use a unique email per run. Log in once per
-   flow file in `beforeAll`; each test seeds its own unique data and starts from
-   the inbox. The public OTP commands allow ten requests and ten verifications
-   per minute per client IP; `login` retries their 429s for up to 70 seconds.
-   The OTP 429 retry in `lib.ts` is fixture prep, not a loosened assertion.
+2. Use `login(view, email)` for panel flows; it creates the account through
+   `account.create` with `OPERATOR_KEY` from the environment (a duplicate email
+   is fine) and stores the email in `localStorage['temari.account']`. Use a
+   unique email per run. Log in once per flow file in `beforeAll`; each test
+   seeds its own unique data and starts from the inbox.

@@ -45,6 +45,7 @@ describe('webhook delivery resource bounds', () => {
     db = await createTestDb();
     await db.insert(schema.accounts).values({
       id: accountId,
+      email: 'bounds@example.test',
       name: 'Bounds',
       country: 'MX',
       timezone: 'America/Mexico_City',

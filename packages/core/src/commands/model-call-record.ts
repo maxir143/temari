@@ -8,8 +8,6 @@ import type { Handler } from '../pipeline.ts';
 export const modelCallRecordHandler: Handler = async (tx, input, ctx) => {
   const parsed = modelCallRecord.input.parse(input);
   if (!ctx.accountId) throw new CommandError('forbidden');
-  // The worker logs calls as { type: 'system' } with an accountId; user-facing callers go through the worker.
-  if (ctx.actor.type === 'user') throw new CommandError('forbidden');
 
   if (parsed.lead_id) {
     const [lead] = await tx

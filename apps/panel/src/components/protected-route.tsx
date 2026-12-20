@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { LogOut, Menu } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link, Navigate, Outlet, useLocation } from 'react-router';
-import { ApiError, query } from '../lib/api';
+import { ApiError, getStoredAccount, query } from '../lib/api';
 import { humanizeEmail } from '../lib/humanize-email';
 import { isDomainPath, navDomains } from '../lib/nav';
 import { cn } from '../lib/utils';
@@ -35,8 +35,8 @@ function NavItems({ label }: { label: string }) {
   );
 }
 
-function AccountActions({ accountName, email }: { accountName: string; email: string | null }) {
-  const { logout, pending } = useLogout();
+function AccountActions({ accountName, email }: { accountName: string; email: string }) {
+  const { logout } = useLogout();
 
   return (
     <div className="ml-auto hidden min-w-0 items-center gap-2 sm:gap-4 xl:flex">
@@ -44,23 +44,18 @@ function AccountActions({ accountName, email }: { accountName: string; email: st
         {accountName}
       </span>
       <span className="hidden h-5 w-px shrink-0 bg-border sm:block" aria-hidden="true" />
-      {email ? (
-        <span className="hidden min-w-0 max-w-48 truncate text-sm font-semibold text-foreground sm:block" title={email}>
-          {humanizeEmail(email)}
-        </span>
-      ) : (
-        <span className="hidden min-w-0 max-w-48 truncate text-sm font-semibold text-foreground sm:block">Mi cuenta</span>
-      )}
+      <span className="hidden min-w-0 max-w-48 truncate text-sm font-semibold text-foreground sm:block" title={email}>
+        {humanizeEmail(email)}
+      </span>
       <Button
         variant="outline"
         size="sm"
         className="shrink-0"
-        aria-label="Cerrar sesión"
-        disabled={pending}
-        onClick={() => void logout()}
+        aria-label="Cambiar cuenta"
+        onClick={logout}
       >
         <LogOut aria-hidden="true" />
-        <span className="hidden sm:inline">Cerrar sesión</span>
+        <span className="hidden sm:inline">Cambiar cuenta</span>
       </Button>
     </div>
   );
@@ -95,7 +90,7 @@ function ErrorShell({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-function Shell({ accountName, email, children }: { accountName: string; email: string | null; children: ReactNode }) {
+function Shell({ accountName, email, children }: { accountName: string; email: string; children: ReactNode }) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   return (
     <div className="flex h-screen flex-col">
@@ -128,7 +123,7 @@ function Shell({ accountName, email, children }: { accountName: string; email: s
   );
 }
 
-export function ProtectedRoute() {
+function ProtectedShell() {
   const { data, isPending, isError, error, refetch } = useQuery({
     queryKey: ['account', 'me'],
     queryFn: () => query('account.me', {}),
@@ -136,13 +131,20 @@ export function ProtectedRoute() {
 
   if (isPending) return <LoadingShell />;
   if (isError) {
-    if (error instanceof ApiError && error.status === 401) return <Navigate to="/login" replace />;
+    if (error instanceof ApiError && error.code === 'account_not_found') {
+      return <Navigate to="/cuenta" replace />;
+    }
     return <ErrorShell onRetry={() => void refetch()} />;
   }
 
   return (
-    <Shell accountName={data.account.name} email={data.user?.email ?? null}>
+    <Shell accountName={data.account.name} email={data.account.email}>
       <Outlet />
     </Shell>
   );
+}
+
+export function ProtectedRoute() {
+  if (!getStoredAccount()) return <Navigate to="/cuenta" replace />;
+  return <ProtectedShell />;
 }

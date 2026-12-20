@@ -87,7 +87,7 @@ export function statusLabel(message: LeadMessage): string | null {
 export function whoLabel(actorType: string | undefined): string | null {
   if (!actorType) return null;
   if (actorType === 'assistant') return 'Asistente';
-  if (actorType === 'user') return 'Usuario';
+  if (actorType === 'operator') return 'Operador';
   if (actorType === 'system' || actorType === 'api_key') return 'Sistema';
   if (actorType === 'integration') return 'Integración';
   return null;

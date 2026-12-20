@@ -2,6 +2,7 @@ import { z } from 'zod';
 
 export const laneList = {
   name: 'lane.list',
+  description: 'Call to inspect circuit breaker state and queued rows on the account\'s outbox lanes. An open lane stops claiming until its probe succeeds; use lane.resume to close it now.',
   input: z.object({}),
   output: z.object({
     items: z.array(z.object({

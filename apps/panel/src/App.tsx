@@ -3,7 +3,7 @@ import { Navigate, Route, Routes, useParams } from 'react-router';
 import { Skeleton } from './components/loading';
 import { ProtectedRoute } from './components/protected-route';
 
-const LoginPage = lazy(() => import('./pages/LoginPage').then((m) => ({ default: m.LoginPage })));
+const CuentaPage = lazy(() => import('./pages/CuentaPage').then((m) => ({ default: m.CuentaPage })));
 const InboxPage = lazy(() => import('./pages/InboxPage').then((m) => ({ default: m.InboxPage })));
 const ChatPage = lazy(() => import('./pages/ChatPage').then((m) => ({ default: m.ChatPage })));
 const ImportPage = lazy(() =>
@@ -83,7 +83,7 @@ function withLoading(element: ReactNode) {
 export function App() {
   return (
     <Routes>
-      <Route path="/login" element={withLoading(<LoginPage />)} />
+      <Route path="/cuenta" element={withLoading(<CuentaPage />)} />
       <Route element={<ProtectedRoute />}>
         <Route path="/" element={<Navigate to="/conversaciones" replace />} />
         <Route path="/conversaciones" element={withLoading(<InboxPage />)}>

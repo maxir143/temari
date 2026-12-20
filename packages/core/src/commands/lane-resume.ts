@@ -6,7 +6,7 @@ import type { Handler } from '../pipeline.ts';
 
 export const laneResumeHandler: Handler = async (tx, input, ctx) => {
   const { lane } = laneResume.input.parse(input);
-  if (!ctx.accountId || (ctx.actor.type !== 'user' && ctx.actor.type !== 'api_key')) {
+  if (!ctx.accountId || (ctx.actor.type !== 'api_key' && ctx.actor.type !== 'operator')) {
     throw new CommandError('forbidden');
   }
 

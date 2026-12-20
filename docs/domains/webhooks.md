@@ -16,7 +16,7 @@ consumers is in [apps/worker/src/WEBHOOKS.md](../../apps/worker/src/WEBHOOKS.md)
 - **A delivery is retried with capped exponential backoff for about 9 hours (up to about 11 hours with jitter) and stops after 20 attempts** — why: TODO(owner).
 - **Delivery is at least once and out of order** — retries on timeouts and non-2xx responses can repeat an id, so consumers dedupe on `webhook-id` and read `time` instead of arrival order.
 - **Non-2xx and timeouts throw and let the outbox retry with capped backoff** — silently dropping a delivery would make the at-least-once promise false.
-- **Internal events are never subscribable** — outbox commands and webhook delivery requests carry secrets or would loop the fan-out back into itself. `temari.auth.otp_requested.v1` is public but carries a code: it is delivered only as an Account-scoped event when that Account's OTP channel is `webhook` and a subscription matches; otherwise the worker logs it.
+- **Internal events are never subscribable** — outbox commands and webhook delivery requests carry secrets or would loop the fan-out back into itself.
 - **The event picker comes from the catalog through `event.list`** — a hand-copied panel list goes stale when a new public event ships.
 - **Caller-supplied URLs are checked at save time and again at fetch time** — DNS and route ownership can change after a subscription is accepted.
 - **One checked address is the address connected to** — a second lookup between validation and connect reopens DNS rebinding.

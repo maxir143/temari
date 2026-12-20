@@ -7,12 +7,12 @@ import { Scope } from '../common.ts';
  */
 export const apikeyList = {
   name: 'apikey.list',
+  description: 'Call to review this account\'s API keys before revoking one. Returns display-safe rows only: the raw key was shown once at issue and cannot be recovered.',
   input: z.object({}),
   output: z.object({
     items: z.array(z.object({
       api_key_id: z.uuid(),
       name: z.string(),
-      kind: z.enum(['permanent', 'setup']),
       prefix: z.string(),
       scopes: z.array(Scope),
       created_at: z.iso.datetime(),

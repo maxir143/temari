@@ -22,7 +22,7 @@ function logLane(event: string, accountId: string | null, lane: string, state: s
   console.log(JSON.stringify({ event, account_id: accountId, lane, state }));
 }
 
-/** Opened alerts owners/admins once per delivery; closed only logs. */
+/** Opened alerts the account email once per delivery; closed only logs. */
 export function createLaneSubscribers({ db, mailer }: {
   db: Db;
   mailer: Mailer;
@@ -41,7 +41,7 @@ export function createLaneSubscribers({ db, mailer }: {
           '',
           `Algunos eventos están en pausa: la cola de ${laneKind(lane)} se ha pausado automáticamente.`,
           'No se pierde ningún dato: los eventos están esperando y se reintentan automáticamente a las ' + probe_at + '.',
-          'Puedes reanudar la cola desde el panel o contactar al administrador de la plataforma.',
+          'Puedes revisar la conversación o contactar al administrador de la plataforma.',
         ].join('\n');
         for (const to of await loadAlertRecipients(db, accountId)) {
           await mailer.send({

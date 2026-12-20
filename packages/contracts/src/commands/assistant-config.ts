@@ -95,6 +95,7 @@ export const OFFERS_MODES = {
 
 export const assistantConfigCreate = {
   name: 'assistant_config.create',
+  description: 'Call to save a new assistant config version when changing its knobs. `replace` deactivates the other versions; `add` keeps the active set and makes the new version active too.',
   input: z.object({
     knobs: AssistantKnobs.optional().default(DEFAULT_ASSISTANT_KNOBS),
     activation: z.enum(['replace', 'add']).default('replace'),
@@ -107,6 +108,7 @@ export const assistantConfigCreate = {
 
 export const assistantConfigOverwrite = {
   name: 'assistant_config.overwrite',
+  description: 'Call to change knobs on one existing config version in place. Omitted knobs keep stored values, and conversations pinned to it cut over to now, reading only later messages plus session memory.',
   input: z.object({
     config_id: z.uuid(),
     knobs: AssistantKnobsPatch.describe(
@@ -123,6 +125,7 @@ export const assistantConfigOverwrite = {
 /** Manual re-pin of one conversation to any version of the account (active or not). */
 export const conversationAssistantRepin = {
   name: 'conversation.assistant_repin',
+  description: 'Call to pin one conversation to any config version of the account, active or not. The pin is set manually and cuts the conversation over to now.',
   input: z.object({
     conversation_id: z.uuid(),
     config_id: z.uuid(),
@@ -135,6 +138,7 @@ export const conversationAssistantRepin = {
 
 export const assistantConfigSetActive = {
   name: 'assistant_config.set_active',
+  description: 'Call to choose which config versions serve new conversations. The given ids replace the whole active set, split evenly round-robin; existing pins are untouched.',
   input: z.object({
     config_ids: z.array(z.uuid()).min(1),
   }),

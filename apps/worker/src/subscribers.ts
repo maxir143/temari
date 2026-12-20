@@ -1,7 +1,6 @@
 import { RetryableError, type ChannelSenders, type MessageChannel } from '@temari/adapters';
 import {
   accountFromSource,
-  authOtpRequestedV1,
   events,
   inboundReceivedV1,
   inboundTransformedV1,
@@ -16,7 +15,6 @@ import {
   claimOutboundDelivery,
   CommandError,
   executeCommand,
-  hasActiveWebhookSubscription,
   loadInboundRecord,
   releaseOutboundClaim,
   type CommandContext,
@@ -72,19 +70,6 @@ export function createSubscribers({
         console.log(
           JSON.stringify({ event: envelope.type, id: envelope.id, subject: envelope.subject }),
         );
-      },
-    ],
-    'temari.auth.otp_requested.v1': [
-      async (envelope) => {
-        const accountId = accountFromSource(envelope.source);
-        if (accountId && await hasActiveWebhookSubscription(db, accountId, envelope.type)) return;
-        const { email, code, expires_at } = authOtpRequestedV1.data.parse(envelope.data);
-        await mailer.send({
-          to: email,
-          subject: 'Tu código de Temari / Your Temari code',
-          text: `Tu código de Temari / Your Temari code: ${code}\nVence / Expires at: ${expires_at}`,
-          idempotencyKey: envelope.id,
-        });
       },
     ],
     'temari.inbound.received.v1': [

@@ -52,24 +52,20 @@ describe('webhook subscriptions', () => {
   beforeEach(async () => {
     db = await createTestDb();
     await db.insert(schema.accounts).values([
-      { id: accountA, name: 'A', country: 'MX', timezone: 'America/Mexico_City' },
-      { id: accountB, name: 'B', country: 'MX', timezone: 'America/Mexico_City' },
+      { id: accountA, email: 'a@example.test', name: 'A', country: 'MX', timezone: 'America/Mexico_City' },
+      { id: accountB, email: 'b@example.test', name: 'B', country: 'MX', timezone: 'America/Mexico_City' },
     ]);
   }, 30_000);
 
-  it('strips webhooks:write from an agent key even when it was stored on the key', async () => {
-    const userId = newId();
-    const rawKey = `tmr_${'agent'.repeat(10)}`;
-    await db.insert(schema.users).values({ id: userId, email: 'agent@example.com' });
-    await db.insert(schema.memberships).values({ accountId: accountA, userId, role: 'agent' });
+  it('forbids a key without webhooks:write', async () => {
+    const rawKey = `tmr_${'reader'.repeat(10)}`;
     await db.insert(schema.apiKeys).values({
       id: newId(),
       accountId: accountA,
-      createdByUserId: userId,
-      name: 'agent',
+      name: 'reader',
       prefix: rawKey.slice(0, 12),
       keyHash: sha256Hex(rawKey),
-      scopes: ['webhooks:write', 'leads:read'],
+      scopes: ['leads:read'],
     });
 
     const auth = await authenticateApiKey(db, rawKey);

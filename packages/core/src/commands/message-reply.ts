@@ -7,7 +7,7 @@ import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { EmittedEvent, Handler } from '../pipeline.ts';
 
-const ACTOR_TYPES = ['user', 'api_key', 'assistant'];
+const ACTOR_TYPES = ['api_key', 'operator', 'assistant'];
 
 export const messageReplyHandler: Handler = async (tx, input, ctx) => {
   const parsed = messageReply.input.parse(input);

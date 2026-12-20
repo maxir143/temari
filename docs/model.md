@@ -7,8 +7,6 @@ Lead, property, project, activity, message and account carry `metadata`, `ref_so
 ```mermaid
 erDiagram
   ACCOUNT["Account"]
-  USER["User"]
-  MEMBERSHIP["Membership"]
   API_KEY["API key"]
   LEAD["Lead"]
   LEAD_CONTACT["Lead contact"]
@@ -39,12 +37,8 @@ erDiagram
   QUARANTINED_INBOUND["Quarantined inbound (platform, no account)"]
   DEAL["Deal"]
   OWNER["Owner"]
-  ACCOUNT ||--o{ MEMBERSHIP : has
-  USER ||--o{ MEMBERSHIP : joins
   ACCOUNT ||--o{ API_KEY : issues
-  USER ||--o{ API_KEY : creates
   ACCOUNT ||--o{ AVAILABILITY : defines
-  USER ||--o{ AVAILABILITY : works
   ACCOUNT ||--o{ LEAD : holds
   LEAD ||--o{ LEAD_CONTACT : has
   LEAD ||--o{ LEAD_INQUIRY : receives
@@ -58,7 +52,6 @@ erDiagram
   ACCOUNT ||--o{ CSV_MAPPING : saves
   LEAD |o--o{ INBOUND_RECORD : "mapped from"
   LEAD ||--o{ ACTIVITY : schedules
-  USER |o--o{ ACTIVITY : assigned
   ACCOUNT ||--o{ PROPERTY : holds
   PROJECT ||--o{ PROPERTY : groups
   ACCOUNT ||--o{ PROJECT : holds
@@ -89,31 +82,31 @@ Every built edge is `command · actor · guard`. Actors follow the handler's `AC
 ### 3.1 Lead stage — [leads](domains/leads.md)
 ```mermaid
 stateDiagram-v2
-    [*] --> new : lead.ingest · user|api_key|system · valid contact
-    new --> contacted : message.delivery · user|api_key|system · first reply reported sent or delivered, not opted out
-    contacted --> appointment : appointment.book · user|api_key|assistant · assistant active if automated, slot free
-    new --> appointment : appointment.book · user|api_key|assistant · assistant active if automated, slot free
-    new --> trash : lead.trash · user|api_key · reason required
-    contacted --> trash : lead.trash · user|api_key · reason required
-    appointment --> trash : lead.trash · user|api_key · reason required
-    trash --> new : lead.reopen · user|api_key · stage was trash
+    [*] --> new : lead.ingest · api_key|operator|system · valid contact
+    new --> contacted : message.delivery · api_key|operator|system · first reply reported sent or delivered, not opted out
+    contacted --> appointment : appointment.book · api_key|operator|assistant · assistant active if automated, within availability and visit capacity
+    new --> appointment : appointment.book · api_key|operator|assistant · assistant active if automated, within availability and visit capacity
+    new --> trash : lead.trash · api_key|operator · reason required
+    contacted --> trash : lead.trash · api_key|operator · reason required
+    appointment --> trash : lead.trash · api_key|operator · reason required
+    trash --> new : lead.reopen · api_key|operator · stage was trash
 ```
 ### 3.1b Activity status — [activities](domains/activities.md)
-`scheduled → done · appointment.outcome · user|api_key · kind appointment, starts_at <= now, outcome held|no_show`; `done` requires an outcome and a `no_show` on a `handoff` lead resumes it to `active` (§3.2). `scheduled → cancelled · appointment.cancel · user|api_key|assistant · kind appointment`.
+`scheduled → done · appointment.outcome · api_key|operator · kind appointment, starts_at <= now, outcome held|no_show`; `done` requires an outcome and a `no_show` on a `handoff` lead resumes it to `active` (§3.2). `scheduled → cancelled · appointment.cancel · api_key|operator|assistant · kind appointment`.
 ### 3.2 Assistant state and opt-out intent — [assistant](domains/assistant.md), [conversations](domains/conversations.md)
 ```mermaid
 stateDiagram-v2
-    active --> handoff : lead.handoff · user|api_key|assistant · not opted_out, not already handoff
-    paused --> handoff : lead.handoff · user|api_key|assistant · not opted_out
-    paused --> active : lead.assistant_resume · user|api_key · not opted_out
-    handoff --> active : lead.assistant_resume · user|api_key · not opted_out
-    handoff --> active : appointment.outcome · user|api_key · no_show
-    active --> opted_out : lead.opt_out · user|api_key|assistant · lead exists
-    paused --> opted_out : lead.opt_out · user|api_key|assistant · lead exists
-    handoff --> opted_out : lead.opt_out · user|api_key|assistant · lead exists
-    opted_out --> active : lead.opt_in · user|api_key · reason required
+    active --> handoff : lead.handoff · api_key|operator|assistant · not opted_out, not already handoff
+    paused --> handoff : lead.handoff · api_key|operator|assistant · not opted_out
+    paused --> active : lead.assistant_resume · api_key|operator · not opted_out
+    handoff --> active : lead.assistant_resume · api_key|operator · not opted_out
+    handoff --> active : appointment.outcome · api_key|operator · no_show
+    active --> opted_out : lead.opt_out · api_key|operator|assistant · lead exists
+    paused --> opted_out : lead.opt_out · api_key|operator|assistant · lead exists
+    handoff --> opted_out : lead.opt_out · api_key|operator|assistant · lead exists
+    opted_out --> active : lead.opt_in · api_key|operator · reason required
 ```
-`paused`: no command sets it yet; it is a legal CHECK value only. The opt-out intent on a [Conversation](glossary.md) is orthogonal to this field: `lead.opt_out · user|api_key|assistant · clears intent, fails queued sends` and `lead.opt_out_resolve · user|api_key · clears intent` set and clear it ([lead-opt-out.ts:24](../packages/core/src/commands/lead-opt-out.ts#L24), [lead-opt-out-resolve.ts:20](../packages/core/src/commands/lead-opt-out-resolve.ts#L20)). A pending intent and a trashed lead blocked assistant sends when sends existed; the column keeps the record either way.
+`lead.opt_in` is the only exit from `opted_out`; `lead.assistant_resume` rejects that state and points to `lead.opt_in`. `paused`: no command sets it yet; it is a legal CHECK value only. The opt-out intent on a [Conversation](glossary.md) is orthogonal to this field: `lead.opt_out · api_key|operator|assistant · clears intent, fails queued sends` and `lead.opt_out_resolve · api_key|operator · clears intent` set and clear it ([lead-opt-out.ts:24](../packages/core/src/commands/lead-opt-out.ts#L24), [lead-opt-out-resolve.ts:20](../packages/core/src/commands/lead-opt-out-resolve.ts#L20)). A pending intent and a trashed lead blocked assistant sends when sends existed; the column keeps the record either way.
 
 ### 3.3 Message status — [conversations](domains/conversations.md)
 An inbound is written `received` (`message.receive`). Every outbound reply is written `queued` (`message.reply`): on `internal` it emits `temari.message.delivery_requested.v1` for the host to send and report, on an external channel the worker's subscriber sends it and reports. `message.delivery` moves the row: `queued → sending → sent → delivered → read`, `failed` reachable from every status and terminal (no `sent` or `delivered` from `failed`), any other backward step refused, and `sending` never resent automatically because the provider may have accepted the message. `message.delivery` on the first `sent` or `delivered` is what moves the lead to `contacted`.
@@ -135,8 +128,8 @@ stateDiagram-v2
     open --> half_open : cooldown elapsed, one probe claimed (batch limit applies)
     half_open --> closed : the recorded probe row done
     half_open --> open : the recorded probe row failed (any error) or ended unknown, cooldown doubles
-    open --> closed : lane.resume · user|api_key · owner/admin
-    half_open --> closed : lane.resume · user|api_key · owner/admin
+    open --> closed : lane.resume · api_key|operator
+    half_open --> closed : lane.resume · api_key|operator
 ```
 ### 3.6 Inbound record — [ingestion](domains/ingestion.md)
 ```mermaid
@@ -146,8 +139,8 @@ stateDiagram-v2
     transformed --> loaded : inbound.load · system · lead.ingest from stored lead
     received --> blocked : inbound.transform · system · error provided, phase recorded
     transformed --> blocked : inbound.load · system · error provided, phase recorded
-    blocked --> received : inbound.replay · user|api_key · transform failed, no live received event
-    blocked --> transformed : inbound.replay · user|api_key · load failed, no live received event
+    blocked --> received : inbound.replay · api_key|operator · transform failed, no live received event
+    blocked --> transformed : inbound.replay · api_key|operator · load failed, no live received event
 ```
 ### 3.6b CSV file — [ingestion](domains/ingestion.md)
 ```mermaid
@@ -160,18 +153,18 @@ stateDiagram-v2
 ### 3.7 Connection
 ```mermaid
 stateDiagram-v2
-    [*] --> active : connection.create · user|api_key · insert only
-    active --> disabled : connection.disable · user|api_key|integration · was active
+    [*] --> active : connection.create · api_key|operator · insert only
+    active --> disabled : connection.disable · api_key|operator|integration · was active
 ```
 `connection.create` inserts `active` and cannot re-enable a disabled row; no command re-enables one today, because no vendor link exists to fill credentials again ([connection-create.ts:22](../packages/core/src/commands/connection-create.ts#L22)). The only sources are `csv` and `api`.
 ### 3.8 Deal stage — planned P1; no table or handler, command names are target labels
 ```mermaid
 stateDiagram-v2
     classDef planned stroke-dasharray: 5 5
-    [*] --> proposal : deal.create · user|api_key · planned P1
-    proposal --> legal : deal.advance · user|api_key · planned P1
-    legal --> win : deal.win · user|api_key · planned P1
-    legal --> lost : deal.lose · user|api_key · reason required, planned P1
+    [*] --> proposal : deal.create · api_key|operator · planned P1
+    proposal --> legal : deal.advance · api_key|operator · planned P1
+    legal --> win : deal.win · api_key|operator · planned P1
+    legal --> lost : deal.lose · api_key|operator · reason required, planned P1
     class proposal,legal,win,lost planned
 ```
 ## 4. Cross-domain invariants
@@ -181,7 +174,7 @@ stateDiagram-v2
 | Side effects only via outbox in the command transaction | Worker owns delivery; no lost or duplicated work (D2) | [pipeline.ts:138](../packages/core/src/pipeline.ts#L138), [outbox.ts](../packages/core/src/outbox.ts) |
 | Every tenant row has `account_id`, access goes through the scoped helper; RLS is the backstop | A missed scope must still fail closed | [scope.ts:14](../packages/core/src/db/scope.ts#L14), [schema.ts](../packages/core/src/db/schema.ts) (`pgPolicy`), [security-pre.sql](../packages/core/src/db/security-pre.sql), [security.sql](../packages/core/src/db/security.sql), [architecture.md:96](architecture.md) |
 | [Lead stage](glossary.md) ≠ [assistant state](glossary.md) (D4) | Funnel progress and automation control change independently | [schema.ts:139](../packages/core/src/db/schema.ts#L139), [stage.ts](../packages/core/src/leads/stage.ts), [leads.md](domains/leads.md) |
-| Opt-out blocks every send until a human runs `lead.opt_in` | Legal exposure in MX and ES; renewed consent needs an actor and a reason | [lead-opt-in.ts](../packages/core/src/commands/lead-opt-in.ts) |
+| Opt-out blocks every send until a caller runs `lead.opt_in`, the only exit from `opted_out` | Legal exposure in MX and ES; renewed consent needs an actor and a reason | [lead-opt-in.ts](../packages/core/src/commands/lead-opt-in.ts) |
 | First contact starts only when the account's [first-contact](glossary.md) setting is `auto` or the lead carries `first_contact: true`; `false` blocks it, and opt-out still wins | Proactive contact is an account choice; answering an inbound the lead started is not | [lead.ts](../packages/contracts/src/commands/lead.ts), [triggers.ts](../apps/worker/src/assistant/triggers.ts), [assistant.md](domains/assistant.md) |
 | One per-lead [assistant run](glossary.md) lease keeps one run in flight per lead | A run spans a model call, so a row lock would block its own commands | [lead-assistant-claim.ts](../packages/core/src/commands/lead-assistant-claim.ts), [assistant.md](domains/assistant.md) |
 | One session per lead (`conversations` unique on account + lead) | The whole conversation is one context; a transport must not split one person across threads | [schema.ts](../packages/core/src/db/schema.ts), [conversation.ts](../packages/core/src/conversations/conversation.ts), [conversations.md](domains/conversations.md) |
@@ -190,7 +183,7 @@ stateDiagram-v2
 | Raw inbound is stored before mapping | A mapper bug must never lose the payload | [inbound-accept.ts](../packages/core/src/commands/inbound-accept.ts), [ingestion.md](domains/ingestion.md) |
 | A paused lane loses nothing — rows wait unclaimed | A vendor outage must not burn attempts or hide work | [outbox.ts](../packages/core/src/outbox.ts), [lanes.ts](../apps/worker/src/lanes.ts), [architecture.md](architecture.md) |
 | Quarantine is the only row without `account_id` | The account is unknown until the body parses; an operator must still see unparseable leads | [ingestion.md](domains/ingestion.md) |
-| An Account's OTP channel is `log` or `webhook`; webhook delivery uses an active `temari.auth.otp_requested.v1` subscription and falls back to log otherwise | A missing subscription must not lock users out, and core ships no email vendor (D7) | [schema.ts](../packages/core/src/db/schema.ts), [auth-otp-request.ts](../packages/core/src/commands/auth-otp-request.ts), [identity.md](domains/identity.md) |
+| Availability and appointments belong to the Account: one calendar, and visit capacity (1–50, default 1) caps overlapping scheduled appointments | A double-booked calendar breaks the promise made to the lead; agent assignment is host business in appointment metadata | [schema.ts](../packages/core/src/db/schema.ts), [availability-set.ts](../packages/core/src/commands/availability-set.ts), [appointment-book.ts](../packages/core/src/commands/appointment-book.ts), [slots.ts](../packages/core/src/assistant/slots.ts) |
 
 ## 5. Planned (not built)
 - Phase 1 — [Deal](glossary.md): no deal table; [Deal stage](glossary.md): target machine in §3.8, no transition config; [Owner](glossary.md): no owner table or property FK. Lead assignment: no assignee field or command on a lead; Activity on a [Deal](glossary.md): activities are lead-only (`lead_id NOT NULL`); Activity `done`/complete outside appointments: CHECK allows `done`, no command sets it. Activity `call` and `notification` kinds: CHECK allows them, only `appointment` is written.

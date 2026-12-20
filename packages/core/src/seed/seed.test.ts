@@ -1,7 +1,6 @@
-import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { executeQuery } from '../queries/pipeline.ts';
-import { createTestDb, schema } from '../testing.ts';
+import { createTestDb } from '../testing.ts';
 import { scenarioEmail, scenarios, seedScenario, type SeedHandle } from './index.ts';
 
 const names = Object.keys(scenarios);
@@ -19,7 +18,7 @@ function values(handle: SeedHandle) {
 
 const read = (handle: SeedHandle) => ({
   accountId: handle.account.accountId,
-  actor: { type: 'user' as const, id: handle.account.userId },
+  actor: { type: 'api_key' as const, id: 'seed-test' },
   correlationId: 'seed-test',
   scopes: ['leads:read' as const, 'properties:read' as const],
 });
@@ -67,14 +66,12 @@ describe('seed scenarios', () => {
     expect(leads.items).toHaveLength(0);
   });
 
-  it('uses the email option for the seeded account and user', async () => {
+  it('uses the email option for the seeded account and returns its key', async () => {
     const db = await createTestDb();
     const email = 'valeria.ortega@inmobiliaria-ejemplo.mx';
     const handle = await seedScenario(db, 'es-empty', { email });
     expect(handle.account.email).toBe(email);
-    const [user] = await db.select({ email: schema.users.email }).from(schema.users)
-      .where(eq(schema.users.id, handle.account.userId));
-    expect(user?.email).toBe(email);
+    expect(handle.account.apiKey).toMatch(/^tmr_/);
   });
 
   it('binds the chat model when model options are given', async () => {

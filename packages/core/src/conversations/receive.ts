@@ -16,7 +16,7 @@ type Result = {
   created: boolean;
 };
 
-const ACTOR_TYPES = ['user', 'api_key', 'system'];
+const ACTOR_TYPES = ['api_key', 'operator', 'system'];
 
 /**
  * An opt-out keyword is an intent, not an opt-out: only a human or the agent may

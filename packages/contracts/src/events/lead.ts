@@ -51,7 +51,7 @@ export const leadOptedOutV1 = {
     lead_id: z.uuid(),
     ref_source: z.string().nullable(),
     ref_id: z.string().nullable(),
-    by: z.enum(['user', 'api_key', 'assistant']),
+    by: z.enum(['api_key', 'operator', 'assistant']),
   }),
 } as const;
 

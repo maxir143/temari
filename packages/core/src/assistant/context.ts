@@ -1,5 +1,5 @@
 import type { Actor, FirstContact, MessageMeta } from '@temari/contracts';
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lt, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, lt, ne, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import {
   accounts, activities, conversationMemories, conversations, leadContacts, leads, messages,
@@ -146,7 +146,7 @@ async function readReplyDedupe(
       or(
         sql`${messages.meta}->>'reply_to_message_id' = ${newestInbound.id}`,
         and(
-          sql`${messages.sentBy}->>'type' in ('user', 'api_key')`,
+          sql`${messages.sentBy}->>'type' in ('api_key', 'operator')`,
           gt(messages.createdAt, newestInbound.createdAt),
         ),
       ),
@@ -214,30 +214,6 @@ export async function withScheduledAppointment<T>(
       .for('update');
     if (!appointment) return undefined;
     return fn(tx, appointment.startsAt);
-  });
-}
-
-/** Scheduled appointments per agent in [from, to), for load-spreading picks. */
-export async function countScheduledVisitsByUser(
-  db: Db,
-  accountId: string,
-  from: Date,
-  to: Date,
-): Promise<Record<string, number>> {
-  return withAccount(db, accountId, async (tx) => {
-    const rows = await tx
-      .select({ userId: activities.userId, visits: sql<number>`count(*)::int` })
-      .from(activities)
-      .where(and(
-        eq(activities.accountId, accountId),
-        eq(activities.kind, 'appointment'),
-        eq(activities.status, 'scheduled'),
-        gte(activities.startsAt, from),
-        lt(activities.startsAt, to),
-        isNotNull(activities.userId),
-      ))
-      .groupBy(activities.userId);
-    return Object.fromEntries(rows.map((row) => [row.userId, row.visits]));
   });
 }
 

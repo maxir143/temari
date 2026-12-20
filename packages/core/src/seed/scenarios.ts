@@ -113,7 +113,7 @@ const esEmpty: Scenario = {
 export const scenarios = { 'mx-broker': mxBroker, 'es-empty': esEmpty } as const;
 export type ScenarioName = keyof typeof scenarios;
 
-/** Login for e2e and dev: request an OTP for this email; the code prints in the worker output. */
+/** Seed account email for e2e and dev: the seed prints this account's email and API key. */
 export const scenarioEmail = (name: string) => `seed-${name}@ejemplo.test`;
 
 export type SeedOptions = {
@@ -141,7 +141,6 @@ export async function seedScenario(db: Db, name: string, options: SeedOptions = 
     faker,
     country: scenario.country,
     accountId: account.accountId,
-    userId: account.userId,
     timezone: scenario.timezone,
   };
   const result = await scenario.run(ctx, account);

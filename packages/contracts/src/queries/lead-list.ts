@@ -22,6 +22,7 @@ export const LeadFields = z.object({
 
 export const leadList = {
   name: 'lead.list',
+  description: 'Call to find leads by stage, assistant state, attention (handoff or opt_out_requested), name or contact. Newest-updated first with the last message; ref_id requires ref_source.',
   input: z.object({
     stage: LeadStage.optional(),
     assistant_state: AssistantState.optional(),

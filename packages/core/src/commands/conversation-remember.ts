@@ -5,7 +5,7 @@ import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { Handler } from '../pipeline.ts';
 
-const ACTOR_TYPES = ['user', 'api_key', 'assistant', 'system'];
+const ACTOR_TYPES = ['api_key', 'operator', 'assistant', 'system'];
 
 /** Appends durable facts to the session. A repeated fragment stores nothing twice. */
 export const conversationRememberHandler: Handler = async (tx, input, ctx) => {

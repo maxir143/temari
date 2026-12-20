@@ -34,10 +34,11 @@ const systemCtx = () => ({
 
 async function seedQueuedWhatsappReply(
   db: Db,
-  actor: 'user' | 'assistant' = 'user',
+  actor: 'api_key' | 'assistant' = 'api_key',
 ): Promise<{ messageId: string; connectionId: string }> {
   await db.insert(schema.accounts).values({
     id: accountId,
+    email: 'test-broker@example.test',
     name: 'Test broker',
     country: 'MX',
     timezone: 'America/Mexico_City',
@@ -151,7 +152,7 @@ describe('outbound channel delivery', () => {
   it('does not call the sender when the lead opted out after the reply queued', async () => {
     const { messageId } = await seedQueuedWhatsappReply(db);
     await executeCommand(db, 'lead.opt_out', { lead_id: (await db.select().from(schema.leads))[0]!.id },
-      { ...systemCtx(), actor: { type: 'user', id: 'test_user' } });
+      { ...systemCtx(), actor: { type: 'api_key', id: 'test_user' } });
     const sent: SentMessage[] = [];
     const subscribers = createSubscribers({
       db,

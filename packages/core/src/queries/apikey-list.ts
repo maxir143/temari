@@ -11,7 +11,6 @@ export const apikeyListHandler: QueryHandler = async (tx, input, ctx) => {
     .select({
       id: apiKeys.id,
       name: apiKeys.name,
-      kind: apiKeys.kind,
       prefix: apiKeys.prefix,
       scopes: apiKeys.scopes,
       createdAt: apiKeys.createdAt,
@@ -26,7 +25,6 @@ export const apikeyListHandler: QueryHandler = async (tx, input, ctx) => {
     items: rows.map((row) => ({
       api_key_id: row.id,
       name: row.name,
-      kind: row.kind,
       prefix: row.prefix,
       scopes: row.scopes.filter((scope): scope is Scope => typeof scope === 'string'),
       created_at: row.createdAt.toISOString(),

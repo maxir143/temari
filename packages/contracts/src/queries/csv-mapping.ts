@@ -3,6 +3,7 @@ import { CsvTarget, csvMapping } from '../commands/csv.ts';
 
 export const csvMappingList = {
   name: 'csv_mapping.list',
+  description: 'Call to find a saved CSV mapping before testing or loading a file. Pass target to narrow the list; templates come back ordered by name.',
   input: z.object({ target: CsvTarget.optional() }),
   output: z.object({
     items: z.array(z.object({
