@@ -260,7 +260,7 @@ describe('assistant triggers', () => {
     }
 
     expect(await db.select().from(schema.messages)).toHaveLength(1);
-    expect(await db.select().from(schema.modelCalls)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
   });
 
   it.each(['handoff', 'paused', 'opted_out'])('stays silent for a %s lead', async (state) => {
@@ -314,7 +314,25 @@ describe('assistant triggers', () => {
     await firstContact(db)?.(ingested(leadId, 'csv'));
 
     expect(await db.select().from(schema.messages)).toEqual([]);
-    expect(await db.select().from(schema.modelCalls)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
+  });
+
+  it('schedules nothing on first contact when the opener knob is lead', async () => {
+    const leadId = await seedNewLead(db);
+    await executeCommand(db, 'assistant_config.create', {
+      knobs: { ...DEFAULT_ASSISTANT_KNOBS, opener: 'lead' },
+    }, {
+      accountId: ACCOUNT,
+      actor: { type: 'api_key', id: 'test' },
+      scopes: ['connections:write'],
+      correlationId: 'opener_lead',
+    });
+
+    await firstContact(db)?.(ingested(leadId));
+
+    expect(await db.select().from(schema.messages)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
+    expect(await dueRows(db)).toEqual([]);
   });
 
   it('does not make first contact for a lead whose assistant is not active', async () => {
@@ -322,7 +340,7 @@ describe('assistant triggers', () => {
     await firstContact(db)?.(ingested(leadId));
 
     expect(await db.select().from(schema.messages)).toEqual([]);
-    expect(await db.select().from(schema.modelCalls)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
   });
 
   it('skips first contact without throwing when the account has no chat model', async () => {
@@ -337,7 +355,7 @@ describe('assistant triggers', () => {
     }
 
     expect(await db.select().from(schema.messages)).toEqual([]);
-    expect(await db.select().from(schema.modelCalls)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
   });
 
   it('produces only one first message when the ingested event is delivered twice', async () => {
@@ -476,7 +494,7 @@ describe('assistant triggers', () => {
     expect(rows[0]!.availableAt.toISOString()).toBe('2026-12-19T15:00:00.000Z');
   });
 
-  it('runs a due follow-up, logs reply.v8 and schedules step 1 with the new message id', async () => {
+  it('runs a due follow-up, logs reply.v12 and schedules step 1 with the new message id', async () => {
     vi.setSystemTime(TEN_AM_MX());
     try {
       const seeded = await seedAwaitingFollowUp(db);
@@ -509,10 +527,12 @@ describe('assistant triggers', () => {
         body: '¿Sigue en pie tu búsqueda de departamento?', status: 'sent',
       });
       expect(system).toContain('Este turno es un seguimiento: el lead no respondió tu último mensaje.');
-      const [call] = await db.select().from(schema.modelCalls);
-      expect(call).toMatchObject({
-        purpose: 'follow_up', promptVersion: 'reply.v8', outcome: 'ok',
-      });
+      expect(system).toContain('asistente virtual de Test broker');
+      expect(system).not.toContain('asistente virtual de Temari');
+      expect(system).not.toContain('para el corredor');
+      expect(system).not.toMatch(/Reglamento|art\. 50|\bUE\b/i);
+      const [usage] = await db.select().from(schema.tokenUsage);
+      expect(usage).toMatchObject({ accountId: ACCOUNT, inputTokens: 10, outputTokens: 6 });
       const rows = await dueRows(db);
       expect(rows).toHaveLength(1);
       expect(rows[0]!.availableAt.toISOString()).toBe('2026-12-20T16:00:00.000Z');
@@ -540,7 +560,7 @@ describe('assistant triggers', () => {
       purpose: 'follow_up', step: 0, silenceFrom: SILENCE_FROM, afterMessageId: seeded.replyId,
     }));
 
-    expect(await db.select().from(schema.modelCalls)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
     expect((await db.select().from(schema.messages))
       .filter((message) => message.direction === 'outbound')).toHaveLength(1);
     expect(await dueRows(db)).toEqual([]);
@@ -559,7 +579,7 @@ describe('assistant triggers', () => {
       purpose: 'follow_up', step: 0, silenceFrom: SILENCE_FROM, afterMessageId: seeded.replyId,
     }));
 
-    expect(await db.select().from(schema.modelCalls)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
     expect((await db.select().from(schema.messages))
       .filter((message) => message.direction === 'outbound')).toHaveLength(2);
     expect(await dueRows(db)).toEqual([]);
@@ -593,7 +613,7 @@ describe('assistant triggers', () => {
     expect(handoff?.envelope.data).toMatchObject({ reason: 'no reply' });
     const [lead] = await db.select().from(schema.leads);
     expect(lead?.assistantState).toBe('handoff');
-    expect(await db.select().from(schema.modelCalls)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
   });
 
   it('does not hand off at the handoff step when the chain is stale', async () => {
@@ -648,7 +668,7 @@ describe('assistant triggers', () => {
     const outbound = (await db.select().from(schema.messages))
       .filter((message) => message.direction === 'outbound');
     expect(outbound).toHaveLength(1);
-    expect(await db.select().from(schema.modelCalls)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
     const rows = await dueRows(db);
     expect(rows).toHaveLength(1);
     expect(rows[0]!.envelope.data).toMatchObject({
@@ -701,7 +721,7 @@ describe('assistant triggers', () => {
       log.mockRestore();
     }
 
-    expect(await db.select().from(schema.modelCalls)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
     expect((await db.select().from(schema.messages))
       .filter((message) => message.direction === 'outbound')).toHaveLength(1);
     const rows = await dueRows(db);
@@ -894,7 +914,7 @@ describe('visit reminders', () => {
       status: 'sent',
       sentBy: { type: 'assistant', id: 'assistant' },
     });
-    expect(await db.select().from(schema.modelCalls)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
   });
 
   it('does not send a reminder for a cancelled visit', async () => {
@@ -942,7 +962,7 @@ describe('visit reminders', () => {
     }));
 
     expect(await outboundMessages(db)).toHaveLength(1);
-    expect(await db.select().from(schema.modelCalls)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
   });
 
   it('withholds a visit reminder when reply_until has passed', async () => {
@@ -1122,9 +1142,9 @@ describe('rebook offer', () => {
       timeZone: 'America/Mexico_City',
     }).format(startsAt);
     expect(system).toContain(`Este turno es una reagenda: el lead no llegó a la visita del ${visit}.`);
-    const calls = await db.select().from(schema.modelCalls);
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ purpose: 'rebook', promptVersion: 'reply.v8', outcome: 'ok' });
+    const usage = await db.select().from(schema.tokenUsage);
+    expect(usage).toHaveLength(1);
+    expect(usage[0]).toMatchObject({ accountId: ACCOUNT, inputTokens: 10, outputTokens: 6 });
     const followUps = (await dueRows(db))
       .filter((row) => (row.envelope.data as { purpose: string }).purpose === 'follow_up');
     expect(followUps).toHaveLength(1);
@@ -1144,7 +1164,7 @@ describe('rebook offer', () => {
       await completedSubscriber(db, () => at)?.(event);
     });
 
-    expect(await db.select().from(schema.modelCalls)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
     expect(await outboundMessages(db)).toEqual([]);
   });
 
@@ -1157,7 +1177,7 @@ describe('rebook offer', () => {
       await completedSubscriber(db, () => at)?.(event);
     });
 
-    expect(await db.select().from(schema.modelCalls)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
     expect(await outboundMessages(db)).toEqual([]);
     const [lead] = await db.select().from(schema.leads);
     expect(lead?.assistantState).toBe('paused');
@@ -1174,7 +1194,7 @@ describe('rebook offer', () => {
       await completedSubscriber(db, () => quietAt)?.(event);
     });
 
-    expect(await db.select().from(schema.modelCalls)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
     expect(await outboundMessages(db)).toEqual([]);
     const scheduled = await dueRows(db);
     expect(scheduled).toHaveLength(1);
@@ -1194,9 +1214,9 @@ describe('rebook offer', () => {
     const outbound = await outboundMessages(db);
     expect(outbound).toHaveLength(1);
     expect(outbound[0]).toMatchObject({ status: 'sent' });
-    const calls = await db.select().from(schema.modelCalls);
-    expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ purpose: 'rebook', outcome: 'ok' });
+    const usage = await db.select().from(schema.tokenUsage);
+    expect(usage).toHaveLength(1);
+    expect(usage[0]).toMatchObject({ accountId: ACCOUNT, inputTokens: 10, outputTokens: 6 });
   });
 
   it('skips without throwing when the account has no chat model', async () => {
@@ -1216,7 +1236,7 @@ describe('rebook offer', () => {
     }
 
     expect(await outboundMessages(db)).toEqual([]);
-    expect(await db.select().from(schema.modelCalls)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
     expect(await dueRows(db)).toEqual([]);
   });
 });

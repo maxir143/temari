@@ -11,7 +11,11 @@
   "dependencies": {
     "@ai-sdk/anthropic": "4.0.115",
     "@ai-sdk/openai": "4.0.127",
+    "@langfuse/otel": "6.2.0",
+    "@langfuse/tracing": "6.2.0",
+    "@langfuse/vercel-ai-sdk": "6.2.0",
     "@modelcontextprotocol/sdk": "1.32.2",
+    "@opentelemetry/sdk-trace-node": "2.12.2",
     "@temari/adapters": "workspace:*",
     "@temari/contracts": "workspace:*",
     "@temari/core": "workspace:*",

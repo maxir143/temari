@@ -41,6 +41,55 @@ async function channelsOf(db: Db, conversationId: string) {
   };
 }
 
+describe('message.receive lead stage', () => {
+  it('stores an inbound on a discarded lead and emits message.received', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await db.update(leads).set({ stage: 'discarded' }).where(eq(leads.id, leadId));
+
+    const received = await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Sigo interesado en otra opción', channel: 'internal' },
+      context(accountA, userActor),
+    ) as { message_id: string; conversation_id: string };
+
+    const stored = await db.select().from(messages);
+    expect(stored).toHaveLength(1);
+    expect(stored[0]).toMatchObject({
+      id: received.message_id,
+      direction: 'inbound',
+      body: 'Sigo interesado en otra opción',
+    });
+    const receivedEvents = await db.select().from(outbox)
+      .where(eq(outbox.type, 'temari.message.received.v1'));
+    expect(receivedEvents).toHaveLength(1);
+    expect(receivedEvents[0]?.envelope).toMatchObject({
+      subject: `lead/${leadId}`,
+      data: {
+        lead_id: leadId,
+        conversation_id: received.conversation_id,
+        message_id: received.message_id,
+      },
+    });
+  });
+
+  it('still refuses an inbound on a trashed lead', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await db.update(leads).set({ stage: 'trash' }).where(eq(leads.id, leadId));
+
+    await expect(executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', channel: 'internal' },
+      context(accountA, userActor),
+    )).rejects.toMatchObject({ code: 'invalid_input', message: 'lead is trashed' });
+    expect(await db.select().from(messages)).toEqual([]);
+    expect(await db.select().from(outbox)).toEqual([]);
+  });
+});
+
 describe('message.receive channel', () => {
   it('stores each message with its own channel and keeps the first-seen one on the session', async () => {
     const db = await freshDb();

@@ -6,8 +6,11 @@ import {
   type AssistantGoal,
   type AssistantTone,
   type FollowUpPreset,
+  type HandoffMessageMode,
   type HandoffTrigger,
+  type OfferScope,
   type OffersMode,
+  type Opener,
   type PacePreset,
   type RequiredField,
   type SchedulingPreset,
@@ -68,6 +71,22 @@ export const requiredFieldLabels: Record<RequiredField, string> = {
 export const handoffLabels: Record<HandoffTrigger, string> = {
   price_negotiation: 'Negocia el precio',
   financing: 'Pregunta por financiamiento',
+};
+
+export const handoffMessageModeLabels: Record<HandoffMessageMode, string> = {
+  off: 'Sin mensaje',
+  budget: 'Al agotar el límite de respuestas',
+  always: 'En cada derivación',
+};
+
+export const openerLabels: Record<Opener, string> = {
+  assistant: 'El asistente saluda primero',
+  lead: 'Esperar el primer mensaje del lead',
+};
+
+export const offerScopeLabels: Record<OfferScope, string> = {
+  inventory: 'Ofrecer otros inmuebles del inventario',
+  listing: 'Solo el inmueble del contexto',
 };
 
 export const pacePresetLabels: Record<PacePreset, string> = {

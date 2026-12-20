@@ -266,4 +266,49 @@ describe('lead.ingest', () => {
     }, context(accountA))).rejects.toMatchObject({ code: 'invalid_input' });
     expect(await db.select().from(leads)).toEqual([]);
   });
+
+  it('stores host context on ingest and leaves it null when absent', async () => {
+    const withContext = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      context: '  Depto Reforma, 2 recámaras, 3.2 MDP  ',
+    }, context(accountA)) as { lead_id: string; created: boolean };
+    const withoutContext = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 2222 3333' }],
+      source: 'api',
+    }, context(accountA)) as { lead_id: string; created: boolean };
+
+    const rows = await db.select({ id: leads.id, context: leads.context }).from(leads);
+    expect(rows.find((row) => row.id === withContext.lead_id)?.context)
+      .toBe('Depto Reforma, 2 recámaras, 3.2 MDP');
+    expect(rows.find((row) => row.id === withoutContext.lead_id)?.context).toBeNull();
+  });
+
+  it('replaces context on reinquiry, keeps it when omitted and never puts it in public events', async () => {
+    const first = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      context: 'Depto A, 3 MDP',
+    }, context(accountA)) as { lead_id: string; created: boolean };
+
+    const replaced = await ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      context: 'Depto B, 4 MDP',
+    });
+    expect(replaced.events[0]).toMatchObject({ type: 'temari.lead.reinquired.v1' });
+    expect(replaced.events[0]!.data).not.toHaveProperty('context');
+    const changed = await db.select({ context: leads.context }).from(leads)
+      .where(eq(leads.id, first.lead_id));
+    expect(changed[0]?.context).toBe('Depto B, 4 MDP');
+
+    const kept = await ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+    });
+    expect(kept.events[0]!.data).not.toHaveProperty('context');
+    const unchanged = await db.select({ context: leads.context }).from(leads)
+      .where(eq(leads.id, first.lead_id));
+    expect(unchanged[0]?.context).toBe('Depto B, 4 MDP');
+  });
 });

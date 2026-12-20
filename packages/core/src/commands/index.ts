@@ -35,6 +35,7 @@ import { leadOptInHandler } from './lead-opt-in.ts';
 import { leadOptOutHandler } from './lead-opt-out.ts';
 import { leadOptOutResolveHandler } from './lead-opt-out-resolve.ts';
 import { leadIngestHandler } from './lead-ingest.ts';
+import { leadDiscardHandler } from './lead-discard.ts';
 import { leadReopenHandler } from './lead-reopen.ts';
 import { leadTrashHandler } from './lead-trash.ts';
 import { leadAssistantClaimHandler } from './lead-assistant-claim.ts';
@@ -48,7 +49,7 @@ import { conversationRememberHandler } from './conversation-remember.ts';
 import { messageDeliveryHandler } from './message-delivery.ts';
 import { messageReceiveHandler } from './message-receive.ts';
 import { messageReplyHandler } from './message-reply.ts';
-import { modelCallRecordHandler } from './model-call-record.ts';
+import { tokenUsageRecordHandler } from './token-usage-record.ts';
 import { modelSlotClearHandler } from './model-slot-clear.ts';
 import { modelSlotSetHandler } from './model-slot-set.ts';
 import { projectUpsertHandler } from './project-upsert.ts';
@@ -128,6 +129,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'csv.transform_preview': csvTransformPreviewHandler,
     'csv_file.settle': csvFileSettleHandler,
     'lead.trash': leadTrashHandler,
+    'lead.discard': leadDiscardHandler,
     'lead.reopen': leadReopenHandler,
     'lead.opt_out': leadOptOutHandler,
     'lead.opt_in': leadOptInHandler,
@@ -143,7 +145,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'lead.assistant_release': leadAssistantReleaseHandler,
     'lead.handoff': leadHandoffHandler,
     'lead.assistant_resume': leadAssistantResumeHandler,
-    'model_call.record': modelCallRecordHandler,
+    'token_usage.record': tokenUsageRecordHandler,
     'connection.create': connectionCreateHandler,
     'connection.disable': connectionDisableHandler,
     'inbound.accept': inboundAcceptHandler,

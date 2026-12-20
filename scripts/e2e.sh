@@ -40,6 +40,8 @@ source ./.env
 export WEBHOOK_ALLOW_PRIVATE=
 # The e2e stack has no vendor clients: the fake senders are the transport under test.
 export MESSAGE_SENDERS_FAKE=1
+# The e2e stack runs over http with fake senders, which production guards refuse.
+export NODE_ENV=test
 # Dev mail is printed by the worker; tests read the code from its log.
 # The API origin used by the tests; callers with a tunnel or shifted ports can override.
 export E2E_API_URL="${E2E_API_URL:-http://localhost:3100}"

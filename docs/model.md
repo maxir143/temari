@@ -31,7 +31,7 @@ erDiagram
   MCP_SERVER["Host MCP server"]
   ACCOUNT_SECRET["Account secret"]
   MODEL_SLOT["Model slot"]
-  MODEL_CALL["Model call"]
+  TOKEN_USAGE["Token usage"]
   ASSISTANT_CONFIG["Assistant config"]
   OUTBOX_EVENT["Outbox event"]
   OUTBOX_LANE["Outbox lane"]
@@ -73,8 +73,7 @@ erDiagram
   ACCOUNT ||--o{ ACCOUNT_SECRET : stores
   ACCOUNT_SECRET ||--o{ MODEL_SLOT : backs
   ACCOUNT ||--o{ MODEL_SLOT : configures
-  ACCOUNT ||--o{ MODEL_CALL : logs
-  LEAD |o--o{ MODEL_CALL : attributed_to
+  ACCOUNT ||--o{ TOKEN_USAGE : tracks
   ACCOUNT ||--o{ ASSISTANT_CONFIG : versions
   ASSISTANT_CONFIG |o--o{ CONVERSATION : "pins (round-robin)"
   ACCOUNT |o--o{ OUTBOX_EVENT : queues
@@ -96,7 +95,11 @@ stateDiagram-v2
     new --> trash : lead.trash · user|api_key · reason required
     contacted --> trash : lead.trash · user|api_key · reason required
     appointment --> trash : lead.trash · user|api_key · reason required
+    new --> discarded : lead.discard · assistant|user|api_key · reason required
+    contacted --> discarded : lead.discard · assistant|user|api_key · reason required
+    appointment --> discarded : lead.discard · assistant|user|api_key · reason required
     trash --> new : lead.reopen · user|api_key · stage was trash
+    discarded --> new : lead.reopen · user|api_key · stage was discarded
 ```
 ### 3.1b Activity status — [activities](domains/activities.md)
 `scheduled → done · appointment.outcome · user|api_key · kind appointment, starts_at <= now, outcome held|no_show`; `done` requires an outcome and a `no_show` on a `handoff` lead resumes it to `active` (§3.2). `scheduled → cancelled · appointment.cancel · user|api_key|assistant · kind appointment`.
@@ -113,8 +116,7 @@ stateDiagram-v2
     handoff --> opted_out : lead.opt_out · user|api_key|assistant · lead exists
     opted_out --> active : lead.opt_in · user|api_key · reason required
 ```
-`paused`: no command sets it yet; it is a legal CHECK value only. The opt-out intent on a [Conversation](glossary.md) is orthogonal to this field: `lead.opt_out · user|api_key|assistant · clears intent, fails queued sends` and `lead.opt_out_resolve · user|api_key · clears intent` set and clear it ([lead-opt-out.ts:24](../packages/core/src/commands/lead-opt-out.ts#L24), [lead-opt-out-resolve.ts:20](../packages/core/src/commands/lead-opt-out-resolve.ts#L20)). A pending intent and a trashed lead blocked assistant sends when sends existed; the column keeps the record either way.
-
+`paused`: no command sets it yet; it is a legal CHECK value only. The opt-out intent on a [Conversation](glossary.md) is orthogonal to this field: `lead.opt_out · user|api_key|assistant · clears intent, fails queued sends` and `lead.opt_out_resolve · user|api_key · clears intent` set and clear it ([lead-opt-out.ts:24](../packages/core/src/commands/lead-opt-out.ts#L24), [lead-opt-out-resolve.ts:20](../packages/core/src/commands/lead-opt-out-resolve.ts#L20)). A pending intent and a trashed or discarded lead blocked assistant sends when sends existed; the column keeps the record either way.
 ### 3.3 Message status — [conversations](domains/conversations.md)
 The owned channel writes two states only: `received` for an inbound (`message.receive`) and `sent` for a reply (`message.reply`), because it delivers on write. An external channel's reply is written `queued` and then moved by `message.delivery`: `queued → sending → sent → delivered → read`, `failed` reachable from every status and terminal (no `sent` or `delivered` from `failed`), any other backward step refused, and `sending` never resent automatically because the provider may have accepted the message. `message.delivery` on the first `sent` or `delivered` is what moves the lead to `contacted` for an external channel.
 ### 3.4 Outbox event — [architecture](architecture.md)
@@ -157,7 +159,6 @@ stateDiagram-v2
     loading --> partial : csv_file.settle · some loaded, some failed
     loading --> failed : csv_file.settle · every row failed
 ```
-
 ### 3.7 Connection
 ```mermaid
 stateDiagram-v2
@@ -186,7 +187,7 @@ stateDiagram-v2
 | Opt-out blocks every send until a human runs `lead.opt_in` | Legal exposure in MX and ES; renewed consent needs an actor and a reason | [lead-opt-in.ts](../packages/core/src/commands/lead-opt-in.ts) |
 | One per-lead [assistant run](glossary.md) lease keeps one run in flight per lead | A run spans a model call, so a row lock would block its own commands | [lead-assistant-claim.ts](../packages/core/src/commands/lead-assistant-claim.ts), [assistant.md](domains/assistant.md) |
 | One session per lead (`conversations` unique on account + lead) | The whole conversation is one context; a transport must not split one person across threads | [schema.ts](../packages/core/src/db/schema.ts), [conversation.ts](../packages/core/src/conversations/conversation.ts), [conversations.md](domains/conversations.md) |
-| A send is refused for an opted-out lead, and for a trashed lead or an open opt-out intent when the actor is the assistant | Legal exposure and a runaway loop must fail before a message is stored | [message-reply.ts](../packages/core/src/commands/message-reply.ts), [leads.md](domains/leads.md) |
+| A send is refused for an opted-out lead, and for a trashed or discarded lead or an open opt-out intent when the actor is the assistant | Legal exposure and a runaway loop must fail before a message is stored | [message-reply.ts](../packages/core/src/commands/message-reply.ts), [leads.md](domains/leads.md) |
 | Session memory holds fragments, never chat text or model output | A fragment is what the next run may read; a lead's words stay in the session | [conversation-remember.ts](../packages/core/src/commands/conversation-remember.ts), [memory.md](domains/memory.md) |
 | Raw inbound is stored before mapping | A mapper bug must never lose the payload | [inbound-accept.ts](../packages/core/src/commands/inbound-accept.ts), [ingestion.md](domains/ingestion.md) |
 | A paused lane loses nothing — rows wait unclaimed | A vendor outage must not burn attempts or hide work | [outbox.ts](../packages/core/src/outbox.ts), [lanes.ts](../apps/worker/src/lanes.ts), [architecture.md](architecture.md) |

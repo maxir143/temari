@@ -33,6 +33,7 @@ export type AssistantContext = {
     stage: string;
     assistantState: string;
     qualification: Record<string, unknown>;
+    context: string | null;
   };
   contacts: AssistantContact[];
   conversations: AssistantConversation[];
@@ -42,6 +43,10 @@ export type AssistantContext = {
   storedMessageCount: number;
   /** Compacted durable facts, oldest first. Empty until the first turn is compacted. */
   memory: string[];
+  /** Any stored non-failed assistant outbound message on the whole lead thread. */
+  greeted: boolean;
+  /** Direction of the first stored message on the whole thread; null before any. */
+  startedBy: 'assistant' | 'lead' | null;
 };
 
 /** Counts real replies, not the display slice returned to build the prompt. */
@@ -297,6 +302,7 @@ async function readContext(
       stage: leads.stage,
       assistantState: leads.assistantState,
       attributes: leads.attributes,
+      context: leads.context,
     })
     .from(leads)
     .where(and(eq(leads.id, leadId), eq(leads.accountId, accountId)))
@@ -337,6 +343,8 @@ async function readContext(
   let messagesForLead: AssistantMessage[] = [];
   let memory: string[] = [];
   let storedMessageCount = 0;
+  let greeted = false;
+  let startedBy: 'assistant' | 'lead' | null = null;
   if (conversationIds.length > 0) {
     const recent = await tx
       .select({
@@ -371,6 +379,31 @@ async function readContext(
       ));
     storedMessageCount = stored?.count ?? 0;
 
+    const [firstMessage] = await tx
+      .select({ direction: messages.direction })
+      .from(messages)
+      .where(and(
+        eq(messages.accountId, accountId),
+        inArray(messages.conversationId, conversationIds),
+      ))
+      .orderBy(asc(messages.createdAt), asc(messages.id))
+      .limit(1);
+    startedBy = firstMessage?.direction === 'inbound'
+      ? 'lead'
+      : firstMessage?.direction === 'outbound' ? 'assistant' : null;
+    const [assistantOutbound] = await tx
+      .select({ id: messages.id })
+      .from(messages)
+      .where(and(
+        eq(messages.accountId, accountId),
+        inArray(messages.conversationId, conversationIds),
+        eq(messages.direction, 'outbound'),
+        ne(messages.status, 'failed'),
+        sql`${messages.sentBy}->>'type' = 'assistant'`,
+      ))
+      .limit(1);
+    greeted = assistantOutbound !== undefined;
+
     const fragments = await tx
       .select({ text: conversationMemories.text })
       .from(conversationMemories)
@@ -391,11 +424,14 @@ async function readContext(
       stage: lead.stage,
       assistantState: lead.assistantState,
       qualification: asRecord(asRecord(lead.attributes).qualification),
+      context: lead.context,
     },
     contacts,
     conversations: conversationsForLead,
     messages: messagesForLead,
     storedMessageCount,
     memory,
+    greeted,
+    startedBy,
   };
 }

@@ -9,10 +9,11 @@ export type Stage = z.infer<typeof LeadStage>;
 
 /** One table for send, book, trash and reopen: copied rules drift (docs/heuristics.md). */
 const TRANSITIONS: Record<Stage, readonly Stage[]> = {
-  new: ['contacted', 'appointment', 'trash'],
-  contacted: ['appointment', 'trash'],
-  appointment: ['trash'],
+  new: ['contacted', 'appointment', 'trash', 'discarded'],
+  contacted: ['appointment', 'trash', 'discarded'],
+  appointment: ['trash', 'discarded'],
   trash: ['new'],
+  discarded: ['new'],
 };
 
 /** Applies a stage move and emits the funnel event inside the caller's transaction. */

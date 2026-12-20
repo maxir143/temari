@@ -81,6 +81,16 @@ describe('contracts', () => {
     expect(leadIngest.input.safeParse({ contacts: [], source: 'api' }).success).toBe(false);
   });
 
+  it('bounds and trims lead.ingest context to 1..4000 characters', () => {
+    const base = { contacts: [{ kind: 'phone', value: '570310133' }], source: 'api' };
+    const parsed = leadIngest.input.parse({ ...base, context: '  Depto Reforma, 3.2 MDP  ' });
+    expect(parsed.context).toBe('Depto Reforma, 3.2 MDP');
+    expect(leadIngest.input.safeParse({ ...base, context: 'x'.repeat(4000) }).success).toBe(true);
+    for (const context of ['', '   ', 'x'.repeat(4001)]) {
+      expect(leadIngest.input.safeParse({ ...base, context }).success).toBe(false);
+    }
+  });
+
   it('accepts lead.ingest with a labeled phone and email', () => {
     expect(
       leadIngest.input.safeParse({

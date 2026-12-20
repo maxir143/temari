@@ -7,6 +7,7 @@ import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import {
   pgPolicy,
   pgRole,
+  bigint,
   boolean,
   check,
   date,
@@ -58,6 +59,10 @@ export const assistantConfigs = pgTable('assistant_configs', {
   scheduling: text('scheduling').notNull(),
   offers: text('offers').notNull(),
   followUp: text('follow_up').notNull().default('standard'),
+  handoffMessageMode: text('handoff_message_mode').notNull().default('off'),
+  handoffMessage: text('handoff_message'),
+  opener: text('opener').notNull().default('assistant'),
+  offerScope: text('offer_scope').notNull().default('inventory'),
   isActive: boolean('is_active').notNull().default(false),
   createdBy: jsonb('created_by').$type<Actor>().notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -95,6 +100,22 @@ export const assistantConfigs = pgTable('assistant_configs', {
   check(
     'assistant_configs_follow_up_check',
     sql`${t.followUp} in ('off', 'gentle', 'standard')`,
+  ),
+  check(
+    'assistant_configs_handoff_message_mode_check',
+    sql`${t.handoffMessageMode} in ('off', 'budget', 'always')`,
+  ),
+  check(
+    'assistant_configs_opener_check',
+    sql`${t.opener} in ('assistant', 'lead')`,
+  ),
+  check(
+    'assistant_configs_offer_scope_check',
+    sql`${t.offerScope} in ('inventory', 'listing')`,
+  ),
+  check(
+    'assistant_configs_handoff_message_check',
+    sql`${t.handoffMessageMode} = 'off' or (${t.handoffMessage} is not null and char_length(${t.handoffMessage}) between 1 and 500)`,
   ),
   check('assistant_configs_version_check', sql`${t.version} >= 1`),
   check('assistant_configs_required_fields_nonempty_check', sql`cardinality(${t.requiredFields}) >= 1`),
@@ -281,13 +302,15 @@ export const leads = pgTable('leads', {
   assistantRunUntil: timestamp('assistant_run_until', { withTimezone: true }),
   // Host send window: past it the assistant sends nothing. Null = no limit.
   replyUntil: timestamp('reply_until', { withTimezone: true }),
+  // Host context from ingestion (listing, price, URL); data for the assistant.
+  context: text('context'),
   consent: jsonb('consent').notNull().default({}),
   attributes: jsonb('attributes').notNull().default({}),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   tenantIsolation(),
-  check('leads_stage_check', sql`${t.stage} in ('new', 'contacted', 'appointment', 'trash')`),
+  check('leads_stage_check', sql`${t.stage} in ('new', 'contacted', 'appointment', 'trash', 'discarded')`),
   check(
     'leads_assistant_state_check',
     sql`${t.assistantState} in ('active', 'paused', 'handoff', 'opted_out')`,
@@ -327,31 +350,16 @@ export const activities = pgTable('activities', {
   index('activities_account_user_starts_at_idx').on(t.accountId, t.userId, t.startsAt),
 ]);
 
-export const modelCalls = pgTable('model_calls', {
-  id: uuid('id').primaryKey(),
-  accountId: uuid('account_id')
-    .notNull()
-    .references(() => accounts.id),
-  leadId: uuid('lead_id').references(() => leads.id),
-  purpose: text('purpose').notNull(),
-  model: text('model').notNull(),
-  slot: text('slot').notNull().default('chat'),
-  provider: text('provider').notNull().default('openai'),
-  promptVersion: text('prompt_version').notNull(),
-  inputTokens: integer('input_tokens').notNull(),
-  outputTokens: integer('output_tokens').notNull(),
-  latencyMs: integer('latency_ms').notNull(),
-  outcome: text('outcome').notNull(),
-  // Status or code only: prompts and replies are never stored.
-  error: text('error'),
-  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+// Per-account daily token totals, kept for future per-account limits. The day is UTC.
+export const tokenUsage = pgTable('token_usage', {
+  accountId: uuid('account_id').notNull().references(() => accounts.id),
+  day: date('day').notNull(),
+  inputTokens: bigint('input_tokens', { mode: 'number' }).notNull(),
+  outputTokens: bigint('output_tokens', { mode: 'number' }).notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   tenantIsolation(),
-  check('model_calls_slot_check', sql`${t.slot} in ('chat', 'images', 'audio', 'transcripts')`),
-  check('model_calls_provider_check', sql`${t.provider} in ('openai', 'anthropic', 'openai_compatible')`),
-  check('model_calls_outcome_check', sql`${t.outcome} in ('ok', 'error')`),
-  check('model_calls_error_check', sql`${t.error} is null or length(${t.error}) <= 500`),
-  index('model_calls_account_id_created_at_idx').on(t.accountId, t.createdAt),
+  primaryKey({ columns: [t.accountId, t.day] }),
 ]);
 
 /**

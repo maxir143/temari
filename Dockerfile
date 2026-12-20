@@ -34,12 +34,14 @@ WORKDIR /app
 COPY --from=build /repo/apps/api/dist/server.js ./server.js
 USER node
 EXPOSE 3100
+ENV NODE_ENV=production
 CMD ["node", "server.js"]
 
 FROM node:24-slim AS worker
 WORKDIR /app
 COPY --from=build /repo/apps/worker/dist/main.js ./main.js
 USER node
+ENV NODE_ENV=production
 CMD ["node", "main.js"]
 
 FROM nginx:alpine AS panel

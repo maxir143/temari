@@ -19,7 +19,9 @@ export const leadReopenHandler: Handler = async (tx, input, ctx) => {
     .limit(1)
     .for('update');
   if (!lead) throw new CommandError('invalid_input', 'lead not found');
-  if (lead.stage !== 'trash') throw new CommandError('invalid_input', 'lead not trashed');
+  if (lead.stage !== 'trash' && lead.stage !== 'discarded') {
+    throw new CommandError('invalid_input', 'lead not trashed or discarded');
+  }
 
   const events = await moveLeadStage(tx, {
     accountId: ctx.accountId,

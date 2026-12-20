@@ -50,7 +50,7 @@ export function LeadStageActions({ lead, hasUpcoming }: { lead: Lead; hasUpcomin
     onSuccess: () => invalidateLead(lead.id),
   });
 
-  if (lead.stage === 'trash') {
+  if (lead.stage === 'trash' || lead.stage === 'discarded') {
     return (
       <div className="flex flex-col items-end gap-1">
         <div className="flex flex-wrap items-center justify-end gap-2">

@@ -38,7 +38,12 @@ export const appointmentBookHandler: Handler = async (tx, input, ctx) => {
     .limit(1)
     .for('update');
   if (!lead) throw new CommandError('invalid_input', 'lead not found');
-  if (lead.stage === 'trash') throw new CommandError('invalid_input', 'lead is trashed');
+  if (lead.stage === 'trash') {
+    throw new CommandError('invalid_input', 'lead is trashed');
+  }
+  if (lead.stage === 'discarded') {
+    throw new CommandError('invalid_input', 'lead is discarded');
+  }
   if (ctx.actor.type === 'assistant' && lead.assistantState !== 'active') {
     throw new CommandError('forbidden', 'assistant_paused');
   }

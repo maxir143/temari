@@ -29,6 +29,9 @@ export const leadIngest = {
       })
       .optional(),
     attributes: z.record(z.string(), z.unknown()).optional(),
+    context: z.string().trim().min(1).max(4000).optional().describe(
+      'Free text from the host (listing, price, URL, what the visitor saw), rendered to the assistant as data.',
+    ),
     /** Host send window; absent leaves the stored value unchanged. */
     reply_until: z.iso.datetime({ offset: true }).optional(),
   }),
@@ -37,6 +40,15 @@ export const leadIngest = {
 
 export const leadTrash = {
   name: 'lead.trash',
+  input: z.object({
+    lead_id: z.uuid(),
+    reason: z.string().trim().min(1).max(500),
+  }),
+  output: z.object({ lead_id: z.uuid() }),
+} as const;
+
+export const leadDiscard = {
+  name: 'lead.discard',
   input: z.object({
     lead_id: z.uuid(),
     reason: z.string().trim().min(1).max(500),

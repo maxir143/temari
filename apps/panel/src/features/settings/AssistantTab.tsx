@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from '../../components/ui/select';
 import { Switch } from '../../components/ui/switch';
+import { Textarea } from '../../components/ui/textarea';
 import { ApiError, command, query } from '../../lib/api';
 import { formatDate } from '../../lib/dates';
 import { cn } from '../../lib/utils';
@@ -25,8 +26,11 @@ import {
   followUpPresetLabels,
   goalLabels,
   handoffLabels,
+  handoffMessageModeLabels,
   handoffTriggers,
+  offerScopeLabels,
   offersLabels,
+  openerLabels,
   pacePresetLabels,
   requiredFieldLabels,
   requiredFields,
@@ -42,6 +46,9 @@ const paceOptions = Object.keys(pacePresetLabels) as (keyof typeof pacePresetLab
 const followUpOptions = Object.keys(followUpPresetLabels) as (keyof typeof followUpPresetLabels)[];
 const schedulingOptions = Object.keys(schedulingPresetLabels) as (keyof typeof schedulingPresetLabels)[];
 const offersOptions = Object.keys(offersLabels) as (keyof typeof offersLabels)[];
+const openerOptions = Object.keys(openerLabels) as (keyof typeof openerLabels)[];
+const offerScopeOptions = Object.keys(offerScopeLabels) as (keyof typeof offerScopeLabels)[];
+const handoffMessageModeOptions = Object.keys(handoffMessageModeLabels) as (keyof typeof handoffMessageModeLabels)[];
 
 /** One active version is live; several active ones are a test split. */
 function activeBadge(item: VersionItem, activeCount: number) {
@@ -171,7 +178,9 @@ export function AssistantTab() {
   const activeIds = items.filter((item) => item.is_active).map((item) => item.config_id);
   const activeCount = activeIds.length;
   const saveError = create.error ?? overwriteConfig.error;
-  const canSave = knobs.required_fields.length > 0 && !create.isPending && !overwriteConfig.isPending;
+  const handoffMessage = knobs.handoff_message ?? '';
+  const handoffMessageMissing = knobs.handoff_message_mode !== 'off' && handoffMessage.trim().length === 0;
+  const canSave = knobs.required_fields.length > 0 && !handoffMessageMissing && !create.isPending && !overwriteConfig.isPending;
 
   const editCopy = (item: VersionItem) => {
     setKnobs(item.knobs);
@@ -374,6 +383,44 @@ export function AssistantTab() {
           </div>
 
           <div className="space-y-3">
+            <h3 className="text-sm font-semibold">Inicio y oferta</h3>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="asistente-apertura">Quién escribe primero</Label>
+                <Select
+                  value={knobs.opener}
+                  onValueChange={(value) => setKnobs((prev) => ({ ...prev, opener: value as Knobs['opener'] }))}
+                >
+                  <SelectTrigger id="asistente-apertura" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {openerOptions.map((opener) => (
+                      <SelectItem key={opener} value={opener}>{openerLabels[opener]}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="asistente-alcance-oferta">Inmuebles que ofrece</Label>
+                <Select
+                  value={knobs.offer_scope}
+                  onValueChange={(value) => setKnobs((prev) => ({ ...prev, offer_scope: value as Knobs['offer_scope'] }))}
+                >
+                  <SelectTrigger id="asistente-alcance-oferta" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {offerScopeOptions.map((scope) => (
+                      <SelectItem key={scope} value={scope}>{offerScopeLabels[scope]}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-3">
             <h3 className="text-sm font-semibold">Traspaso a humano</h3>
             <div className="grid gap-2 sm:grid-cols-2">
               {handoffTriggers.map((trigger) => (
@@ -390,6 +437,52 @@ export function AssistantTab() {
             <p className="text-xs text-muted-foreground">
               Siempre pasa a un agente ante temas legales o quejas.
             </p>
+            <div className="space-y-1.5">
+              <Label htmlFor="asistente-handoff-mensaje-modo">Mensaje al derivar</Label>
+              <Select
+                value={knobs.handoff_message_mode}
+                onValueChange={(value) => setKnobs((prev) => ({
+                  ...prev,
+                  handoff_message_mode: value as Knobs['handoff_message_mode'],
+                  ...(value === 'off' ? { handoff_message: null } : {}),
+                }))}
+              >
+                <SelectTrigger id="asistente-handoff-mensaje-modo" className="w-full max-w-sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {handoffMessageModeOptions.map((mode) => (
+                    <SelectItem key={mode} value={mode}>{handoffMessageModeLabels[mode]}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            {knobs.handoff_message_mode !== 'off' && (
+              <div className="space-y-1">
+                <Label htmlFor="asistente-handoff-mensaje">Texto del mensaje</Label>
+                <Textarea
+                  id="asistente-handoff-mensaje"
+                  value={handoffMessage}
+                  maxLength={500}
+                  placeholder="Una persona de nuestro equipo te contactará en breve con más información."
+                  aria-invalid={handoffMessageMissing ? true : undefined}
+                  onChange={(event) => setKnobs((prev) => ({
+                    ...prev,
+                    handoff_message: event.target.value === '' ? null : event.target.value,
+                  }))}
+                />
+                <div className="flex items-start justify-between gap-3">
+                  {handoffMessageMissing && (
+                    <p role="alert" className="text-sm text-destructive">
+                      Escribe el mensaje para este modo.
+                    </p>
+                  )}
+                  <p className="ml-auto shrink-0 text-right text-xs text-muted-foreground tabular-nums">
+                    {handoffMessage.length}/500
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="space-y-5">

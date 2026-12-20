@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ModelSlot, OperationType, SecretProvider } from '../common.ts';
+import { OperationType } from '../common.ts';
 import { PropertyKind, PropertyUse, subtypeAllowed, PROPERTY_SUBTYPES } from '../property-shape.ts';
 
 export const QualificationFields = [
@@ -107,22 +107,12 @@ export const leadAssistantRelease = {
   output: z.object({ released: z.boolean() }),
 } as const;
 
-/** Internal: one row per model call. Prompts and replies are never part of the input. */
-export const modelCallRecord = {
-  name: 'model_call.record',
+/** Internal: adds one model call's tokens to the account's UTC day total. */
+export const tokenUsageRecord = {
+  name: 'token_usage.record',
   input: z.object({
-    lead_id: z.uuid().nullable().optional(),
-    purpose: z.string().trim().min(1).max(100),
-    model: z.string().trim().min(1).max(200),
-    slot: ModelSlot.default('chat'),
-    provider: SecretProvider.default('openai'),
-    prompt_version: z.string().trim().min(1).max(100),
     input_tokens: z.int().min(0),
     output_tokens: z.int().min(0),
-    latency_ms: z.int().min(0),
-    outcome: z.enum(['ok', 'error']),
-    // Status or code only, never a prompt or a reply.
-    error: z.string().max(500).nullish(),
   }),
-  output: z.object({ model_call_id: z.uuid() }),
+  output: z.object({ day: z.iso.date() }),
 } as const;

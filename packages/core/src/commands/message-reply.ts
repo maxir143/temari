@@ -31,7 +31,12 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
   if (!lead) throw new CommandError('invalid_input', 'lead not found');
   // One gate for every send: an opt-out blocks all of them, a human must run lead.opt_in.
   if (lead.assistantState === 'opted_out') throw new CommandError('forbidden', 'lead opted out');
-  if (automated && lead.stage === 'trash') throw new CommandError('forbidden', 'lead is trashed');
+  if (automated && lead.stage === 'trash') {
+    throw new CommandError('forbidden', 'lead is trashed');
+  }
+  if (automated && lead.stage === 'discarded') {
+    throw new CommandError('forbidden', 'lead is discarded');
+  }
   if (automated && await latestOptOutRequestedAt(tx, { accountId, leadId: lead.id })) {
     throw new CommandError('forbidden', 'opt_out_pending');
   }

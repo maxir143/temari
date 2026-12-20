@@ -27,7 +27,11 @@ const LEGAL: StagePair[] = [
   ['new', 'trash'],
   ['contacted', 'trash'],
   ['appointment', 'trash'],
+  ['new', 'discarded'],
+  ['contacted', 'discarded'],
+  ['appointment', 'discarded'],
   ['trash', 'new'],
+  ['discarded', 'new'],
 ];
 const ILLEGAL: StagePair[] = [
   ['contacted', 'new'],
@@ -35,8 +39,12 @@ const ILLEGAL: StagePair[] = [
   ['appointment', 'contacted'],
   ['trash', 'contacted'],
   ['trash', 'appointment'],
+  ['trash', 'discarded'],
+  ['discarded', 'contacted'],
+  ['discarded', 'appointment'],
+  ['discarded', 'trash'],
 ];
-const SAME: Stage[] = ['new', 'contacted', 'appointment', 'trash'];
+const SAME: Stage[] = ['new', 'contacted', 'appointment', 'trash', 'discarded'];
 
 async function stageOf(db: Db, leadId: string): Promise<string | undefined> {
   const [lead] = await db.select({ stage: leads.stage }).from(leads).where(eq(leads.id, leadId));
@@ -129,7 +137,7 @@ describe('lead stage', () => {
   it('refuses reopen on a lead that is not trashed', async () => {
     await expect(executeCommand(
       db, 'lead.reopen', { lead_id: leadId }, context(accountA, userActor),
-    )).rejects.toMatchObject({ code: 'invalid_input', message: 'lead not trashed' });
+    )).rejects.toMatchObject({ code: 'invalid_input', message: 'lead not trashed or discarded' });
 
     await executeCommand(
       db, 'lead.trash', { lead_id: leadId, reason: 'duplicado' }, context(accountA, userActor),
@@ -139,7 +147,7 @@ describe('lead stage', () => {
     )).resolves.toEqual({ lead_id: leadId });
     await expect(executeCommand(
       db, 'lead.reopen', { lead_id: leadId }, context(accountA, userActor),
-    )).rejects.toMatchObject({ code: 'invalid_input', message: 'lead not trashed' });
+    )).rejects.toMatchObject({ code: 'invalid_input', message: 'lead not trashed or discarded' });
     expect(await stageChanges(db)).toHaveLength(2);
   });
 
@@ -160,19 +168,19 @@ describe('lead stage', () => {
 
   it.each(LEGAL)('allows %s -> %s and emits stage_changed', async (from, to) => {
     await setStage(db, leadId, from);
-    await applyStage(db, leadId, to, to === 'trash' ? 'motivo' : undefined);
+    await applyStage(db, leadId, to, (to === 'trash' || to === 'discarded') ? 'motivo' : undefined);
 
     expect(await stageOf(db, leadId)).toBe(to);
     const change = { lead_id: leadId, from, to };
     expect(await stageChanges(db)).toEqual([
-      to === 'trash' ? { ...change, reason: 'motivo' } : change,
+      (to === 'trash' || to === 'discarded') ? { ...change, reason: 'motivo' } : change,
     ]);
   });
 
   it.each(ILLEGAL)('refuses %s -> %s', async (from, to) => {
     await setStage(db, leadId, from);
 
-    await expect(applyStage(db, leadId, to, to === 'trash' ? 'motivo' : undefined))
+    await expect(applyStage(db, leadId, to, (to === 'trash' || to === 'discarded') ? 'motivo' : undefined))
       .rejects.toMatchObject({ code: 'invalid_input' });
     expect(await stageOf(db, leadId)).toBe(from);
     expect(await stageChanges(db)).toEqual([]);

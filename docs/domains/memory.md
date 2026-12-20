@@ -25,7 +25,7 @@ matter to the next one. Nothing below exists in code.
 - **Shape** — one row per lead and fact, account-scoped, with `source` (analysis version), `confidence` and `observed_at`. It is not session memory with a different name: session fragments die with the session's relevance, long-term facts survive it.
 - **Read path** — the context builder merges long-term facts into `<lead_data>` beside `memoria`, newest and highest confidence first, capped.
 - **Write path** — an `analysis.*` command, never a direct insert, because every write is a command (D1) and the audit trail is the only way to explain a bad memory.
-- **Privacy** — analysis output is facts, not quotes; a lead's words are not stored a second time and never reach logs or `model_calls`.
+- **Privacy** — analysis output is facts, not quotes; a lead's words are not stored a second time and never reach logs or `token_usage`.
 
 ## Keep aligned
 

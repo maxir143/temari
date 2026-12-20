@@ -24,6 +24,9 @@ One [Lead](../glossary.md) per [Account](../glossary.md), found by any of its ph
 - **An existing external ref wins over a contact match** — the host already named the Lead its id refers to, even when contacts match another Lead.
 - **A contact-matched inquiry attaches its external ref, and a new Lead attaches its own** — the host can find by its id every Lead it ingested.
 - **`lead.ingest` external source is free text of at most 60 characters, not `LeadSource`, and external id at most 200** — `source` names the host app, and `source_ref` stays the inquiry ref.
+- **`lead.ingest` accepts an optional `context` of trimmed 1–4000 characters: free text from the host (listing, price, URL, what the visitor saw), stored on the lead as data** — the assistant starts with the listing facts, and one field covers every host portal without a rigid schema.
+- **A reinquiry with `context` replaces the stored context; omitting it keeps the stored value** — latest host context wins, like `reply_until`, so a host can send it on every inquiry or only when it changes.
+- **Host context is never returned by public events** — it is internal assistant input, and the host already knows what it sent.
 - **`lead.get` takes exactly one of `lead_id` or external `{ source, external_id }`; `lead.list` filters by `external_source`, and `external_id` requires it** — host lookups use the host's own ids.
 - **Invalid contacts are skipped; the call is rejected only when none remain** — a Lead without a reachable contact cannot move the first-contact metric.
 - **Lead search uses trigram GIN indexes on name and contact value** — `ILIKE '%q%'` cannot use a btree.
@@ -32,15 +35,18 @@ One [Lead](../glossary.md) per [Account](../glossary.md), found by any of its ph
 ## Lead stage
 
 - **Lead stage is a guarded machine with one transition table and one transition function** — axia copied transition logic four times and the states drifted.
-- **The only moves are new→contacted, new|contacted→appointment, new|contacted|appointment→trash and trash→new** — anything else is refused; a same-stage write emits nothing.
+- **The only moves are new→contacted, new|contacted→appointment, new|contacted|appointment→trash, new|contacted|appointment→discarded, trash→new and discarded→new** — anything else is refused; a same-stage write emits nothing.
 - **new→contacted comes from the first reply that reached the lead** — an `internal` reply is delivered on write, so `message.reply` moves it; an external reply moves it only when `message.delivery` records `sent` or `delivered`, because a queued or failed reply proves nothing. No separate command owns that move.
-- **lead.trash requires a non-empty reason of at most 500 characters and accepts user and api_key actors only** — discarding a lead is a human decision, not an assistant one.
-- **lead.reopen accepts user and api_key actors only and returns the lead to new** — reopening is a human decision too.
+- **lead.trash requires a non-empty reason of at most 500 characters and accepts user and api_key actors only** — a trash is a human decision, not an assistant one.
+- **lead.discard requires a non-empty reason of at most 500 characters and accepts assistant, user and api_key actors** — an AI discard is a signal that the offered property is not a match; a person may discard too, and the reason records why.
+- **discarded and trash are separate stages: an AI discard is a signal, a trash is a human decision** — hosts can act on a discard without conflating it with a human removing the lead, and a trashed lead is never silently produced by the assistant.
+- **`message.receive` refuses a `trash` lead and accepts a `discarded` one, storing the inbound and emitting `temari.message.received.v1`; the assistant stays silent on a discarded lead because runs skip discarded leads** — an AI discard is a signal and the lead may come back, so the host reads the message and decides to reopen; a trash is a human decision.
+- **lead.reopen accepts user and api_key actors only and returns a trashed or discarded lead to new** — reopening is a human decision too.
 - **Every stage change emits `temari.lead.stage_changed.v1` with `{ lead_id, from, to, reason? }` in the same transaction** — funnel consumers and metrics read stage changes from events.
-- **Booking on a trashed lead is refused; reopen it first** — a discarded lead must not get a visit on an agent's calendar without a human decision.
+- **Booking on a trashed or discarded lead is refused; reopen it first** — a lead moved out of the funnel must not get a visit on an agent's calendar without a human decision.
 - **Sending on a later stage does not move it back** — a message is not a funnel step.
-- **A trashed lead gets no automated sends; human sends still work** — discarding a lead stops the assistant without merging stage into assistant state (D4).
-- **Trashing does not change assistant state** — D4 keeps stage and assistant state separate.
+- **A trashed or discarded lead gets no automated sends; human sends still work** — trashing or discarding a lead stops the assistant without merging stage into assistant state (D4).
+- **Trashing or discarding does not change assistant state** — D4 keeps stage and assistant state separate.
 
 ## Decisions
 

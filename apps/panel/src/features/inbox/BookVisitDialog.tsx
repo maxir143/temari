@@ -39,6 +39,8 @@ function bookErrorMessage(error: unknown): string {
           return 'El lead ya tiene una cita próxima.';
         case 'lead is trashed':
           return 'Reabre el lead antes de agendar una visita.';
+        case 'lead is discarded':
+          return 'El asistente descartó este lead. Reábrelo para agendar una visita.';
         case 'user not a member':
           return 'Tu usuario no puede agendar en esta cuenta.';
         case 'lead not found':

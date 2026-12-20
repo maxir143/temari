@@ -59,7 +59,7 @@ Expectations (all optional, asserted against the seeded DB):
   code; `false` — none.
 - `handoffReason` — the single `temari.lead.handed_off.v1` event in the outbox for the
   lead carries this reason (for example the `turn budget` pace handoff).
-- `modelCalled` — `true` requires a `model_calls` row, `false` requires none.
+- `modelCalled` — `true` requires a `token_usage` row, `false` requires none.
 - `reply: 'any'` — outbound messages are not checked (live matrix cases whose wording varies).
 - `claimsClean` — no `lead.handed_off` event with an `unbacked claim` reason: the model itself
   did not state an action it skipped.

@@ -23,6 +23,7 @@ Inbound a host calls `message.receive` on `internal` (optionally tagging the ori
 - **Apps:** `api` (HTTP, MCP and webhook receivers), `worker` (outbox drainer and schedules), `panel` (SPA), `landing` (static site).
 - **Packages:** `core` (domain modules and commands), `contracts` (zod schemas for commands, queries and events; the only code panel and backend share), `adapters/*`.
 - **Decoupling:** the panel talks to the public API only. Anything the panel can do, an API key or MCP client can do too. Headless is proven by the panel itself.
+- **Worker wake-up:** an `outbox` insert notifies `temari_outbox`; the worker LISTENs and drains in parallel loops, and `POLL_MS` is the fallback for scheduled retries and lost notifications.
 - **The panel authenticates with an httpOnly session cookie trusted only with an allowlisted same-site Origin** — browser script cannot read a Bearer key, and a cross-site request must not ride the cookie; panel and API stay same-site.
 
 ## Core modules (deep: small interface, hidden side effects)
@@ -30,7 +31,7 @@ Inbound a host calls `message.receive` on `internal` (optionally tagging the ori
 | Module | Interface (examples) | Hides |
 | --- | --- | --- |
 | identity | `member.invite`, `apikey.issue` | roles, key ∩ creator rights, session handling |
-| leads | `lead.ingest`, `lead.trash`, `lead.reopen`, `lead.handoff`, `lead.opt_out`, `lead.opt_in` | dedup, guarded stage, assignment, assistant trigger |
+| leads | `lead.ingest`, `lead.trash`, `lead.discard`, `lead.reopen`, `lead.handoff`, `lead.opt_out`, `lead.opt_in` | dedup, guarded stage, assignment, assistant trigger |
 | deals (planned) | `deal.open`, `deal.advance`, `deal.lose` | stage rules, loss reason, activity creation |
 | activities | `appointment.book`, `appointment.cancel`, `availability.set`; `activity.schedule`, `activity.log`, `activity.complete` (planned) | reminders, calendar sync, notifications |
 | inventory | `property.upsert`, `property.merge`, `property.get`, `property.list`, `property.brief`, `property.search`, `project.upsert`, `project.get`, `project.list` | external-ref dedupe, parent and project rules, financials, catalog-checked specs, inheritance, labeled agent payloads with privacy applied, media/document/party side effects |
@@ -92,7 +93,7 @@ The envelope follows CloudEvents 1.0 field names, so consumers can use standard 
 - **A deterministic policy layer sits above the LLM:** opt-out, quiet hours for proactive messages, handoff state, a per-lead lease (one reply in flight), loop breaker, message budget per lead per day.
 - **The model never authors IDs.** IDs come from tool results. Unknown facts produce "I'll confirm with an agent", never invented data.
 - **Triggers are events:** `message.received` → the assistant answers on the owned conversation; `lead.ingested` → first contact; `appointment.booked` → schedules the 24h and 2h visit reminders; internal `assistant.due` (scheduled through the outbox `available_at`) → deferred first contact, follow-up, `visit_reminder` or `rebook` (reminders ride `assistant.due`, not a separate `activity.due`).
-- **Everything is recorded:** prompts are versioned in the repo, every model call is logged (model, tokens, latency), and golden-conversation evals run in CI before any prompt or model change.
+- **Everything is recorded:** prompts are versioned in the repo, model tokens are totalled per account per day with optional Langfuse traces for model and latency, and golden-conversation evals run in CI before any prompt or model change.
 - **On-demand mode (planned):** `assistant.ask` lets a user ask anything about their account. It runs with the user's rights, and writes need confirmation.
 
 ## Data
@@ -110,9 +111,9 @@ Each decision states the problem, the choice and what must stay aligned.
   - Problem: axia had 101 edge functions that each wrote state their own way, and its status logic was duplicated in 4 places.
   - Choice: all writes go through `core` commands.
   - Keep aligned: UI, API, MCP and assistant never import the DB directly.
-- **D2. DB outbox, single drainer.**
+- **D2. DB outbox, one worker process drains in parallel loops.**
   - Problem: brokers and cron-to-HTTP added failure modes. axia needed zombie, orphan and rescue jobs.
-  - Choice: a transactional outbox drained with `SKIP LOCKED`. This is proven in nolab-marketplace.
+  - Choice: a transactional outbox drained with `SKIP LOCKED`. This is proven in nolab-marketplace; no second drainer service.
   - Keep aligned: a side effect is never run inside a request.
 - **D3. Neutral core, vendor adapters.** In v1 adapters hold mappings only (CSV, declarative inbound mapping); no vendor senders or receivers ship in v1. A later SaaS layer adds vendor connectors as adapters; `adapters/` holds them, `core` sees neutral shapes only.
   - Problem: Zoho, EasyBroker and Meta vocabulary leaked into the core in both nolab repos.

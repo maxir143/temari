@@ -16,8 +16,9 @@ Structure (relations, state machines) lives in model.md.
 ## CRM
 
 - **Lead** — a person in the lead funnel of one account. Leads are deduplicated per account by normalized phone (E.164) and email.
-- **Lead stage** — `new → contacted → appointment`, plus `trash`. Trash is a stage with a required reason, and a trashed lead can be reopened. Moves only through one guarded transition table; see model.md.
-- **Panel words** — stages `new | contacted | appointment | trash` are Nuevo, Contactado, Cita, Descartado; assistant states `active | paused | handoff | opted_out` are Asistente activo, En pausa, Con humano, Dio de baja.
+- **Lead stage** — `new → contacted → appointment`, plus `trash` and `discarded`. Both terminal stages require a reason and can be reopened to `new`; trash is a human decision, while discarded is also the assistant's signal that the offered property is not a match. Moves only through one guarded transition table; see model.md.
+- **Discarded** — lead stage for a lead that is not a match for the offered property; moves there from `new | contacted | appointment` through `lead.discard` (assistant, user or api_key) with a required reason, stops automated sends and booking like `trash`, and returns to `new` only by `lead.reopen`.
+- **Panel words** — stages `new | contacted | appointment | trash | discarded` are Nuevo, Contactado, Cita, Descartado, Descartado por el asistente; assistant states `active | paused | handoff | opted_out` are Asistente activo, En pausa, Con humano, Dio de baja.
 - **Deal** — a commercial opportunity that links a lead to a property. Created when a lead moves past appointment. (planned, phase 1)
 - **Deal stage** — `proposal → legal → win | lost`. `lost` requires a reason. `win` and `lost` are terminal. (planned, phase 1)
 - **Activity** — a scheduled or logged item on a lead or deal: `call | appointment | notification`. In the original brief this was called an "event". It was renamed so that "event" can keep its meaning below.
@@ -59,7 +60,12 @@ Structure (relations, state machines) lives in model.md.
 - **Session memory** — short text fragments of durable facts (budget, zone, timing, stage moves) appended to a conversation after a turn by [compaction](domains/memory.md) and fed back to the assistant.
 - **Compaction** — turning finished turns into session memory fragments, so the next run reads facts instead of re-deriving them.
 - **Assistant state** — orthogonal to lead stage: `active | paused | handoff | opted_out`. Never merge it into the funnel stage; `opted_out` ends only by a human `lead.opt_in`.
-- **Assistant config** — a versioned set of closed knobs (goal, tone, required fields, handoff triggers, pace, scheduling and offers presets) that one assistant run reads. Each save is a new version; overwrite is the discouraged exception. Panel words: "Configuración del asistente", "Versión", "Activa", "En prueba".
+- **Assistant config** — a versioned set of closed knobs (goal, tone, required fields, handoff triggers, pace, scheduling and offers presets, opener, offer scope, handoff message mode and text) that one assistant run reads. Each save is a new version; overwrite is the discouraged exception. Panel words: "Configuración del asistente", "Versión", "Activa", "En prueba".
+- **Opener** — the assistant knob (`assistant | lead`, default `assistant`) choosing who opens the conversation: the assistant greets on ingestion or waits for the lead's first message.
+- **Offer scope** — the assistant knob (`inventory | listing`, default `inventory`) that decides what the assistant does when the lead says the property is not for them: `inventory` searches other matching properties before `discard`, `listing` stays on the host context listing and closes politely with `discard`.
+- **Host context** — the optional free text a host sends on `lead.ingest` (listing, price, URL, what the visitor saw), stored on the lead as latest-wins data for the assistant and never returned by public events.
+- **Turn budget** — the pace preset's 24-hour assistant reply ceiling (`compact` 10, `standard` 20, `extended` 40); reaching it hands the lead off with reason `turn budget` in the same run.
+- **Handoff message** — the optional fixed `handoff_message` text sent through `message.reply` with a `lead.handoff`; `handoff_message_mode` is `off | budget | always`, where `budget` sends only on reason `turn budget` and `always` on every assistant handoff. User and api_key handoffs never send it.
 - **Active set** — the assistant config versions currently serving new conversations: one or more, split evenly by round-robin. Only `assistant_config.set_active` changes it.
 - **Pin** — the assistant config version a conversation was created with. A pin never moves on its own; only a manual repin or an overwrite moves it.
 - **Cutover** — the moment a conversation starts running on a different assistant config version; `conversations.context_from` marks it, and the model reads only messages after it plus session memory.
@@ -95,7 +101,7 @@ Structure (relations, state machines) lives in model.md.
 - **Mapping** — a per-account declarative transform from an inbound record to a command. CSV mappings are saved per account (`csv_mappings`) and applied to one target kind; other sources use the built-in default mapper.
 - **Mailbox lease** — a bounded claim of one mailbox by one poller; cursor writes are fenced by owner and expected cursor.
 - **Cursor** — the provider position of the last read mailbox item: a Gmail history id, a Graph deltaLink or a first-sync date.
-- **Model call** — one logged LLM request with model, slot, tokens, latency and outcome; no prompt or reply text is stored.
+- **Token usage** — per-account daily (UTC) total of model input and output tokens; no prompt or reply text is stored.
 - **Idempotency key** — a retry key scoped to an account and command; webhook fan-out uses `webhook.fanout:<event id>`.
 - **Adapter** — vendor-specific code at the edge (channel provider, source, portal). Deleting an adapter must not need a data migration.
 
