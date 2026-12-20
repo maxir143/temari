@@ -49,6 +49,15 @@ function run(ctx: SeedContext, name: CommandName, input: unknown): Promise<any> 
   return executeCommand(ctx.db, name, input, commandContext(ctx));
 }
 
+/** Spreads the defined provenance/metadata overrides into a command payload. */
+function refOverrides(o: { ref_source?: string; ref_id?: string; metadata?: Record<string, unknown> }) {
+  return {
+    ...(o.ref_source === undefined ? {} : { ref_source: o.ref_source }),
+    ...(o.ref_id === undefined ? {} : { ref_id: o.ref_id }),
+    ...(o.metadata === undefined ? {} : { metadata: o.metadata }),
+  };
+}
+
 /** Binds the seeded account's chat slot to the given provider key through the commands. */
 export async function setChatModel(ctx: SeedContext, model: SeedModel, secretsKey: SecretKey): Promise<void> {
   const handlers = {
@@ -102,9 +111,7 @@ export async function createAccount(
       name,
       country: input.country,
       timezone: input.timezone,
-      ...(input.ref_source === undefined ? {} : { ref_source: input.ref_source }),
-      ...(input.ref_id === undefined ? {} : { ref_id: input.ref_id }),
-      ...(input.metadata === undefined ? {} : { metadata: input.metadata }),
+      ...refOverrides(input),
     },
   }, system) as { account_id: string; user_id: string };
   return { accountId: verified.account_id, userId: verified.user_id, name, ...input };
@@ -131,9 +138,7 @@ export async function createProject(
     name,
     developer_name: ctx.faker.company.name(),
     description: ctx.faker.lorem.sentences(2),
-    ...(overrides.ref_source === undefined ? {} : { ref_source: overrides.ref_source }),
-    ...(overrides.ref_id === undefined ? {} : { ref_id: overrides.ref_id }),
-    ...(overrides.metadata === undefined ? {} : { metadata: overrides.metadata }),
+    ...refOverrides(overrides),
   });
   return { projectId: out.project_id, name };
 }
@@ -155,9 +160,7 @@ export async function createProperty(
   const name = overrides.name ?? `Casa ${faker.location.street()}`;
   const price = overrides.price ?? faker.number.int({ min: 800, max: 9000 }) * 1000;
   const out = await run(ctx, 'property.upsert', {
-    ...(overrides.ref_source === undefined ? {} : { ref_source: overrides.ref_source }),
-    ...(overrides.ref_id === undefined ? {} : { ref_id: overrides.ref_id }),
-    ...(overrides.metadata === undefined ? {} : { metadata: overrides.metadata }),
+    ...refOverrides(overrides),
     kind: 'house',
     subtype: 'detached',
     name,
@@ -203,9 +206,7 @@ export async function createLead(
     name,
     contacts: [{ kind: 'phone', value: phone }, { kind: 'email', value: email }],
     source: 'manual',
-    ...(overrides.ref_source === undefined ? {} : { ref_source: overrides.ref_source }),
-    ...(overrides.ref_id === undefined ? {} : { ref_id: overrides.ref_id }),
-    ...(overrides.metadata === undefined ? {} : { metadata: overrides.metadata }),
+    ...refOverrides(overrides),
   });
   return { leadId: out.lead_id, name, phone, email };
 }
@@ -226,8 +227,7 @@ export async function createConversation(
       '¿Me puede compartir el precio final?',
       'Quisiera agendar una visita.',
     ])}`,
-    ...(options.ref_source === undefined ? {} : { ref_source: options.ref_source }),
-    ...(options.ref_id === undefined ? {} : { ref_id: options.ref_id }),
+    ...refOverrides(options),
   });
   const messageIds = [received.message_id as string];
   if (options.reply) {
@@ -263,9 +263,7 @@ export async function bookAppointment(
     lead_id: lead.leadId,
     user_id: ctx.userId,
     starts_at: start.toISOString(),
-    ...(overrides.ref_source === undefined ? {} : { ref_source: overrides.ref_source }),
-    ...(overrides.ref_id === undefined ? {} : { ref_id: overrides.ref_id }),
-    ...(overrides.metadata === undefined ? {} : { metadata: overrides.metadata }),
+    ...refOverrides(overrides),
   });
   return { activityId: out.activity_id, startsAt: out.starts_at };
 }
