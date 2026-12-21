@@ -218,6 +218,25 @@ describe('assistant_config', () => {
     expect(cleared.items[0]!.knobs).toMatchObject({ goal: 'qualify_only', tone: null, handoff_on: [] });
   });
 
+  it('round-trips agent name and presentation knobs', async () => {
+    const db = await freshDb();
+    await executeCommand(db, 'assistant_config.create', {
+      knobs: {
+        ...DEFAULT_ASSISTANT_KNOBS,
+        agent_name: 'Sofía',
+        presentation: '{{agent.name}}, asistente de {{account.name}}',
+      },
+    }, settingsCtx(accountA));
+
+    const list = await executeQuery(db, 'assistant_config.list', {}, settingsCtx(accountA)) as {
+      items: Array<{ knobs: { agent_name: string | null; presentation: string | null } }>;
+    };
+    expect(list.items[0]!.knobs).toMatchObject({
+      agent_name: 'Sofía',
+      presentation: '{{agent.name}}, asistente de {{account.name}}',
+    });
+  });
+
   it('validates the handoff message on the merged knob set, not the patch alone', async () => {
     const db = await freshDb();
     const created = await executeCommand(db, 'assistant_config.create', {

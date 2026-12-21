@@ -5,6 +5,7 @@ type Output<N extends keyof typeof queries> = z.output<(typeof queries)[N]['outp
 
 export type LeadListItem = Output<'lead.list'>['items'][number];
 export type Lead = Output<'lead.get'>;
+export type LeadCall = Lead['calls'][number];
 export type LeadMessage = Output<'lead.messages'>['messages'][number];
 export type Conversation = Output<'lead.messages'>['conversations'][number];
 

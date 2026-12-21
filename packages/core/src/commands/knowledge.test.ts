@@ -15,10 +15,23 @@ function context(accountId: string): CommandContext {
 
 type UpsertOutput = { note_id: string; created: boolean };
 type ListOutput = {
-  notes: Array<{ note_id: string; title: string; body: string; updated_at: string }>;
+  notes: Array<{
+    note_id: string;
+    title: string;
+    body: string;
+    topic: 'general' | 'complaint' | 'legal';
+    updated_at: string;
+  }>;
   next_cursor: string | null;
 };
-type SearchOutput = { notes: Array<{ note_id: string; title: string; body: string }> };
+type SearchOutput = {
+  notes: Array<{
+    note_id: string;
+    title: string;
+    body: string;
+    topic: 'general' | 'complaint' | 'legal';
+  }>;
+};
 
 describe('knowledge notes', () => {
   let db: Db;
@@ -39,6 +52,7 @@ describe('knowledge notes', () => {
       note_id: created.note_id,
       title: 'Zona Del Valle',
       body: 'Del Valle es una colonia céntrica con transporte y servicios.',
+      topic: 'general',
       updated_at: expect.any(String),
     }]);
     expect(listed.next_cursor).toBeNull();
@@ -193,6 +207,65 @@ describe('knowledge notes', () => {
       text: 'zona',
     }, context(accountA)) as SearchOutput;
     expect(defaults.notes).toHaveLength(5);
+  });
+
+  it('keeps the stored topic when an update omits it and lists each note topic', async () => {
+    const legal = await executeCommand(db, 'knowledge.upsert', {
+      title: 'Cláusula de rescisión',
+      body: 'El contrato puede rescindirse con 30 días de aviso.',
+      topic: 'legal',
+    }, context(accountA)) as UpsertOutput;
+    const complaint = await executeCommand(db, 'knowledge.upsert', {
+      title: 'Queja por demora',
+      body: 'Respondemos las quejas por demora en 48 horas.',
+      topic: 'complaint',
+    }, context(accountA)) as UpsertOutput;
+
+    await executeCommand(db, 'knowledge.upsert', {
+      note_id: legal.note_id,
+      title: 'Cláusula de rescisión actualizada',
+      body: 'El contrato puede rescindirse con 30 días de aviso escrito.',
+    }, context(accountA));
+
+    const listed = await executeQuery(db, 'knowledge.list', {}, context(accountA)) as ListOutput;
+    expect(Object.fromEntries(listed.notes.map((note) => [note.note_id, note.topic]))).toEqual({
+      [legal.note_id]: 'legal',
+      [complaint.note_id]: 'complaint',
+    });
+  });
+
+  it('filters search by topic', async () => {
+    const complaint = await executeCommand(db, 'knowledge.upsert', {
+      title: 'Queja por demora en entrega',
+      body: 'Si la entrega se retrasa, responde esta queja con tu número de contrato.',
+      topic: 'complaint',
+    }, context(accountA)) as UpsertOutput;
+    await executeCommand(db, 'knowledge.upsert', {
+      title: 'Contrato de compraventa',
+      body: 'El contrato de compraventa se firma ante notario.',
+      topic: 'legal',
+    }, context(accountA));
+    await executeCommand(db, 'knowledge.upsert', {
+      title: 'Preguntas generales',
+      body: 'Las dudas generales sobre el contrato se responden por este medio.',
+    }, context(accountA));
+
+    const complaintResults = await executeQuery(db, 'knowledge.search', {
+      text: 'contrato',
+      topic: 'complaint',
+    }, context(accountA)) as SearchOutput;
+    expect(complaintResults.notes).toEqual([{
+      note_id: complaint.note_id,
+      title: 'Queja por demora en entrega',
+      body: 'Si la entrega se retrasa, responde esta queja con tu número de contrato.',
+      topic: 'complaint',
+    }]);
+
+    const legalResults = await executeQuery(db, 'knowledge.search', {
+      text: 'contrato',
+      topic: 'legal',
+    }, context(accountA)) as SearchOutput;
+    expect(legalResults.notes.map((note) => note.topic)).toEqual(['legal']);
   });
 
   it('rejects creating a 501st note in an account', async () => {

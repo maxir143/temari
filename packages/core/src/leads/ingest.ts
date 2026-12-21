@@ -23,6 +23,7 @@ type StoredLead = {
   refSource: string | null;
   refId: string | null;
   playbook: string | null;
+  agentName: string | null;
 };
 
 /** Fill or overwrite a matched lead; contacts are added, never removed or edited. */
@@ -231,6 +232,7 @@ export async function ingestLead(
       accountId,
       name: input.name ?? null,
       playbook: storedPlaybook,
+      agentName: input.agent_name ?? null,
       anchorPropertyId,
       replyUntil: input.reply_until === undefined ? null : new Date(input.reply_until),
       context: input.context ?? null,
@@ -290,12 +292,13 @@ export async function ingestLead(
       refSource: leads.refSource,
       refId: leads.refId,
       playbook: leads.playbook,
+      agentName: leads.agentName,
     })
     .from(leads)
     .where(eq(leads.id, leadId))
     .limit(1);
   const lead: StoredLead = stored ?? {
-    name: null, metadata: {}, refSource: null, refId: null, playbook: null,
+    name: null, metadata: {}, refSource: null, refId: null, playbook: null, agentName: null,
   };
   const writtenRef = await applyStrategy(
     tx,
@@ -309,6 +312,11 @@ export async function ingestLead(
     account.leadRefPolicy,
     anchorPropertyId,
   );
+  if (input.agent_name !== undefined && input.agent_name !== lead.agentName) {
+    await tx.update(leads)
+      .set({ agentName: input.agent_name, updatedAt: new Date() })
+      .where(eq(leads.id, leadId));
+  }
   const currentPlaybook = lead.playbook ?? 'default';
   const playbookChanged = input.playbook !== undefined && input.playbook !== currentPlaybook;
   if (playbookChanged) {

@@ -25,16 +25,29 @@ async function seed(): Promise<Seed> {
 
 async function addMessage(
   seeded: Seed,
-  message: { channel: string; body: string; createdAt: Date },
+  message: {
+    channel: string; body: string; createdAt: Date;
+    attachments?: Array<{
+      kind: 'image' | 'audio' | 'video' | 'file';
+      url: string;
+      mime?: string;
+      name?: string;
+      caption?: string;
+      transcript?: string;
+    }>;
+    direction?: 'inbound' | 'outbound'; status?: string; logged?: boolean;
+  },
 ): Promise<void> {
   await seeded.db.insert(schema.messages).values({
     id: newId(),
     accountId: ACCOUNT,
     conversationId: seeded.conversationId,
-    direction: 'inbound',
+    direction: message.direction ?? 'inbound',
     channel: message.channel,
     body: message.body,
-    status: 'received',
+    ...(message.attachments ? { attachments: message.attachments } : {}),
+    status: message.status ?? 'received',
+    ...(message.logged ? { logged: message.logged } : {}),
     sentBy: { type: 'system', id: 'test' },
     createdAt: message.createdAt,
   });
@@ -86,6 +99,60 @@ describe('assistant message tools', () => {
 
     expect(bodies(await listMessages(cut, {}))).toEqual(['nuevo Polanco']);
     expect(bodies(await searchMessages(cut, { term: 'polanco' }))).toEqual(['nuevo Polanco']);
+  });
+
+  it('appends attachment markers to bodies in list and search output', async () => {
+    const seeded = await seed();
+    await addMessage(seeded, {
+      channel: 'whatsapp',
+      body: 'Mira la foto',
+      attachments: [{
+        kind: 'image',
+        url: 'https://files.example.com/fachada.jpg',
+        caption: 'Sala <principal>',
+      }],
+      createdAt: new Date('2026-01-01T10:00:00Z'),
+    });
+
+    expect((await listMessages(actor(seeded), {})).messages[0]?.body)
+      .toBe('Mira la foto [imagen: Sala \\u003cprincipal>]');
+    expect((await searchMessages(actor(seeded), { term: 'foto' })).messages[0]?.body)
+      .toBe('Mira la foto [imagen: Sala \\u003cprincipal>]');
+  });
+
+  it('falls back to names, mime types and placeholders in attachment markers', async () => {
+    const seeded = await seed();
+    await addMessage(seeded, {
+      channel: 'whatsapp',
+      body: '',
+      attachments: [
+        { kind: 'image', url: 'https://files.example.com/a.jpg', name: 'foto.jpg' },
+        { kind: 'audio', url: 'https://files.example.com/a.ogg' },
+        { kind: 'video', url: 'https://files.example.com/a.mp4' },
+        { kind: 'file', url: 'https://files.example.com/a.bin', mime: 'application/pdf' },
+      ],
+      createdAt: new Date('2026-01-01T10:00:00Z'),
+    });
+
+    expect((await listMessages(actor(seeded), {})).messages[0]?.body)
+      .toBe('[imagen: foto.jpg] [audio: sin transcripción] [video: sin descripción] [archivo: application/pdf]');
+  });
+
+  it('marks logged messages in list and search output', async () => {
+    const seeded = await seed();
+    await addMessage(seeded, {
+      channel: 'email',
+      body: 'Ficha enviada por el corredor',
+      createdAt: new Date('2026-01-01T10:00:00Z'),
+      direction: 'outbound',
+      status: 'sent',
+      logged: true,
+    });
+
+    expect((await listMessages(actor(seeded), {})).messages[0]?.body)
+      .toMatch(/^\[registrado por el corredor, .+, email\] Ficha enviada por el corredor$/);
+    expect((await searchMessages(actor(seeded), { term: 'Ficha' })).messages[0]?.body)
+      .toContain('[registrado por el corredor, ');
   });
 
   it('fails closed for another account', async () => {

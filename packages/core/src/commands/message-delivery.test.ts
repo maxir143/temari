@@ -161,6 +161,40 @@ describe('message.reply on a channel session', () => {
       ref_id: null,
       address: null,
       transport_ref: null,
+      attachments: [],
+    });
+  });
+
+  it('carries a file attachment on the delivery request and stores an empty body', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const attachments = [{
+      kind: 'file' as const,
+      url: 'https://files.example.com/ficha.pdf',
+      name: 'Ficha.pdf',
+      mime: 'application/pdf',
+    }];
+
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, attachments },
+      context(accountA, userActor),
+    ) as { message_id: string };
+
+    expect(await stored(db, reply.message_id)).toMatchObject({
+      body: '',
+      attachments,
+      status: 'queued',
+    });
+    const requested = await db
+      .select()
+      .from(outbox)
+      .where(eq(outbox.type, 'temari.message.delivery_requested.v1'));
+    expect(requested).toHaveLength(1);
+    expect(requested[0]?.envelope.data).toMatchObject({
+      message_id: reply.message_id,
+      attachments,
     });
   });
 
@@ -289,6 +323,45 @@ describe('message.reply on a channel session', () => {
       message_id: reply.message_id,
       address: phone,
       transport_ref: 'wa_thread_1',
+    });
+  });
+});
+
+describe('message.reply voice', () => {
+  it('defaults to voice after a voice inbound', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Hola, llamé para preguntar',
+        channel: 'voice',
+        lead_address: phone,
+        transport_ref: 'call_thread_1',
+      },
+      context(accountA, userActor),
+    );
+
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Te devuelvo la llamada' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+
+    expect(await stored(db, reply.message_id)).toMatchObject({
+      channel: 'voice',
+      status: 'queued',
+    });
+    const requested = (await db.select().from(outbox))
+      .find((row) => row.type === 'temari.message.delivery_requested.v1');
+    expect(requested?.envelope.data).toMatchObject({
+      message_id: reply.message_id,
+      channel: 'voice',
+      address: phone,
+      transport_ref: 'call_thread_1',
     });
   });
 });

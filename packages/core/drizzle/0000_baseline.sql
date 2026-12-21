@@ -66,6 +66,8 @@ CREATE TABLE "activities" (
 	"starts_at" timestamp with time zone NOT NULL,
 	"ends_at" timestamp with time zone,
 	"note" text,
+	"performed_by" text,
+	"direction" text,
 	"metadata" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"ref_source" text,
 	"ref_id" text,
@@ -76,6 +78,7 @@ CREATE TABLE "activities" (
 	CONSTRAINT "activities_kind_check" CHECK ("activities"."kind" in ('call', 'appointment', 'notification')),
 	CONSTRAINT "activities_status_check" CHECK ("activities"."status" in ('scheduled', 'done', 'cancelled')),
 	CONSTRAINT "activities_outcome_check" CHECK ("activities"."outcome" is null or "activities"."outcome" in ('held', 'no_show')),
+	CONSTRAINT "activities_direction_check" CHECK ("activities"."direction" is null or "activities"."direction" in ('inbound', 'outbound')),
 	CONSTRAINT "activities_outcome_status_check" CHECK (("activities"."kind" <> 'appointment' or "activities"."status" <> 'done' or "activities"."outcome" is not null) and ("activities"."status" = 'done' or "activities"."outcome" is null)),
 	CONSTRAINT "activities_ends_at_check" CHECK ("activities"."ends_at" is null or "activities"."ends_at" > "activities"."starts_at"),
 	CONSTRAINT "activities_ref_pair_check" CHECK (("activities"."ref_source" is null) = ("activities"."ref_id" is null))
@@ -129,6 +132,8 @@ CREATE TABLE "assistant_configs" (
 	"handoff_message" text,
 	"opener" text DEFAULT 'assistant' NOT NULL,
 	"offer_scope" text DEFAULT 'inventory' NOT NULL,
+	"agent_name" text,
+	"presentation" text,
 	"is_active" boolean DEFAULT false NOT NULL,
 	"created_by" jsonb NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -137,7 +142,7 @@ CREATE TABLE "assistant_configs" (
 	CONSTRAINT "assistant_configs_goal_check" CHECK ("assistant_configs"."goal" in ('book_visit', 'qualify_only', 'qualify_then_handoff')),
 	CONSTRAINT "assistant_configs_tone_check" CHECK ("assistant_configs"."tone" is null or "assistant_configs"."tone" in ('warm', 'neutral', 'formal')),
 	CONSTRAINT "assistant_configs_required_fields_check" CHECK ("assistant_configs"."required_fields" <@ array['budget','zone','timing','property_type','operation']::text[]),
-	CONSTRAINT "assistant_configs_handoff_on_check" CHECK ("assistant_configs"."handoff_on" <@ array['price_negotiation','financing']::text[]),
+	CONSTRAINT "assistant_configs_handoff_on_check" CHECK ("assistant_configs"."handoff_on" <@ array['price_negotiation','financing','complaint','legal']::text[]),
 	CONSTRAINT "assistant_configs_pace_check" CHECK ("assistant_configs"."pace" in ('compact', 'standard', 'extended')),
 	CONSTRAINT "assistant_configs_scheduling_check" CHECK ("assistant_configs"."scheduling" in ('same_day', 'next_day', 'planned')),
 	CONSTRAINT "assistant_configs_offers_check" CHECK ("assistant_configs"."offers" in ('one', 'three', 'five', 'full_day')),
@@ -186,12 +191,14 @@ CREATE TABLE "conversations" (
 	"assistant_config_id" uuid,
 	"context_from" timestamp with time zone,
 	"meta" jsonb DEFAULT '{}'::jsonb NOT NULL,
+	"tags" text[] DEFAULT '{}' NOT NULL,
 	"last_inbound_at" timestamp with time zone,
 	"opt_out_requested_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "conversations_account_lead_key" UNIQUE("account_id","lead_id"),
-	CONSTRAINT "conversations_channel_check" CHECK ("conversations"."channel" in ('internal', 'whatsapp', 'sms', 'email'))
+	CONSTRAINT "conversations_channel_check" CHECK ("conversations"."channel" in ('internal', 'whatsapp', 'sms', 'email', 'voice')),
+	CONSTRAINT "conversations_tags_check" CHECK ("conversations"."tags" <@ array['complaint','legal']::text[])
 );
 --> statement-breakpoint
 ALTER TABLE "conversations" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
@@ -291,8 +298,10 @@ CREATE TABLE "knowledge_notes" (
 	"account_id" uuid NOT NULL,
 	"title" text NOT NULL,
 	"body" text NOT NULL,
+	"topic" text DEFAULT 'general' NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"updated_at" timestamp with time zone DEFAULT now() NOT NULL
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "knowledge_notes_topic_check" CHECK ("knowledge_notes"."topic" in ('general', 'complaint', 'legal'))
 );
 --> statement-breakpoint
 ALTER TABLE "knowledge_notes" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
@@ -340,6 +349,7 @@ CREATE TABLE "leads" (
 	"account_id" uuid NOT NULL,
 	"name" text,
 	"playbook" text,
+	"agent_name" text,
 	"anchor_property_id" uuid,
 	"stage" text DEFAULT 'new' NOT NULL,
 	"assistant_state" text DEFAULT 'active' NOT NULL,
@@ -385,6 +395,8 @@ CREATE TABLE "messages" (
 	"direction" text NOT NULL,
 	"channel" text DEFAULT 'internal' NOT NULL,
 	"body" text NOT NULL,
+	"attachments" jsonb DEFAULT '[]'::jsonb NOT NULL,
+	"logged" boolean DEFAULT false NOT NULL,
 	"template_key" text,
 	"meta" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"metadata" jsonb DEFAULT '{}'::jsonb NOT NULL,
@@ -397,7 +409,7 @@ CREATE TABLE "messages" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "messages_account_ref_key" UNIQUE("account_id","ref_source","ref_id"),
 	CONSTRAINT "messages_direction_check" CHECK ("messages"."direction" in ('inbound', 'outbound')),
-	CONSTRAINT "messages_channel_check" CHECK ("messages"."channel" in ('internal', 'whatsapp', 'sms', 'email')),
+	CONSTRAINT "messages_channel_check" CHECK ("messages"."channel" in ('internal', 'whatsapp', 'sms', 'email', 'voice')),
 	CONSTRAINT "messages_status_check" CHECK ("messages"."status" in ('queued', 'sent', 'delivered', 'read', 'failed', 'received')),
 	CONSTRAINT "messages_ref_pair_check" CHECK (("messages"."ref_source" is null) = ("messages"."ref_id" is null))
 );

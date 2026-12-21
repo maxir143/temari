@@ -28,6 +28,7 @@ export * from './commands/secret.ts';
 export * from './commands/webhook.ts';
 export * from './common.ts';
 export * from './property-shape.ts';
+export * from './template.ts';
 export * from './vocabulary/index.ts';
 export * from './envelope.ts';
 export * from './message.ts';

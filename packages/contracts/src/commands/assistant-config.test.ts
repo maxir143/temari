@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   AssistantKnobs,
+  AssistantKnobsPatch,
   DEFAULT_ASSISTANT_KNOBS,
   PACE_PRESETS,
 } from './assistant-config.ts';
@@ -14,6 +15,13 @@ describe('assistant config knobs', () => {
       handoff_message: null,
       offer_scope: 'inventory',
     });
+  });
+
+  it('accepts complaint and legal as handoff triggers', () => {
+    expect(AssistantKnobs.parse({ handoff_on: ['complaint', 'legal'] }).handoff_on)
+      .toEqual(['complaint', 'legal']);
+    expect(AssistantKnobs.safeParse({ handoff_on: ['complaint', 'complaint'] }).success).toBe(false);
+    expect(AssistantKnobs.safeParse({ handoff_on: ['other'] }).success).toBe(false);
   });
 
   it('accepts only assistant or lead as opener', () => {
@@ -52,6 +60,44 @@ describe('assistant config knobs', () => {
       handoff_message_mode: 'off',
       handoff_message: null,
     }).success).toBe(true);
+  });
+
+  it('rejects unknown template variables in presentation and handoff message', () => {
+    expect(AssistantKnobs.safeParse({ presentation: 'Hola {{foo}}' }).success).toBe(false);
+    expect(AssistantKnobs.safeParse({
+      handoff_message_mode: 'always',
+      handoff_message: 'Hola {{agent.name}} {{foo}}',
+    }).success).toBe(false);
+    expect(AssistantKnobs.safeParse({
+      presentation: '{{agent.name}}, asistente de {{account.name}}',
+      handoff_message_mode: 'always',
+      handoff_message: 'Te atiende {{account.name}}',
+    }).success).toBe(true);
+    expect(AssistantKnobsPatch.safeParse({ presentation: 'Hola {{foo}}' }).success).toBe(false);
+    expect(AssistantKnobsPatch.safeParse({ handoff_message: 'Hola {{foo}}' }).success).toBe(false);
+  });
+
+  it('rejects lead.name in presentation but accepts it in handoff_message', () => {
+    const knobs = AssistantKnobs.safeParse({ presentation: 'Hola {{lead.name}}' });
+    expect(knobs.success).toBe(false);
+    expect(knobs.error?.issues[0]?.message).toBe('unknown template variable: lead.name');
+    const patch = AssistantKnobsPatch.safeParse({ presentation: 'Hola {{lead.name}}' });
+    expect(patch.success).toBe(false);
+    expect(patch.error?.issues[0]?.message).toBe('unknown template variable: lead.name');
+    expect(AssistantKnobs.safeParse({
+      handoff_message_mode: 'always',
+      handoff_message: 'Te atiende {{lead.name}}',
+    }).success).toBe(true);
+    expect(AssistantKnobsPatch.safeParse({ handoff_message: 'Te atiende {{lead.name}}' }).success).toBe(true);
+  });
+
+  it('defaults agent name and presentation to null and bounds them', () => {
+    expect(DEFAULT_ASSISTANT_KNOBS).toMatchObject({ agent_name: null, presentation: null });
+    expect(AssistantKnobs.parse({ agent_name: '  Sofía  ' }).agent_name).toBe('Sofía');
+    expect(AssistantKnobs.safeParse({ agent_name: '' }).success).toBe(false);
+    expect(AssistantKnobs.safeParse({ agent_name: 'x'.repeat(61) }).success).toBe(false);
+    expect(AssistantKnobs.safeParse({ presentation: '' }).success).toBe(false);
+    expect(AssistantKnobs.safeParse({ presentation: 'x'.repeat(201) }).success).toBe(false);
   });
 
   it('trims the handoff message and bounds it to 1..500 characters', () => {

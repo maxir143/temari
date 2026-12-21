@@ -9,9 +9,12 @@ import { PlaybookName } from './commands/assistant-config.ts';
 import { leadIngest } from './commands/lead.ts';
 import { leadGet } from './queries/lead-get.ts';
 import { leadQualify } from './commands/assistant.ts';
-import { messageDelivery, messageReceive } from './commands/message.ts';
+import { messageDelivery, messageLog, messageReceive, messageReply } from './commands/message.ts';
+import { MessageAttachment } from './message.ts';
 import { propertySearch } from './queries/property.ts';
 import { propertyUpsert } from './commands/property.ts';
+import { KnowledgeTopic, knowledgeUpsert } from './commands/knowledge.ts';
+import { knowledgeList, knowledgeSearch } from './queries/knowledge.ts';
 import { projectUpsert } from './commands/project.ts';
 import { vocabularySet } from './commands/vocabulary.ts';
 import { ConnectionSource, Email, Metadata, MetadataPatch, RefId, RefSource } from './common.ts';
@@ -61,6 +64,64 @@ describe('contracts', () => {
       const restates = name.split('.').every((part) => words.some((word) => word.includes(part)));
       expect(restates, `${name}: ${description}`).toBe(false);
     }
+  });
+
+  it('accepts knowledge topics on upsert, list and search and rejects unknown ones', () => {
+    for (const topic of ['general', 'complaint', 'legal']) {
+      expect(KnowledgeTopic.safeParse(topic).success).toBe(true);
+      expect(knowledgeUpsert.input.safeParse({
+        title: 'Nota', body: 'Cuerpo', topic,
+      }).success).toBe(true);
+      expect(knowledgeList.input.safeParse({ topic }).success).toBe(true);
+      expect(knowledgeSearch.input.safeParse({ text: 'nota', topic }).success).toBe(true);
+    }
+    expect(knowledgeUpsert.input.safeParse({ title: 'Nota', body: 'Cuerpo' }).success).toBe(true);
+    expect(KnowledgeTopic.safeParse('other').success).toBe(false);
+    expect(knowledgeUpsert.input.safeParse({
+      title: 'Nota', body: 'Cuerpo', topic: 'other',
+    }).success).toBe(false);
+    expect(knowledgeList.input.safeParse({ topic: 'other' }).success).toBe(false);
+    expect(knowledgeSearch.input.safeParse({ text: 'nota', topic: 'other' }).success).toBe(false);
+  });
+
+  it('returns a topic on every knowledge note from list and search', () => {
+    const note = {
+      note_id: '018f0000-0000-7000-8000-00000000000a',
+      title: 'Nota',
+      body: 'Cuerpo',
+      topic: 'legal',
+    };
+    expect(knowledgeList.output.safeParse({
+      notes: [{ ...note, updated_at: '2026-06-01T12:00:00.000Z' }],
+      next_cursor: null,
+    }).success).toBe(true);
+    expect(knowledgeSearch.output.safeParse({ notes: [note] }).success).toBe(true);
+    expect(knowledgeList.output.safeParse({
+      notes: [{ ...note, topic: 'other', updated_at: '2026-06-01T12:00:00.000Z' }],
+      next_cursor: null,
+    }).success).toBe(false);
+    expect(knowledgeSearch.output.safeParse({
+      notes: [{ ...note, topic: 'other' }],
+    }).success).toBe(false);
+  });
+
+  it('exposes conversation tags on tag, untag, lead.get and lead.handed_off', () => {
+    const leadId = '018f0000-0000-7000-8000-00000000000a';
+    for (const tag of ['complaint', 'legal']) {
+      expect(commands['conversation.tag'].input.safeParse({ lead_id: leadId, tag }).success).toBe(true);
+      expect(commands['conversation.untag'].input.safeParse({ lead_id: leadId, tag }).success).toBe(true);
+    }
+    expect(commands['conversation.tag'].input.safeParse({ lead_id: leadId, tag: 'other' }).success).toBe(false);
+    expect(commands['conversation.untag'].input.safeParse({ lead_id: leadId, tag: 'other' }).success).toBe(false);
+    expect(leadGet.output.shape.tags.safeParse(['complaint', 'legal']).success).toBe(true);
+    expect(leadGet.output.shape.tags.safeParse(['other']).success).toBe(false);
+    expect(events['temari.lead.handed_off.v1'].data.safeParse({
+      lead_id: leadId,
+      ref_source: null,
+      ref_id: null,
+      reason: 'pide una persona',
+      tags: ['legal'],
+    }).success).toBe(true);
   });
 
   it('rejects an unsupported country on account.create', () => {
@@ -404,6 +465,75 @@ describe('contracts', () => {
       .toBe(false);
     expect(messageDelivery.input.safeParse({
       ...deliveryBase, ref_source: 'whatsapp', ref_id: 'one',
+    }).success).toBe(true);
+  });
+
+  it('accepts a receive with only an image attachment and no body', () => {
+    const parsed = messageReceive.input.safeParse({
+      lead_id: '018f0000-0000-7000-8000-00000000000a',
+      attachments: [{
+        kind: 'image',
+        url: 'https://cdn.example.com/fachada.jpg',
+        caption: 'Fachada del departamento',
+      }],
+    });
+    expect(parsed.success).toBe(true);
+    if (parsed.success) expect(parsed.data.body).toBeUndefined();
+  });
+
+  it('requires a body or at least one attachment on receive, reply and log', () => {
+    const leadId = '018f0000-0000-7000-8000-00000000000a';
+    const inputs = [
+      messageReceive.input.safeParse({ lead_id: leadId }),
+      messageReply.input.safeParse({ lead_id: leadId }),
+      messageLog.input.safeParse({
+        lead_id: leadId,
+        direction: 'outbound',
+        channel: 'email',
+        occurred_at: '2026-06-15T15:30:00.000-06:00',
+      }),
+    ];
+    for (const result of inputs) {
+      expect(result.success).toBe(false);
+      if (!result.success) {
+        expect(result.error.issues.some((issue) => issue.path[0] === 'body')).toBe(true);
+      }
+    }
+  });
+
+  it('rejects a non-https attachment url', () => {
+    expect(messageReceive.input.safeParse({
+      lead_id: '018f0000-0000-7000-8000-00000000000a',
+      attachments: [{ kind: 'image', url: 'http://cdn.example.com/fachada.jpg' }],
+    }).success).toBe(false);
+  });
+
+  it('trims attachment text and rejects blank or over-long text fields', () => {
+    const parsed = MessageAttachment.parse({
+      kind: 'audio',
+      url: 'https://cdn.example.com/nota.ogg',
+      name: '  nota.ogg  ',
+      transcript: '  Busco depa en Roma  ',
+    });
+    expect(parsed.name).toBe('nota.ogg');
+    expect(parsed.transcript).toBe('Busco depa en Roma');
+    expect(MessageAttachment.safeParse({
+      kind: 'image',
+      url: 'https://cdn.example.com/fachada.jpg',
+      caption: '   ',
+    }).success).toBe(false);
+    expect(MessageAttachment.safeParse({
+      kind: 'file',
+      url: 'https://cdn.example.com/ficha.pdf',
+      name: 'x'.repeat(201),
+    }).success).toBe(false);
+  });
+
+  it('accepts voice as a message.receive channel', () => {
+    expect(messageReceive.input.safeParse({
+      lead_id: '018f0000-0000-7000-8000-00000000000a',
+      body: 'Hola',
+      channel: 'voice',
     }).success).toBe(true);
   });
 

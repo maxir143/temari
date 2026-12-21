@@ -25,3 +25,27 @@ export const conversationEnsure = {
   input: z.object({ lead_id: z.uuid() }),
   output: z.object({ conversation_id: z.uuid() }),
 } as const;
+
+/** Marks a conversation for a human: a service complaint or a legal matter. */
+export const ConversationTag = z.enum(['complaint', 'legal']);
+export type ConversationTag = z.infer<typeof ConversationTag>;
+
+export const conversationTag = {
+  name: 'conversation.tag',
+  description: 'Call to mark a lead\'s conversation as a complaint or a legal matter so a human can spot it; tagging twice keeps one tag.',
+  input: z.object({
+    lead_id: z.uuid(),
+    tag: ConversationTag,
+  }),
+  output: z.object({ tags: z.array(ConversationTag) }),
+} as const;
+
+export const conversationUntag = {
+  name: 'conversation.untag',
+  description: 'Call when a human has resolved a complaint or legal matter, to clear its tag from the conversation.',
+  input: z.object({
+    lead_id: z.uuid(),
+    tag: ConversationTag,
+  }),
+  output: z.object({ tags: z.array(ConversationTag) }),
+} as const;

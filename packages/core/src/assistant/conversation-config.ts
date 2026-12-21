@@ -39,6 +39,8 @@ export async function loadConversationConfig(
         handoffMessage: assistantConfigs.handoffMessage,
         opener: assistantConfigs.opener,
         offerScope: assistantConfigs.offerScope,
+        agentName: assistantConfigs.agentName,
+        presentation: assistantConfigs.presentation,
       })
       .from(conversations)
       .leftJoin(assistantConfigs, eq(conversations.assistantConfigId, assistantConfigs.id))

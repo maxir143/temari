@@ -5,13 +5,29 @@ import { z } from 'zod';
  * A transport (email, SMS, WhatsApp, phone) adapts over it later, so it is a value
  * here — never a branch in the agent.
  */
-export const MessageChannel = z.enum(['internal', 'whatsapp', 'sms', 'email']);
+export const MessageChannel = z.enum(['internal', 'whatsapp', 'sms', 'email', 'voice']);
 export type MessageChannel = z.infer<typeof MessageChannel>;
 
 export const MessageStatus = z.enum([
   'queued', 'sent', 'delivered', 'read', 'failed', 'received',
 ]);
 export type MessageStatus = z.infer<typeof MessageStatus>;
+
+/**
+ * A link to media the host owns; Temari stores the link and never fetches the file.
+ * Captions and audio transcripts come from the host.
+ */
+export const MessageAttachment = z.strictObject({
+  kind: z.enum(['image', 'audio', 'video', 'file']),
+  url: z.url({ protocol: /^https$/ }).max(2000),
+  mime: z.string().max(100).optional(),
+  name: z.string().trim().min(1).max(200).optional(),
+  caption: z.string().trim().min(1).max(500).optional(),
+  transcript: z.string().trim().min(1).max(4000).optional(),
+});
+export type MessageAttachment = z.infer<typeof MessageAttachment>;
+export const MessageAttachments = z.array(MessageAttachment).max(10);
+export type MessageAttachments = z.infer<typeof MessageAttachments>;
 
 /** Channel receipts: email needs the subject, Message-ID and thread for replies. */
 export const MessageMeta = z.strictObject({
@@ -53,6 +69,7 @@ export const ConversationMeta = z.strictObject({
     whatsapp: ChannelRouteStored.optional(),
     sms: ChannelRouteStored.optional(),
     email: ChannelRouteStored.optional(),
+    voice: ChannelRouteStored.optional(),
   }).optional(),
 });
 export type ConversationMeta = z.infer<typeof ConversationMeta>;

@@ -1,10 +1,11 @@
 import { z } from 'zod';
 import { Metadata, RefId, RefSource } from '../common.ts';
+import { ConversationTag } from '../commands/conversation.ts';
 import { LeadFields } from './lead-list.ts';
 
 export const leadGet = {
   name: 'lead.get',
-  description: 'Call to inspect one lead by id or by Ref. Includes contacts, external refs, the 20 newest inquiries and scheduled visits from one day back; opt_out_requested flags an open baja intent.',
+  description: 'Call to inspect one lead by id or by Ref. Includes contacts, external refs, the 20 newest inquiries, the 20 newest logged calls and scheduled visits from one day back; opt_out_requested flags an open baja intent.',
   input: z.object({
     lead_id: z.uuid().optional(),
     ref_source: RefSource.optional(),
@@ -18,9 +19,11 @@ export const leadGet = {
   output: z.object({
     ...LeadFields.shape,
     playbook: z.string(),
+    agent_name: z.string().nullable(),
     anchor_property_id: z.uuid().nullable(),
     metadata: Metadata.optional(),
     opt_out_requested: z.boolean(),
+    tags: z.array(ConversationTag),
     external_refs: z.array(z.object({
       ref_source: z.string(),
       ref_id: z.string(),
@@ -48,6 +51,17 @@ export const leadGet = {
       status: z.literal('scheduled'),
       starts_at: z.iso.datetime(),
       ends_at: z.iso.datetime().nullable(),
+      note: z.string().nullable(),
+      ref_source: z.string().nullable(),
+      ref_id: z.string().nullable(),
+    })),
+    calls: z.array(z.object({
+      activity_id: z.uuid(),
+      started_at: z.iso.datetime(),
+      ended_at: z.iso.datetime().nullable(),
+      duration_seconds: z.number().int().nullable(),
+      direction: z.enum(['inbound', 'outbound']).nullable(),
+      performed_by: z.string().nullable(),
       note: z.string().nullable(),
       ref_source: z.string().nullable(),
       ref_id: z.string().nullable(),

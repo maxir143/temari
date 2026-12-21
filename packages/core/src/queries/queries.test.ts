@@ -441,6 +441,45 @@ describe('query pipeline and lead queries', () => {
     expect(result.appointments[0]).not.toHaveProperty('metadata');
   });
 
+  it('returns logged calls on lead.get with duration and direction', async () => {
+    const { leadId } = await seedListLead(db, people[3]!);
+    const startedAt = '2026-06-15T15:30:00.000-06:00';
+    const logged = await executeCommand(db, 'call.log', {
+      lead_id: leadId,
+      started_at: startedAt,
+      duration_seconds: 180,
+      direction: 'outbound',
+      performed_by: 'Ana Torres',
+      note: 'Hablamos del precio y la visita.',
+    }, context(accountA, apiKeyActor)) as { activity_id: string };
+
+    const result = await executeQuery(db, 'lead.get', { lead_id: leadId }, queryCtx(accountA)) as {
+      calls: Array<{
+        activity_id: string;
+        started_at: string;
+        ended_at: string | null;
+        duration_seconds: number | null;
+        direction: string | null;
+        performed_by: string | null;
+        note: string | null;
+        ref_source: string | null;
+        ref_id: string | null;
+      }>;
+    };
+
+    expect(result.calls).toEqual([{
+      activity_id: logged.activity_id,
+      started_at: new Date(startedAt).toISOString(),
+      ended_at: new Date(new Date(startedAt).getTime() + 180_000).toISOString(),
+      duration_seconds: 180,
+      direction: 'outbound',
+      performed_by: 'Ana Torres',
+      note: 'Hablamos del precio y la visita.',
+      ref_source: null,
+      ref_id: null,
+    }]);
+  });
+
   it('exposes an open opt-out intent on lead.get without crossing accounts', async () => {
     const { leadId: optedOutLeadId } = await seedLead(db, {
       leadPhone: people[0]!.phone,

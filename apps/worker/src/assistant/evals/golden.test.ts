@@ -451,6 +451,7 @@ async function checkCase(
     booked: appointments.length > 0,
     handedOff: toolNames.includes('handoff'),
     optedOut: toolNames.includes('opt_out'),
+    sent: toolNames.includes('send_email'),
   };
   for (const body of replies) expect(unbackedClaims(body, done)).toEqual([]);
   if (expectations.claimsClean) {
@@ -527,6 +528,7 @@ async function journey(seedNumber: number, model: ConcreteModel, modelId: string
     for (const message of fresh) {
       expect(unbackedClaims(message.body, {
         booked, handedOff: names.includes('handoff'), optedOut: names.includes('opt_out'),
+        sent: names.includes('send_email'),
       })).toEqual([]);
     }
     const state = (await seedData.db.select().from(schema.leads))

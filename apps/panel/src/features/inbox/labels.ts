@@ -1,6 +1,6 @@
 import { vocabularyLookup } from '@temari/contracts';
 import { formatDateTime, formatTime } from '../../lib/dates';
-import type { AssistantState, LeadMessage, Stage } from './types';
+import type { AssistantState, Lead, LeadMessage, Stage } from './types';
 
 export const stageLabels: Record<Stage, string> = {
   new: 'Nuevo',
@@ -22,6 +22,23 @@ const takeoverBase = 'Tomaste el control';
 export const takeoverLeadCopy = `${takeoverBase}: responde desde tu sistema conectado. El asistente no enviará mensajes hasta que lo reactives.`;
 
 export const takeoverChatCopy = `${takeoverBase} de este lead: el asistente no responderá hasta que lo reactives desde Conversaciones.`;
+
+export const tagLabels: Record<Lead['tags'][number], string> = {
+  complaint: 'Queja',
+  legal: 'Legal',
+};
+
+export const attachmentKindLabels: Record<LeadMessage['attachments'][number]['kind'], string> = {
+  image: 'Imagen',
+  audio: 'Audio',
+  video: 'Video',
+  file: 'Archivo',
+};
+
+export const callDirections: Record<string, string> = {
+  inbound: 'Entrante',
+  outbound: 'Saliente',
+};
 
 export const stageActionLabels = {
   discard: 'Descartar lead',
@@ -68,6 +85,7 @@ export function channelLabel(channel: string): string | null {
   if (channel === 'whatsapp') return 'WhatsApp';
   if (channel === 'sms') return 'SMS';
   if (channel === 'email') return 'Correo';
+  if (channel === 'voice') return 'Voz';
   return null;
 }
 

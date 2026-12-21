@@ -1,6 +1,6 @@
-import { leadHandoff } from '@temari/contracts';
+import { leadHandoff, renderTemplate } from '@temari/contracts';
 import { and, eq } from 'drizzle-orm';
-import { assistantConfigs, conversations, leads } from '../db/schema.ts';
+import { accounts, assistantConfigs, conversations, leads } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { EmittedEvent, Handler } from '../pipeline.ts';
 import { messageReplyHandler } from './message-reply.ts';
@@ -15,6 +15,8 @@ export const leadHandoffHandler: Handler = async (tx, input, ctx) => {
   const [lead] = await tx
     .select({
       id: leads.id,
+      name: leads.name,
+      agentName: leads.agentName,
       assistantState: leads.assistantState,
       refSource: leads.refSource,
       refId: leads.refId,
@@ -38,8 +40,10 @@ export const leadHandoffHandler: Handler = async (tx, input, ctx) => {
   const [pinned] = await tx
     .select({
       configId: conversations.assistantConfigId,
+      tags: conversations.tags,
       mode: assistantConfigs.handoffMessageMode,
       message: assistantConfigs.handoffMessage,
+      agentName: assistantConfigs.agentName,
     })
     .from(conversations)
     .leftJoin(assistantConfigs, eq(conversations.assistantConfigId, assistantConfigs.id))
@@ -59,7 +63,18 @@ export const leadHandoffHandler: Handler = async (tx, input, ctx) => {
     // behave alike; a refusal never blocks the handoff. A withheld text still emits
     // its event so the host can deliver the text itself.
     try {
-      const sent = await messageReplyHandler(tx, { lead_id: lead.id, body: handoffMessage }, ctx);
+      const [account] = await tx
+        .select({ name: accounts.name })
+        .from(accounts)
+        .where(eq(accounts.id, ctx.accountId!))
+        .limit(1);
+      const agentName = lead.agentName ?? pinned?.agentName ?? null;
+      const body = renderTemplate(handoffMessage, {
+        ...(agentName === null ? {} : { 'agent.name': agentName }),
+        'account.name': account?.name ?? '',
+        ...(lead.name === null ? {} : { 'lead.name': lead.name }),
+      });
+      const sent = await messageReplyHandler(tx, { lead_id: lead.id, body }, ctx);
       events.push(...sent.events);
     } catch (error) {
       if (!(error instanceof CommandError)) throw error;
@@ -79,6 +94,7 @@ export const leadHandoffHandler: Handler = async (tx, input, ctx) => {
       ref_source: lead.refSource,
       ref_id: lead.refId,
       reason: parsed.reason,
+      tags: pinned?.tags ?? [],
     },
   });
 

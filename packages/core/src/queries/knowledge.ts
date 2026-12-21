@@ -10,6 +10,7 @@ const Cursor = z.object({ updated_at: z.iso.datetime(), id: z.uuid() });
 export const knowledgeListHandler: QueryHandler = async (tx, input, ctx) => {
   const parsed = knowledgeList.input.parse(input);
   const filters = [eq(knowledgeNotes.accountId, ctx.accountId)];
+  if (parsed.topic !== undefined) filters.push(eq(knowledgeNotes.topic, parsed.topic));
   if (parsed.cursor) {
     const cursor = requireCursor(Cursor, parsed.cursor);
     filters.push(sql`(${knowledgeNotes.updatedAt}, ${knowledgeNotes.id}) < (
@@ -21,6 +22,7 @@ export const knowledgeListHandler: QueryHandler = async (tx, input, ctx) => {
     id: knowledgeNotes.id,
     title: knowledgeNotes.title,
     body: knowledgeNotes.body,
+    topic: knowledgeNotes.topic,
     updatedAt: knowledgeNotes.updatedAt,
     cursorUpdatedAt: sql<string>`to_char(${knowledgeNotes.updatedAt} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`,
   }).from(knowledgeNotes)
@@ -35,6 +37,7 @@ export const knowledgeListHandler: QueryHandler = async (tx, input, ctx) => {
       note_id: row.id,
       title: row.title,
       body: row.body,
+      topic: row.topic,
       updated_at: row.updatedAt.toISOString(),
     })),
     next_cursor: rows.length > parsed.limit && last
@@ -56,16 +59,20 @@ export const knowledgeSearchHandler: QueryHandler = async (tx, input, ctx) => {
   const query = sql`to_tsquery('spanish',
     translate(lower(${words}), 'áéíóúüñ', 'aeiouun'))`;
 
+  const filters = [
+    eq(knowledgeNotes.accountId, ctx.accountId),
+    sql`${document} @@ ${query}`,
+  ];
+  if (parsed.topic !== undefined) filters.push(eq(knowledgeNotes.topic, parsed.topic));
+
   const rows = await tx.select({
     id: knowledgeNotes.id,
     title: knowledgeNotes.title,
     body: knowledgeNotes.body,
+    topic: knowledgeNotes.topic,
     rank: sql<number>`ts_rank(${document}, ${query})`,
   }).from(knowledgeNotes)
-    .where(and(
-      eq(knowledgeNotes.accountId, ctx.accountId),
-      sql`${document} @@ ${query}`,
-    ))
+    .where(and(...filters))
     .orderBy(sql`ts_rank(${document}, ${query}) desc`, desc(knowledgeNotes.updatedAt))
     .limit(parsed.limit);
 
@@ -74,6 +81,7 @@ export const knowledgeSearchHandler: QueryHandler = async (tx, input, ctx) => {
       note_id: row.id,
       title: row.title,
       body: row.body,
+      topic: row.topic,
     })),
   };
 };

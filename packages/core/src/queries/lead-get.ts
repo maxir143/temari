@@ -1,6 +1,8 @@
 import { leadGet } from '@temari/contracts';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
-import { activities, leadContacts, leadExternalRefs, leadInquiries, leads } from '../db/schema.ts';
+import {
+  activities, conversations, leadContacts, leadExternalRefs, leadInquiries, leads,
+} from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { QueryHandler } from './pipeline.ts';
 
@@ -34,6 +36,7 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
       id: leads.id,
       name: leads.name,
       playbook: leads.playbook,
+      agentName: leads.agentName,
       anchorPropertyId: leads.anchorPropertyId,
       stage: leads.stage,
       assistantState: leads.assistantState,
@@ -54,7 +57,7 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
     .limit(1);
   if (!lead) throw new CommandError('not_found', 'lead not found');
 
-  const [contacts, externalRefs, inquiries, appointments] = await Promise.all([
+  const [contacts, externalRefs, inquiries, appointments, calls, session] = await Promise.all([
     tx.select({
       id: leadContacts.id,
       kind: leadContacts.kind,
@@ -113,16 +116,43 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
         sql`${activities.startsAt} >= now() - interval '1 day'`,
       ))
       .orderBy(asc(activities.startsAt), asc(activities.id)),
+    tx.select({
+      id: activities.id,
+      startsAt: activities.startsAt,
+      endsAt: activities.endsAt,
+      direction: activities.direction,
+      performedBy: activities.performedBy,
+      note: activities.note,
+      refSource: activities.refSource,
+      refId: activities.refId,
+    })
+      .from(activities)
+      .where(and(
+        eq(activities.accountId, ctx.accountId),
+        eq(activities.leadId, lead.id),
+        eq(activities.kind, 'call'),
+      ))
+      .orderBy(desc(activities.startsAt), desc(activities.id))
+      .limit(20),
+    tx.select({ tags: conversations.tags })
+      .from(conversations)
+      .where(and(
+        eq(conversations.accountId, ctx.accountId),
+        eq(conversations.leadId, lead.id),
+      ))
+      .limit(1),
   ]);
 
   return {
     id: lead.id,
     name: lead.name,
     playbook: lead.playbook ?? 'default',
+    agent_name: lead.agentName,
     anchor_property_id: lead.anchorPropertyId,
     stage: lead.stage,
     assistant_state: lead.assistantState,
     opt_out_requested: lead.optOutRequested,
+    tags: session[0]?.tags ?? [],
     primary_phone: contacts.find((contact) => contact.kind === 'phone' && contact.isPrimary)?.value ?? null,
     primary_email: contacts.find((contact) => contact.kind === 'email' && contact.isPrimary)?.value ?? null,
     ref_source: lead.refSource,
@@ -160,6 +190,19 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
       note: appointment.note,
       ref_source: appointment.refSource,
       ref_id: appointment.refId,
+    })),
+    calls: calls.map((call) => ({
+      activity_id: call.id,
+      started_at: call.startsAt.toISOString(),
+      ended_at: call.endsAt?.toISOString() ?? null,
+      duration_seconds: call.endsAt === null
+        ? null
+        : Math.round((call.endsAt.getTime() - call.startsAt.getTime()) / 1000),
+      direction: call.direction as 'inbound' | 'outbound' | null,
+      performed_by: call.performedBy,
+      note: call.note,
+      ref_source: call.refSource,
+      ref_id: call.refId,
     })),
   };
 };

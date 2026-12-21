@@ -1,4 +1,7 @@
-import { Scope, type AssistantKnobs, type PlaybookName, type SecretProvider } from '@temari/contracts';
+import {
+  Scope, type AssistantKnobs, type KnowledgeTopic, type MessageAttachment, type MessageChannel,
+  type PlaybookName, type SecretProvider,
+} from '@temari/contracts';
 import type { CommandName } from '@temari/contracts';
 import type { Faker } from '@faker-js/faker';
 import type { Db } from '../db/client.ts';
@@ -225,7 +228,12 @@ export type ConversationHandle = { leadId: string; conversationId: string; messa
 export async function createConversation(
   ctx: SeedContext,
   lead: LeadHandle,
-  options: { reply?: boolean; ref_source?: string; ref_id?: string } = {},
+  options: {
+    reply?: boolean;
+    attachments?: MessageAttachment[];
+    ref_source?: string;
+    ref_id?: string;
+  } = {},
 ): Promise<ConversationHandle> {
   const { faker } = ctx;
   const received = await run(ctx, 'message.receive', {
@@ -235,6 +243,7 @@ export async function createConversation(
       '¿Me puede compartir el precio final?',
       'Quisiera agendar una visita.',
     ])}`,
+    ...(options.attachments === undefined ? {} : { attachments: options.attachments }),
     ...refOverrides(options),
   });
   const messageIds = [received.message_id as string];
@@ -247,6 +256,105 @@ export async function createConversation(
     messageIds.push(reply.message_id);
   }
   return { leadId: lead.leadId, conversationId: received.conversation_id, messageIds };
+}
+
+export type LoggedMessageHandle = {
+  messageId: string;
+  conversationId: string;
+  body: string;
+  direction: 'inbound' | 'outbound';
+  channel: MessageChannel;
+  occurredAt: string;
+};
+
+/** One past message the broker sent or received by hand: context only, no reply or event. */
+export async function logMessage(
+  ctx: SeedContext,
+  lead: LeadHandle,
+  overrides: {
+    direction?: 'inbound' | 'outbound';
+    channel?: MessageChannel;
+    body?: string;
+    occurredAt?: string;
+    subject?: string;
+    attachments?: MessageAttachment[];
+    ref_source?: string;
+    ref_id?: string;
+  } = {},
+): Promise<LoggedMessageHandle> {
+  const direction = overrides.direction ?? 'outbound';
+  const channel = overrides.channel ?? 'email';
+  const body = overrides.body
+    ?? `Hola ${lead.name.split(' ')[0]}, ${ctx.faker.lorem.sentence()}`;
+  const occurredAt = overrides.occurredAt ?? ctx.faker.date.recent({ days: 7 }).toISOString();
+  const subject = overrides.subject
+    ?? (channel === 'email' ? ctx.faker.lorem.words(4) : undefined);
+  const out = await run(ctx, 'message.log', {
+    lead_id: lead.leadId,
+    direction,
+    channel,
+    body,
+    occurred_at: occurredAt,
+    ...(subject === undefined ? {} : { subject }),
+    ...(overrides.attachments === undefined ? {} : { attachments: overrides.attachments }),
+    ...refOverrides(overrides),
+  });
+  return {
+    messageId: out.message_id, conversationId: out.conversation_id,
+    body, direction, channel, occurredAt,
+  };
+}
+
+export type LoggedCallHandle = {
+  activityId: string;
+  startedAt: string;
+  durationSeconds: number | null;
+  direction: 'inbound' | 'outbound';
+  performedBy: string | null;
+  note: string | null;
+};
+
+/** One past call the broker already had with a lead: context only, no event or stage move. */
+export async function logCall(
+  ctx: SeedContext,
+  lead: LeadHandle,
+  overrides: {
+    startedAt?: string;
+    durationSeconds?: number | null;
+    direction?: 'inbound' | 'outbound';
+    performedBy?: string | null;
+    note?: string | null;
+    ref_source?: string;
+    ref_id?: string;
+    metadata?: Record<string, unknown>;
+  } = {},
+): Promise<LoggedCallHandle> {
+  const direction = overrides.direction ?? 'outbound';
+  const startedAt = overrides.startedAt ?? ctx.faker.date.recent({ days: 3 }).toISOString();
+  const durationSeconds = overrides.durationSeconds === undefined
+    ? ctx.faker.number.int({ min: 60, max: 1200 })
+    : overrides.durationSeconds;
+  const performedBy = overrides.performedBy === undefined
+    ? ctx.faker.person.fullName()
+    : overrides.performedBy;
+  const note = overrides.note === undefined ? ctx.faker.lorem.sentence() : overrides.note;
+  const out = await run(ctx, 'call.log', {
+    lead_id: lead.leadId,
+    started_at: startedAt,
+    direction,
+    ...(durationSeconds === null ? {} : { duration_seconds: durationSeconds }),
+    ...(performedBy === null ? {} : { performed_by: performedBy }),
+    ...(note === null ? {} : { note }),
+    ...refOverrides(overrides),
+  });
+  return {
+    activityId: out.activity_id,
+    startedAt,
+    durationSeconds,
+    direction,
+    performedBy,
+    note,
+  };
 }
 
 /** Opens the agent's whole week, then books the lead three days out (appointment stage). */
@@ -274,16 +382,26 @@ export async function bookAppointment(
   return { activityId: out.activity_id, startsAt: out.starts_at };
 }
 
-export type KnowledgeNoteHandle = { noteId: string; title: string; body: string };
+export type KnowledgeNoteHandle = {
+  noteId: string;
+  title: string;
+  body: string;
+  topic: KnowledgeTopic;
+};
 
 export async function createKnowledgeNote(
   ctx: SeedContext,
-  overrides: { title?: string; body?: string } = {},
+  overrides: { title?: string; body?: string; topic?: KnowledgeTopic } = {},
 ): Promise<KnowledgeNoteHandle> {
   const title = overrides.title ?? ctx.faker.lorem.sentence(4);
   const body = overrides.body ?? ctx.faker.lorem.sentences(2);
-  const out = await run(ctx, 'knowledge.upsert', { title, body });
-  return { noteId: out.note_id, title, body };
+  const topic = overrides.topic ?? 'general';
+  const out = await run(ctx, 'knowledge.upsert', {
+    title,
+    body,
+    ...(overrides.topic === undefined ? {} : { topic: overrides.topic }),
+  });
+  return { noteId: out.note_id, title, body, topic };
 }
 
 export type McpServerHandle = { mcpServerId: string; name: string; url: string };
