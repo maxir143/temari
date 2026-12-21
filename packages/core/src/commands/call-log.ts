@@ -6,12 +6,12 @@ import { newId } from '../ids.ts';
 import { cleanMetadata } from '../metadata.ts';
 import type { Handler } from '../pipeline.ts';
 
-const ACTOR_TYPES = ['api_key', 'operator'];
+const ACTOR_TYPES = ['api_key', 'operator'] as const;
 
 export const callLogHandler: Handler = async (tx, input, ctx) => {
   const parsed = callLog.input.parse(input);
   if (!ctx.accountId) throw new CommandError('forbidden');
-  if (!ACTOR_TYPES.includes(ctx.actor.type)) throw new CommandError('forbidden');
+  if (!(ACTOR_TYPES as readonly string[]).includes(ctx.actor.type)) throw new CommandError('forbidden');
   const accountId = ctx.accountId;
 
   const [lead] = await tx

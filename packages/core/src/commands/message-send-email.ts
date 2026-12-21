@@ -7,12 +7,12 @@ import { leadContacts } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { Handler } from '../pipeline.ts';
 
-const ACTOR_TYPES = ['api_key', 'operator', 'assistant'];
+const ACTOR_TYPES = ['api_key', 'operator', 'assistant'] as const;
 
 export const messageSendEmailHandler: Handler = async (tx, input, ctx) => {
   const parsed = messageSendEmail.input.parse(input);
   if (!ctx.accountId) throw new CommandError('forbidden');
-  if (!ACTOR_TYPES.includes(ctx.actor.type)) throw new CommandError('forbidden');
+  if (!(ACTOR_TYPES as readonly string[]).includes(ctx.actor.type)) throw new CommandError('forbidden');
   const accountId = ctx.accountId;
 
   const { lead, automated } = await lockSendGate(tx, {
