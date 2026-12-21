@@ -1,5 +1,5 @@
 {
-  "id": "17214eda-109e-490c-bb03-74a5efface1e",
+  "id": "44e4263c-8732-4801-8b6c-ce174de74e14",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -790,6 +790,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "playbook": {
+          "name": "playbook",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'default'"
+        },
         "goal": {
           "name": "goal",
           "type": "text",
@@ -895,11 +902,17 @@
         }
       },
       "indexes": {
-        "assistant_configs_account_active_idx": {
-          "name": "assistant_configs_account_active_idx",
+        "assistant_configs_account_playbook_active_idx": {
+          "name": "assistant_configs_account_playbook_active_idx",
           "columns": [
             {
               "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "playbook",
               "isExpression": false,
               "asc": true,
               "nulls": "last"
@@ -1007,6 +1020,10 @@
         "assistant_configs_version_check": {
           "name": "assistant_configs_version_check",
           "value": "\"assistant_configs\".\"version\" >= 1"
+        },
+        "assistant_configs_playbook_check": {
+          "name": "assistant_configs_playbook_check",
+          "value": "\"assistant_configs\".\"playbook\" ~ '^[a-z0-9_]{1,40}$'"
         },
         "assistant_configs_required_fields_nonempty_check": {
           "name": "assistant_configs_required_fields_nonempty_check",
@@ -2625,6 +2642,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "playbook": {
+          "name": "playbook",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "anchor_property_id": {
+          "name": "anchor_property_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "stage": {
           "name": "stage",
           "type": "text",
@@ -2768,6 +2797,19 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
+        },
+        "leads_anchor_property_id_properties_id_fk": {
+          "name": "leads_anchor_property_id_properties_id_fk",
+          "tableFrom": "leads",
+          "tableTo": "properties",
+          "columnsFrom": [
+            "anchor_property_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -2785,6 +2827,10 @@
         }
       },
       "checkConstraints": {
+        "leads_playbook_check": {
+          "name": "leads_playbook_check",
+          "value": "\"leads\".\"playbook\" is null or \"leads\".\"playbook\" ~ '^[a-z0-9_]{1,40}$'"
+        },
         "leads_stage_check": {
           "name": "leads_stage_check",
           "value": "\"leads\".\"stage\" in ('new', 'contacted', 'appointment', 'trash', 'discarded')"

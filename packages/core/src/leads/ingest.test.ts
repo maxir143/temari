@@ -2,7 +2,7 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { leadIngestHandler } from '../commands/lead-ingest.ts';
 import type { Db } from '../db/client.ts';
-import { accounts, leadContacts, leadInquiries, leads } from '../db/schema.ts';
+import { accounts, conversations, leadContacts, leadInquiries, leads } from '../db/schema.ts';
 import { withAccount } from '../db/scope.ts';
 import { executeQuery } from '../queries/pipeline.ts';
 import { executeCommand, type CommandContext, type EmittedEvent } from '../pipeline.ts';
@@ -22,6 +22,15 @@ function context(accountId: string): CommandContext {
     actor: { type: 'api_key', id: 'test_key' },
     correlationId: 'test_correlation',
     scopes: ['leads:write', 'leads:read'],
+  };
+}
+
+function settingsContext(accountId: string): CommandContext {
+  return {
+    accountId,
+    actor: { type: 'api_key', id: 'test_key' },
+    correlationId: 'test_settings',
+    scopes: ['connections:write'],
   };
 }
 
@@ -415,5 +424,249 @@ describe('lead.ingest', () => {
       first_contact: false,
     });
     expect(blocked.events[0]?.data).toMatchObject({ first_contact: false });
+  });
+
+  it('new lead with a playbook pins its session from that playbook', async () => {
+    const visit = await executeCommand(db, 'assistant_config.create', {
+      playbook: 'property_visit',
+    }, settingsContext(accountA)) as { config_id: string };
+    await executeCommand(db, 'assistant_config.create', {}, settingsContext(accountA));
+
+    const lead = await ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      playbook: 'property_visit',
+    });
+    await executeCommand(db, 'message.receive', {
+      lead_id: lead.output.lead_id,
+      body: 'hola',
+    }, context(accountA));
+
+    const [session] = await db.select().from(conversations)
+      .where(eq(conversations.leadId, lead.output.lead_id));
+    expect(session?.assistantConfigId).toBe(visit.config_id);
+    const got = await executeQuery(db, 'lead.get', {
+      lead_id: lead.output.lead_id,
+    }, context(accountA)) as { playbook: string };
+    expect(got.playbook).toBe('property_visit');
+  });
+
+  it('rejects an unknown playbook or one with no active version', async () => {
+    await expect(ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      playbook: 'property_visit',
+    })).rejects.toMatchObject({ code: 'invalid_input', message: 'playbook not found' });
+
+    await expect(executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      playbook: 'Not a slug',
+    }, context(accountA))).rejects.toMatchObject({ code: 'invalid_input' });
+    expect(await db.select().from(leads)).toEqual([]);
+
+    // default is always accepted, even with no active version.
+    const plain = await ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      playbook: 'default',
+    });
+    expect(plain.output.created).toBe(true);
+  });
+
+  it('re-ingest with another playbook repins the existing session without cutover', async () => {
+    await executeCommand(db, 'assistant_config.create', {}, settingsContext(accountA));
+    const visit = await executeCommand(db, 'assistant_config.create', {
+      playbook: 'property_visit',
+    }, settingsContext(accountA)) as { config_id: string };
+    const lead = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+    }, context(accountA)) as { lead_id: string };
+    await executeCommand(db, 'message.receive', {
+      lead_id: lead.lead_id,
+      body: 'hola',
+    }, context(accountA));
+    const cutover = new Date('2026-01-01T00:00:00.000Z');
+    await db.update(conversations).set({ contextFrom: cutover })
+      .where(eq(conversations.leadId, lead.lead_id));
+
+    await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      playbook: 'property_visit',
+    }, context(accountA));
+
+    const [stored] = await db.select().from(leads).where(eq(leads.id, lead.lead_id));
+    expect(stored?.playbook).toBe('property_visit');
+    const [session] = await db.select().from(conversations)
+      .where(eq(conversations.leadId, lead.lead_id));
+    expect(session?.assistantConfigId).toBe(visit.config_id);
+    expect(session?.contextFrom).toEqual(cutover);
+    const got = await executeQuery(db, 'lead.get', {
+      lead_id: lead.lead_id,
+    }, context(accountA)) as { playbook: string };
+    expect(got.playbook).toBe('property_visit');
+  });
+
+  it('re-ingest absent or with the same playbook keeps the pin', async () => {
+    const p1 = await executeCommand(db, 'assistant_config.create', {
+      playbook: 'property_visit',
+    }, settingsContext(accountA)) as { config_id: string };
+    await executeCommand(db, 'assistant_config.create', {
+      playbook: 'property_visit',
+      activation: 'add',
+    }, settingsContext(accountA));
+    const lead = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      playbook: 'property_visit',
+    }, context(accountA)) as { lead_id: string };
+    await executeCommand(db, 'message.receive', {
+      lead_id: lead.lead_id,
+      body: 'hola',
+    }, context(accountA));
+    const [initial] = await db.select().from(conversations)
+      .where(eq(conversations.leadId, lead.lead_id));
+    expect(initial?.assistantConfigId).toBe(p1.config_id);
+
+    await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+    }, context(accountA));
+    await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      playbook: 'property_visit',
+    }, context(accountA));
+
+    const [stored] = await db.select().from(leads).where(eq(leads.id, lead.lead_id));
+    expect(stored?.playbook).toBe('property_visit');
+    const [session] = await db.select().from(conversations)
+      .where(eq(conversations.leadId, lead.lead_id));
+    expect(session?.assistantConfigId).toBe(p1.config_id);
+  });
+
+  it('lead.get returns default when the stored playbook is null and pins null switching to an empty default', async () => {
+    const plain = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+    }, context(accountA)) as { lead_id: string };
+    const plainGot = await executeQuery(db, 'lead.get', {
+      lead_id: plain.lead_id,
+    }, context(accountA)) as { playbook: string };
+    expect(plainGot.playbook).toBe('default');
+
+    const visit = await executeCommand(db, 'assistant_config.create', {
+      playbook: 'property_visit',
+    }, settingsContext(accountA)) as { config_id: string };
+    const lead = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'email', value: 'ana2@example.test' }],
+      source: 'api',
+      playbook: 'property_visit',
+    }, context(accountA)) as { lead_id: string };
+    await executeCommand(db, 'message.receive', {
+      lead_id: lead.lead_id,
+      body: 'hola',
+    }, context(accountA));
+    const [pinned] = await db.select().from(conversations)
+      .where(eq(conversations.leadId, lead.lead_id));
+    expect(pinned?.assistantConfigId).toBe(visit.config_id);
+
+    await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'email', value: 'ana2@example.test' }],
+      source: 'api',
+      playbook: 'default',
+    }, context(accountA));
+    const [session] = await db.select().from(conversations)
+      .where(eq(conversations.leadId, lead.lead_id));
+    expect(session?.assistantConfigId).toBeNull();
+    const [stored] = await db.select().from(leads).where(eq(leads.id, lead.lead_id));
+    expect(stored?.playbook).toBeNull();
+    const got = await executeQuery(db, 'lead.get', {
+      lead_id: lead.lead_id,
+    }, context(accountA)) as { playbook: string };
+    expect(got.playbook).toBe('default');
+  });
+
+  async function seedProperty(accountId: string, ref: { ref_source: string; ref_id: string } | null = null) {
+    const result = await executeCommand(db, 'property.upsert', {
+      kind: 'unit',
+      name: 'Depto Polanco',
+      active: true,
+      ...(ref ?? {}),
+    }, {
+      accountId,
+      actor: { type: 'api_key', id: 'test_key' },
+      correlationId: 'test_property',
+      scopes: ['properties:write'],
+    }) as { property_id: string };
+    return result.property_id;
+  }
+
+  it('anchors a lead by property ref and keeps the anchor on re-ingest without property', async () => {
+    const propertyId = await seedProperty(accountA, { ref_source: 'host-app', ref_id: 'listing-1' });
+    const lead = await ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      property: { ref_source: 'host-app', ref_id: 'listing-1' },
+    });
+    const got = await executeQuery(db, 'lead.get', {
+      lead_id: lead.output.lead_id,
+    }, context(accountA)) as { anchor_property_id: string | null };
+    expect(got.anchor_property_id).toBe(propertyId);
+
+    await ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+    });
+    const kept = await executeQuery(db, 'lead.get', {
+      lead_id: lead.output.lead_id,
+    }, context(accountA)) as { anchor_property_id: string | null };
+    expect(kept.anchor_property_id).toBe(propertyId);
+  });
+
+  it('anchors a lead by property_id on create and replaces the anchor when given on re-ingest', async () => {
+    const first = await seedProperty(accountA);
+    const second = await seedProperty(accountA, { ref_source: 'host-app', ref_id: 'listing-2' });
+    const lead = await ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      property: { property_id: first },
+    });
+    const got = await executeQuery(db, 'lead.get', {
+      lead_id: lead.output.lead_id,
+    }, context(accountA)) as { anchor_property_id: string | null };
+    expect(got.anchor_property_id).toBe(first);
+
+    await ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      property: { property_id: second },
+    });
+    const changed = await executeQuery(db, 'lead.get', {
+      lead_id: lead.output.lead_id,
+    }, context(accountA)) as { anchor_property_id: string | null };
+    expect(changed.anchor_property_id).toBe(second);
+  });
+
+  it('rejects an unknown or other-account property anchor', async () => {
+    const otherAccountProperty = await seedProperty(accountB, { ref_source: 'host-app', ref_id: 'listing-b' });
+    await expect(ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      property: { property_id: '018f0000-0000-7000-8000-000000000999' },
+    })).rejects.toMatchObject({ code: 'invalid_input', message: 'property not found' });
+    await expect(ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      property: { ref_source: 'host-app', ref_id: 'missing' },
+    })).rejects.toMatchObject({ code: 'invalid_input', message: 'property not found' });
+    await expect(ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      property: { property_id: otherAccountProperty },
+    })).rejects.toMatchObject({ code: 'invalid_input', message: 'property not found' });
+    expect(await db.select().from(leads)).toEqual([]);
   });
 });

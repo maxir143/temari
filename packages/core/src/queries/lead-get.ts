@@ -33,6 +33,8 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
     .select({
       id: leads.id,
       name: leads.name,
+      playbook: leads.playbook,
+      anchorPropertyId: leads.anchorPropertyId,
       stage: leads.stage,
       assistantState: leads.assistantState,
       qualification: leads.qualification,
@@ -116,6 +118,8 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
   return {
     id: lead.id,
     name: lead.name,
+    playbook: lead.playbook ?? 'default',
+    anchor_property_id: lead.anchorPropertyId,
     stage: lead.stage,
     assistant_state: lead.assistantState,
     opt_out_requested: lead.optOutRequested,

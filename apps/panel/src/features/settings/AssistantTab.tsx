@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { assistantConfigList } from '@temari/contracts';
-import { DEFAULT_ASSISTANT_KNOBS, type AssistantKnobs as Knobs } from '@temari/contracts';
+import { DEFAULT_ASSISTANT_KNOBS, PLAYBOOK_TEMPLATES, type AssistantKnobs as Knobs } from '@temari/contracts';
 import { useRef, useState } from 'react';
 import { Check } from 'lucide-react';
 import type { z } from 'zod';
@@ -8,6 +8,7 @@ import { ConfirmDialog } from '../../components/confirm-dialog';
 import { Skeleton } from '../../components/loading';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
+import { Input } from '../../components/ui/input';
 import { Label } from '../../components/ui/label';
 import {
   Select,
@@ -49,6 +50,12 @@ const offersOptions = Object.keys(offersLabels) as (keyof typeof offersLabels)[]
 const openerOptions = Object.keys(openerLabels) as (keyof typeof openerLabels)[];
 const offerScopeOptions = Object.keys(offerScopeLabels) as (keyof typeof offerScopeLabels)[];
 const handoffMessageModeOptions = Object.keys(handoffMessageModeLabels) as (keyof typeof handoffMessageModeLabels)[];
+const templateOptions = Object.keys(PLAYBOOK_TEMPLATES) as (keyof typeof PLAYBOOK_TEMPLATES)[];
+const templateLabels: Record<keyof typeof PLAYBOOK_TEMPLATES, string> = {
+  webchat_profile: 'Webchat: perfilar al visitante',
+  property_visit: 'Inmueble: agendar visita',
+  property_info: 'Inmueble: más información',
+};
 
 /** One active version is live; several active ones are a test split. */
 function activeBadge(item: VersionItem, activeCount: number) {
@@ -133,6 +140,8 @@ export function AssistantTab() {
   });
 
   const [knobs, setKnobs] = useState<Knobs>(DEFAULT_ASSISTANT_KNOBS);
+  const [playbook, setPlaybook] = useState('default');
+  const [template, setTemplate] = useState<string>('none');
   const [activation, setActivation] = useState<'replace' | 'add'>('replace');
   const [overwrite, setOverwrite] = useState<{ config_id: string; version: number } | null>(null);
   const [copiedFrom, setCopiedFrom] = useState<number | null>(null);
@@ -142,7 +151,7 @@ export function AssistantTab() {
   const refresh = () => queryClient.invalidateQueries({ queryKey: settingsKeys.assistantConfigs });
 
   const create = useMutation({
-    mutationFn: () => command('assistant_config.create', { knobs, activation }),
+    mutationFn: () => command('assistant_config.create', { playbook, knobs, activation }),
     onSuccess: (out) => {
       setSaved({ kind: 'created', version: out.version });
       setCopiedFrom(null);
@@ -158,6 +167,8 @@ export function AssistantTab() {
       setSaved({ kind: 'overwritten', version: out.version });
       setOverwrite(null);
       setKnobs(DEFAULT_ASSISTANT_KNOBS);
+      setPlaybook('default');
+      setTemplate('none');
       setCopiedFrom(null);
       return refresh();
     },
@@ -187,21 +198,44 @@ export function AssistantTab() {
   }
 
   const items = versions.data?.items ?? [];
-  const activeIds = items.filter((item) => item.is_active).map((item) => item.config_id);
-  const activeCount = activeIds.length;
+  const playbookGroups = new Map<string, VersionItem[]>();
+  for (const item of items) {
+    const group = playbookGroups.get(item.playbook);
+    if (group) group.push(item);
+    else playbookGroups.set(item.playbook, [item]);
+  }
+  const grouped = [...playbookGroups.entries()].sort(([left], [right]) => {
+    if (left === 'default') return -1;
+    if (right === 'default') return 1;
+    return left.localeCompare(right);
+  });
+  const playbookValid = /^[a-z0-9_]{1,40}$/.test(playbook);
+  const playbookHasItems = items.some((item) => item.playbook === playbook);
   const saveError = create.error ?? overwriteConfig.error;
   const handoffMessage = knobs.handoff_message ?? '';
   const handoffMessageMissing = knobs.handoff_message_mode !== 'off' && handoffMessage.trim().length === 0;
-  const canSave = knobs.required_fields.length > 0 && !handoffMessageMissing && !create.isPending && !overwriteConfig.isPending;
+  const canSave = (overwrite !== null || playbookValid) && knobs.required_fields.length > 0
+    && !handoffMessageMissing && !create.isPending && !overwriteConfig.isPending;
 
+  const applyTemplate = (name: string) => {
+    setTemplate(name);
+    if (name === 'none') return;
+    const key = name as keyof typeof PLAYBOOK_TEMPLATES;
+    setPlaybook(key);
+    setKnobs(PLAYBOOK_TEMPLATES[key]);
+  };
   const editCopy = (item: VersionItem) => {
     setKnobs(item.knobs);
+    setPlaybook(item.playbook);
+    setTemplate('none');
     setOverwrite(null);
     setCopiedFrom(item.version);
     setActivation('replace');
   };
   const startOverwrite = (item: VersionItem) => {
     setKnobs(item.knobs);
+    setPlaybook(item.playbook);
+    setTemplate('none');
     setOverwrite({ config_id: item.config_id, version: item.version });
     setCopiedFrom(null);
     setActivation('replace');
@@ -300,70 +334,79 @@ export function AssistantTab() {
             Todavía no hay versiones: el asistente usa su configuración base.
           </p>
         )}
-        <ul className="divide-y divide-hairline">
-          {items.map((item) => {
-            const badge = activeBadge(item, activeCount);
-            return (
-              <li key={item.config_id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
-                <div className="min-w-0">
-                  <p className="text-sm font-semibold">
-                    Versión {item.version}
-                    {badge && <Badge variant={badge.variant} className="ml-2">{badge.label}</Badge>}
-                  </p>
-                  <p className="text-xs text-muted-foreground">Creada el {formatDate(item.created_at)}</p>
-                </div>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={overwriteConfig.isPending}
-                    onClick={() => editCopy(item)}
-                  >
-                    Editar copia
-                  </Button>
-                  {!item.is_active && (
-                    <>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={setActive.isPending}
-                        onClick={() => setActive.mutate([item.config_id])}
-                      >
-                        Activar sola
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={setActive.isPending}
-                        onClick={() => setActive.mutate([...activeIds, item.config_id])}
-                      >
-                        Añadir a prueba
-                      </Button>
-                    </>
-                  )}
-                  {item.is_active && activeCount > 1 && (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={setActive.isPending}
-                      onClick={() => setActive.mutate(activeIds.filter((id) => id !== item.config_id))}
-                    >
-                      Quitar de prueba
-                    </Button>
-                  )}
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={overwriteConfig.isPending}
-                    onClick={() => startOverwrite(item)}
-                  >
-                    Sobrescribir
-                  </Button>
-                </div>
-              </li>
-            );
-          })}
-        </ul>
+        {grouped.map(([name, groupItems]) => {
+          const activeIds = groupItems.filter((item) => item.is_active).map((item) => item.config_id);
+          const activeCount = activeIds.length;
+          return (
+            <div key={name} className="space-y-2">
+              <h3 className="text-sm font-semibold">Playbook: {name}</h3>
+              <ul className="divide-y divide-hairline">
+                {groupItems.map((item) => {
+                  const badge = activeBadge(item, activeCount);
+                  return (
+                    <li key={item.config_id} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold">
+                          Versión {item.version}
+                          {badge && <Badge variant={badge.variant} className="ml-2">{badge.label}</Badge>}
+                        </p>
+                        <p className="text-xs text-muted-foreground">Creada el {formatDate(item.created_at)}</p>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={overwriteConfig.isPending}
+                          onClick={() => editCopy(item)}
+                        >
+                          Editar copia
+                        </Button>
+                        {!item.is_active && (
+                          <>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={setActive.isPending}
+                              onClick={() => setActive.mutate([item.config_id])}
+                            >
+                              Activar sola
+                            </Button>
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={setActive.isPending}
+                              onClick={() => setActive.mutate([...activeIds, item.config_id])}
+                            >
+                              Añadir a prueba
+                            </Button>
+                          </>
+                        )}
+                        {item.is_active && activeCount > 1 && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            disabled={setActive.isPending}
+                            onClick={() => setActive.mutate(activeIds.filter((id) => id !== item.config_id))}
+                          >
+                            Quitar de prueba
+                          </Button>
+                        )}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={overwriteConfig.isPending}
+                          onClick={() => startOverwrite(item)}
+                        >
+                          Sobrescribir
+                        </Button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          );
+        })}
       </section>
 
       <section aria-labelledby="asistente-form-title" className="border-t border-foreground pt-4 space-y-6">
@@ -381,6 +424,8 @@ export function AssistantTab() {
               <Button variant="link" className="h-auto p-0 text-sm" disabled={overwriteConfig.isPending} onClick={() => {
                 setOverwrite(null);
                 setKnobs(DEFAULT_ASSISTANT_KNOBS);
+                setPlaybook('default');
+                setTemplate('none');
                 setCopiedFrom(null);
               }}>
                 Cancelar y empezar una copia nueva
@@ -390,6 +435,42 @@ export function AssistantTab() {
         </div>
 
         <div className="space-y-8 pb-24">
+          {!overwrite && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="asistente-playbook">Playbook</Label>
+                <Input
+                  id="asistente-playbook"
+                  value={playbook}
+                  aria-invalid={!playbookValid}
+                  onChange={(event) => {
+                    setPlaybook(event.target.value);
+                    setTemplate('none');
+                  }}
+                />
+                <p className="text-xs text-muted-foreground">
+                  Minúsculas, números y guion bajo; hasta 40 caracteres.
+                </p>
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="asistente-plantilla">Desde plantilla</Label>
+                <Select value={template} onValueChange={applyTemplate}>
+                  <SelectTrigger id="asistente-plantilla" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Sin plantilla</SelectItem>
+                    {templateOptions.map((name) => (
+                      <SelectItem key={name} value={name}>{templateLabels[name]}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-xs text-muted-foreground">
+                  Rellena el nombre del playbook y los ajustes de la plantilla.
+                </p>
+              </div>
+            </div>
+          )}
           <div className="space-y-3">
             <h3 className="text-sm font-semibold">Objetivo y tono</h3>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -621,7 +702,7 @@ export function AssistantTab() {
             </div>
           </div>
 
-          {!overwrite && items.length > 0 && (
+          {!overwrite && playbookHasItems && (
             <fieldset className="space-y-1">
               <legend className="text-sm font-semibold">Al guardar</legend>
               <label className="flex items-center gap-2 text-sm">

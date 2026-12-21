@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { LeadSource, MetadataPatch, RefId, RefSource, withRefPair } from '../common.ts';
+import { PlaybookName } from './assistant-config.ts';
 
 export const IngestStrategy = z.enum(['append', 'fill_blanks', 'overwrite']);
 export type IngestStrategy = z.infer<typeof IngestStrategy>;
@@ -32,6 +33,15 @@ export const leadIngest = {
     /** Free text from the host rendered to the assistant as data. */
     context: z.string().trim().min(1).max(4000).optional().describe(
       'Free text from the host (listing, price, URL, what the visitor saw), rendered to the assistant as data.',
+    ),
+    playbook: PlaybookName.optional().describe(
+      'Assistant playbook slug for this lead\'s entry point; absent keeps the lead\'s current playbook, and a new lead uses default.',
+    ),
+    property: z.union([
+      z.object({ property_id: z.uuid() }),
+      z.object({ ref_source: RefSource, ref_id: RefId }),
+    ]).optional().describe(
+      'Property anchor for this lead, by id or by host ref, resolved in the account; absent leaves the anchor unchanged.',
     ),
     /** Per-lead first-contact override; absent follows the account setting. */
     first_contact: z.boolean().optional(),

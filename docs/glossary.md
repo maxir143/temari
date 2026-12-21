@@ -67,8 +67,9 @@ Structure (relations, state machines) lives in model.md.
 - **Host context** — the optional free text a host sends on `lead.ingest` (listing, price, URL, what the visitor saw), stored on the lead as latest-wins data for the assistant and never returned by public events.
 - **Turn budget** — the pace preset's 24-hour assistant reply ceiling (`compact` 10, `standard` 20, `extended` 40); reaching it hands the lead off with reason `turn budget` in the same run.
 - **Handoff message** — the optional fixed `handoff_message` text sent through `message.reply` with a `lead.handoff`; `handoff_message_mode` is `off | budget | always`, where `budget` sends only on reason `turn budget` and `always` on every assistant handoff. Operator and api_key handoffs never send it.
-- **Active set** — the assistant config versions currently serving new conversations: one or more, split evenly by round-robin. Only `assistant_config.set_active` changes it.
-- **Pin** — the assistant config version a conversation was created with. A pin never moves on its own; only a manual repin or an overwrite moves it.
+- **Playbook** — a name on assistant config versions (slug `^[a-z0-9_]{1,40}$`, default `default`); each playbook has its own active set, and `default` is the account's base behavior. Panel word: "Playbook".
+- **Active set** — the assistant config versions of one [playbook](#playbook) currently serving new conversations: one or more, split evenly by round-robin. Only `assistant_config.set_active` changes it.
+- **Pin** — the assistant config version a conversation was created with. A pin never moves on its own; only a manual repin, an overwrite or a playbook switch on `lead.ingest` moves it.
 - **Cutover** — the moment a conversation starts running on a different assistant config version; `conversations.context_from` marks it, and the model reads only messages after it plus session memory.
 - **Preset** — a named bundle of values for one assistant knob (`pace`, `scheduling`, `offers`), defined as constants in the contracts.
 - **Assistant run** — one fenced execution of the assistant for a lead, from an event trigger to lease release.

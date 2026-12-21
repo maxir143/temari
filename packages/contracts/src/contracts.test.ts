@@ -5,7 +5,9 @@ import { connectionCreate } from './commands/connection.ts';
 import { CSV_REQUIRED_GROUPS, CSV_SEPARATOR_OPTIONS, csvFieldMapping } from './commands/csv.ts';
 import { csvFileStart, csvFileTest, csvFileUpload } from './commands/csv-file.ts';
 import { suggestCsvMapping } from './csv-suggest.ts';
+import { PlaybookName } from './commands/assistant-config.ts';
 import { leadIngest } from './commands/lead.ts';
+import { leadGet } from './queries/lead-get.ts';
 import { leadQualify } from './commands/assistant.ts';
 import { messageDelivery, messageReceive } from './commands/message.ts';
 import { propertySearch } from './queries/property.ts';
@@ -86,6 +88,42 @@ describe('contracts', () => {
     }
     expect(connectionCreate.input.safeParse({ source: 'twilio', name: 'Test' }).success)
       .toBe(false);
+  });
+
+  it('accepts only lower-case playbook slugs up to 40 characters', () => {
+    expect(PlaybookName.safeParse('default').success).toBe(true);
+    expect(PlaybookName.safeParse('property_visit_2').success).toBe(true);
+    expect(PlaybookName.safeParse('a'.repeat(40)).success).toBe(true);
+    expect(PlaybookName.safeParse('Webchat').success).toBe(false);
+    expect(PlaybookName.safeParse('a'.repeat(41)).success).toBe(false);
+    expect(PlaybookName.safeParse('property-visit').success).toBe(false);
+    expect(PlaybookName.safeParse('').success).toBe(false);
+  });
+
+  it('accepts an optional playbook slug on lead.ingest and exposes playbook on lead.get', () => {
+    const base = { contacts: [{ kind: 'phone', value: '570310133' }], source: 'api' };
+    expect(leadIngest.input.safeParse(base).success).toBe(true);
+    expect(leadIngest.input.safeParse({ ...base, playbook: 'property_visit' }).success).toBe(true);
+    expect(leadIngest.input.safeParse({ ...base, playbook: 'default' }).success).toBe(true);
+    expect(leadIngest.input.safeParse({ ...base, playbook: 'Webchat' }).success).toBe(false);
+    expect(leadIngest.input.safeParse({ ...base, playbook: 'property-visit' }).success).toBe(false);
+    expect(leadIngest.input.safeParse({ ...base, playbook: '' }).success).toBe(false);
+    expect(leadGet.output.shape.playbook.safeParse('default').success).toBe(true);
+    expect(leadGet.output.shape.playbook.safeParse('property_visit').success).toBe(true);
+    expect(leadGet.output.shape.playbook.safeParse(null).success).toBe(false);
+  });
+
+  it('accepts an optional property anchor on lead.ingest and exposes anchor_property_id on lead.get', () => {
+    const base = { contacts: [{ kind: 'phone', value: '570310133' }], source: 'api' };
+    expect(leadIngest.input.safeParse(base).success).toBe(true);
+    expect(leadIngest.input.safeParse({ ...base, property: { property_id: propertyBase.property_id } }).success).toBe(true);
+    expect(leadIngest.input.safeParse({ ...base, property: { ref_source: 'host-app', ref_id: 'listing-1' } }).success).toBe(true);
+    expect(leadIngest.input.safeParse({ ...base, property: {} }).success).toBe(false);
+    expect(leadIngest.input.safeParse({ ...base, property: { property_id: 'not-a-uuid' } }).success).toBe(false);
+    expect(leadIngest.input.safeParse({ ...base, property: { ref_source: 'host-app' } }).success).toBe(false);
+    expect(leadGet.output.shape.anchor_property_id.safeParse(propertyBase.property_id).success).toBe(true);
+    expect(leadGet.output.shape.anchor_property_id.safeParse(null).success).toBe(true);
+    expect(leadGet.output.shape.anchor_property_id.safeParse('not-a-uuid').success).toBe(false);
   });
 
   it('rejects lead.ingest with no contacts', () => {

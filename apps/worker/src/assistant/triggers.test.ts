@@ -88,7 +88,7 @@ const TEN_AM_MX = () => new Date('2026-12-17T16:00:00.000Z');
 
 async function seedNewLead(
   db: Db,
-  options: { assistantState?: string; firstContact?: 'auto' | 'off' } = {},
+  options: { assistantState?: string; firstContact?: 'auto' | 'off'; playbook?: string } = {},
 ): Promise<string> {
   await db.insert(schema.accounts).values({
     id: ACCOUNT, email: 'test-broker@example.test', name: 'Test broker',
@@ -99,6 +99,7 @@ async function seedNewLead(
   await db.insert(schema.leads).values({
     id: leadId, accountId: ACCOUNT, name: 'Ana',
     assistantState: options.assistantState ?? 'active',
+    playbook: options.playbook ?? null,
   });
   await db.insert(schema.leadContacts).values({
     id: newId(), accountId: ACCOUNT, leadId, kind: 'phone', value: PHONE, isPrimary: true,
@@ -416,6 +417,29 @@ describe('assistant triggers', () => {
       scopes: ['connections:write'],
       correlationId: 'opener_lead',
     });
+
+    await firstContact(db)?.(ingested(leadId));
+
+    expect(await db.select().from(schema.messages)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
+    expect(await dueRows(db)).toEqual([]);
+  });
+
+  it('reads the opener from the lead playbook when default has opener assistant', async () => {
+    const leadId = await seedNewLead(db, { firstContact: 'auto', playbook: 'property_visit' });
+    const ctx = {
+      accountId: ACCOUNT,
+      actor: { type: 'api_key' as const, id: 'test' },
+      scopes: ['connections:write' as const],
+      correlationId: 'opener_playbook',
+    };
+    await executeCommand(db, 'assistant_config.create', {
+      knobs: { ...DEFAULT_ASSISTANT_KNOBS, opener: 'assistant' },
+    }, ctx);
+    await executeCommand(db, 'assistant_config.create', {
+      playbook: 'property_visit',
+      knobs: { ...DEFAULT_ASSISTANT_KNOBS, opener: 'lead' },
+    }, ctx);
 
     await firstContact(db)?.(ingested(leadId));
 

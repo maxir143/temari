@@ -1,10 +1,11 @@
 import { en, es, es_MX, Faker } from '@faker-js/faker';
-import { Email } from '@temari/contracts';
+import { Email, PLAYBOOK_TEMPLATES } from '@temari/contracts';
 import type { Db } from '../db/client.ts';
 import type { SecretKey } from '../secrets.ts';
 import {
   bookAppointment,
   createAccount,
+  createAssistantConfig,
   createConversation,
   createKnowledgeNote,
   createLead,
@@ -57,6 +58,13 @@ const mxBroker: Scenario = {
   timezone: 'America/Mexico_City',
   async run(ctx) {
     await setFirstContact(ctx, 'auto');
+    for (const playbook of Object.keys(PLAYBOOK_TEMPLATES) as (keyof typeof PLAYBOOK_TEMPLATES)[]) {
+      await createAssistantConfig(ctx, {
+        playbook,
+        knobs: PLAYBOOK_TEMPLATES[playbook],
+        activation: 'add',
+      });
+    }
     const project = await createProject(ctx);
     const properties: PropertyHandle[] = [];
     for (let i = 0; i < 6; i++) {

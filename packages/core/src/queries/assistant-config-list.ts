@@ -16,6 +16,7 @@ export const assistantConfigListHandler: QueryHandler = async (tx, input, ctx) =
     items: rows.map((row) => ({
       config_id: row.id,
       version: row.version,
+      playbook: row.playbook,
       knobs: columnsToKnobs(row),
       is_active: row.isActive,
       created_at: row.createdAt.toISOString(),

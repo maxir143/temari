@@ -116,6 +116,7 @@ CREATE TABLE "assistant_configs" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"account_id" uuid NOT NULL,
 	"version" integer NOT NULL,
+	"playbook" text DEFAULT 'default' NOT NULL,
 	"goal" text NOT NULL,
 	"tone" text,
 	"required_fields" text[] NOT NULL,
@@ -146,6 +147,7 @@ CREATE TABLE "assistant_configs" (
 	CONSTRAINT "assistant_configs_offer_scope_check" CHECK ("assistant_configs"."offer_scope" in ('inventory', 'listing')),
 	CONSTRAINT "assistant_configs_handoff_message_check" CHECK ("assistant_configs"."handoff_message_mode" = 'off' or ("assistant_configs"."handoff_message" is not null and char_length("assistant_configs"."handoff_message") between 1 and 500)),
 	CONSTRAINT "assistant_configs_version_check" CHECK ("assistant_configs"."version" >= 1),
+	CONSTRAINT "assistant_configs_playbook_check" CHECK ("assistant_configs"."playbook" ~ '^[a-z0-9_]{1,40}$'),
 	CONSTRAINT "assistant_configs_required_fields_nonempty_check" CHECK (cardinality("assistant_configs"."required_fields") >= 1)
 );
 --> statement-breakpoint
@@ -338,6 +340,8 @@ CREATE TABLE "leads" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"account_id" uuid NOT NULL,
 	"name" text,
+	"playbook" text,
+	"anchor_property_id" uuid,
 	"stage" text DEFAULT 'new' NOT NULL,
 	"assistant_state" text DEFAULT 'active' NOT NULL,
 	"assistant_run_id" uuid,
@@ -351,6 +355,7 @@ CREATE TABLE "leads" (
 	"ref_id" text,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "leads_playbook_check" CHECK ("leads"."playbook" is null or "leads"."playbook" ~ '^[a-z0-9_]{1,40}$'),
 	CONSTRAINT "leads_stage_check" CHECK ("leads"."stage" in ('new', 'contacted', 'appointment', 'trash', 'discarded')),
 	CONSTRAINT "leads_assistant_state_check" CHECK ("leads"."assistant_state" in ('active', 'paused', 'handoff', 'opted_out')),
 	CONSTRAINT "leads_ref_pair_check" CHECK (("leads"."ref_source" is null) = ("leads"."ref_id" is null))
@@ -617,6 +622,7 @@ ALTER TABLE "lead_external_refs" ADD CONSTRAINT "lead_external_refs_lead_id_lead
 ALTER TABLE "lead_inquiries" ADD CONSTRAINT "lead_inquiries_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "lead_inquiries" ADD CONSTRAINT "lead_inquiries_lead_id_leads_id_fk" FOREIGN KEY ("lead_id") REFERENCES "public"."leads"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "leads" ADD CONSTRAINT "leads_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "leads" ADD CONSTRAINT "leads_anchor_property_id_properties_id_fk" FOREIGN KEY ("anchor_property_id") REFERENCES "public"."properties"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "mcp_servers" ADD CONSTRAINT "mcp_servers_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "messages" ADD CONSTRAINT "messages_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "messages" ADD CONSTRAINT "messages_conversation_id_conversations_id_fk" FOREIGN KEY ("conversation_id") REFERENCES "public"."conversations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -636,7 +642,7 @@ ALTER TABLE "property_specs" ADD CONSTRAINT "property_specs_account_id_accounts_
 ALTER TABLE "property_specs" ADD CONSTRAINT "property_specs_property_id_properties_id_fk" FOREIGN KEY ("property_id") REFERENCES "public"."properties"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "token_usage" ADD CONSTRAINT "token_usage_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "webhook_subscriptions" ADD CONSTRAINT "webhook_subscriptions_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-CREATE INDEX "assistant_configs_account_active_idx" ON "assistant_configs" USING btree ("account_id","is_active");--> statement-breakpoint
+CREATE INDEX "assistant_configs_account_playbook_active_idx" ON "assistant_configs" USING btree ("account_id","playbook","is_active");--> statement-breakpoint
 CREATE INDEX "conversation_memories_account_conversation_idx" ON "conversation_memories" USING btree ("account_id","conversation_id");--> statement-breakpoint
 CREATE INDEX "conversations_account_lead_idx" ON "conversations" USING btree ("account_id","lead_id");--> statement-breakpoint
 CREATE INDEX "csv_files_account_updated_id_idx" ON "csv_files" USING btree ("account_id","updated_at","id");--> statement-breakpoint

@@ -1,5 +1,9 @@
 import { z } from 'zod';
 
+/** Playbook slug naming a set of assistant config versions. */
+export const PlaybookName = z.string().regex(/^[a-z0-9_]{1,40}$/);
+export type PlaybookName = z.infer<typeof PlaybookName>;
+
 export const AssistantGoal = z.enum(['book_visit', 'qualify_only', 'qualify_then_handoff']);
 export type AssistantGoal = z.infer<typeof AssistantGoal>;
 
@@ -86,6 +90,13 @@ export type AssistantKnobsPatch = z.infer<typeof AssistantKnobsPatch>;
 
 export const DEFAULT_ASSISTANT_KNOBS: AssistantKnobs = AssistantKnobs.parse({});
 
+/** Ready-made knob sets the panel prefills a new playbook from; `default` is not a template. */
+export const PLAYBOOK_TEMPLATES: Record<'webchat_profile' | 'property_visit' | 'property_info', AssistantKnobs> = {
+  webchat_profile: { ...DEFAULT_ASSISTANT_KNOBS, goal: 'qualify_only', opener: 'lead', offer_scope: 'inventory' },
+  property_visit: { ...DEFAULT_ASSISTANT_KNOBS, goal: 'book_visit', opener: 'assistant', offer_scope: 'listing', scheduling: 'same_day' },
+  property_info: { ...DEFAULT_ASSISTANT_KNOBS, goal: 'qualify_then_handoff', opener: 'lead', offer_scope: 'listing' },
+};
+
 /** Every day, local to the account timezone: proactive sends stay inside [start, end). */
 export const QUIET_HOURS = { start: '21:00', end: '09:00' } as const;
 
@@ -120,8 +131,9 @@ export const OFFERS_MODES = {
 
 export const assistantConfigCreate = {
   name: 'assistant_config.create',
-  description: 'Call to save a new assistant config version when changing its knobs. `replace` deactivates the other versions; `add` keeps the active set and makes the new version active too.',
+  description: 'Call to save a new assistant config version when changing its knobs. `replace` deactivates the other active versions of the same playbook; `add` joins the playbook\'s active set.',
   input: z.object({
+    playbook: PlaybookName.default('default'),
     knobs: AssistantKnobs.optional().default(DEFAULT_ASSISTANT_KNOBS),
     activation: z.enum(['replace', 'add']).default('replace'),
   }),
@@ -163,7 +175,7 @@ export const conversationAssistantRepin = {
 
 export const assistantConfigSetActive = {
   name: 'assistant_config.set_active',
-  description: 'Call to choose which config versions serve new conversations. The given ids replace the whole active set, split evenly round-robin; existing pins are untouched.',
+  description: 'Call to choose which config versions of one playbook serve new conversations. Every id must share a playbook; the ids replace that playbook\'s active set, split evenly round-robin; existing pins are untouched.',
   input: z.object({
     config_ids: z.array(z.uuid()).min(1),
   }),

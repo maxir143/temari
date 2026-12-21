@@ -1,19 +1,26 @@
 import type { ConversationMeta, MessageChannel } from '@temari/contracts';
 import { and, asc, eq, max, sql } from 'drizzle-orm';
-import { accounts, assistantConfigs, conversations } from '../db/schema.ts';
+import { accounts, assistantConfigs, conversations, leads } from '../db/schema.ts';
 import { newId } from '../ids.ts';
 import type { Tx } from '../pipeline.ts';
 
 /**
- * Round-robin over the active versions ordered by version: the per-account cursor
- * advances once per real insert, so every active version gets an even share of new
- * leads. No active version → null pin (built-in defaults). Never moves an existing pin.
+ * Round-robin over one playbook's active versions ordered by version: the
+ * per-account cursor advances once per real pick, so every active version gets an
+ * even share of new leads. No active version → null pin (built-in defaults).
+ * shortcut: shared cursor across playbooks makes splits only roughly even inside a
+ * playbook, add a per-playbook cursor when A/B results need strict splits.
  */
-async function pickPin(tx: Tx, accountId: string): Promise<string | null> {
+export async function pickPin(
+  tx: Tx,
+  accountId: string,
+  playbook: string,
+): Promise<string | null> {
   const active = await tx.select({ id: assistantConfigs.id })
     .from(assistantConfigs)
     .where(and(
       eq(assistantConfigs.accountId, accountId),
+      eq(assistantConfigs.playbook, playbook),
       eq(assistantConfigs.isActive, true),
     ))
     .orderBy(asc(assistantConfigs.version));
@@ -63,7 +70,11 @@ export async function loadOrCreateSession(
     .returning();
   if (inserted) {
     // The pin is picked only after the insert wins, so a lost race never advances the cursor.
-    const assistantConfigId = await pickPin(tx, input.accountId);
+    const [lead] = await tx.select({ playbook: leads.playbook })
+      .from(leads)
+      .where(eq(leads.id, input.leadId))
+      .limit(1);
+    const assistantConfigId = await pickPin(tx, input.accountId, lead?.playbook ?? 'default');
     if (assistantConfigId) {
       const [pinned] = await tx.update(conversations)
         .set({ assistantConfigId })

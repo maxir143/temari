@@ -38,6 +38,7 @@ const INPUT_REASONS = [
   'webhook_limit', 'event_type_invalid', 'url_blocked', 'already_configured', 'mcp_server_limit',
   'too soon', 'outside availability', 'slot taken', 'lead already has an appointment',
   'lead is trashed', 'lead is discarded', 'lead not found',
+  'playbook not found', 'property not found', 'every config_id must share one playbook',
 ] as const;
 
 type RequestAuth =
