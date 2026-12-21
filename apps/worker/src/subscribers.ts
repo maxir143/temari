@@ -1,35 +1,31 @@
-import { RetryableError, type ChannelSenders, type MessageChannel } from '@temari/adapters';
+import { csvSourceMapper, RetryableError } from '@temari/adapters';
 import {
   accountFromSource,
   events,
   inboundReceivedV1,
   inboundTransformedV1,
   isInternalEvent,
-  messageOutboundRequestedV1,
   webhookDeliveryRequestedV1,
   type CommandName,
   type EventEnvelope,
   type EventType,
 } from '@temari/contracts';
 import {
-  claimOutboundDelivery,
   CommandError,
   executeCommand,
   loadInboundRecord,
-  releaseOutboundClaim,
   type CommandContext,
   type Db,
   type Handler,
   type SecretKey,
 } from '@temari/core';
+import { log } from '@temari/core/telemetry';
 import {
   createAssistantSubscribers,
   type AssistantSubscriberDeps,
 } from './assistant/triggers.ts';
-import type { Mailer } from './email.ts';
 import { createCsvFileSubscribers } from './csv-files.ts';
 import { createLaneSubscribers } from './lanes.ts';
-import type { Mapper, Mappers } from './mappers.ts';
 import {
   createWebhookDelivery,
   createWebhookFanout,
@@ -46,19 +42,13 @@ export type WebhookSubscriberConfig = {
 };
 
 export function createSubscribers({
-  mailer,
   db,
-  mappers,
-  senders,
   secretsKey,
   assistant,
   webhook,
   handlers,
 }: {
-  mailer: Mailer;
   db: Db;
-  mappers: Mappers;
-  senders?: ChannelSenders;
   secretsKey?: SecretKey;
   assistant?: Omit<AssistantSubscriberDeps, 'db'>;
   webhook?: WebhookSubscriberConfig;
@@ -67,14 +57,12 @@ export function createSubscribers({
   const subscribers: Partial<Record<EventType, Subscriber[]>> = {
     'temari.account.created.v1': [
       async (envelope) => {
-        console.log(
-          JSON.stringify({ event: envelope.type, id: envelope.id, subject: envelope.subject }),
-        );
+        log('info', envelope.type, { id: envelope.id, subject: envelope.subject });
       },
     ],
     'temari.inbound.received.v1': [
       async (envelope) => {
-        const { inbound_record_id, connection_id, source } =
+        const { inbound_record_id, source } =
           inboundReceivedV1.data.parse(envelope.data);
         const accountId = accountFromSource(envelope.source);
         if (!accountId) throw new Error('inbound event has no account');
@@ -91,15 +79,14 @@ export function createSubscribers({
         const transform = (input: Record<string, unknown>) =>
           executeCommand(db, 'inbound.transform', { inbound_record_id, ...input }, ctx, handlers);
 
-        const mapper = mappers[source];
-        if (!mapper) {
+        if (source !== 'csv') {
           await transform({ error: `no mapper for ${source}` });
           return;
         }
 
-        let neutral: Awaited<ReturnType<Mapper>>;
+        let neutral: ReturnType<typeof csvSourceMapper>;
         try {
-          neutral = await mapper(record.payload, { id: connection_id, accountId });
+          neutral = csvSourceMapper(record.payload);
         } catch (error) {
           // The outbox retries with backoff; do not block a transient provider failure.
           if (error instanceof RetryableError) throw error;
@@ -107,11 +94,8 @@ export function createSubscribers({
           await transform({ error: reason.slice(0, 500) });
           return;
         }
-        const variant = 'lead' in neutral || 'property' in neutral || 'message' in neutral
-          ? neutral
-          : { lead: neutral };
         try {
-          await transform(variant as Record<string, unknown>);
+          await transform(neutral as Record<string, unknown>);
         } catch (error) {
           if (error instanceof CommandError && error.code === 'invalid_input') {
             await transform({ error: error.message.slice(0, 500) });
@@ -119,84 +103,6 @@ export function createSubscribers({
           }
           throw error;
         }
-      },
-    ],
-    'temari.message.outbound_requested.v1': [
-      async (envelope) => {
-        const { message_id, channel, connection_id, address, transport_ref } =
-          messageOutboundRequestedV1.data.parse(envelope.data);
-        const accountId = accountFromSource(envelope.source);
-        if (!accountId) throw new Error('outbound event has no account');
-
-        // The claim is the only gate: an opt-out committed after the reply queued
-        // cancels the send here instead of losing a race with the provider call. It also
-        // reads what the sender needs, in the same transaction, so a load failure rolls
-        // the claim back and the outbox retries.
-        const claim = await claimOutboundDelivery(db, accountId, message_id);
-        const ctx: CommandContext = {
-          accountId,
-          actor: { type: 'system', id: 'worker' },
-          correlationId: envelope.id,
-        };
-        // A pending opt-out has not failed the message yet: record it, or the row
-        // would sit queued until the lead resolves a request nobody can see.
-        if (claim.result === 'opted_out') {
-          await executeCommand(db, 'message.delivery', {
-            message_id,
-            status: 'failed',
-            error: 'lead opted out',
-          }, ctx, handlers);
-          return;
-        }
-        if (claim.result !== 'claimed') return;
-        const { delivery } = claim;
-
-        // Only a retryable sender failure hands the claim back: it proved the provider
-        // refused. Any other failure fails the message itself.
-        // The route was captured when the reply queued: a later inbound on another
-        // channel must not move this send onto that channel's connection or address.
-        const conversation = {
-          id: delivery.conversation.id,
-          channel,
-          leadAddress: address ?? null,
-          connectionId: connection_id,
-          transportRef: transport_ref ?? null,
-        };
-        const sender = senders?.[channel as MessageChannel];
-        if (!sender) {
-          await executeCommand(db, 'message.delivery', {
-            message_id,
-            status: 'failed',
-            error: `no sender for ${channel}`,
-          }, ctx, handlers);
-          return;
-        }
-
-        let refId: string;
-        try {
-          ({ refId } = await sender.send(conversation, delivery.message));
-        } catch (error) {
-          // A transient provider failure retries the lane; anything else fails the message now.
-          if (error instanceof RetryableError) {
-            await releaseOutboundClaim(db, accountId, message_id);
-            throw error;
-          }
-          // An empty reason would hide `message.delivery`'s own fallback.
-          const reason = (error instanceof Error ? error.message : String(error)).trim();
-          await executeCommand(db, 'message.delivery', {
-            message_id,
-            status: 'failed',
-            ...(reason ? { error: reason.slice(0, 500) } : {}),
-          }, ctx, handlers);
-          return;
-        }
-
-        await executeCommand(db, 'message.delivery', {
-          message_id,
-          status: 'sent',
-          ref_source: channel,
-          ref_id: refId,
-        }, ctx, handlers);
       },
     ],
     'temari.inbound.transformed.v1': [
@@ -238,12 +144,10 @@ export function createSubscribers({
     subscribers[key] = [...(subscribers[key] ?? []), ...handlers];
   }
 
-  if (mailer) {
-    const extra = createLaneSubscribers({ db, mailer });
-    for (const [type, handlers] of Object.entries(extra)) {
-      const key = type as EventType;
-      subscribers[key] = [...(subscribers[key] ?? []), ...handlers];
-    }
+  const laneSubscribers = createLaneSubscribers();
+  for (const [type, laneHandlers] of Object.entries(laneSubscribers)) {
+    const key = type as EventType;
+    subscribers[key] = [...(subscribers[key] ?? []), ...laneHandlers];
   }
 
   subscribers[webhookDeliveryRequestedV1.type] = [

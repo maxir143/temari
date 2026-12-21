@@ -5,7 +5,6 @@ import { schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { MockLanguageModelV4 } from 'ai/test';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createMappers } from '../mappers.ts';
 import { createSubscribers } from '../subscribers.ts';
 import { createAssistantSubscribers } from './triggers.ts';
 
@@ -231,8 +230,6 @@ function subscribers(db: Db, withAssistant = true) {
   });
   return createSubscribers({
     db,
-    mailer: { send: vi.fn() },
-    mappers: createMappers(),
     ...(withAssistant ? { assistant: { model, modelId: 'mock-model' } } : {}),
   });
 }
@@ -277,8 +274,6 @@ describe('assistant triggers', () => {
     const seeded = await seed(db);
     const unresolved = createSubscribers({
       db,
-      mailer: { send: vi.fn() },
-      mappers: createMappers(),
       assistant: { modelFor: async () => null },
     });
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);

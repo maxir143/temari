@@ -8,14 +8,13 @@ import { accountA, accountB, apiKeyActor, freshDb, phone, seedLead } from './tes
 describe('conversation row level security', () => {
   it('hides account A conversations and messages from account B', async () => {
     const db = await freshDb();
-    const { leadId, connectionId } = await seedLead(db);
+    const { leadId } = await seedLead(db);
     const conversationId = newId();
     await db.insert(conversations).values({
       id: conversationId,
       accountId: accountA,
       leadId,
       channel: 'whatsapp',
-      connectionId,
       leadAddress: phone,
     });
     await db.insert(messages).values({
@@ -40,13 +39,12 @@ describe('conversation row level security', () => {
 
   it('blocks cross-tenant writes with WITH CHECK and lets the owner read its rows', async () => {
     const db = await freshDb();
-    const { leadId, connectionId } = await seedLead(db);
+    const { leadId } = await seedLead(db);
     const [conversation] = await withAccount(db, accountA, (tx) => tx.insert(conversations).values({
       id: newId(),
       accountId: accountA,
       leadId,
       channel: 'whatsapp',
-      connectionId,
       leadAddress: phone,
     }).returning());
 
@@ -59,7 +57,6 @@ describe('conversation row level security', () => {
       accountId: accountA,
       leadId,
       channel: 'whatsapp',
-      connectionId,
       leadAddress: phone,
     }))).rejects.toThrow();
     await expect(withAccount(db, accountB, (tx) => tx.insert(messages).values({

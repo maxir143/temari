@@ -3,7 +3,7 @@ import type { ChannelRoute, ConversationMeta, MessageChannel } from '@temari/con
 /**
  * The route one channel reaches this lead on. A route is captured when the inbound
  * arrives and stored per channel: one session per lead must not send a mixed-channel
- * reply on the other channel's connection or address.
+ * reply on the other channel's address.
  */
 export function readChannelRoute(
   meta: ConversationMeta,
@@ -14,7 +14,7 @@ export function readChannelRoute(
   if (!stored) return null;
   // Old shape: the stored value was the bare provider thread ref.
   return typeof stored === 'string'
-    ? { connection_id: null, address: null, transport_ref: stored }
+    ? { address: null, transport_ref: stored }
     : stored;
 }
 

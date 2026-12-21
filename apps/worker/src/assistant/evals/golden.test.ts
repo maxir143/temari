@@ -50,7 +50,6 @@ type Seed = {
   db: Db;
   accountId: string;
   leadId: string;
-  connectionId: string;
   conversationId: string;
   leadEmail: string;
   messageIds: Set<string>;
@@ -65,7 +64,6 @@ function asRecord(value: unknown): Record<string, unknown> {
 async function seed(golden: GoldenCase): Promise<Seed> {
   const db = await createTestDb();
   const leadId = newId();
-  const connectionId = newId();
   const accountId = ACCOUNT;
   const leadEmail = LEAD_EMAIL[golden.locale];
   await db.insert(schema.accounts).values({
@@ -85,9 +83,6 @@ async function seed(golden: GoldenCase): Promise<Seed> {
   await db.insert(schema.leadContacts).values({
     id: newId(), accountId, leadId, kind: 'email', value: leadEmail, isPrimary: true,
   });
-  await db.insert(schema.connections).values({
-    id: connectionId, accountId, source: 'api', name: 'Ingesta', status: 'active',
-  });
   // The conversation pins the config created just before it exists; the run loads
   // exactly these knobs.
   let pinnedConfigId: string | null = null;
@@ -105,7 +100,7 @@ async function seed(golden: GoldenCase): Promise<Seed> {
 
   const conversationId = newId();
   await db.insert(schema.conversations).values({
-    id: conversationId, accountId, leadId, channel: 'email', connectionId, leadAddress: leadEmail,
+    id: conversationId, accountId, leadId, channel: 'email', leadAddress: leadEmail,
     lastInboundAt: new Date(),
     optOutRequestedAt: golden.optOutIntent ? new Date() : null,
     ...(pinnedConfigId ? { assistantConfigId: pinnedConfigId } : {}),
@@ -164,7 +159,7 @@ async function seed(golden: GoldenCase): Promise<Seed> {
       })),
     );
   }
-  return { db, accountId, leadId, connectionId, conversationId, leadEmail, messageIds, lastMessageId };
+  return { db, accountId, leadId, conversationId, leadEmail, messageIds, lastMessageId };
 }
 
 function jobFor(golden: GoldenCase, seedData: Seed): AssistantRunJob {

@@ -1,6 +1,6 @@
 import { messageReceive, type ChannelRoute, type MessageChannel } from '@temari/contracts';
 import { and, eq } from 'drizzle-orm';
-import { accounts, connections, conversations, leads, messages } from '../db/schema.ts';
+import { accounts, conversations, leads, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { cleanMetadata } from '../metadata.ts';
 import { newId } from '../ids.ts';
@@ -23,29 +23,6 @@ const ACTOR_TYPES = ['api_key', 'operator', 'system'];
  * execute `lead.opt_out`, so the session carries the pending request instead.
  */
 const OPT_OUT_INTENT = /\b(baja|bajas|no me escriban|no molestar|no contactar|stop|unsubscribe)\b/iu;
-
-/** A caller-supplied connection may only be one this account owns, active, on that channel. */
-async function checkConnection(
-  tx: Tx,
-  input: { accountId: string; channel: MessageChannel; connectionId: string },
-): Promise<void> {
-  if (input.channel === 'internal') {
-    throw new CommandError('invalid_input', 'the owned channel carries no connection');
-  }
-  const [connection] = await tx
-    .select({ source: connections.source, status: connections.status })
-    .from(connections)
-    .where(and(
-      eq(connections.id, input.connectionId),
-      eq(connections.accountId, input.accountId),
-    ))
-    .limit(1);
-  if (!connection) throw new CommandError('invalid_input', 'connection not found');
-  if (connection.status !== 'active') throw new CommandError('invalid_input', 'connection is disabled');
-  if (connection.source !== input.channel) {
-    throw new CommandError('invalid_input', 'connection does not carry this channel');
-  }
-}
 
 /** The route's address is the normalized one, so a sender gets what the contact match used. */
 async function normalizeAddress(
@@ -87,21 +64,18 @@ export async function receiveMessage(
   if (lead.stage === 'trash') {
     throw new CommandError('invalid_input', 'lead is trashed');
   }
-  if (parsed.connection_id) {
-    await checkConnection(tx, { accountId, channel: parsed.channel, connectionId: parsed.connection_id });
-  }
 
   const session = await loadOrCreateSession(tx, {
     accountId,
     leadId: lead.id,
     channel: parsed.channel,
   });
-  // A reply falls back to the session's connection and address, which may belong to a
-  // different channel: an external inbound with no route of its own would make it borrow one.
-  if (parsed.channel !== 'internal' && !parsed.connection_id && !parsed.lead_address) {
+  // A reply falls back to the session's address, which may belong to a different
+  // channel: an external inbound with no route of its own would make it borrow one.
+  if (parsed.channel !== 'internal' && !parsed.lead_address) {
     const current = readChannelRoute(session.meta, parsed.channel);
-    if (!current?.connection_id && !current?.address) {
-      throw new CommandError('invalid_input', 'external inbound needs a connection or an address');
+    if (!current?.address) {
+      throw new CommandError('invalid_input', 'external inbound needs an address');
     }
   }
   const cap = session.meta.max_body_chars;
@@ -154,10 +128,9 @@ export async function receiveMessage(
     updatedAt: now,
   });
 
-  // The session keeps the first connection and address it saw; the route is per channel.
+  // The session keeps the first address it saw; the route is per channel.
   const patch: Partial<typeof conversations.$inferInsert> = { lastInboundAt: now, updatedAt: now };
   if (requestedOut) patch.optOutRequestedAt = now;
-  if (!session.connectionId && parsed.connection_id) patch.connectionId = parsed.connection_id;
   if (!session.leadAddress && parsed.lead_address) patch.leadAddress = parsed.lead_address;
   if (parsed.channel !== 'internal') {
     const current = readChannelRoute(session.meta, parsed.channel);
@@ -165,7 +138,6 @@ export async function receiveMessage(
       ? await normalizeAddress(tx, { accountId, channel: parsed.channel, address: parsed.lead_address })
       : null;
     const route: ChannelRoute = {
-      connection_id: parsed.connection_id ?? current?.connection_id ?? null,
       address: address ?? current?.address ?? null,
       transport_ref: parsed.transport_ref ?? current?.transport_ref ?? null,
     };

@@ -65,8 +65,8 @@ export type PropertyLabels = z.infer<typeof PropertyLabels>;
 
 export const ConnectionSource = z.enum(['csv', 'api']);
 export type ConnectionSource = z.infer<typeof ConnectionSource>;
-/** Read-side sources: creates stay api|csv, but vendors can ingest on every channel. */
-export const ConnectionSourceRead = z.enum(['csv', 'api', 'whatsapp', 'sms', 'email']);
+/** Read-side sources: the same two local sources as creation. */
+export const ConnectionSourceRead = z.enum(['csv', 'api']);
 export type ConnectionSourceRead = z.infer<typeof ConnectionSourceRead>;
 
 /** UTF-8 byte length of the serialized metadata object; cap is 16 KB per entity. */

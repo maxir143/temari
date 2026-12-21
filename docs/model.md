@@ -44,7 +44,6 @@ erDiagram
   LEAD ||--o{ LEAD_INQUIRY : receives
   LEAD ||--o{ LEAD_EXTERNAL_REF : identified_by
   ACCOUNT ||--o{ CONNECTION : owns
-  CONNECTION |o--o{ CONVERSATION : "carries (transport)"
   LEAD ||--o| CONVERSATION : has
   CONVERSATION ||--o{ MESSAGE : contains
   CONVERSATION ||--o{ SESSION_MEMORY : remembers
@@ -111,7 +110,7 @@ stateDiagram-v2
 ```
 `lead.opt_in` is the only exit from `opted_out`; `lead.assistant_resume` rejects that state and points to `lead.opt_in`. `paused`: no command sets it yet; it is a legal CHECK value only. The opt-out intent on a [Conversation](glossary.md) is orthogonal to this field: `lead.opt_out · api_key|operator|assistant · clears intent, fails queued sends` and `lead.opt_out_resolve · api_key|operator · clears intent` set and clear it ([lead-opt-out.ts:24](../packages/core/src/commands/lead-opt-out.ts#L24), [lead-opt-out-resolve.ts:20](../packages/core/src/commands/lead-opt-out-resolve.ts#L20)). A pending intent and a trashed or discarded lead blocked assistant sends when sends existed; the column keeps the record either way.
 ### 3.3 Message status — [conversations](domains/conversations.md)
-An inbound is written `received` (`message.receive`). Every outbound reply is written `queued` (`message.reply`): on `internal` it emits `temari.message.delivery_requested.v1` for the host to send and report, on an external channel the worker's subscriber sends it and reports. `message.delivery` moves the row: `queued → sending → sent → delivered → read`, `failed` reachable from every status and terminal (no `sent` or `delivered` from `failed`), any other backward step refused, and `sending` never resent automatically because the provider may have accepted the message. `message.delivery` on the first `sent` or `delivered` is what moves the lead to `contacted`.
+An inbound is written `received` (`message.receive`). Every outbound reply is written `queued` (`message.reply`) and emits `temari.message.delivery_requested.v1` for the host on every channel. `message.delivery` moves the row: `queued → sent → delivered → read`, `failed` reachable from every status and terminal (no `sent` or `delivered` from `failed`), any other backward step refused. `message.delivery` on the first `sent` or `delivered` is what moves the lead to `contacted`.
 ### 3.4 Outbox event — [architecture](architecture.md)
 ```mermaid
 stateDiagram-v2
@@ -136,7 +135,7 @@ stateDiagram-v2
 ### 3.6 Inbound record — [ingestion](domains/ingestion.md)
 ```mermaid
 stateDiagram-v2
-    [*] --> received : inbound.accept · integration · raw payload stored before mapping
+    [*] --> received : CSV/API inbound · system · raw payload stored before mapping
     received --> transformed : inbound.transform · system · neutral lead or property stored
     transformed --> loaded : inbound.load · system · lead.ingest from stored lead
     received --> blocked : inbound.transform · system · error provided, phase recorded
@@ -182,14 +181,14 @@ stateDiagram-v2
 | One session per lead (`conversations` unique on account + lead) | The whole conversation is one context; a transport must not split one person across threads | [schema.ts](../packages/core/src/db/schema.ts), [conversation.ts](../packages/core/src/conversations/conversation.ts), [conversations.md](domains/conversations.md) |
 | A send is refused for an opted-out lead, and for a trashed or discarded lead or an open opt-out intent when the actor is the assistant | Legal exposure and a runaway loop must fail before a message is stored | [message-reply.ts](../packages/core/src/commands/message-reply.ts), [leads.md](domains/leads.md) |
 | Session memory holds fragments, never chat text or model output | A fragment is what the next run may read; a lead's words stay in the session | [conversation-remember.ts](../packages/core/src/commands/conversation-remember.ts), [memory.md](domains/memory.md) |
-| Raw inbound is stored before mapping | A mapper bug must never lose the payload | [inbound-accept.ts](../packages/core/src/commands/inbound-accept.ts), [ingestion.md](domains/ingestion.md) |
+| Raw inbound is stored before mapping | A mapper bug must never lose the payload | [ingestion.md](domains/ingestion.md) |
 | A paused lane loses nothing — rows wait unclaimed | A vendor outage must not burn attempts or hide work | [outbox.ts](../packages/core/src/outbox.ts), [lanes.ts](../apps/worker/src/lanes.ts), [architecture.md](architecture.md) |
 | Quarantine is the only row without `account_id` | The account is unknown until the body parses; an operator must still see unparseable leads | [ingestion.md](domains/ingestion.md) |
 | Availability and appointments belong to the Account: one calendar, and visit capacity (1–50, default 1) caps overlapping scheduled appointments | A double-booked calendar breaks the promise made to the lead; agent assignment is host business in appointment metadata | [schema.ts](../packages/core/src/db/schema.ts), [availability-set.ts](../packages/core/src/commands/availability-set.ts), [appointment-book.ts](../packages/core/src/commands/appointment-book.ts), [slots.ts](../packages/core/src/assistant/slots.ts) |
 
 ## 5. Planned (not built)
 - Phase 1 — [Deal](glossary.md): no deal table; [Deal stage](glossary.md): target machine in §3.8, no transition config; [Owner](glossary.md): no owner table or property FK. Lead assignment: no assignee field or command on a lead; Activity on a [Deal](glossary.md): activities are lead-only (`lead_id NOT NULL`); Activity `done`/complete outside appointments: CHECK allows `done`, no command sets it. Activity `call` and `notification` kinds: CHECK allows them, only `appointment` is written.
-- Phase 1 — per-account declarative mapping (JSONata): adapters map in code today; MCP server: no surface; every conversation transport beyond the owned channel: only `internal` ships, `channel` and `meta` are the adaptation points ([Channel](glossary.md)).
+- Phase 1 — per-account declarative mapping (JSONata): adapters map in code today; MCP server: no surface. No transports ship: the host owns every channel and delivers `temari.message.delivery_requested.v1` itself; `channel` and `meta` are only tags ([Channel](glossary.md)).
 - Next milestone — Canonical [property shape](domains/properties.md), [vocabulary](domains/vocabulary.md) and projects are published in [contracts](../packages/contracts/src/property-shape.ts) and stored through their commands; places, geocoding and place search are planned. Long-term memory across sessions: designed in [memory.md](domains/memory.md), no table and no command.
 - Phase 0 — Send rate limits: the 8-replies-per-24h stop is in the worker, not a send policy. Phase not set — `assistant.ask`: no read-only query command; Soft delete on commercial rows: webhook subscriptions have `deleted_at`, inventory rows do not.
 shortcut: diagrams are hand-written; generate them from one transition config per state machine once every machine has one (D5).

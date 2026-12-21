@@ -47,7 +47,7 @@ export async function seedLead(
     assistantState?: string;
     ref_source?: string;
     ref_id?: string;
-    connectionSource?: 'csv' | 'api' | 'whatsapp' | 'sms' | 'email';
+    connectionSource?: 'csv' | 'api';
     connectionStatus?: 'active' | 'disabled';
   } = {},
 ): Promise<{ leadId: string; connectionId: string }> {

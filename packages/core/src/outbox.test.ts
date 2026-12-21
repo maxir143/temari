@@ -237,19 +237,19 @@ describe('outbox', () => {
   it('skips a due lane with no claimable row so the only probe slot goes to a ready lane', async () => {
     await db.update(outbox).set({ status: 'done' }).where(eq(outbox.id, eventId));
     await db.insert(outboxLanes).values([
-      { accountId, lane: 'send:empty', state: 'open', probeAt: new Date(Date.now() - 1000) },
-      { accountId, lane: 'send:ready', state: 'open', probeAt: new Date(Date.now() - 1000) },
+      { accountId, lane: 'webhook:empty', state: 'open', probeAt: new Date(Date.now() - 1000) },
+      { accountId, lane: 'webhook:ready', state: 'open', probeAt: new Date(Date.now() - 1000) },
     ]);
     const readyId = crypto.randomUUID();
     await db.insert(outbox).values({
       id: readyId, accountId, type: envelope.type, subject: 'ready',
-      envelope: { ...envelope, id: readyId }, lane: 'send:ready',
+      envelope: { ...envelope, id: readyId }, lane: 'webhook:ready',
     });
 
     expect((await claimBatch(db, 1)).map((row) => row.id)).toEqual([readyId]);
     const lanes = await db.select().from(outboxLanes);
-    expect(lanes.find((row) => row.lane === 'send:empty')?.state).toBe('open');
-    expect(lanes.find((row) => row.lane === 'send:ready')?.state).toBe('half_open');
+    expect(lanes.find((row) => row.lane === 'webhook:empty')?.state).toBe('open');
+    expect(lanes.find((row) => row.lane === 'webhook:ready')?.state).toBe('half_open');
   });
 
   it('reopens a half_open lane with doubled cooldown when the recorded probe fails non-retryably', async () => {
@@ -257,19 +257,19 @@ describe('outbox', () => {
     const probeId = crypto.randomUUID();
     await db.insert(outbox).values({
       id: probeId, accountId, type: envelope.type, subject: 'probe',
-      envelope: { ...envelope, id: probeId }, lane: 'send:probe',
+      envelope: { ...envelope, id: probeId }, lane: 'webhook:probe',
     });
     const [claimed] = await claimBatch(db, 1);
     expect(claimed?.id).toBe(probeId);
     await db.insert(outboxLanes).values({
-      accountId, lane: 'send:probe', state: 'half_open', cooldownSeconds: 900,
+      accountId, lane: 'webhook:probe', state: 'half_open', cooldownSeconds: 900,
       probeOutboxId: probeId, probeLockedAt: claimed!.lockedAt,
     });
 
     await markFailed(db, probeId, 'permanent rejection', claimed!.lockedAt!);
 
     const [lane] = await db.select().from(outboxLanes)
-      .where(and(eq(outboxLanes.accountId, accountId), eq(outboxLanes.lane, 'send:probe')));
+      .where(and(eq(outboxLanes.accountId, accountId), eq(outboxLanes.lane, 'webhook:probe')));
     expect(lane).toMatchObject({
       state: 'open', cooldownSeconds: 1800, lastError: 'error',
       probeOutboxId: null, probeLockedAt: null,
@@ -281,20 +281,20 @@ describe('outbox', () => {
     const regularId = crypto.randomUUID();
     await db.insert(outbox).values({
       id: regularId, accountId, type: envelope.type, subject: 'regular',
-      envelope: { ...envelope, id: regularId }, lane: 'send:regular',
+      envelope: { ...envelope, id: regularId }, lane: 'webhook:regular',
     });
     const [claimed] = await claimBatch(db, 1);
     expect(claimed?.id).toBe(regularId);
     const lockedAt = new Date(Date.now() - 1000);
     await db.insert(outboxLanes).values({
-      accountId, lane: 'send:regular', state: 'half_open', cooldownSeconds: 900,
+      accountId, lane: 'webhook:regular', state: 'half_open', cooldownSeconds: 900,
       probeOutboxId: crypto.randomUUID(), probeLockedAt: lockedAt,
     });
 
     await markFailed(db, regularId, 'permanent rejection', claimed!.lockedAt!);
 
     const [lane] = await db.select().from(outboxLanes)
-      .where(and(eq(outboxLanes.accountId, accountId), eq(outboxLanes.lane, 'send:regular')));
+      .where(and(eq(outboxLanes.accountId, accountId), eq(outboxLanes.lane, 'webhook:regular')));
     expect(lane).toMatchObject({
       state: 'half_open', cooldownSeconds: 900, consecutiveFailures: 0, probeLockedAt: lockedAt,
     });
@@ -305,7 +305,7 @@ describe('outbox', () => {
     const id = crypto.randomUUID();
     await db.insert(outbox).values({
       id, accountId, type: envelope.type, subject: 'regular',
-      envelope: { ...envelope, id }, lane: 'send:missing',
+      envelope: { ...envelope, id }, lane: 'webhook:missing',
     });
     const [claimed] = await claimBatch(db, 1);
 
@@ -313,17 +313,17 @@ describe('outbox', () => {
     expect(await db.select().from(outboxLanes)).toEqual([]);
   });
 
-  it('backfills a null-lane queued row on claim so an open send lane still gates it', async () => {
-    const connectionId = crypto.randomUUID();
-    const lane = `send:${connectionId}`;
+  it('backfills a null-lane queued row on claim so an open webhook lane still gates it', async () => {
+    const subscriptionId = crypto.randomUUID();
+    const lane = `webhook:${subscriptionId}`;
     await db.insert(outboxLanes).values({
       accountId, lane, state: 'open', probeAt: new Date(Date.now() + 60_000),
     });
     const id = crypto.randomUUID();
-    const type = 'temari.message.outbound_requested.v1';
+    const type = 'temari.webhook.delivery_requested.v1';
     await db.insert(outbox).values({
-      id, accountId, type, subject: 'send',
-      envelope: { ...envelope, id, type, data: { connection_id: connectionId } } as never,
+      id, accountId, type, subject: 'deliver',
+      envelope: { ...envelope, id, type, data: { subscription_id: subscriptionId } } as never,
     });
 
     const claimed = await claimBatch(db, 10);
@@ -334,17 +334,17 @@ describe('outbox', () => {
 
   it('does not claim a null-lane laned row written after the backfill while its lane is open', async () => {
     await db.update(outbox).set({ status: 'done' }).where(eq(outbox.id, eventId));
-    const connectionId = crypto.randomUUID();
-    const lane = `send:${connectionId}`;
+    const subscriptionId = crypto.randomUUID();
+    const lane = `webhook:${subscriptionId}`;
     await db.insert(outboxLanes).values({
       accountId, lane, state: 'open', probeAt: new Date(Date.now() + 60_000),
     });
     const id = crypto.randomUUID();
-    const type = 'temari.message.outbound_requested.v1';
+    const type = 'temari.webhook.delivery_requested.v1';
 
     const claimed = await claimWithLateRow(db, (tx) => tx.insert(outbox).values({
       id, accountId, type, subject: 'late',
-      envelope: { ...envelope, id, type, data: { connection_id: connectionId } } as never,
+      envelope: { ...envelope, id, type, data: { subscription_id: subscriptionId } } as never,
     }));
     expect(claimed.map((row) => row.id)).toEqual([]);
 
@@ -369,27 +369,27 @@ describe('outbox', () => {
   it('claims a laned type whose envelope lacks the id the backfill needs', async () => {
     await db.update(outbox).set({ status: 'done' }).where(eq(outbox.id, eventId));
     const id = crypto.randomUUID();
-    const type = 'temari.message.outbound_requested.v1';
+    const type = 'temari.webhook.delivery_requested.v1';
 
     const claimed = await claimWithLateRow(db, (tx) => tx.insert(outbox).values({
-      id, accountId, type, subject: 'no-connection',
+      id, accountId, type, subject: 'no-subscription',
       envelope: { ...envelope, id, type, data: {} } as never,
     }));
     expect(claimed.map((row) => row.id)).toEqual([id]);
   });
 
-  it('backfills a null-lane stale processing row on claim so an open send lane still gates it', async () => {
-    const connectionId = crypto.randomUUID();
-    const lane = `send:${connectionId}`;
+  it('backfills a null-lane stale processing row on claim so an open webhook lane still gates it', async () => {
+    const subscriptionId = crypto.randomUUID();
+    const lane = `webhook:${subscriptionId}`;
     await db.insert(outboxLanes).values({
       accountId, lane, state: 'open', probeAt: new Date(Date.now() + 60_000),
     });
     const id = crypto.randomUUID();
-    const type = 'temari.message.outbound_requested.v1';
+    const type = 'temari.webhook.delivery_requested.v1';
     await db.insert(outbox).values({
-      id, accountId, type, subject: 'send', status: 'processing',
+      id, accountId, type, subject: 'deliver', status: 'processing',
       lockedAt: new Date(Date.now() - 10 * 60_000),
-      envelope: { ...envelope, id, type, data: { connection_id: connectionId } } as never,
+      envelope: { ...envelope, id, type, data: { subscription_id: subscriptionId } } as never,
     });
 
     const claimed = await claimBatch(db, 10);

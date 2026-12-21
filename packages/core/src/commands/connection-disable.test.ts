@@ -57,15 +57,13 @@ describe('connection.disable', () => {
     await db.update(schema.connections)
       .set({ credentials: 'cipher-old' })
       .where(eq(schema.connections.id, connectionId));
-    const worker = context(accountA, [], { type: 'integration', id: 'csv_poller' });
-
     expect(await executeCommand(db, 'connection.disable', {
       connection_id: connectionId, expected_credentials: 'cipher-new',
-    }, worker)).toEqual({ disabled: false });
+    }, owner)).toEqual({ disabled: false });
     expect(await status(db, connectionId)).toBe('active');
     expect(await executeCommand(db, 'connection.disable', {
       connection_id: connectionId, expected_credentials: 'cipher-old',
-    }, worker)).toEqual({ disabled: true });
+    }, owner)).toEqual({ disabled: true });
   });
 
   it('reports not_found for another account without touching the connection', async () => {
@@ -103,15 +101,4 @@ describe('connection.disable', () => {
     expect(await status(db, connectionId)).toBe('active');
   });
 
-  it('still lets the worker disable a mailbox with an integration actor', async () => {
-    const { db, connectionId } = await setup();
-
-    expect(await executeCommand(
-      db,
-      'connection.disable',
-      { connection_id: connectionId },
-      { accountId: accountA, actor: { type: 'integration', id: 'csv_poller' }, correlationId: 'cmd_test' },
-    )).toEqual({ disabled: true });
-    expect(await status(db, connectionId)).toBe('disabled');
-  });
 });

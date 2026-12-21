@@ -18,6 +18,7 @@ import {
 } from '@temari/core';
 import { Agent, fetch as undiciFetch } from 'undici';
 import type { Handler } from '@temari/core';
+import { log } from '@temari/core/telemetry';
 import type { Subscriber } from './subscribers.ts';
 
 /** Registered for every public event type: fan-out is one command in one transaction. */
@@ -58,11 +59,11 @@ export type WebhookDeliveryConfig = {
 };
 
 function blocked(subscriptionId: string): void {
-  console.log(JSON.stringify({ event: 'webhook.blocked', subscription_id: subscriptionId }));
+  log('info', 'webhook.blocked', { subscription_id: subscriptionId });
 }
 
 function failed(subscriptionId: string, status: number): void {
-  console.log(JSON.stringify({ event: 'webhook.failed', subscription_id: subscriptionId, status }));
+  log('info', 'webhook.failed', { subscription_id: subscriptionId, status });
 }
 
 /**

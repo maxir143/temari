@@ -145,7 +145,7 @@ describe('webhook delivery', () => {
       deliveryEnvelope(subscriptionId).data,
     ).event;
     const fanout = createSubscribers({
-      db, mailer: { send: vi.fn() }, mappers: {},
+      db,
     })['temari.lead.ingested.v1']?.[0];
 
     await fanout?.(original);
@@ -191,20 +191,21 @@ describe('webhook delivery', () => {
 
   it('throws on a 500 and logs the status', async () => {
     const subscriptionId = await subscribe();
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const log = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const { impl } = fetchMock(500);
 
     await expect(delivery(subscriptionId, { fetchImpl: impl })).rejects.toThrow('500');
-    expect(log).toHaveBeenCalledWith(JSON.stringify({
+    expect(log).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
       event: 'webhook.failed', subscription_id: subscriptionId, status: 500,
-    }));
+    });
   });
 
   it.each([[429, true], [503, true], [400, false], [404, false], [302, false]])(
     'flags status %i as retryable=%s for the lane',
     async (status, retryable) => {
       const subscriptionId = await subscribe();
-      vi.spyOn(console, 'log').mockImplementation(() => {});
+      vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
       const { impl } = fetchMock(status);
       await expect(delivery(subscriptionId, { fetchImpl: impl })).rejects
         .toMatchObject(retryable ? { retryable: true } : { retryable: false });
@@ -213,7 +214,7 @@ describe('webhook delivery', () => {
 
   it('flags a network failure as retryable', async () => {
     const subscriptionId = await subscribe();
-    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const impl = vi.fn(async () => { throw new TypeError('fetch failed'); }) as unknown as typeof fetch;
     await expect(delivery(subscriptionId, { fetchImpl: impl })).rejects.toMatchObject({ retryable: true });
   });
@@ -228,15 +229,16 @@ describe('webhook delivery', () => {
 
   it('throws on a timeout', async () => {
     const subscriptionId = await subscribe();
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const log = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const impl = vi.fn(async () => {
       throw new Error('timeout');
     }) as unknown as typeof fetch;
 
     await expect(delivery(subscriptionId, { fetchImpl: impl })).rejects.toThrow('timeout');
-    expect(log).toHaveBeenCalledWith(JSON.stringify({
+    expect(log).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
       event: 'webhook.failed', subscription_id: subscriptionId, status: 0,
-    }));
+    });
   });
 
   it('rejects a mixed DNS answer containing a blocked address before it can be used', async () => {
@@ -324,7 +326,7 @@ describe('webhook delivery', () => {
     const port = (server.address() as { port: number }).port;
     try {
       const subscriptionId = await subscribe(`http://hook.test:${port}/hook`);
-      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+      const log = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
       const never = vi.fn(() => new Promise<LookupAddress[]>(() => {})) as WebhookLookup;
       const started = Date.now();
 
@@ -332,9 +334,10 @@ describe('webhook delivery', () => {
         fetchImpl: fetch, lookup: never, allowPrivate: true, lookupTimeoutMs: 30,
       })).rejects.toThrow();
       expect(Date.now() - started).toBeLessThan(5000);
-      expect(log).toHaveBeenCalledWith(JSON.stringify({
+      expect(log).toHaveBeenCalledOnce();
+      expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
         event: 'webhook.failed', subscription_id: subscriptionId, status: 0,
-      }));
+      });
     } finally {
       await new Promise<void>((resolve, reject) => {
         server.close((error) => error ? reject(error) : resolve());
@@ -361,8 +364,6 @@ describe('webhook delivery', () => {
 
       const subs = createSubscribers({
         db,
-        mailer: { send: vi.fn() },
-        mappers: {},
         secretsKey,
         webhook: { allowPrivate: true, lookup },
       });
@@ -433,8 +434,8 @@ describe('webhook delivery', () => {
     const original = webhookDeliveryRequestedV1.data.parse(
       deliveryEnvelope(subscriptionId).data,
     ).event;
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const log = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+    const error = vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const ok = fetchMock(200);
     await delivery(subscriptionId, { fetchImpl: ok.impl });
     // oxlint-disable-next-line no-unsafe-optional-chaining — undefined call fails the test loudly anyway

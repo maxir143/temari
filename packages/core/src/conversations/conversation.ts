@@ -62,7 +62,6 @@ export async function loadOrCreateSession(
       accountId: input.accountId,
       leadId: input.leadId,
       channel: input.channel ?? 'internal',
-      connectionId: null,
       leadAddress: null,
       meta: input.meta ?? {},
     })

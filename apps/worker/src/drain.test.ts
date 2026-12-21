@@ -94,7 +94,7 @@ describe('drainOnce', () => {
 
   it('counts only retryable errors toward opening a lane', async () => {
     await seedEvent(db, 'Laned broker');
-    await db.update(outbox).set({ lane: 'send:c1' });
+    await db.update(outbox).set({ lane: 'webhook:c1' });
     let error: Error = new Error('plain');
     const subscriber: Subscriber = async () => { throw error; };
     const run = async () => {
@@ -108,7 +108,7 @@ describe('drainOnce', () => {
 
     error = Object.assign(new Error('flagged'), { retryable: true });
     for (let i = 0; i < 5; i++) await run();
-    expect(await lanes()).toMatchObject([{ lane: 'send:c1', state: 'open', consecutiveFailures: 5 }]);
+    expect(await lanes()).toMatchObject([{ lane: 'webhook:c1', state: 'open', consecutiveFailures: 5 }]);
   });
 
   it('returns 0 for an empty outbox', async () => {

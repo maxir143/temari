@@ -18,7 +18,6 @@ const MODEL_ID = 'mock-model';
 type Seed = {
   db: Db;
   leadId: string;
-  connectionId: string;
 };
 
 async function seed(options: {
@@ -32,7 +31,6 @@ async function seed(options: {
 } = {}): Promise<Seed> {
   const db = await createTestDb();
   const leadId = newId();
-  const connectionId = newId();
   await db.insert(schema.accounts).values({
     id: ACCOUNT, email: 'test-broker@example.test', name: 'Test broker',
     country: options.country ?? 'MX', timezone: options.timezone ?? 'America/Mexico_City',
@@ -50,12 +48,9 @@ async function seed(options: {
   await db.insert(schema.leadContacts).values({
     id: newId(), accountId: ACCOUNT, leadId, kind: 'email', value: LEAD_EMAIL, isPrimary: true,
   });
-  await db.insert(schema.connections).values({
-    id: connectionId, accountId: ACCOUNT, source: 'api', name: 'Broker mailbox', status: 'active',
-  });
   if (options.optOut) {
     await db.insert(schema.conversations).values({
-      id: newId(), accountId: ACCOUNT, leadId, channel: 'email', connectionId,
+      id: newId(), accountId: ACCOUNT, leadId, channel: 'email',
       leadAddress: LEAD_EMAIL, lastInboundAt: new Date(), optOutRequestedAt: new Date(),
     });
   }
@@ -67,7 +62,7 @@ async function seed(options: {
       })),
     );
   }
-  return { db, leadId, connectionId };
+  return { db, leadId };
 }
 
 function jobFor(seedData: Seed): AssistantRunJob {
@@ -168,7 +163,6 @@ async function addHistory(seedData: Seed, rows: HistoryRow[]): Promise<string[]>
     accountId: ACCOUNT,
     leadId: seedData.leadId,
     channel: 'email',
-    connectionId: seedData.connectionId,
     leadAddress: LEAD_EMAIL,
     lastInboundAt: new Date(),
   });
@@ -792,7 +786,7 @@ describe('runAssistant', () => {
     const conversationId = newId();
     await seedData.db.insert(schema.conversations).values({
       id: conversationId, accountId: ACCOUNT, leadId: seedData.leadId, channel: 'email',
-      connectionId: seedData.connectionId, leadAddress: LEAD_EMAIL, lastInboundAt: new Date(),
+      leadAddress: LEAD_EMAIL, lastInboundAt: new Date(),
     });
     await seedData.db.insert(schema.messages).values({
       id: newId(), accountId: ACCOUNT, conversationId, direction: 'inbound', body: history,
@@ -844,7 +838,7 @@ describe('runAssistant', () => {
     const conversationId = newId();
     await injected.db.insert(schema.conversations).values({
       id: conversationId, accountId: ACCOUNT, leadId: injected.leadId, channel: 'email',
-      connectionId: injected.connectionId, leadAddress: LEAD_EMAIL, lastInboundAt: new Date(),
+      leadAddress: LEAD_EMAIL, lastInboundAt: new Date(),
     });
     await injected.db.insert(schema.messages).values({
       id: newId(), accountId: ACCOUNT, conversationId, direction: 'inbound',

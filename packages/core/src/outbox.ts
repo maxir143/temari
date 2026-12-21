@@ -15,7 +15,6 @@ const MAX_COOLDOWN_SECONDS = 21600;
 const LANE_ACTOR = { type: 'system', id: 'outbox_lanes' } as const;
 
 const LANED_TYPES = [
-  { type: 'temari.message.outbound_requested.v1', prefix: 'send', id: 'connection_id' },
   { type: 'temari.webhook.delivery_requested.v1', prefix: 'webhook', id: 'subscription_id' },
   { type: 'temari.inbound.received.v1', prefix: 'ingest', id: 'connection_id' },
   { type: 'temari.inbound.transformed.v1', prefix: 'ingest', id: 'connection_id' },
@@ -294,8 +293,8 @@ export async function markFailed(
   lockedAt: Date,
   { retryable = false }: { retryable?: boolean } = {},
   maxAttempts = 20,
-): Promise<void> {
-  await db.transaction(async (tx) => {
+): Promise<'queued' | 'failed' | undefined> {
+  return db.transaction(async (tx) => {
     const failed = await tx
       .update(outbox)
       .set({
@@ -315,14 +314,16 @@ export async function markFailed(
         eq(outbox.status, 'processing'),
         eq(outbox.lockedAt, sql`${lockedAt.toISOString()}::timestamptz`),
       ))
-      .returning({ accountId: outbox.accountId, lane: outbox.lane });
-    const { accountId, lane } = failed[0] ?? {};
-    if (!accountId || !lane) return;
+      .returning({ accountId: outbox.accountId, lane: outbox.lane, status: outbox.status });
+    const { accountId, lane, status } = failed[0] ?? {};
+    const outcome = status as 'queued' | 'failed' | undefined;
+    if (!accountId || !lane) return outcome;
 
     const current = await lockLane(tx, accountId, lane, retryable);
-    if (!current) return;
+    if (!current) return outcome;
     const probe = isProbeRow(current, id, lockedAt);
-    if (!retryable && !probe) return;
+    if (!retryable && !probe) return outcome;
     await countLaneFailure(tx, current, error, probe);
+    return outcome;
   });
 }

@@ -59,7 +59,7 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'metadata.set': 'leads:write',
   'message.receive': 'leads:write',
   'message.reply': 'leads:write',
-  // Internal receipts by leads:write (host or worker); the handler keeps transports system-only.
+  // Host receipts by leads:write on any outbound message.
   'message.delivery': 'leads:write',
   'conversation.ensure': 'internal',
   'conversation.remember': 'leads:write',
@@ -71,7 +71,6 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'token_usage.record': 'internal',
   'connection.create': 'connections:write',
   'connection.disable': 'connections:write',
-  'inbound.accept': 'internal',
   'inbound.transform': 'internal',
   'inbound.load': 'internal',
   'inbound.replay': 'connections:write',
@@ -128,19 +127,9 @@ export function authorize(ctx: CommandContext, name: CommandName): void {
   } else if (access === 'system') {
     if (ctx.actor.type === 'system') return;
   } else if (access === 'internal') {
-    // Cross-account system jobs (mailbox leasing) have no tenant to scope to.
+    // Internal commands run from worker actors, never a tenant key.
     if (ctx.actor.type === 'system') return;
     if (ctx.accountId && ctx.actor.type === 'integration') return;
-  } else if (
-    name === 'connection.disable' && ctx.accountId && ctx.actor.type === 'integration'
-  ) {
-    // The worker disables a mailbox on an invalid grant with an integration actor.
-    return;
-  } else if (
-    name === 'message.delivery' && ctx.accountId && ctx.actor.type === 'system'
-  ) {
-    // The worker writes transport receipts with a scopeless system actor.
-    return;
   } else if (ctx.accountId && ctx.actor.type === 'operator') {
     return;
   } else if (ctx.accountId && ctx.scopes?.includes(access)) {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { accountA, freshDb } from '../conversations/test-support.ts';
-import { properties } from '../db/schema.ts';
+import { inboundRecords, properties } from '../db/schema.ts';
+import { newId } from '../ids.ts';
 import { createDefaultHandlers, executeCommand } from '../index.ts';
 import { decodeSecretsKey } from '../testing.ts';
 
@@ -19,13 +20,19 @@ describe('inbound property load', () => {
     const created = await executeCommand(db, 'connection.create', {
       source: 'csv', name: 'EB',
     }, ctx, handlers) as { connection_id: string };
-    const accepted = await executeCommand(db, 'inbound.accept', {
-      connection_id: created.connection_id,
+    const inboundRecordId = newId();
+    await db.insert(inboundRecords).values({
+      id: inboundRecordId,
+      accountId: accountA,
+      connectionId: created.connection_id,
+      source: 'csv',
+      dedupKey: 'EB-1',
       payload: { kind: 'property', external_id: 'EB-1' },
-    }, ctx, handlers) as { inbound_record_id: string };
+      status: 'received',
+    });
 
     const transformed = await executeCommand(db, 'inbound.transform', {
-      inbound_record_id: accepted.inbound_record_id,
+      inbound_record_id: inboundRecordId,
       property: {
         ref_source: 'csv',
         ref_id: 'EB-1',
@@ -36,7 +43,7 @@ describe('inbound property load', () => {
       },
     }, ctx, handlers);
     const loaded = await executeCommand(db, 'inbound.load', {
-      inbound_record_id: accepted.inbound_record_id,
+      inbound_record_id: inboundRecordId,
     }, ctx, handlers) as { status: string; property_id?: string };
 
     const rows = await db.select().from(properties);

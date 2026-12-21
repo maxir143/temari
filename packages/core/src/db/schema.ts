@@ -467,8 +467,6 @@ export const conversations = pgTable(
       .notNull()
       .references(() => leads.id),
     channel: text('channel').notNull(),
-    // Null for the owned channel: a transport fills it when one carries the session.
-    connectionId: uuid('connection_id').references(() => connections.id),
     // Transport-side address. The owned channel has none: one session per lead.
     leadAddress: text('lead_address'),
     // The pinned assistant config version; null runs built-in defaults.
@@ -547,7 +545,7 @@ export const messages = pgTable(
     ),
     check(
       'messages_status_check',
-      sql`${t.status} in ('queued', 'sending', 'sent', 'delivered', 'read', 'failed', 'received')`,
+      sql`${t.status} in ('queued', 'sent', 'delivered', 'read', 'failed', 'received')`,
     ),
     check('messages_ref_pair_check', sql`(${t.refSource} is null) = (${t.refId} is null)`),
     unique('messages_account_ref_key').on(t.accountId, t.refSource, t.refId),

@@ -407,6 +407,13 @@ describe('contracts', () => {
     }).success).toBe(true);
   });
 
+  it('rejects a sending status on message.delivery', () => {
+    expect(messageDelivery.input.safeParse({
+      message_id: '018f0000-0000-7000-8000-00000000000a',
+      status: 'sending',
+    }).success).toBe(false);
+  });
+
   it('trims ref fields and rejects empty, whitespace-only or over-long values', () => {
     expect(RefSource.parse('  host-a  ')).toBe('host-a');
     for (const value of ['', '   ', 'x'.repeat(61)]) {

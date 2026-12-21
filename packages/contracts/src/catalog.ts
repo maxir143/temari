@@ -35,7 +35,7 @@ import { messageDelivery, messageReceive, messageReply } from './commands/messag
 import { conversationEnsure, conversationRemember } from './commands/conversation.ts';
 import { apikeyIssue, apikeyRevoke } from './commands/apikey.ts';
 import { connectionCreate, connectionDisable } from './commands/connection.ts';
-import { inboundAccept, inboundLoad, inboundReplay, inboundTransform } from './commands/inbound.ts';
+import { inboundLoad, inboundReplay, inboundTransform } from './commands/inbound.ts';
 import { leadOptIn, leadOptOut, leadOptOutResolve } from './commands/lead-opt-out.ts';
 import { leadDiscard, leadIngest, leadReopen, leadTrash } from './commands/lead.ts';
 import { webhookCreate, webhookDelete, webhookFanout } from './commands/webhook.ts';
@@ -90,7 +90,6 @@ import { webhookDeliveryRequestedV1 } from './events/webhook.ts';
 import {
   messageDeliveryRequestedV1,
   messageFailedV1,
-  messageOutboundRequestedV1,
   messageReceivedV1,
   messageSentV1,
   messageWithheldV1,
@@ -153,7 +152,6 @@ export const commands = {
   [tokenUsageRecord.name]: tokenUsageRecord,
   [connectionCreate.name]: connectionCreate,
   [connectionDisable.name]: connectionDisable,
-  [inboundAccept.name]: inboundAccept,
   [inboundTransform.name]: inboundTransform,
   [inboundLoad.name]: inboundLoad,
   [inboundReplay.name]: inboundReplay,
@@ -220,7 +218,6 @@ export const events = {
   [leadStageChangedV1.type]: leadStageChangedV1,
   [messageReceivedV1.type]: messageReceivedV1,
   [messageDeliveryRequestedV1.type]: messageDeliveryRequestedV1,
-  [messageOutboundRequestedV1.type]: messageOutboundRequestedV1,
   [messageSentV1.type]: messageSentV1,
   [messageFailedV1.type]: messageFailedV1,
   [messageWithheldV1.type]: messageWithheldV1,

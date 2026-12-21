@@ -50,14 +50,14 @@ Structure (relations, state machines) lives in model.md.
 
 ## Messaging
 
-- **Channel** — the transport a conversation rides on: `internal | whatsapp | sms | email`. `internal` is the chat entity Temari owns and the only one built; the rest are transports that adapt over it.
+- **Channel** — `internal | whatsapp | sms | email`. `internal` is owned; the rest are host transports Temari only tags and never runs.
 - **Session** — the single [Conversation](#) a lead has. Transport differences (body cap, async delivery, provider thread) live in its `meta`, never in agent logic.
 - **Lead contact** — a phone or email on a lead, unique per account and normalized value, with one primary of each kind.
 - **Lead inquiry** — one inbound arrival appended to a lead, carrying source, `ref_source`, `ref_id`, `metadata`, the optional inbound record and any conflict lead ids.
 - **Conflict lead** — another lead whose contacts matched the same inquiry; the phone match wins and the conflict is recorded on the inquiry.
 - **Opt-out intent** — an open baja request on a lead, closed only by `lead.opt_out` or `lead.opt_out_resolve`.
 - **Conversation** — the session between one lead and the account: one row per lead, channel plus transport metadata.
-- **Message** — one inbound or outbound item in a conversation. It carries the sender's [Ref](#ref) for dedup.
+- **Message** — one inbound or outbound item in a conversation. It carries the host's [Ref](#ref) for dedup.
 - **Session memory** — short text fragments of durable facts (budget, zone, timing, stage moves) appended to a conversation after a turn by [compaction](domains/memory.md) and fed back to the assistant.
 - **Compaction** — turning finished turns into session memory fragments, so the next run reads facts instead of re-deriving them.
 - **Assistant state** — orthogonal to lead stage: `active | paused | handoff | opted_out`. Never merge it into the funnel stage; `lead.opt_in` is the only exit from `opted_out`.
@@ -80,7 +80,6 @@ Structure (relations, state machines) lives in model.md.
 - **First contact** (Primer contacto) — the assistant's opening message to a new lead; the per-account setting `auto | off` (default `off`) permits it, and `lead.ingest` can override per lead with `first_contact`. Replies to an inbound always run.
 - **Unbacked claim** — assistant reply text stating an action (booked, handed off, sent, opted out) that no successful tool call of the same run performed.
 - **Template** — a provider-approved message, needed on WhatsApp outside the 24h window.
-- **Dispatch claim** — the one-time claim that moves a message from `queued` to `sending`.
 
 ## Plumbing
 
@@ -89,25 +88,23 @@ Structure (relations, state machines) lives in model.md.
 - **Command** — a named, validated request to change state (for example `lead.contact`, `deal.advance`). It is the only write path for UI, API, MCP and assistant alike.
 - **Event** — an immutable fact emitted by a command (for example `lead.stage_changed`). It uses the standard envelope (CloudEvents-shaped) and is written to the outbox in the command's transaction.
 - **Outbox** — the database table of pending events and side effects. A worker drains it with `FOR UPDATE SKIP LOCKED`.
-- **Lane** — a queue key on an outbox row (`ingest:<connection_id>`, `send:<connection_id>`, `webhook:<subscription_id>`); a null lane is the default, with no breaker.
+- **Lane** — a queue key on an outbox row (`ingest:<connection_id>`, `webhook:<subscription_id>`); a null lane is the default, with no breaker.
 - **Circuit breaker** — a per-lane guard with states `closed | open | half_open`: after 5 consecutive retryable failures it stops claiming the lane's rows.
 - **Probe** — one row claimed from an open lane after cooldown to test recovery; success closes the lane, failure reopens it with a doubled cooldown.
-- **Subscription** — a consumer of events: webhook, channel sender, notifier or assistant trigger.
+- **Subscription** — a consumer of events: webhook, notifier or assistant trigger.
 - **Webhook subscription** — an account's registered HTTPS endpoint for a chosen set of public events, with a delivery secret shown once.
 - **Host MCP server** — an account's registered external MCP endpoint (name, URL, optional encrypted bearer key, optional tool allowlist, active or inactive) whose tools the assistant may call.
 - **Source** — where a lead came from: `csv | api | manual` (LeadSource). Connections use `csv | api` only; every vendor source and every conversation channel was removed.
-- **Connection** — one account's provider link (source plus credentials), the tenant boundary for inbound routing and outbound sends.
+- **Connection** — one account's link for `csv` or `api`, the tenant boundary for inbound records; it never carries a channel.
 - **Simulated channel** — an account connection that lets an operator reply as a reserved test lead, gated by identity rather than by an environment flag.
 - **Inbound record** — a raw payload stored verbatim before any mapping, deduplicated by the provider dedup key per connection (a canonical payload hash is the fallback when no key is supplied); states `received → transformed → loaded`, or `blocked` at the failed phase, where replay resumes.
 - **ETL phase** — one of `extract | transform | load`; the record carries the phase that failed so replay resumes there.
 - **Quarantined inbound** — an unparseable body kept encrypted under `SECRETS_KEY`, deduped by body hash and readable only by the platform operator; it has no `account_id` because the account is unknown until the body parses.
 - **Mapping** — a per-account declarative transform from an inbound record to a command. CSV mappings are saved per account (`csv_mappings`) and applied to one target kind; other sources use the built-in default mapper.
-- **Mailbox lease** — a bounded claim of one mailbox by one poller; cursor writes are fenced by owner and expected cursor.
-- **Cursor** — the provider position of the last read mailbox item: a Gmail history id, a Graph deltaLink or a first-sync date.
 - **Token usage** — per-account daily (UTC) total of model input and output tokens; no prompt or reply text is stored.
 - **Usage summary** — account-scoped view of token usage over at most 90 days by UTC day, with period totals.
 - **Idempotency key** — a retry key scoped to an account and command; webhook fan-out uses `webhook.fanout:<event id>`.
-- **Adapter** — vendor-specific code at the edge (channel provider, source, portal). Deleting an adapter must not need a data migration.
+- **Adapter** — CSV mapping at the edge. No transport or vendor connector ships; the host owns every channel. Deleting an adapter must not need a data migration.
 
 ## Vocabulary
 

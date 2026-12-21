@@ -42,9 +42,9 @@ Setup, reset and seed always run through these commands, in this order. Do not s
 
 - `packages/contracts` — zod schemas for commands and events. This is the public API.
 - `packages/core` — Drizzle schema, migrations, `executeCommand`, outbox claim/done/fail. `@temari/core/testing` gives a PGlite db.
-- `packages/adapters` — edge mapping code: channel mappers and fake senders (whatsapp, sms, email) and CSV mapping. No vendor connectors; vendor connectors are the SaaS layer.
+- `packages/adapters` — edge mapping code: CSV mapping. No transports or vendor connectors; the host owns every channel.
 - `apps/api` — Hono. Generates one `POST /v1/commands/<name>` route per contract command.
-- `apps/worker` — drains the outbox into `subscribers.ts` and polls leased mailboxes.
+- `apps/worker` — drains the outbox into `subscribers.ts`.
 - `apps/panel` — Vite React SPA, Spanish UI, private dev helper (no auth, account by email).
 - `apps/landing` — Astro landing page.
 - A new command needs: a contract in `contracts` plus a catalog entry, and a handler in `core/src/commands`. The typecheck fails if the handler is missing. The API route appears automatically.

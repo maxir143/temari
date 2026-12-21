@@ -1,5 +1,6 @@
 import { serve } from '@hono/node-server';
 import { createDb, createDefaultHandlers, decodeSecretsKey } from '@temari/core';
+import { initTelemetry } from '@temari/core/telemetry';
 import { createApp } from './app.ts';
 
 const port = Number(process.env.PORT ?? '3100');
@@ -37,6 +38,7 @@ const app = createApp({
     allowPrivateWebhook: process.env.WEBHOOK_ALLOW_PRIVATE === '1',
   }),
 });
+const telemetry = initTelemetry({ service: 'temari-api' });
 const server = serve({ fetch: app.fetch, port }, () => {
   console.log(`Temari API listening on port ${port}`);
 });
@@ -52,6 +54,12 @@ function shutdown(signal: string): void {
   server.close(async (error) => {
     let failed = Boolean(error);
     if (error) console.error('server close failed', error);
+    try {
+      await telemetry.shutdown();
+    } catch (telemetryError) {
+      failed = true;
+      console.error('telemetry shutdown failed', telemetryError);
+    }
     try {
       await postgresClient.$client.end();
     } catch (dbError) {

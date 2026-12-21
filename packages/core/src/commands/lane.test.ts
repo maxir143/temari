@@ -10,7 +10,7 @@ import { executeCommand, type CommandContext } from '../pipeline.ts';
 import { executeQuery } from '../queries/pipeline.ts';
 import { createTestDb } from '../testing.ts';
 
-const LANE = 'send:conn-1';
+const LANE = 'ingest:conn-1';
 const accountId = newId();
 
 function envelope(id: string) {
@@ -190,7 +190,7 @@ describe('outbox lanes', () => {
   });
 
   it('caps probes and the regular claim at the batch limit and leaves other due lanes open', async () => {
-    const lanes = ['send:a', 'send:b', 'send:c'];
+    const lanes = ['ingest:a', 'ingest:b', 'ingest:c'];
     for (const lane of lanes) {
       await seedRow(db, lane);
       await db.insert(outboxLanes).values({

@@ -5,19 +5,17 @@ import { CommandError } from '../errors.ts';
 import { moveLeadStage, type Stage } from '../leads/stage.ts';
 import type { EmittedEvent, Handler } from '../pipeline.ts';
 
-/** Delivery moves forward only: a provider receipt never walks a message back. */
+/** Delivery moves forward only: a host receipt never walks a message back. */
 const RANK: Partial<Record<MessageStatus, number>> = {
   queued: 0,
-  sending: 1,
-  sent: 2,
-  delivered: 3,
-  read: 4,
+  sent: 1,
+  delivered: 2,
+  read: 3,
 };
 
 /**
- * A transport receipt (or the worker's dispatch result) writes the message status.
- * `failed` is reachable from every status and is terminal; nothing else moves
- * backwards, and `sending` is never reset because the provider may have accepted it.
+ * A host receipt writes the message status on any outbound message. `failed` is
+ * reachable from every status and is terminal; nothing else moves backwards.
  */
 export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
   const parsed = messageDelivery.input.parse(input);
@@ -63,10 +61,6 @@ export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
     .for('update');
   if (!stored) throw new CommandError('invalid_input', 'message not found');
   if (stored.direction !== 'outbound') throw new CommandError('invalid_input', 'message is inbound');
-  // A host reports receipts only for what it delivers itself; transports stay system-only.
-  if (ctx.actor.type !== 'system' && stored.channel !== 'internal') {
-    throw new CommandError('forbidden', 'receipts for this channel are system-only');
-  }
   if (stored.status === parsed.status) {
     return { output: { message_id: stored.id, status: stored.status }, events: [] };
   }
