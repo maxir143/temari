@@ -1,4 +1,4 @@
-import { Scope, type SecretProvider } from '@temari/contracts';
+import { Scope, type AssistantKnobs, type PlaybookName, type SecretProvider } from '@temari/contracts';
 import type { CommandName } from '@temari/contracts';
 import type { Faker } from '@faker-js/faker';
 import type { Db } from '../db/client.ts';
@@ -103,6 +103,26 @@ export async function createAccount(
     ...refOverrides(input),
   }, operator) as { account_id: string; api_key: string };
   return { accountId: created.account_id, apiKey: created.api_key, name, ...input };
+}
+
+/** Creates one assistant config version in a playbook through the command, like the panel does. */
+export type AssistantConfigHandle = { configId: string; version: number; playbook: PlaybookName };
+
+export async function createAssistantConfig(
+  ctx: SeedContext,
+  overrides: {
+    playbook?: PlaybookName;
+    knobs?: AssistantKnobs;
+    activation?: 'replace' | 'add';
+  } = {},
+): Promise<AssistantConfigHandle> {
+  const playbook = overrides.playbook ?? 'default';
+  const out = await run(ctx, 'assistant_config.create', {
+    playbook,
+    ...(overrides.knobs === undefined ? {} : { knobs: overrides.knobs }),
+    ...(overrides.activation === undefined ? {} : { activation: overrides.activation }),
+  });
+  return { configId: out.config_id, version: out.version, playbook };
 }
 
 /** Sets the account's first-contact policy through the command, like the panel does. */

@@ -1,5 +1,5 @@
 import { assistantConfigCreate } from '@temari/contracts';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { knobsToColumns } from '../assistant/knobs.ts';
 import { accounts, assistantConfigs } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
@@ -7,8 +7,8 @@ import { newId } from '../ids.ts';
 import type { Handler } from '../pipeline.ts';
 
 /**
- * `replace` makes the new version the only active one; `add` keeps the current
- * active set and joins the new version to it.
+ * `replace` makes the new version the only active one of its playbook; `add`
+ * keeps that playbook's active set and joins the new version to it.
  */
 export const assistantConfigCreateHandler: Handler = async (tx, input, ctx) => {
   const parsed = assistantConfigCreate.input.parse(input);
@@ -28,13 +28,17 @@ export const assistantConfigCreateHandler: Handler = async (tx, input, ctx) => {
   if (parsed.activation === 'replace') {
     await tx.update(assistantConfigs)
       .set({ isActive: false })
-      .where(eq(assistantConfigs.accountId, ctx.accountId));
+      .where(and(
+        eq(assistantConfigs.accountId, ctx.accountId),
+        eq(assistantConfigs.playbook, parsed.playbook),
+      ));
   }
 
   const [inserted] = await tx.insert(assistantConfigs).values({
     id: newId(),
     accountId: ctx.accountId,
     version,
+    playbook: parsed.playbook,
     ...knobsToColumns(parsed.knobs),
     isActive: true,
     createdBy: ctx.actor,

@@ -64,6 +64,7 @@ export const assistantConfigs = pgTable('assistant_configs', {
   id: uuid('id').primaryKey(),
   accountId: uuid('account_id').notNull().references(() => accounts.id),
   version: integer('version').notNull(),
+  playbook: text('playbook').notNull().default('default'),
   goal: text('goal').notNull(),
   tone: text('tone'),
   requiredFields: text('required_fields').array().notNull(),
@@ -131,9 +132,10 @@ export const assistantConfigs = pgTable('assistant_configs', {
     sql`${t.handoffMessageMode} = 'off' or (${t.handoffMessage} is not null and char_length(${t.handoffMessage}) between 1 and 500)`,
   ),
   check('assistant_configs_version_check', sql`${t.version} >= 1`),
+  check('assistant_configs_playbook_check', sql`${t.playbook} ~ '^[a-z0-9_]{1,40}$'`),
   check('assistant_configs_required_fields_nonempty_check', sql`cardinality(${t.requiredFields}) >= 1`),
   unique('assistant_configs_account_version_key').on(t.accountId, t.version),
-  index('assistant_configs_account_active_idx').on(t.accountId, t.isActive),
+  index('assistant_configs_account_playbook_active_idx').on(t.accountId, t.playbook, t.isActive),
 ]);
 
 /** A commercial umbrella grouping root properties; it carries no property fields. */
@@ -245,6 +247,10 @@ export const leads = pgTable('leads', {
     .notNull()
     .references(() => accounts.id),
   name: text('name'),
+  // Assistant playbook for this lead; null means the default playbook.
+  playbook: text('playbook'),
+  // Host-anchored property for the lead; null means no anchor.
+  anchorPropertyId: uuid('anchor_property_id').references(() => properties.id),
   stage: text('stage').notNull().default('new'),
   assistantState: text('assistant_state').notNull().default('active'),
   assistantRunId: uuid('assistant_run_id'),
@@ -262,6 +268,7 @@ export const leads = pgTable('leads', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   tenantIsolation(),
+  check('leads_playbook_check', sql`${t.playbook} is null or ${t.playbook} ~ '^[a-z0-9_]{1,40}$'`),
   check('leads_stage_check', sql`${t.stage} in ('new', 'contacted', 'appointment', 'trash', 'discarded')`),
   check(
     'leads_assistant_state_check',

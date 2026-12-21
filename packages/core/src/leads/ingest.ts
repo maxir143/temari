@@ -1,11 +1,12 @@
 import { leadIngest } from '@temari/contracts';
 import { and, eq, or } from 'drizzle-orm';
 import type { z } from 'zod';
-import { accounts, leadContacts, leadExternalRefs, leadInquiries, leads } from '../db/schema.ts';
+import { accounts, assistantConfigs, conversations, leadContacts, leadExternalRefs, leadInquiries, leads, properties } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
 import { cleanMetadata, mergeMetadata } from '../metadata.ts';
 import type { CommandContext, EmittedEvent, Tx } from '../pipeline.ts';
+import { pickPin } from '../conversations/conversation.ts';
 import { normalizeEmail, normalizePhone } from './normalize.ts';
 
 type Input = z.input<typeof leadIngest.input>;
@@ -21,6 +22,7 @@ type StoredLead = {
   metadata: Record<string, unknown>;
   refSource: string | null;
   refId: string | null;
+  playbook: string | null;
 };
 
 /** Fill or overwrite a matched lead; contacts are added, never removed or edited. */
@@ -34,14 +36,17 @@ async function applyStrategy(
   strategy: IngestStrategy,
   ref: LeadRef | null,
   leadRefPolicy: 'first' | 'latest',
+  anchorPropertyId: string | null,
 ): Promise<{ refSource: string | null; refId: string | null }> {
   const patch: {
     name?: string;
     metadata?: Record<string, unknown>;
     refSource?: string | null;
     refId?: string | null;
+    anchorPropertyId?: string;
     updatedAt?: Date;
   } = {};
+  if (anchorPropertyId !== null) patch.anchorPropertyId = anchorPropertyId;
 
   if (strategy !== 'append') {
     const stored = await tx
@@ -128,6 +133,40 @@ export async function ingestLead(
     .limit(1);
   if (!account) throw new CommandError('forbidden');
 
+  if (input.playbook !== undefined && input.playbook !== 'default') {
+    const [active] = await tx
+      .select({ id: assistantConfigs.id })
+      .from(assistantConfigs)
+      .where(and(
+        eq(assistantConfigs.accountId, accountId),
+        eq(assistantConfigs.playbook, input.playbook),
+        eq(assistantConfigs.isActive, true),
+      ))
+      .limit(1);
+    if (!active) throw new CommandError('invalid_input', 'playbook not found');
+  }
+  const storedPlaybook = input.playbook === undefined || input.playbook === 'default'
+    ? null
+    : input.playbook;
+
+  let anchorPropertyId: string | null = null;
+  if (input.property !== undefined) {
+    const where = 'property_id' in input.property
+      ? and(eq(properties.accountId, accountId), eq(properties.id, input.property.property_id))
+      : and(
+        eq(properties.accountId, accountId),
+        eq(properties.refSource, input.property.ref_source),
+        eq(properties.refId, input.property.ref_id),
+      );
+    const [property] = await tx
+      .select({ id: properties.id })
+      .from(properties)
+      .where(where)
+      .limit(1);
+    if (!property) throw new CommandError('invalid_input', 'property not found');
+    anchorPropertyId = property.id;
+  }
+
   const contacts: NormalizedContact[] = [];
   const seen = new Set<string>();
   for (const contact of input.contacts) {
@@ -191,6 +230,8 @@ export async function ingestLead(
       id: leadId,
       accountId,
       name: input.name ?? null,
+      playbook: storedPlaybook,
+      anchorPropertyId,
       replyUntil: input.reply_until === undefined ? null : new Date(input.reply_until),
       context: input.context ?? null,
       consent: input.consent ?? {},
@@ -248,11 +289,14 @@ export async function ingestLead(
       metadata: leads.metadata,
       refSource: leads.refSource,
       refId: leads.refId,
+      playbook: leads.playbook,
     })
     .from(leads)
     .where(eq(leads.id, leadId))
     .limit(1);
-  const lead: StoredLead = stored ?? { name: null, metadata: {}, refSource: null, refId: null };
+  const lead: StoredLead = stored ?? {
+    name: null, metadata: {}, refSource: null, refId: null, playbook: null,
+  };
   const writtenRef = await applyStrategy(
     tx,
     accountId,
@@ -263,7 +307,29 @@ export async function ingestLead(
     strategy,
     ref,
     account.leadRefPolicy,
+    anchorPropertyId,
   );
+  const currentPlaybook = lead.playbook ?? 'default';
+  const playbookChanged = input.playbook !== undefined && input.playbook !== currentPlaybook;
+  if (playbookChanged) {
+    await tx.update(leads)
+      .set({ playbook: storedPlaybook, updatedAt: new Date() })
+      .where(eq(leads.id, leadId));
+    const [session] = await tx
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(and(
+        eq(conversations.accountId, accountId),
+        eq(conversations.leadId, leadId),
+      ))
+      .limit(1);
+    if (session) {
+      const assistantConfigId = await pickPin(tx, accountId, input.playbook!);
+      await tx.update(conversations)
+        .set({ assistantConfigId, updatedAt: new Date() })
+        .where(eq(conversations.id, session.id));
+    }
+  }
   if (input.reply_until !== undefined || input.context !== undefined) {
     await tx.update(leads)
       .set({

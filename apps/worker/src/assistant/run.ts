@@ -199,6 +199,14 @@ export async function runAssistant(
     const vocabulary = await executeQuery(deps.db, 'vocabulary.get', { locale: renderLocale }, readCtx) as
       { entries: VocabEntry[] };
     const timeZone = me.account.timezone;
+    const anchoredPropertyBrief = context.lead.anchorPropertyId === null
+      ? null
+      : await executeQuery(deps.db, 'property.brief', {
+        property_id: context.lead.anchorPropertyId,
+      }, readCtx).catch((error: unknown) => {
+        if (error instanceof CommandError && error.code === 'not_found') return null;
+        throw error;
+      }) as object | null;
 
     const noticeStart = () =>
       new Date(Date.now() + SCHEDULING_PRESETS[config.knobs.scheduling].notice_minutes * 60_000);
@@ -611,6 +619,7 @@ export async function runAssistant(
           purpose: job.purpose,
           visitStartsAt: job.visitStartsAt,
           hostContext: context.lead.context,
+          propertyBrief: anchoredPropertyBrief,
           greeted: context.greeted,
           startedBy: context.startedBy,
         }),
@@ -653,6 +662,7 @@ export async function runAssistant(
           purpose: job.purpose,
           visitStartsAt: job.visitStartsAt,
           hostContext: context.lead.context,
+          propertyBrief: anchoredPropertyBrief,
           greeted: context.greeted,
           startedBy: context.startedBy,
         }),

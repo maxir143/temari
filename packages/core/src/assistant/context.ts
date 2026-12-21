@@ -35,6 +35,7 @@ export type AssistantContext = {
     assistantState: string;
     qualification: Record<string, unknown>;
     context: string | null;
+    anchorPropertyId: string | null;
   };
   contacts: AssistantContact[];
   conversations: AssistantConversation[];
@@ -280,6 +281,7 @@ async function readContext(
       assistantState: leads.assistantState,
       qualification: leads.qualification,
       context: leads.context,
+      anchorPropertyId: leads.anchorPropertyId,
     })
     .from(leads)
     .where(and(eq(leads.id, leadId), eq(leads.accountId, accountId)))
@@ -403,6 +405,7 @@ async function readContext(
       assistantState: lead.assistantState,
       qualification: asRecord(lead.qualification),
       context: lead.context,
+      anchorPropertyId: lead.anchorPropertyId,
     },
     contacts,
     conversations: conversationsForLead,

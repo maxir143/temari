@@ -17,6 +17,8 @@ export const leadGet = {
   }, { message: 'exactly one of lead_id or ref_source + ref_id is required' }),
   output: z.object({
     ...LeadFields.shape,
+    playbook: z.string(),
+    anchor_property_id: z.uuid().nullable(),
     metadata: Metadata.optional(),
     opt_out_requested: z.boolean(),
     external_refs: z.array(z.object({

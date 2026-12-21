@@ -58,6 +58,28 @@ describe('pin on session create', () => {
     expect(row!.assistantConfigId).toBe(v1.config_id);
   });
 
+  it('pins only a default playbook version even when another playbook has actives', async () => {
+    const db = await freshDb();
+    await executeCommand(db, 'assistant_config.create', {
+      playbook: 'property_visit',
+    }, settingsCtx(accountA));
+
+    // No default active version → null pin, even though property_visit has one.
+    const first = await newLead(db, counter++);
+    await executeCommand(db, 'message.receive', { lead_id: first.leadId, body: 'hola' }, receiveCtx(accountA));
+    expect(await pinnedVersion(db, first.leadId)).toBeNull();
+
+    const created = await executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountA)) as {
+      config_id: string;
+      version: number;
+    };
+    const second = await newLead(db, counter++);
+    await executeCommand(db, 'message.receive', { lead_id: second.leadId, body: 'hola' }, receiveCtx(accountA));
+    expect(await pinnedVersion(db, second.leadId)).toBe(created.version);
+    const [session] = await db.select().from(conversations).where(eq(conversations.leadId, second.leadId));
+    expect(session!.assistantConfigId).toBe(created.config_id);
+  });
+
   it('alternates two active versions A, B, A, B over four new leads', async () => {
     const db = await freshDb();
     await executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountA));

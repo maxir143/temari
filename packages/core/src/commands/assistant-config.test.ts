@@ -69,6 +69,70 @@ describe('assistant_config', () => {
     expect(await activeVersions(db, accountA)).toEqual([3]);
   });
 
+  it('keeps independent active sets per playbook across create and set_active', async () => {
+    const db = await freshDb();
+    const d1 = await executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountA)) as { config_id: string; version: number };
+    const p1 = await executeCommand(db, 'assistant_config.create', {
+      playbook: 'property_visit',
+    }, settingsCtx(accountA)) as { config_id: string; version: number };
+    const p2 = await executeCommand(db, 'assistant_config.create', {
+      playbook: 'property_visit',
+      activation: 'add',
+    }, settingsCtx(accountA)) as { config_id: string; version: number };
+
+    const activeByPlaybook = async () => {
+      const list = await executeQuery(db, 'assistant_config.list', {}, settingsCtx(accountA)) as {
+        items: Array<{ config_id: string; version: number; playbook: string; is_active: boolean }>;
+      };
+      const result: Record<string, string[]> = {};
+      for (const item of list.items) {
+        const bucket = result[item.playbook] ?? [];
+        if (item.is_active) bucket.push(item.config_id);
+        result[item.playbook] = bucket;
+      }
+      return result;
+    };
+
+    expect(await activeByPlaybook()).toEqual({
+      default: [d1.config_id],
+      property_visit: [p2.config_id, p1.config_id],
+    });
+
+    // replace in default leaves property_visit's active set untouched.
+    const d2 = await executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountA)) as { config_id: string };
+    expect(await activeByPlaybook()).toEqual({
+      default: [d2.config_id],
+      property_visit: [p2.config_id, p1.config_id],
+    });
+
+    // set_active scopes its replace to property_visit and leaves default alone.
+    await executeCommand(db, 'assistant_config.set_active', {
+      config_ids: [p1.config_id],
+    }, settingsCtx(accountA));
+    expect(await activeByPlaybook()).toEqual({
+      default: [d2.config_id],
+      property_visit: [p1.config_id],
+    });
+  });
+
+  it('set_active rejects ids from different playbooks', async () => {
+    const db = await freshDb();
+    const d1 = await executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountA)) as { config_id: string };
+    const p1 = await executeCommand(db, 'assistant_config.create', {
+      playbook: 'property_visit',
+    }, settingsCtx(accountA)) as { config_id: string };
+
+    await expect(executeCommand(db, 'assistant_config.set_active', {
+      config_ids: [d1.config_id, p1.config_id],
+    }, settingsCtx(accountA))).rejects.toMatchObject({ code: 'invalid_input' });
+
+    const list = await executeQuery(db, 'assistant_config.list', {}, settingsCtx(accountA)) as {
+      items: Array<{ config_id: string; playbook: string; is_active: boolean }>;
+    };
+    expect(list.items.filter((item) => item.is_active).map((item) => item.config_id).sort())
+      .toEqual([d1.config_id, p1.config_id].sort());
+  });
+
   it('set_active sets exactly that set, rejects empty and foreign ids', async () => {
     const db = await freshDb();
     const v1 = await executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountA)) as { config_id: string };

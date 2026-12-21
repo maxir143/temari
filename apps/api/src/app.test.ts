@@ -347,6 +347,27 @@ describe('api app', () => {
     });
   });
 
+  it('returns a specific reason when the playbook has no active version', async () => {
+    const key = (await createTestAccount(db)).apiKey;
+    const res = await app.request('/v1/commands/lead.ingest', {
+      method: 'POST',
+      headers: { ...json, Authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        name: 'Ana',
+        contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+        source: 'api',
+        playbook: 'property_visit',
+      }),
+    });
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({
+      error: 'invalid_input',
+      reason: 'playbook not found',
+      issues: [],
+    });
+  });
+
   it('returns a specific reason for a blocked webhook URL', async () => {
     const key = (await createTestAccount(db)).apiKey;
     const res = await app.request('/v1/commands/webhook.create', {

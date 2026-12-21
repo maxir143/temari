@@ -4,7 +4,7 @@ import { accounts, assistantConfigs } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { Handler } from '../pipeline.ts';
 
-/** Sets the active set to exactly the given ids; pins never move. */
+/** Replaces the active set of one playbook; all ids must share it, and pins never move. */
 export const assistantConfigSetActiveHandler: Handler = async (tx, input, ctx) => {
   const parsed = assistantConfigSetActive.input.parse(input);
   if (!ctx.accountId) throw new CommandError('forbidden');
@@ -20,7 +20,7 @@ export const assistantConfigSetActiveHandler: Handler = async (tx, input, ctx) =
     .where(eq(accounts.id, ctx.accountId))
     .for('update');
 
-  const owned = await tx.select({ id: assistantConfigs.id })
+  const owned = await tx.select({ id: assistantConfigs.id, playbook: assistantConfigs.playbook })
     .from(assistantConfigs)
     .where(and(
       eq(assistantConfigs.accountId, ctx.accountId),
@@ -29,10 +29,17 @@ export const assistantConfigSetActiveHandler: Handler = async (tx, input, ctx) =
   if (new Set(owned.map((row) => row.id)).size !== new Set(configIds).size) {
     throw new CommandError('invalid_input', 'every config_id must belong to the account');
   }
+  const playbooks = new Set(owned.map((row) => row.playbook));
+  if (playbooks.size !== 1) {
+    throw new CommandError('invalid_input', 'every config_id must share one playbook');
+  }
 
   await tx.update(assistantConfigs)
     .set({ isActive: false })
-    .where(eq(assistantConfigs.accountId, ctx.accountId));
+    .where(and(
+      eq(assistantConfigs.accountId, ctx.accountId),
+      eq(assistantConfigs.playbook, [...playbooks][0]!),
+    ));
   await tx.update(assistantConfigs)
     .set({ isActive: true })
     .where(inArray(assistantConfigs.id, owned.map((row) => row.id)));
