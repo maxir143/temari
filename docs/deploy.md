@@ -84,7 +84,7 @@ MCP never exposes key lifecycle commands, so key secrets never enter the model s
 1. Generate a new key (`openssl rand -base64 32`).
 2. Set `SECRETS_KEY_PREVIOUS` to the current key and `SECRETS_KEY` to the new key, for the API and the worker.
 3. Restart the API and the worker. New writes use the new key; reads accept both.
-4. Run `pnpm --filter @temari/core secrets:reencrypt` with `DATABASE_URL` set to the same database URL `db:migrate` uses. Locally: `pnpm secrets:reencrypt`. It rewrites every stored ciphertext in one transaction and prints one count per table; a value neither key opens aborts the run with its table and id and changes nothing. Safe to rerun.
+4. Run `pnpm --filter @temari/core secrets:reencrypt` with `DATABASE_URL` set to the same database URL `db:migrate` uses. Locally: `pnpm secrets:reencrypt`. It rewrites every stored ciphertext in one transaction and prints one count per table; a value neither key opens aborts the run with its table and id and changes nothing. Safe to rerun. A write that lands concurrently with the run is re-read and re-encrypted instead of being overwritten, and a row that keeps changing aborts the run (safe to rerun).
 5. Remove `SECRETS_KEY_PREVIOUS` and restart.
 
 ## Static builds

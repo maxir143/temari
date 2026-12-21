@@ -1,4 +1,4 @@
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import type { Db } from './db/client.ts';
 import {
   accountSecrets,
@@ -12,23 +12,45 @@ import { decryptSecret, encryptSecret } from './secrets.ts';
 
 type CipherRow = { id: string; value: string | null };
 
+const MAX_REWRITE_ATTEMPTS = 5;
+
 async function rewriteRows(
   table: string,
   rows: CipherRow[],
   keys: readonly Buffer[],
-  write: (id: string, value: string) => Promise<unknown>,
+  write: (id: string, expectedValue: string, newValue: string) => Promise<boolean>,
+  reread: (id: string) => Promise<string | null | undefined>,
 ): Promise<number> {
   let count = 0;
   for (const row of rows) {
     if (row.value === null) continue;
-    let plain: string;
-    try {
-      plain = decryptSecret(row.value, keys);
-    } catch {
-      throw new Error(`${table} ${row.id} does not decrypt under SECRETS_KEY or SECRETS_KEY_PREVIOUS`);
+    let current = row.value;
+    let done = false;
+    for (let attempt = 0; attempt < MAX_REWRITE_ATTEMPTS; attempt += 1) {
+      let plain: string;
+      try {
+        plain = decryptSecret(current, keys);
+      } catch {
+        throw new Error(`${table} ${row.id} does not decrypt under SECRETS_KEY or SECRETS_KEY_PREVIOUS`);
+      }
+      const newValue = encryptSecret(plain, keys);
+      if (await write(row.id, current, newValue)) {
+        count += 1;
+        done = true;
+        break;
+      }
+      const next = await reread(row.id);
+      if (next === null || next === undefined) {
+        done = true;
+        break;
+      }
+      current = next;
     }
-    await write(row.id, encryptSecret(plain, keys));
-    count += 1;
+    if (!done) {
+      throw new Error(
+        `${table} ${row.id} kept changing during re-encryption; aborting with no changes, rerun`,
+      );
+    }
   }
   return count;
 }
@@ -61,19 +83,47 @@ export async function reencryptSecrets(
         .select({ id: accountSecrets.id, value: accountSecrets.keyCiphertext })
         .from(accountSecrets)
         .where(eq(accountSecrets.accountId, account.id));
-      counts.account_secrets += await rewriteRows('account_secrets', secrets, keys, async (id, value) => {
-        await tx.update(accountSecrets).set({ keyCiphertext: value })
-          .where(eq(accountSecrets.id, id));
-      });
+      counts.account_secrets += await rewriteRows(
+        'account_secrets',
+        secrets,
+        keys,
+        async (id, expectedValue, value) => {
+          const updated = await tx.update(accountSecrets).set({ keyCiphertext: value })
+            .where(and(eq(accountSecrets.id, id), eq(accountSecrets.keyCiphertext, expectedValue)))
+            .returning({ id: accountSecrets.id });
+          return updated.length > 0;
+        },
+        async (id) => {
+          const [row] = await tx
+            .select({ value: accountSecrets.keyCiphertext })
+            .from(accountSecrets)
+            .where(eq(accountSecrets.id, id));
+          return row ? row.value : undefined;
+        },
+      );
 
       const mcpKeys = await tx
         .select({ id: mcpServers.id, value: mcpServers.keyCiphertext })
         .from(mcpServers)
         .where(eq(mcpServers.accountId, account.id));
-      counts.mcp_servers += await rewriteRows('mcp_servers', mcpKeys, keys, async (id, value) => {
-        await tx.update(mcpServers).set({ keyCiphertext: value })
-          .where(eq(mcpServers.id, id));
-      });
+      counts.mcp_servers += await rewriteRows(
+        'mcp_servers',
+        mcpKeys,
+        keys,
+        async (id, expectedValue, value) => {
+          const updated = await tx.update(mcpServers).set({ keyCiphertext: value })
+            .where(and(eq(mcpServers.id, id), eq(mcpServers.keyCiphertext, expectedValue)))
+            .returning({ id: mcpServers.id });
+          return updated.length > 0;
+        },
+        async (id) => {
+          const [row] = await tx
+            .select({ value: mcpServers.keyCiphertext })
+            .from(mcpServers)
+            .where(eq(mcpServers.id, id));
+          return row ? row.value : undefined;
+        },
+      );
 
       const webhooks = await tx
         .select({ id: webhookSubscriptions.id, value: webhookSubscriptions.secretCiphertext })
@@ -83,9 +133,21 @@ export async function reencryptSecrets(
         'webhook_subscriptions',
         webhooks,
         keys,
-        async (id, value) => {
-          await tx.update(webhookSubscriptions).set({ secretCiphertext: value })
+        async (id, expectedValue, value) => {
+          const updated = await tx.update(webhookSubscriptions).set({ secretCiphertext: value })
+            .where(and(
+              eq(webhookSubscriptions.id, id),
+              eq(webhookSubscriptions.secretCiphertext, expectedValue),
+            ))
+            .returning({ id: webhookSubscriptions.id });
+          return updated.length > 0;
+        },
+        async (id) => {
+          const [row] = await tx
+            .select({ value: webhookSubscriptions.secretCiphertext })
+            .from(webhookSubscriptions)
             .where(eq(webhookSubscriptions.id, id));
+          return row ? row.value : undefined;
         },
       );
 
@@ -97,9 +159,18 @@ export async function reencryptSecrets(
         'connections',
         connectionCredentials,
         keys,
-        async (id, value) => {
-          await tx.update(connections).set({ credentials: value })
+        async (id, expectedValue, value) => {
+          const updated = await tx.update(connections).set({ credentials: value })
+            .where(and(eq(connections.id, id), eq(connections.credentials, expectedValue)))
+            .returning({ id: connections.id });
+          return updated.length > 0;
+        },
+        async (id) => {
+          const [row] = await tx
+            .select({ value: connections.credentials })
+            .from(connections)
             .where(eq(connections.id, id));
+          return row ? row.value : undefined;
         },
       );
     }
@@ -107,10 +178,24 @@ export async function reencryptSecrets(
     const quarantine = await tx
       .select({ id: inboundQuarantine.id, value: inboundQuarantine.bodyCiphertext })
       .from(inboundQuarantine);
-    counts.inbound_quarantine = await rewriteRows('inbound_quarantine', quarantine, keys, async (id, value) => {
-      await tx.update(inboundQuarantine).set({ bodyCiphertext: value })
-        .where(eq(inboundQuarantine.id, id));
-    });
+    counts.inbound_quarantine = await rewriteRows(
+      'inbound_quarantine',
+      quarantine,
+      keys,
+      async (id, expectedValue, value) => {
+        const updated = await tx.update(inboundQuarantine).set({ bodyCiphertext: value })
+          .where(and(eq(inboundQuarantine.id, id), eq(inboundQuarantine.bodyCiphertext, expectedValue)))
+          .returning({ id: inboundQuarantine.id });
+        return updated.length > 0;
+      },
+      async (id) => {
+        const [row] = await tx
+          .select({ value: inboundQuarantine.bodyCiphertext })
+          .from(inboundQuarantine)
+          .where(eq(inboundQuarantine.id, id));
+        return row ? row.value : undefined;
+      },
+    );
 
     return counts;
   });
