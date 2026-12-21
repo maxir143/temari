@@ -1,4 +1,5 @@
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, getTableColumns, sql } from 'drizzle-orm';
+import type { AnyPgColumn, PgTable, PgUpdateSetSource } from 'drizzle-orm/pg-core';
 import type { Db } from './db/client.ts';
 import {
   accountSecrets,
@@ -76,6 +77,51 @@ export async function reencryptSecrets(
       inbound_quarantine: 0,
     };
 
+    const cipherColumnOps = (
+      table: PgTable,
+      idColumn: AnyPgColumn,
+      column: AnyPgColumn,
+    ) => {
+      const columns = getTableColumns(table);
+      const key = Object.entries(columns).find(([, candidate]) => candidate === column)?.[0];
+      if (key === undefined) throw new Error('cipher column not found on table');
+      return {
+        write: async (id: string, expectedValue: string, value: string) => {
+          // Single cast: the dynamic column key cannot be expressed in PgUpdateSetSource.
+          const patch = { [key]: value } as PgUpdateSetSource<PgTable>;
+          const updated = await tx.update(table).set(patch)
+            .where(and(eq(idColumn, id), eq(column, expectedValue)))
+            .returning({ id: idColumn });
+          return updated.length > 0;
+        },
+        reread: async (id: string) => {
+          const [row] = await tx
+            .select({ value: column })
+            .from(table)
+            .where(eq(idColumn, id));
+          return row ? (row.value as string | null) : undefined;
+        },
+      };
+    };
+
+    const accountSecretOps = cipherColumnOps(
+      accountSecrets,
+      accountSecrets.id,
+      accountSecrets.keyCiphertext,
+    );
+    const mcpServerOps = cipherColumnOps(mcpServers, mcpServers.id, mcpServers.keyCiphertext);
+    const webhookOps = cipherColumnOps(
+      webhookSubscriptions,
+      webhookSubscriptions.id,
+      webhookSubscriptions.secretCiphertext,
+    );
+    const connectionOps = cipherColumnOps(connections, connections.id, connections.credentials);
+    const quarantineOps = cipherColumnOps(
+      inboundQuarantine,
+      inboundQuarantine.id,
+      inboundQuarantine.bodyCiphertext,
+    );
+
     for (const account of rows) {
       await tx.execute(sql`SELECT set_config('app.account_id', ${account.id}, true)`);
 
@@ -87,19 +133,8 @@ export async function reencryptSecrets(
         'account_secrets',
         secrets,
         keys,
-        async (id, expectedValue, value) => {
-          const updated = await tx.update(accountSecrets).set({ keyCiphertext: value })
-            .where(and(eq(accountSecrets.id, id), eq(accountSecrets.keyCiphertext, expectedValue)))
-            .returning({ id: accountSecrets.id });
-          return updated.length > 0;
-        },
-        async (id) => {
-          const [row] = await tx
-            .select({ value: accountSecrets.keyCiphertext })
-            .from(accountSecrets)
-            .where(eq(accountSecrets.id, id));
-          return row ? row.value : undefined;
-        },
+        accountSecretOps.write,
+        accountSecretOps.reread,
       );
 
       const mcpKeys = await tx
@@ -110,19 +145,8 @@ export async function reencryptSecrets(
         'mcp_servers',
         mcpKeys,
         keys,
-        async (id, expectedValue, value) => {
-          const updated = await tx.update(mcpServers).set({ keyCiphertext: value })
-            .where(and(eq(mcpServers.id, id), eq(mcpServers.keyCiphertext, expectedValue)))
-            .returning({ id: mcpServers.id });
-          return updated.length > 0;
-        },
-        async (id) => {
-          const [row] = await tx
-            .select({ value: mcpServers.keyCiphertext })
-            .from(mcpServers)
-            .where(eq(mcpServers.id, id));
-          return row ? row.value : undefined;
-        },
+        mcpServerOps.write,
+        mcpServerOps.reread,
       );
 
       const webhooks = await tx
@@ -133,22 +157,8 @@ export async function reencryptSecrets(
         'webhook_subscriptions',
         webhooks,
         keys,
-        async (id, expectedValue, value) => {
-          const updated = await tx.update(webhookSubscriptions).set({ secretCiphertext: value })
-            .where(and(
-              eq(webhookSubscriptions.id, id),
-              eq(webhookSubscriptions.secretCiphertext, expectedValue),
-            ))
-            .returning({ id: webhookSubscriptions.id });
-          return updated.length > 0;
-        },
-        async (id) => {
-          const [row] = await tx
-            .select({ value: webhookSubscriptions.secretCiphertext })
-            .from(webhookSubscriptions)
-            .where(eq(webhookSubscriptions.id, id));
-          return row ? row.value : undefined;
-        },
+        webhookOps.write,
+        webhookOps.reread,
       );
 
       const connectionCredentials = await tx
@@ -159,19 +169,8 @@ export async function reencryptSecrets(
         'connections',
         connectionCredentials,
         keys,
-        async (id, expectedValue, value) => {
-          const updated = await tx.update(connections).set({ credentials: value })
-            .where(and(eq(connections.id, id), eq(connections.credentials, expectedValue)))
-            .returning({ id: connections.id });
-          return updated.length > 0;
-        },
-        async (id) => {
-          const [row] = await tx
-            .select({ value: connections.credentials })
-            .from(connections)
-            .where(eq(connections.id, id));
-          return row ? row.value : undefined;
-        },
+        connectionOps.write,
+        connectionOps.reread,
       );
     }
 
@@ -182,19 +181,8 @@ export async function reencryptSecrets(
       'inbound_quarantine',
       quarantine,
       keys,
-      async (id, expectedValue, value) => {
-        const updated = await tx.update(inboundQuarantine).set({ bodyCiphertext: value })
-          .where(and(eq(inboundQuarantine.id, id), eq(inboundQuarantine.bodyCiphertext, expectedValue)))
-          .returning({ id: inboundQuarantine.id });
-        return updated.length > 0;
-      },
-      async (id) => {
-        const [row] = await tx
-          .select({ value: inboundQuarantine.bodyCiphertext })
-          .from(inboundQuarantine)
-          .where(eq(inboundQuarantine.id, id));
-        return row ? row.value : undefined;
-      },
+      quarantineOps.write,
+      quarantineOps.reread,
     );
 
     return counts;
