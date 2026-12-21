@@ -1,17 +1,21 @@
 import {
+  conversationTag,
   DEFAULT_ASSISTANT_KNOBS,
   knowledgeSearch,
   leadDiscard,
   leadHandoff,
   leadOptOut,
   localeForCountry,
+  messageSendEmail,
   PACE_PRESETS,
   propertyBrief,
   propertySearch,
   qualificationFields,
+  renderTemplate,
   SCHEDULING_PRESETS,
   vocabularySearch,
   type CommandName,
+  type MessageChannel,
   type ModelSlot,
   type SecretProvider,
 } from '@temari/contracts';
@@ -56,7 +60,14 @@ import {
 } from './scheduling.ts';
 import { unbackedClaims } from './claims.ts';
 import { REPLY_PROMPT } from './prompts.ts';
-import { listMessages, listMessagesInput, searchMessages, searchMessagesInput } from './thread.ts';
+import {
+  listMessages,
+  listMessagesInput,
+  loggedMessagePrefix,
+  renderMessageText,
+  searchMessages,
+  searchMessagesInput,
+} from './thread.ts';
 
 /** Same shape as core `OpenSlot`; the type itself stays private to core. */
 type OpenSlot = { startsAt: Date; endsAt: Date };
@@ -189,7 +200,7 @@ export async function runAssistant(
     // itself stays unbounded by pace, which only trims `context.messages`.
     const { newestInbound, answered } = turn;
     const outbound = context.messages.filter((message) =>
-      message.direction === 'outbound' && message.status !== 'failed');
+      message.direction === 'outbound' && message.status !== 'failed' && !message.logged);
 
     // Render locale and the account's vocabulary, loaded once per run: every tool
     // result and memory fact carries the account's words.
@@ -199,6 +210,9 @@ export async function runAssistant(
     const vocabulary = await executeQuery(deps.db, 'vocabulary.get', { locale: renderLocale }, readCtx) as
       { entries: VocabEntry[] };
     const timeZone = me.account.timezone;
+    const replyChannel = (turn.newestInbound?.channel
+      ?? context.conversations[0]?.channel
+      ?? 'internal') as MessageChannel;
     const anchoredPropertyBrief = context.lead.anchorPropertyId === null
       ? null
       : await executeQuery(deps.db, 'property.brief', {
@@ -332,6 +346,7 @@ export async function runAssistant(
     let handedOff = false;
     let optedOut = false;
     let booked = false;
+    let sent = false;
     let discardReason: string | null = null;
     let bookedSlot: Slot | null = null;
     let fatal: unknown = null;
@@ -349,7 +364,7 @@ export async function runAssistant(
     }
 
     async function runCommand(
-      name: 'lead.qualify' | 'appointment.book' | 'lead.handoff' | 'lead.opt_out',
+      name: 'lead.qualify' | 'appointment.book' | 'lead.handoff' | 'lead.opt_out' | 'conversation.tag',
       input: unknown,
     ): Promise<CommandResult> {
       // A discard ends the turn; no later write in the same step may land on the old stage.
@@ -464,10 +479,13 @@ export async function runAssistant(
       }),
       knowledge_search: tool({
         description:
-          'Busca en las notas del corredor (zonas, proceso de compra, créditos, mantenimiento, preguntas frecuentes). Úsala antes de decir que no sabes algo del corredor.',
+          'Busca en las notas del corredor (zonas, proceso de compra, créditos, mantenimiento, preguntas frecuentes). Úsala antes de decir que no sabes algo del corredor. Usa topic "complaint" para quejas sobre el servicio y "legal" para contratos, derechos y procesos legales.',
         inputSchema: knowledgeSearch.input.omit({ limit: true }),
-        execute: guarded(async ({ text }) => {
-          const result = await runQuery('knowledge.search', { text });
+        execute: guarded(async ({ text, topic }) => {
+          const result = await runQuery('knowledge.search', {
+            text,
+            ...(topic === undefined ? {} : { topic }),
+          });
           if (!result.ok) return result;
           return { ok: true, notes: (result.output as { notes: unknown[] }).notes };
         }),
@@ -524,6 +542,15 @@ export async function runAssistant(
           return result;
         }),
       }),
+      tag_conversation: tool({
+        description: 'Marca la conversación del lead como una queja del servicio o un asunto legal para que una persona lo vea.',
+        inputSchema: conversationTag.input.omit({ lead_id: true }),
+        execute: guarded(async ({ tag }) => {
+          const result = await runCommand('conversation.tag', { lead_id: job.leadId, tag });
+          if (!result.ok) return result;
+          return { ok: true, ...result.output as { tags: unknown[] } };
+        }),
+      }),
       handoff: tool({
         description: 'Pasa el lead a una persona cuando no puedes ayudar con certeza.',
         inputSchema: leadHandoff.input.omit({ lead_id: true }),
@@ -553,6 +580,31 @@ export async function runAssistant(
           return result;
         }),
       }),
+      send_email: tool({
+        description:
+          'Envía un correo electrónico al lead a su dirección conocida y devuelve ok, no_email o withheld.',
+        inputSchema: messageSendEmail.input.omit({ lead_id: true }),
+        execute: guarded(async ({ subject, body }) => {
+          try {
+            const result = await executeCommand(deps.db, 'message.send_email', {
+              lead_id: job.leadId, subject, body,
+            }, assistantCtx, deps.handlers) as { withheld?: true };
+            if (result.withheld) return { ok: false, reason: 'withheld' };
+            sent = true;
+            return { ok: true };
+          } catch (error) {
+            if (
+              error instanceof CommandError
+              && error.code === 'invalid_input'
+              && error.message === 'no_email'
+            ) {
+              return { ok: false, reason: 'no_email' };
+            }
+            if (error instanceof CommandError) return { ok: false, error: error.code };
+            throw error;
+          }
+        }),
+      }),
       list_messages: tool({
         description:
           'Lista los mensajes más recientes de esta conversación, del más nuevo al más viejo.',
@@ -561,6 +613,7 @@ export async function runAssistant(
           listMessages({
             db: deps.db, ctx: readCtx, leadId: job.leadId,
             since: config.contextFrom?.toISOString() ?? null,
+            locale: renderLocale, timeZone,
           }, input)),
       }),
       search_messages: tool({
@@ -571,6 +624,7 @@ export async function runAssistant(
           searchMessages({
             db: deps.db, ctx: readCtx, leadId: job.leadId,
             since: config.contextFrom?.toISOString() ?? null,
+            locale: renderLocale, timeZone,
           }, input)),
       }),
     };
@@ -601,8 +655,19 @@ export async function runAssistant(
         }]
       : visibleHistory.map((message) => ({
           role: message.direction === 'inbound' ? 'user' as const : 'assistant' as const,
-          content: message.body.slice(0, 2000),
+          content: `${message.logged
+            ? loggedMessagePrefix({ createdAt: message.createdAt, channel: message.channel }, renderLocale, timeZone)
+            : ''}${renderMessageText(message.body, message.attachments, 2000)}`,
         }));
+    const agentName = context.lead.agentName ?? config.knobs.agent_name ?? null;
+    const presentationTemplate = config.knobs.presentation
+      ?? (agentName === null
+        ? 'asistente virtual de {{account.name}}'
+        : '{{agent.name}}, asistente virtual de {{account.name}}');
+    const presentation = renderTemplate(presentationTemplate, {
+      ...(agentName === null ? {} : { 'agent.name': agentName }),
+      'account.name': me.account.name,
+    });
     const messages: ModelMessage[] = [
       {
         role: 'user',
@@ -610,6 +675,8 @@ export async function runAssistant(
           now: new Date(),
           accountName: me.account.name,
           leadName: context.lead.name,
+          presentation,
+          agentName,
           qualification: context.lead.qualification,
           memory: context.memory,
           locale: deps.locale ?? renderLocale,
@@ -622,6 +689,7 @@ export async function runAssistant(
           propertyBrief: anchoredPropertyBrief,
           greeted: context.greeted,
           startedBy: context.startedBy,
+          calls: context.calls,
         }),
       },
       ...history,
@@ -653,10 +721,13 @@ export async function runAssistant(
           now: new Date(),
           accountName: me.account.name,
           leadName: context.lead.name,
+          presentation,
+          agentName,
           qualification: context.lead.qualification,
           memory: context.memory,
           locale: deps.locale ?? renderLocale,
           timeZone: me.account.timezone,
+          channel: replyChannel,
           optOutPending,
           knobs: config.knobs,
           purpose: job.purpose,
@@ -705,7 +776,7 @@ export async function runAssistant(
     // An unbacked claim never reaches the lead: the reply is dropped and a human takes over,
     // because a lead told "agendé tu visita" without a booking waits for nothing.
     const modelReply = completion.text.trim();
-    const unbacked = optOutPending ? [] : unbackedClaims(modelReply, { booked, handedOff, optedOut });
+    const unbacked = optOutPending ? [] : unbackedClaims(modelReply, { booked, handedOff, optedOut, sent });
     if (unbacked.length > 0) {
       // A pending discard is the model's own decision and lands before the handoff.
       await discardPending();

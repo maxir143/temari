@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { checkTemplateVars, PRESENTATION_VARS } from '../template.ts';
 
 /** Playbook slug naming a set of assistant config versions. */
 export const PlaybookName = z.string().regex(/^[a-z0-9_]{1,40}$/);
@@ -13,7 +14,7 @@ export type AssistantTone = z.infer<typeof AssistantTone>;
 export const RequiredField = z.enum(['budget', 'zone', 'timing', 'property_type', 'operation']);
 export type RequiredField = z.infer<typeof RequiredField>;
 
-export const HandoffTrigger = z.enum(['price_negotiation', 'financing']);
+export const HandoffTrigger = z.enum(['price_negotiation', 'financing', 'complaint', 'legal']);
 export type HandoffTrigger = z.infer<typeof HandoffTrigger>;
 
 export const PacePreset = z.enum(['compact', 'standard', 'extended']);
@@ -50,9 +51,13 @@ const knobFields = {
   offers: OffersMode,
   follow_up: FollowUpPreset,
   handoff_message_mode: HandoffMessageMode,
-  handoff_message: z.string().trim().min(1).max(500).nullable(),
+  handoff_message: z.string().trim().min(1).max(500).nullable().superRefine(checkTemplateVars),
   opener: Opener,
   offer_scope: OfferScope,
+  agent_name: z.string().trim().min(1).max(60).nullable(),
+  presentation: z.string().trim().min(1).max(200).nullable().superRefine((value, ctx) => {
+    checkTemplateVars(value, ctx, PRESENTATION_VARS);
+  }),
 };
 
 /** The closed knob set. `tone: null` means "from the account country": MX warm, ES neutral. */
@@ -69,6 +74,8 @@ export const AssistantKnobs = z.object({
   handoff_message: knobFields.handoff_message.default(null),
   opener: knobFields.opener.default('assistant'),
   offer_scope: knobFields.offer_scope.default('inventory'),
+  agent_name: knobFields.agent_name.default(null),
+  presentation: knobFields.presentation.default(null),
 }).superRefine((knobs, ctx) => {
   if (knobs.handoff_message_mode !== 'off' && knobs.handoff_message === null) {
     ctx.addIssue({

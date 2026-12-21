@@ -55,8 +55,12 @@ describe('seed scenarios', () => {
     const messages = await executeQuery(db, 'lead.messages', { lead_id: contacted.leadId }, ctx) as { messages: unknown[] };
     expect(messages.messages).toHaveLength(2);
 
-    const knowledge = await executeQuery(db, 'knowledge.list', {}, ctx) as { notes: unknown[] };
-    expect(knowledge.notes).toHaveLength(4);
+    const knowledge = await executeQuery(db, 'knowledge.list', {}, ctx) as {
+      notes: Array<{ topic: string }>;
+    };
+    expect(knowledge.notes).toHaveLength(6);
+    expect(knowledge.notes.filter((note) => note.topic === 'complaint')).toHaveLength(1);
+    expect(knowledge.notes.filter((note) => note.topic === 'legal')).toHaveLength(1);
   });
 
   it('es-empty leaves the account empty', async () => {

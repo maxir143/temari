@@ -1,10 +1,10 @@
 import { messageReply, type MessageChannel } from '@temari/contracts';
 import { and, desc, eq } from 'drizzle-orm';
-import { latestOptOutRequestedAt, loadOrCreateSession } from '../conversations/conversation.ts';
+import { loadOrCreateSession } from '../conversations/conversation.ts';
 import { readChannelRoute } from '../conversations/route.ts';
-import { leads, messages } from '../db/schema.ts';
+import { closedWindowEvent, lockSendGate, queueOutbound } from '../conversations/send.ts';
+import { messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
-import { newId } from '../ids.ts';
 import type { Handler } from '../pipeline.ts';
 
 const ACTOR_TYPES = ['api_key', 'operator', 'assistant'];
@@ -14,31 +14,12 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
   if (!ctx.accountId) throw new CommandError('forbidden');
   if (!ACTOR_TYPES.includes(ctx.actor.type)) throw new CommandError('forbidden');
   const accountId = ctx.accountId;
-  const automated = ctx.actor.type === 'assistant';
 
-  const [lead] = await tx
-    .select({
-      id: leads.id,
-      stage: leads.stage,
-      assistantState: leads.assistantState,
-      replyUntil: leads.replyUntil,
-    })
-    .from(leads)
-    .where(and(eq(leads.id, parsed.lead_id), eq(leads.accountId, accountId)))
-    .limit(1)
-    .for('update');
-  if (!lead) throw new CommandError('invalid_input', 'lead not found');
-  // One gate for every send: an opt-out blocks all of them, a human must run lead.opt_in.
-  if (lead.assistantState === 'opted_out') throw new CommandError('forbidden', 'lead opted out');
-  if (automated && lead.stage === 'trash') {
-    throw new CommandError('forbidden', 'lead is trashed');
-  }
-  if (automated && lead.stage === 'discarded') {
-    throw new CommandError('forbidden', 'lead is discarded');
-  }
-  if (automated && await latestOptOutRequestedAt(tx, { accountId, leadId: lead.id })) {
-    throw new CommandError('forbidden', 'opt_out_pending');
-  }
+  const { lead, automated } = await lockSendGate(tx, {
+    accountId,
+    leadId: parsed.lead_id,
+    actorType: ctx.actor.type,
+  });
 
   const session = await loadOrCreateSession(tx, {
     accountId,
@@ -53,6 +34,7 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
       eq(messages.accountId, accountId),
       eq(messages.conversationId, session.id),
       eq(messages.direction, 'inbound'),
+      eq(messages.logged, false),
     ))
     .orderBy(desc(messages.createdAt), desc(messages.id))
     .limit(1);
@@ -63,7 +45,8 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
     throw new CommandError('invalid_input', 'channel does not match the lead channel');
   }
   const cap = session.meta.max_body_chars;
-  if (cap !== undefined && parsed.body.length > cap) {
+  const body = parsed.body ?? '';
+  if (cap !== undefined && body.length > cap) {
     throw new CommandError('invalid_input', 'body exceeds the channel limit');
   }
 
@@ -72,65 +55,31 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
   if (automated && lead.replyUntil !== null && lead.replyUntil.getTime() <= now.getTime()) {
     return {
       output: { conversation_id: session.id, withheld: true },
-      events: [{
-        type: 'temari.message.withheld.v1',
+      events: [closedWindowEvent({
         accountId,
-        subject: `lead/${lead.id}`,
-        data: {
-          lead_id: lead.id,
-          reason: 'window_closed',
-          reply_until: lead.replyUntil.toISOString(),
-          body: parsed.body,
-          ref_source: null,
-          ref_id: null,
-        },
-      }],
+        leadId: lead.id,
+        replyUntil: lead.replyUntil,
+        body,
+      })],
     };
   }
-
-  const messageId = newId();
-  // Nothing is sent on write: the host delivers every reply and reports back with message.delivery.
-  const status = 'queued';
-  await tx.insert(messages).values({
-    id: messageId,
-    accountId,
-    conversationId: session.id,
-    direction: 'outbound',
-    channel,
-    body: parsed.body,
-    status,
-    meta: {
-      ...(parsed.reply_to_message_id
-        ? { reply_to_message_id: parsed.reply_to_message_id }
-        : {}),
-    },
-    sentBy: ctx.actor,
-    createdAt: now,
-    updatedAt: now,
-  });
 
   // The route is captured here, in the same transaction as the queued write: a later
   // inbound on another channel must not change where this reply goes. A legacy string
   // route stores only the thread ref, so the address still falls back to the session.
   const storedRoute = readChannelRoute(session.meta, channel);
-
-  return {
-    output: { message_id: messageId, conversation_id: session.id },
-    events: [{
-      type: 'temari.message.delivery_requested.v1',
-      accountId,
-      subject: `lead/${lead.id}`,
-      data: {
-        lead_id: lead.id,
-        conversation_id: session.id,
-        message_id: messageId,
-        channel,
-        body: parsed.body,
-        ref_source: null,
-        ref_id: null,
-        address: storedRoute?.address ?? session.leadAddress ?? null,
-        transport_ref: storedRoute?.transport_ref ?? null,
-      },
-    }],
-  };
+  return queueOutbound(tx, {
+    accountId,
+    leadId: lead.id,
+    conversationId: session.id,
+    channel,
+    body,
+    attachments: parsed.attachments ?? [],
+    meta: parsed.reply_to_message_id
+      ? { reply_to_message_id: parsed.reply_to_message_id }
+      : {},
+    actor: ctx.actor,
+    address: storedRoute?.address ?? session.leadAddress ?? null,
+    transportRef: storedRoute?.transport_ref ?? null,
+  });
 };

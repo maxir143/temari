@@ -11,6 +11,8 @@ import {
   createLead,
   createProject,
   createProperty,
+  logCall,
+  logMessage,
   setChatModel,
   setFirstContact,
   trashLead,
@@ -85,6 +87,15 @@ const mxBroker: Scenario = {
       await createConversation(ctx, leads.new[0]!),
     ];
     for (const [i, lead] of leads.appointment.entries()) await bookAppointment(ctx, lead, 3 + i);
+    await logMessage(ctx, leads.contacted[1]!, {
+      channel: 'email',
+      body: 'Hola, te comparto por correo la ficha del departamento en Del Valle que vimos ayer; cualquier duda me escribes por aquí.',
+      subject: 'Ficha del departamento en Del Valle',
+    });
+    await logCall(ctx, leads.contacted[0]!, {
+      durationSeconds: 240,
+      note: 'Hablamos del presupuesto y quedamos en agendar una visita.',
+    });
     for (const lead of leads.trash) await trashLead(ctx, lead);
     const knowledgeNotes = [
       await createKnowledgeNote(ctx, {
@@ -102,6 +113,16 @@ const mxBroker: Scenario = {
       await createKnowledgeNote(ctx, {
         title: 'Cuota de mantenimiento',
         body: 'La cuota de mantenimiento es de $2,500 MXN al mes e incluye vigilancia, limpieza de áreas comunes, elevadores y mantenimiento de alberca y gimnasio.',
+      }),
+      await createKnowledgeNote(ctx, {
+        title: 'Queja por retraso en la entrega',
+        topic: 'complaint',
+        body: 'Si la entrega de tu departamento se retrasa, escríbenos por este medio con tu número de contrato. Revisamos el avance de obra con la desarrolladora y te respondemos en un máximo de 48 horas con una fecha actualizada o las opciones de compensación que marque tu contrato.',
+      }),
+      await createKnowledgeNote(ctx, {
+        title: 'Contrato de compraventa y derechos del comprador',
+        topic: 'legal',
+        body: 'La compraventa se formaliza ante notario con el contrato firmado y el certificado de libertad de gravamen. El comprador tiene derecho a revisar el contrato antes de firmar, a recibir el reglamento de copropiedad y, en caso de incumplimiento, a solicitar la devolución de su apartado conforme a las cláusulas pactadas.',
       }),
     ];
     return { projects: [project], properties, leads, conversations, knowledgeNotes };

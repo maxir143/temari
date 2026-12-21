@@ -3,14 +3,42 @@ import { useEffect, useState } from 'react';
 import type { MessageChannel } from '@temari/contracts';
 import { Link } from 'react-router';
 import { query } from '../../lib/api';
+import { formatDateTime } from '../../lib/dates';
 import { Button } from '../../components/ui/button';
 import { AssistantAvatar } from './AssistantAvatar';
-import { takeoverLeadCopy } from './labels';
+import { callDirections, takeoverLeadCopy } from './labels';
 import { LeadHeader } from './LeadHeader';
 import { OptOutActions } from './OptOutActions';
 import { Timeline } from './Timeline';
 import { useLeadMessages } from './useLeadMessages';
 import { leadKeys } from './keys';
+import type { LeadCall } from './types';
+
+function CallList({ calls }: { calls: LeadCall[] }) {
+  if (calls.length === 0) return null;
+  return (
+    <section className="shrink-0 space-y-1 border-b border-hairline px-4 py-2">
+      <h3 className="text-xs font-medium text-muted-foreground">Llamadas</h3>
+      <ul className="max-h-40 divide-y divide-hairline overflow-y-auto text-sm">
+        {calls.map((call) => (
+          <li key={call.activity_id} className="flex flex-wrap gap-x-2 py-1">
+            <span>{formatDateTime(call.started_at)}</span>
+            {call.direction && (
+              <span className="text-muted-foreground">{callDirections[call.direction]}</span>
+            )}
+            {call.performed_by && <span className="text-muted-foreground">{call.performed_by}</span>}
+            {call.duration_seconds !== null && (
+              <span className="text-muted-foreground">
+                {call.duration_seconds < 60 ? '<1 min' : `${Math.round(call.duration_seconds / 60)} min`}
+              </span>
+            )}
+            {call.note && <span className="basis-full">{call.note}</span>}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 export function LeadDetail({ leadId }: { leadId: string }) {
   const leadQuery = useQuery({
@@ -105,6 +133,7 @@ export function LeadDetail({ leadId }: { leadId: string }) {
           <OptOutActions leadId={lead.id} />
         </div>
       )}
+      <CallList calls={lead.calls} />
       <Timeline
         key={`timeline:${leadId}`}
         result={messages}

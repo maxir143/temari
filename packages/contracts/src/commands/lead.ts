@@ -37,6 +37,9 @@ export const leadIngest = {
     playbook: PlaybookName.optional().describe(
       'Assistant playbook slug for this lead\'s entry point; absent keeps the lead\'s current playbook, and a new lead uses default.',
     ),
+    agent_name: z.string().trim().min(1).max(60).optional().describe(
+      'Assistant name for this lead\'s conversation; absent keeps the current one.',
+    ),
     property: z.union([
       z.object({ property_id: z.uuid() }),
       z.object({ ref_source: RefSource, ref_id: RefId }),

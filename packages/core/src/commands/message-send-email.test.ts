@@ -1,0 +1,139 @@
+import { eq } from 'drizzle-orm';
+import { describe, expect, it } from 'vitest';
+import {
+  accountA,
+  assistantActor,
+  context,
+  email,
+  freshDb,
+  phone,
+  seedLead,
+  userActor,
+} from '../conversations/test-support.ts';
+import { leadContacts, messages, outbox } from '../db/schema.ts';
+import { executeCommand } from '../pipeline.ts';
+
+describe('message.send_email', () => {
+  it('queues an email on a whatsapp session and asks the host to deliver it', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', channel: 'whatsapp', lead_address: phone },
+      context(accountA, userActor),
+    );
+
+    const sent = await executeCommand(
+      db,
+      'message.send_email',
+      { lead_id: leadId, subject: 'Ficha del departamento', body: 'Aquí tienes la ficha.' },
+      context(accountA, assistantActor),
+    ) as { message_id: string; conversation_id: string };
+
+    const [stored] = await db.select().from(messages).where(eq(messages.id, sent.message_id));
+    expect(stored).toMatchObject({
+      direction: 'outbound',
+      channel: 'email',
+      status: 'queued',
+      meta: { subject: 'Ficha del departamento' },
+    });
+    const requested = (await db.select().from(outbox))
+      .filter((row) => row.type === 'temari.message.delivery_requested.v1');
+    expect(requested).toHaveLength(1);
+    expect(requested[0]?.envelope.data).toMatchObject({
+      message_id: sent.message_id,
+      conversation_id: sent.conversation_id,
+      channel: 'email',
+      address: email,
+      transport_ref: null,
+      subject: 'Ficha del departamento',
+    });
+  });
+
+  it('prefers the primary email over an older non-primary one', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await db.insert(leadContacts).values({
+      id: '018f0000-0000-7000-8000-000000000777',
+      accountId: accountA,
+      leadId,
+      kind: 'email',
+      value: 'viejo@example.com',
+      isPrimary: false,
+      createdAt: new Date(Date.now() - 60_000),
+    });
+
+    const sent = await executeCommand(
+      db,
+      'message.send_email',
+      { lead_id: leadId, subject: 'Ficha', body: 'Contenido' },
+      context(accountA, assistantActor),
+    ) as { message_id: string };
+
+    const requested = (await db.select().from(outbox))
+      .filter((row) => row.type === 'temari.message.delivery_requested.v1');
+    expect(requested).toHaveLength(1);
+    expect(requested[0]?.envelope.data).toMatchObject({
+      message_id: sent.message_id,
+      address: email,
+    });
+  });
+
+  it('refuses a lead with no email address with invalid_input no_email', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db, { leadEmail: null });
+
+    await expect(executeCommand(
+      db,
+      'message.send_email',
+      { lead_id: leadId, subject: 'Ficha', body: 'Contenido' },
+      context(accountA, assistantActor),
+    )).rejects.toMatchObject({ code: 'invalid_input', message: 'no_email' });
+  });
+
+  it('refuses an opted-out lead', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db, { assistantState: 'opted_out' });
+
+    await expect(executeCommand(
+      db,
+      'message.send_email',
+      { lead_id: leadId, subject: 'Ficha', body: 'Contenido' },
+      context(accountA, assistantActor),
+    )).rejects.toMatchObject({ code: 'forbidden', message: 'lead opted out' });
+  });
+
+  it('withholds an automated email past reply_until and stores no message', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const replyUntil = new Date(Date.now() - 60_000).toISOString();
+    const received = await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', channel: 'whatsapp', lead_address: phone, reply_until: replyUntil },
+      context(accountA, userActor),
+    ) as { conversation_id: string };
+
+    const sent = await executeCommand(
+      db,
+      'message.send_email',
+      { lead_id: leadId, subject: 'Ficha', body: 'Contenido del correo' },
+      context(accountA, assistantActor),
+    );
+
+    expect(sent).toEqual({ conversation_id: received.conversation_id, withheld: true });
+    const outbound = (await db.select().from(messages))
+      .filter((message) => message.direction === 'outbound');
+    expect(outbound).toEqual([]);
+    const withheld = await db.select().from(outbox)
+      .where(eq(outbox.type, 'temari.message.withheld.v1'));
+    expect(withheld).toHaveLength(1);
+    expect(withheld[0]?.envelope.data).toMatchObject({
+      lead_id: leadId,
+      reason: 'window_closed',
+      reply_until: replyUntil,
+      body: 'Contenido del correo',
+    });
+  });
+});

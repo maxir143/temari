@@ -46,6 +46,23 @@ export const appointmentCancel = {
   output: z.object({ activity_id: z.uuid() }),
 } as const;
 
+export const callLog = {
+  name: 'call.log',
+  description: 'Call to record a phone call with a lead that already happened: who made it, when and how long, with an optional note. It is context for the assistant; nothing is scheduled and the lead stage does not move.',
+  input: withRefPair(z.object({
+    lead_id: z.uuid(),
+    started_at: z.iso.datetime({ offset: true }),
+    duration_seconds: z.int().min(1).max(86400).optional(),
+    direction: z.enum(['inbound', 'outbound']),
+    performed_by: z.string().trim().min(1).max(120).optional(),
+    note: z.string().trim().min(1).max(2000).optional(),
+    ref_source: RefSource.optional(),
+    ref_id: RefId.optional(),
+    metadata: MetadataPatch.optional(),
+  })),
+  output: z.object({ activity_id: z.uuid(), created: z.boolean() }),
+} as const;
+
 export const VisitOutcome = z.enum(['held', 'no_show']);
 
 export const appointmentOutcome = {

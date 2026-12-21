@@ -1,5 +1,5 @@
 {
-  "id": "65468a5a-d3be-4843-8f20-224dfa210df6",
+  "id": "37522706-4a8b-4717-96e5-7b1e7dd5374f",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -443,6 +443,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "performed_by": {
+          "name": "performed_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "direction": {
+          "name": "direction",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "metadata": {
           "name": "metadata",
           "type": "jsonb",
@@ -548,6 +560,10 @@
         "activities_outcome_check": {
           "name": "activities_outcome_check",
           "value": "\"activities\".\"outcome\" is null or \"activities\".\"outcome\" in ('held', 'no_show')"
+        },
+        "activities_direction_check": {
+          "name": "activities_direction_check",
+          "value": "\"activities\".\"direction\" is null or \"activities\".\"direction\" in ('inbound', 'outbound')"
         },
         "activities_outcome_status_check": {
           "name": "activities_outcome_status_check",
@@ -873,6 +889,18 @@
           "notNull": true,
           "default": "'inventory'"
         },
+        "agent_name": {
+          "name": "agent_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "presentation": {
+          "name": "presentation",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "is_active": {
           "name": "is_active",
           "type": "boolean",
@@ -983,7 +1011,7 @@
         },
         "assistant_configs_handoff_on_check": {
           "name": "assistant_configs_handoff_on_check",
-          "value": "\"assistant_configs\".\"handoff_on\" <@ array['price_negotiation','financing']::text[]"
+          "value": "\"assistant_configs\".\"handoff_on\" <@ array['price_negotiation','financing','complaint','legal']::text[]"
         },
         "assistant_configs_pace_check": {
           "name": "assistant_configs_pace_check",
@@ -1295,6 +1323,13 @@
           "notNull": true,
           "default": "'{}'::jsonb"
         },
+        "tags": {
+          "name": "tags",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'"
+        },
         "last_inbound_at": {
           "name": "last_inbound_at",
           "type": "timestamp with time zone",
@@ -1412,7 +1447,11 @@
       "checkConstraints": {
         "conversations_channel_check": {
           "name": "conversations_channel_check",
-          "value": "\"conversations\".\"channel\" in ('internal', 'whatsapp', 'sms', 'email')"
+          "value": "\"conversations\".\"channel\" in ('internal', 'whatsapp', 'sms', 'email', 'voice')"
+        },
+        "conversations_tags_check": {
+          "name": "conversations_tags_check",
+          "value": "\"conversations\".\"tags\" <@ array['complaint','legal']::text[]"
         }
       },
       "isRLSEnabled": false
@@ -2149,6 +2188,13 @@
           "primaryKey": false,
           "notNull": true
         },
+        "topic": {
+          "name": "topic",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'general'"
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -2216,7 +2262,12 @@
           "withCheck": "account_id = nullif(current_setting('app.account_id', true), '')::uuid"
         }
       },
-      "checkConstraints": {},
+      "checkConstraints": {
+        "knowledge_notes_topic_check": {
+          "name": "knowledge_notes_topic_check",
+          "value": "\"knowledge_notes\".\"topic\" in ('general', 'complaint', 'legal')"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.lead_contacts": {
@@ -2629,6 +2680,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "agent_name": {
+          "name": "agent_name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "anchor_property_id": {
           "name": "anchor_property_id",
           "type": "uuid",
@@ -2989,6 +3046,20 @@
           "primaryKey": false,
           "notNull": true
         },
+        "attachments": {
+          "name": "attachments",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "logged": {
+          "name": "logged",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "template_key": {
           "name": "template_key",
           "type": "text",
@@ -3151,7 +3222,7 @@
         },
         "messages_channel_check": {
           "name": "messages_channel_check",
-          "value": "\"messages\".\"channel\" in ('internal', 'whatsapp', 'sms', 'email')"
+          "value": "\"messages\".\"channel\" in ('internal', 'whatsapp', 'sms', 'email', 'voice')"
         },
         "messages_status_check": {
           "name": "messages_status_check",

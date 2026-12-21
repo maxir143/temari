@@ -2,7 +2,7 @@ import {
   accountCreate, accountFirstContactSet, accountLeadRefPolicySet, accountVisitCapacitySet,
 } from './commands/account.ts';
 import {
-  appointmentBook, appointmentCancel, appointmentOutcome, availabilitySet,
+  appointmentBook, appointmentCancel, appointmentOutcome, availabilitySet, callLog,
 } from './commands/activity.ts';
 import { modelSlotClear, modelSlotSet } from './commands/model-slot.ts';
 import { propertyUpsert } from './commands/property.ts';
@@ -31,8 +31,10 @@ import {
   conversationAssistantRepin,
 } from './commands/assistant-config.ts';
 import { laneResume } from './commands/lane.ts';
-import { messageDelivery, messageReceive, messageReply } from './commands/message.ts';
-import { conversationEnsure, conversationRemember } from './commands/conversation.ts';
+import { messageDelivery, messageLog, messageReceive, messageReply, messageSendEmail } from './commands/message.ts';
+import {
+  conversationEnsure, conversationRemember, conversationTag, conversationUntag,
+} from './commands/conversation.ts';
 import { apikeyIssue, apikeyRevoke } from './commands/apikey.ts';
 import { connectionCreate, connectionDisable } from './commands/connection.ts';
 import { inboundLoad, inboundReplay, inboundTransform } from './commands/inbound.ts';
@@ -116,6 +118,7 @@ export const commands = {
   [mcpServerDelete.name]: mcpServerDelete,
   [metadataSet.name]: metadataSet,
   [availabilitySet.name]: availabilitySet,
+  [callLog.name]: callLog,
   [appointmentBook.name]: appointmentBook,
   [appointmentCancel.name]: appointmentCancel,
   [appointmentOutcome.name]: appointmentOutcome,
@@ -140,10 +143,14 @@ export const commands = {
   [leadOptOutResolve.name]: leadOptOutResolve,
   [leadQualify.name]: leadQualify,
   [messageReceive.name]: messageReceive,
+  [messageLog.name]: messageLog,
   [messageReply.name]: messageReply,
+  [messageSendEmail.name]: messageSendEmail,
   [messageDelivery.name]: messageDelivery,
   [conversationEnsure.name]: conversationEnsure,
   [conversationRemember.name]: conversationRemember,
+  [conversationTag.name]: conversationTag,
+  [conversationUntag.name]: conversationUntag,
   [leadAssistantClaim.name]: leadAssistantClaim,
   [leadAssistantRelease.name]: leadAssistantRelease,
   [assistantSchedule.name]: assistantSchedule,

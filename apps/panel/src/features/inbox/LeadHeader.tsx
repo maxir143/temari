@@ -2,13 +2,14 @@ import { useMutation } from '@tanstack/react-query';
 import { CalendarDays, Check, Copy } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ApiError, command } from '../../lib/api';
+import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { AssistantBadge, StageBadge } from './badges';
 import { AssistantControls } from './AssistantControls';
 import { LeadStageActions } from './LeadStageActions';
 import { ConfirmDialog } from '../../components/confirm-dialog';
 import { useVocabulary } from '../inventory/useVocabulary';
-import { appointmentTime, propertyTypeLabel, visitOutcomeLabels } from './labels';
+import { appointmentTime, propertyTypeLabel, tagLabels, visitOutcomeLabels } from './labels';
 import { invalidateLead } from './keys';
 import type { Lead } from './types';
 
@@ -81,6 +82,12 @@ export function LeadHeader({ lead }: { lead: Lead }) {
     onSuccess: () => invalidateLead(lead.id),
   });
 
+  const untag = useMutation({
+    mutationFn: (tag: Lead['tags'][number]) =>
+      command('conversation.untag', { lead_id: lead.id, tag }),
+    onSuccess: () => invalidateLead(lead.id),
+  });
+
   const propertyType = text(lead.qualification?.property_type);
   const qualification = [
     { label: 'Presupuesto', value: budget(lead.qualification) },
@@ -109,6 +116,24 @@ export function LeadHeader({ lead }: { lead: Lead }) {
             <StageBadge stage={lead.stage} />
             <AssistantBadge state={lead.assistant_state} />
           </div>
+          {lead.tags.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              {lead.tags.map((tag) => (
+                <span key={tag} className="inline-flex items-center gap-1">
+                  <Badge variant={tag === 'legal' ? 'secondary' : 'destructive'}>{tagLabels[tag]}</Badge>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={untag.isPending}
+                    aria-label={`Resolver ${tagLabels[tag]}`}
+                    onClick={() => untag.mutate(tag)}
+                  >
+                    Resolver
+                  </Button>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
           <AssistantControls lead={lead} />
@@ -209,6 +234,7 @@ export function LeadHeader({ lead }: { lead: Lead }) {
         </div>
       )}
       {cancel.isError && <p role="alert" className="text-xs text-destructive">No se pudo cancelar la cita.</p>}
+      {untag.isError && <p role="alert" className="text-xs text-destructive">No se pudo quitar la etiqueta.</p>}
       {outcome.isError && (
         <p role="alert" className="text-xs text-destructive">
           {outcome.error instanceof ApiError && outcome.error.code === 'forbidden'

@@ -106,6 +106,36 @@ describe('message.receive channel', () => {
   });
 });
 
+describe('message.receive voice', () => {
+  it('stores a voice inbound and normalizes its route like a phone channel', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+
+    const received = await executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Hola, llamé para preguntar',
+        channel: 'voice',
+        lead_address: '+52 55 1234 5678',
+      },
+      context(accountA, userActor),
+    ) as { message_id: string; conversation_id: string };
+
+    const [stored] = await db.select().from(messages).where(eq(messages.id, received.message_id));
+    expect(stored).toMatchObject({ channel: 'voice', direction: 'inbound' });
+    const [session] = await db
+      .select()
+      .from(conversations)
+      .where(eq(conversations.id, received.conversation_id));
+    expect(session?.meta.transport?.voice).toEqual({
+      address: '+525512345678',
+      transport_ref: null,
+    });
+  });
+});
+
 describe('message.receive route', () => {
   it('stores the per-channel route from the inbound address and thread and replies on it', async () => {
     const db = await freshDb();
@@ -355,6 +385,37 @@ describe('message.receive external route guard', () => {
       .where(eq(conversations.id, first.conversation_id));
     expect(session?.meta.transport?.email)
       .toEqual({ address: 'ana@example.com', transport_ref: null });
+  });
+});
+
+describe('message.receive attachments', () => {
+  it('stores attachments and carries them on the received event with an empty body', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const attachments = [{
+      kind: 'image' as const,
+      url: 'https://files.example.com/fachada.jpg',
+      caption: 'Fachada del departamento',
+    }];
+
+    const received = await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, channel: 'internal', attachments },
+      context(accountA, userActor),
+    ) as { message_id: string; conversation_id: string };
+
+    const [stored] = await db.select().from(messages).where(eq(messages.id, received.message_id));
+    expect(stored).toMatchObject({ direction: 'inbound', body: '', attachments });
+    const [event] = await db
+      .select()
+      .from(outbox)
+      .where(eq(outbox.type, 'temari.message.received.v1'));
+    expect(event?.envelope.data).toMatchObject({
+      message_id: received.message_id,
+      conversation_id: received.conversation_id,
+      attachments,
+    });
   });
 });
 

@@ -1,4 +1,4 @@
-import type { Actor, FirstContact, MessageMeta } from '@temari/contracts';
+import type { Actor, FirstContact, MessageAttachment, MessageMeta } from '@temari/contracts';
 import { and, asc, desc, eq, gt, gte, inArray, lt, ne, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import {
@@ -18,8 +18,11 @@ export type AssistantMessage = {
   id: string;
   conversationId: string;
   direction: string;
+  channel: string;
   body: string;
+  attachments: MessageAttachment[];
   status: string;
+  logged: boolean;
   createdAt: Date;
   sentBy: Actor;
   meta: MessageMeta;
@@ -30,6 +33,7 @@ export type AssistantContext = {
   lead: {
     id: string;
     name: string | null;
+    agentName: string | null;
     stage: string;
     assistantState: string;
     qualification: Record<string, unknown>;
@@ -48,6 +52,14 @@ export type AssistantContext = {
   greeted: boolean;
   /** Direction of the first stored message on the whole thread; null before any. */
   startedBy: 'assistant' | 'lead' | null;
+  /** Five newest done call activities, newest first. */
+  calls: Array<{
+    startedAt: Date;
+    direction: 'inbound' | 'outbound';
+    performedBy: string | null;
+    durationSeconds: number | null;
+    note: string | null;
+  }>;
 };
 
 /** Counts real replies, not the display slice returned to build the prompt. */
@@ -67,6 +79,7 @@ export async function countRecentAssistantReplies(
         eq(conversations.accountId, accountId),
         eq(conversations.leadId, leadId),
         eq(messages.direction, 'outbound'),
+        eq(messages.logged, false),
         sql`${messages.sentBy}->>'type' = 'assistant'`,
         gte(messages.createdAt, since),
       ));
@@ -81,7 +94,7 @@ async function readReplyDedupe(
   accountId: string,
   leadId: string,
 ): Promise<{
-  newestInbound: { id: string; createdAt: Date } | null;
+  newestInbound: { id: string; createdAt: Date; channel: string } | null;
   answered: boolean;
   newestMessageId: string | null;
   assistantAnswerId: string | null;
@@ -103,17 +116,19 @@ async function readReplyDedupe(
     .where(and(
       eq(messages.accountId, accountId),
       inArray(messages.conversationId, conversationIds),
+      eq(messages.logged, false),
     ))
     .orderBy(desc(messages.createdAt), desc(messages.id))
     .limit(1);
   const newestMessageId = newestMessage?.id ?? null;
   const [newestInbound] = await tx
-    .select({ id: messages.id, createdAt: messages.createdAt })
+    .select({ id: messages.id, createdAt: messages.createdAt, channel: messages.channel })
     .from(messages)
     .where(and(
       eq(messages.accountId, accountId),
       inArray(messages.conversationId, conversationIds),
       eq(messages.direction, 'inbound'),
+      eq(messages.logged, false),
     ))
     .orderBy(desc(messages.createdAt), desc(messages.id))
     .limit(1);
@@ -125,6 +140,7 @@ async function readReplyDedupe(
       inArray(messages.conversationId, conversationIds),
       eq(messages.direction, 'outbound'),
       ne(messages.status, 'failed'),
+      eq(messages.logged, false),
       sql`${messages.sentBy}->>'type' = 'assistant'`,
     ))
     .orderBy(desc(messages.createdAt), desc(messages.id))
@@ -148,6 +164,7 @@ async function readReplyDedupe(
       inArray(messages.conversationId, conversationIds),
       eq(messages.direction, 'outbound'),
       ne(messages.status, 'failed'),
+      eq(messages.logged, false),
       or(
         sql`${messages.meta}->>'reply_to_message_id' = ${newestInbound.id}`,
         and(
@@ -245,7 +262,7 @@ export async function loadAssistantContext(
  */
 export type AssistantTurn = {
   context: AssistantContext;
-  newestInbound: { id: string; createdAt: Date } | null;
+  newestInbound: { id: string; createdAt: Date; channel: string } | null;
   answered: boolean;
   newestMessageId: string | null;
   assistantAnswerId: string | null;
@@ -276,6 +293,7 @@ async function readContext(
     .select({
       id: leads.id,
       name: leads.name,
+      agentName: leads.agentName,
       stage: leads.stage,
       assistantState: leads.assistantState,
       qualification: leads.qualification,
@@ -292,6 +310,37 @@ async function readContext(
     .where(eq(accounts.id, accountId))
     .limit(1);
   if (!account) return null;
+
+  const callRows = await tx
+    .select({
+      startedAt: activities.startsAt,
+      endsAt: activities.endsAt,
+      direction: activities.direction,
+      performedBy: activities.performedBy,
+      note: activities.note,
+    })
+    .from(activities)
+    .where(and(
+      eq(activities.accountId, accountId),
+      eq(activities.leadId, leadId),
+      eq(activities.kind, 'call'),
+      eq(activities.status, 'done'),
+      inArray(activities.direction, ['inbound', 'outbound']),
+    ))
+    .orderBy(desc(activities.startsAt), desc(activities.id))
+    .limit(5);
+  const calls: AssistantContext['calls'] = callRows.flatMap((call) =>
+    call.direction === 'inbound' || call.direction === 'outbound'
+      ? [{
+          startedAt: call.startedAt,
+          direction: call.direction,
+          performedBy: call.performedBy,
+          durationSeconds: call.endsAt === null
+            ? null
+            : Math.round((call.endsAt.getTime() - call.startedAt.getTime()) / 1000),
+          note: call.note,
+        }]
+      : []);
 
   const [contacts, conversationsForLead] = await Promise.all([
     tx.select({ kind: leadContacts.kind, value: leadContacts.value })
@@ -328,8 +377,11 @@ async function readContext(
         id: messages.id,
         conversationId: messages.conversationId,
         direction: messages.direction,
+        channel: messages.channel,
         body: messages.body,
+        attachments: messages.attachments,
         status: messages.status,
+        logged: messages.logged,
         createdAt: messages.createdAt,
         sentBy: messages.sentBy,
         meta: messages.meta,
@@ -345,14 +397,14 @@ async function readContext(
       .orderBy(desc(messages.createdAt), desc(messages.id))
       .limit(options.messageLimit ?? 20);
     messagesForLead = recent.reverse();
-    // Stored count stays unfiltered: the continuation placeholder must fire even
-    // when every stored row is a failed outbound.
+    // Stored count ignores logged rows: they are context, not conversation turns.
     const [stored] = await tx
       .select({ count: sql<number>`count(*)::int` })
       .from(messages)
       .where(and(
         eq(messages.accountId, accountId),
         inArray(messages.conversationId, conversationIds),
+        eq(messages.logged, false),
       ));
     storedMessageCount = stored?.count ?? 0;
 
@@ -362,6 +414,7 @@ async function readContext(
       .where(and(
         eq(messages.accountId, accountId),
         inArray(messages.conversationId, conversationIds),
+        eq(messages.logged, false),
       ))
       .orderBy(asc(messages.createdAt), asc(messages.id))
       .limit(1);
@@ -376,6 +429,7 @@ async function readContext(
         inArray(messages.conversationId, conversationIds),
         eq(messages.direction, 'outbound'),
         ne(messages.status, 'failed'),
+        eq(messages.logged, false),
         sql`${messages.sentBy}->>'type' = 'assistant'`,
       ))
       .limit(1);
@@ -399,6 +453,7 @@ async function readContext(
     lead: {
       id: lead.id,
       name: lead.name,
+      agentName: lead.agentName,
       stage: lead.stage,
       assistantState: lead.assistantState,
       qualification: asRecord(lead.qualification),
@@ -412,5 +467,6 @@ async function readContext(
     memory,
     greeted,
     startedBy,
+    calls,
   };
 }

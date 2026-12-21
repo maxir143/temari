@@ -79,7 +79,9 @@ export async function receiveMessage(
     }
   }
   const cap = session.meta.max_body_chars;
-  if (cap !== undefined && parsed.body.length > cap) {
+  const body = parsed.body ?? '';
+  const attachments = parsed.attachments ?? [];
+  if (cap !== undefined && body.length > cap) {
     throw new CommandError('invalid_input', 'body exceeds the channel limit');
   }
 
@@ -111,14 +113,15 @@ export async function receiveMessage(
 
   const now = new Date();
   const messageId = newId();
-  const requestedOut = OPT_OUT_INTENT.test(parsed.body) && session.optOutRequestedAt === null;
+  const requestedOut = OPT_OUT_INTENT.test(body) && session.optOutRequestedAt === null;
   await tx.insert(messages).values({
     id: messageId,
     accountId,
     conversationId: session.id,
     direction: 'inbound',
     channel: parsed.channel,
-    body: parsed.body,
+    body,
+    attachments,
     status: 'received',
     metadata: cleanMetadata(parsed.metadata),
     refSource: parsed.ref_source ?? null,
@@ -155,6 +158,7 @@ export async function receiveMessage(
       lead_id: lead.id,
       conversation_id: session.id,
       message_id: messageId,
+      attachments,
       ref_source: parsed.ref_source ?? null,
       ref_id: parsed.ref_id ?? null,
     },

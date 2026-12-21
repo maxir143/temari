@@ -23,6 +23,10 @@ Terms are defined in [glossary](../glossary.md). An [Activity](../glossary.md) i
 - **`done` always carries an outcome and a non-`done` activity never does** — a report can tell how a visit ended without a second table, and a cancelled or scheduled visit has no result yet.
 - **On `no_show` a `handoff` lead returns to `active`; `paused` and `opted_out` keep their state and the lead stage never changes** — a missed visit reopens the assistant conversation only when a human had not paused or opted the lead out, and recording an outcome is not a funnel step.
 - **A `no_show` outcome triggers the assistant's `rebook` offer** — a missed visit is recoverable only if someone reaches out to book another time (see [assistant](assistant.md)).
+- **`call.log` records a past call as an activity with kind `call`, status `done`, `starts_at` and `direction` (`inbound | outbound`), plus optional `duration_seconds` (1–86400), `performed_by` (1–120) and `note` (1–2000); it emits no event and changes neither lead stage nor assistant state** — a call that already happened is context for the assistant, not a scheduled visit or a funnel step.
+- **A call with `duration_seconds` stores `ends_at = starts_at + duration`; without it `ends_at` stays null** — the activity keeps the known end without inventing a duration.
+- **Only `api_key` and `operator` log calls; a repeated Ref pair returns the stored activity with `created: false` and stores nothing new** — the model cannot invent past calls, and a host retry stays idempotent.
+- **`lead.get` returns the last 20 logged calls** — why: a host must read back what it logged.
 - **No calendar sync** — Temari is the source of truth for the wedge; external calendars come after pilot feedback.
 
 ## Decisions

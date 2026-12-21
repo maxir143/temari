@@ -28,16 +28,23 @@ export const knowledgeUpsertHandler: Handler = async (tx, input, ctx) => {
       accountId,
       title: parsed.title,
       body: parsed.body,
+      topic: parsed.topic ?? 'general',
     });
     return { output: { note_id: noteId, created: true }, events: [] };
   }
 
-  const [existing] = await tx.select({ id: knowledgeNotes.id }).from(knowledgeNotes)
+  const [existing] = await tx.select({ id: knowledgeNotes.id, topic: knowledgeNotes.topic })
+    .from(knowledgeNotes)
     .where(and(eq(knowledgeNotes.id, parsed.note_id), eq(knowledgeNotes.accountId, accountId)))
     .limit(1);
   if (!existing) throw new CommandError('not_found', 'knowledge_note_not_found');
   await tx.update(knowledgeNotes)
-    .set({ title: parsed.title, body: parsed.body, updatedAt: new Date() })
+    .set({
+      title: parsed.title,
+      body: parsed.body,
+      topic: parsed.topic ?? existing.topic,
+      updatedAt: new Date(),
+    })
     .where(and(eq(knowledgeNotes.id, parsed.note_id), eq(knowledgeNotes.accountId, accountId)));
   return { output: { note_id: parsed.note_id, created: false }, events: [] };
 };

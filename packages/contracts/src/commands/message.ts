@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MetadataPatch, RefId, RefSource, withRefPair } from '../common.ts';
-import { MessageChannel } from '../message.ts';
+import { MessageAttachments, MessageChannel } from '../message.ts';
 
 // A transport may cap the body harder; the session's ConversationMeta owns that cap.
 const body = z.string().trim().min(1).max(4000);
@@ -11,7 +11,8 @@ export const messageReceive = {
   description: "Call when a lead's message reaches the host. Stores it on the lead's session and ignores a retry with the same ref; opt-out words record a pending baja intent, not an opt-out.",
   input: withRefPair(z.object({
     lead_id: z.uuid(),
-    body,
+    body: body.optional(),
+    attachments: MessageAttachments.optional(),
     channel: MessageChannel.default('internal'),
     /** Host id; a retried delivery with the same ref stores nothing twice. */
     ref_source: RefSource.optional(),
@@ -28,8 +29,37 @@ export const messageReceive = {
     if (input.channel === 'internal' && input.transport_ref !== undefined) {
       ctx.addIssue({ code: 'custom', path: ['transport_ref'], message: 'the owned channel carries no transport_ref' });
     }
-  }),
+  }).refine(
+    (input) => input.body !== undefined || (input.attachments?.length ?? 0) > 0,
+    { message: 'body or at least one attachment is required', path: ['body'] },
+  ),
   output: z.object({ message_id: z.uuid(), conversation_id: z.uuid(), created: z.boolean() }),
+} as const;
+
+/** A past message the host already sent or received outside this API: context only. */
+export const messageLog = {
+  name: 'message.log',
+  description: 'Call to record a message the host already sent or received outside this API, such as an email a broker sent by hand. It is context for the assistant: nothing is delivered, no reply runs and the lead stage does not move.',
+  input: withRefPair(z.object({
+    lead_id: z.uuid(),
+    direction: z.enum(['inbound', 'outbound']),
+    channel: MessageChannel,
+    body: body.optional(),
+    attachments: MessageAttachments.optional(),
+    occurred_at: z.iso.datetime({ offset: true }),
+    subject: z.string().max(300).optional(),
+    ref_source: RefSource.optional(),
+    ref_id: RefId.optional(),
+    metadata: MetadataPatch.optional(),
+  })).refine(
+    (input) => input.body !== undefined || (input.attachments?.length ?? 0) > 0,
+    { message: 'body or at least one attachment is required', path: ['body'] },
+  ),
+  output: z.object({
+    message_id: z.uuid(),
+    conversation_id: z.uuid(),
+    created: z.boolean(),
+  }),
 } as const;
 
 /** Outbound reply on the lead's session. Every channel queues it; the host delivers it. */
@@ -38,13 +68,34 @@ export const messageReply = {
   description: "Call to send an outbound reply to a lead. It is queued on the lead's last inbound channel and nothing is sent here; automated replies are withheld when the send window has closed.",
   input: z.object({
     lead_id: z.uuid(),
-    body,
+    body: body.optional(),
+    attachments: MessageAttachments.optional(),
     reply_to_message_id: z.uuid().optional(),
     /** Defaults to the lead's last inbound message channel. */
     channel: MessageChannel.optional(),
-  }),
+  }).refine(
+    (input) => input.body !== undefined || (input.attachments?.length ?? 0) > 0,
+    { message: 'body or at least one attachment is required', path: ['body'] },
+  ),
   output: z.object({
     // Present on every stored reply; withheld: true only when nothing was stored.
+    message_id: z.uuid().optional(),
+    conversation_id: z.uuid(),
+    withheld: z.literal(true).optional(),
+  }),
+} as const;
+
+/** Sends an email to the lead's known address from any session channel. */
+export const messageSendEmail = {
+  name: 'message.send_email',
+  description: "Call to send an email to the lead's known email address, even when the conversation runs on another channel. It is queued for the host to deliver; automated sends are withheld when the send window has closed.",
+  input: z.object({
+    lead_id: z.uuid(),
+    subject: z.string().trim().min(1).max(200),
+    body,
+  }),
+  output: z.object({
+    // Present on every stored email; withheld: true only when nothing was stored.
     message_id: z.uuid().optional(),
     conversation_id: z.uuid(),
     withheld: z.literal(true).optional(),

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { claimedActions, unbackedClaims } from './claims.ts';
 
-const NOTHING = { booked: false, handedOff: false, optedOut: false };
+const NOTHING = { booked: false, handedOff: false, optedOut: false, sent: false };
 
 describe('unbacked claims (docs/domains/assistant.md)', () => {
   it('a booking stated without book_appointment is unbacked; with it, backed', () => {
@@ -36,6 +36,11 @@ describe('unbacked claims (docs/domains/assistant.md)', () => {
     expect(unbackedClaims('Aquí te comparto el enlace: https://example.test/ficha', NOTHING)).toEqual([]);
   });
 
+  it('a successful send_email backs a sent claim', () => {
+    expect(unbackedClaims('Listo, ya te envié la ficha a tu correo.', { ...NOTHING, sent: true })).toEqual([]);
+    expect(unbackedClaims('Listo, ya te envié la ficha a tu correo.', NOTHING)).toEqual(['sent']);
+  });
+
   it('an opt-out stated without opt_out is unbacked', () => {
     expect(unbackedClaims('Listo, te di de baja de nuestra lista.', NOTHING)).toEqual(['opted_out']);
     expect(unbackedClaims('Listo, te di de baja de nuestra lista.', { ...NOTHING, optedOut: true })).toEqual([]);
@@ -65,6 +70,12 @@ describe('unbacked claims (docs/domains/assistant.md)', () => {
   it('a trailing question does not hide the claim before it', () => {
     expect(claimedActions('Listo, agendé tu visita para el jueves, necesitas algo más?')).toEqual(['booked']);
     expect(claimedActions('Te mandé las fotos, las recibiste?')).toEqual(['sent']);
+  });
+
+  it('a complaint answer that apologises and applies a note claims no handoff', () => {
+    const text = 'Lamento mucho el retraso en la entrega de tu departamento. Escríbeme por este medio con tu número de contrato; revisamos el avance de obra con la desarrolladora y te respondemos en un máximo de 48 horas con una fecha actualizada o las opciones de compensación que marque tu contrato.';
+    expect(claimedActions(text)).toEqual([]);
+    expect(unbackedClaims(text, NOTHING)).toEqual([]);
   });
 
   it('plain answers claim nothing', () => {

@@ -224,6 +224,55 @@ describe('lead.messages', () => {
     });
   });
 
+  it('returns stored attachments on each message', async () => {
+    const seeded = await seed();
+    const hostCtx: CommandContext = {
+      ...ctx(),
+      actor: { type: 'api_key', id: 'host-user' },
+      scopes: ['leads:read', 'leads:write'],
+    };
+    const attachments = [{
+      kind: 'image' as const,
+      url: 'https://files.example.com/fachada.jpg',
+      caption: 'Fachada',
+    }];
+    await executeCommand(seeded.db, 'message.receive', {
+      lead_id: seeded.leadId,
+      channel: 'internal',
+      attachments,
+    }, hostCtx);
+
+    const output = await executeQuery(seeded.db, 'lead.messages', {
+      lead_id: seeded.leadId,
+    }, ctx()) as { messages: Array<{ body: string; attachments: unknown }> };
+
+    expect(output.messages[0]).toMatchObject({ body: '', attachments });
+  });
+
+  it('returns whether each message was logged', async () => {
+    const seeded = await seed();
+    await addMessage(seeded, { channel: 'email', body: 'normal', createdAt: new Date('2026-01-01T10:00:00Z') });
+    await seeded.db.insert(messages).values({
+      id: newId(),
+      accountId: ACCOUNT,
+      conversationId: seeded.conversationId,
+      direction: 'outbound',
+      channel: 'email',
+      body: 'registrada',
+      status: 'sent',
+      logged: true,
+      sentBy: { type: 'api_key', id: 'broker' },
+      createdAt: new Date('2026-01-01T11:00:00Z'),
+    });
+
+    const output = await executeQuery(seeded.db, 'lead.messages', {
+      lead_id: seeded.leadId,
+    }, ctx()) as { messages: Array<{ body: string; logged: boolean }> };
+
+    expect(output.messages.map((message) => [message.body, message.logged]))
+      .toEqual([['registrada', true], ['normal', false]]);
+  });
+
   it('reads nothing from another account\'s lead', async () => {
     const seeded = await seed();
     await addMessage(seeded, { channel: 'email', body: 'hola', createdAt: new Date('2026-01-01T10:00:00Z') });

@@ -9,6 +9,7 @@ import { apikeyIssueHandler } from './apikey-issue.ts';
 import { appointmentBookHandler } from './appointment-book.ts';
 import { appointmentCancelHandler } from './appointment-cancel.ts';
 import { appointmentOutcomeHandler } from './appointment-outcome.ts';
+import { callLogHandler } from './call-log.ts';
 import { assistantConfigCreateHandler } from './assistant-config-create.ts';
 import { assistantScheduleHandler } from './assistant-schedule.ts';
 import { assistantConfigOverwriteHandler } from './assistant-config-overwrite.ts';
@@ -45,10 +46,14 @@ import { leadQualifyHandler } from './lead-qualify.ts';
 import { conversationAssistantRepinHandler } from './conversation-assistant-repin.ts';
 import { conversationEnsureHandler } from './conversation-ensure.ts';
 import { conversationRememberHandler } from './conversation-remember.ts';
+import { conversationTagHandler } from './conversation-tag.ts';
+import { conversationUntagHandler } from './conversation-untag.ts';
 import { messageDeliveryHandler } from './message-delivery.ts';
 import { metadataSetHandler } from './metadata-set.ts';
+import { messageLogHandler } from './message-log.ts';
 import { messageReceiveHandler } from './message-receive.ts';
 import { messageReplyHandler } from './message-reply.ts';
+import { messageSendEmailHandler } from './message-send-email.ts';
 import { tokenUsageRecordHandler } from './token-usage-record.ts';
 import { modelSlotClearHandler } from './model-slot-clear.ts';
 import { modelSlotSetHandler } from './model-slot-set.ts';
@@ -106,6 +111,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'apikey.issue': apikeyIssueHandler,
     'apikey.revoke': apikeyRevokeHandler,
     'availability.set': availabilitySetHandler,
+    'call.log': callLogHandler,
     'appointment.book': appointmentBookHandler,
     'appointment.cancel': appointmentCancelHandler,
     'appointment.outcome': appointmentOutcomeHandler,
@@ -128,10 +134,14 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'lead.opt_out_resolve': leadOptOutResolveHandler,
     'lead.qualify': leadQualifyHandler,
     'message.receive': messageReceiveHandler,
+    'message.log': messageLogHandler,
     'message.reply': messageReplyHandler,
+    'message.send_email': messageSendEmailHandler,
     'message.delivery': messageDeliveryHandler,
     'conversation.ensure': conversationEnsureHandler,
     'conversation.remember': conversationRememberHandler,
+    'conversation.tag': conversationTagHandler,
+    'conversation.untag': conversationUntagHandler,
     'lead.assistant_claim': leadAssistantClaimHandler,
     'assistant.schedule': assistantScheduleHandler,
     'lead.assistant_release': leadAssistantReleaseHandler,

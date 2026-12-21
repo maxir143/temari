@@ -9,7 +9,7 @@ export type ContactKind = 'phone' | 'email';
 /** Which contact a channel's address is. `internal` has no transport address. */
 export function channelContactKind(channel: MessageChannel): ContactKind | null {
   if (channel === 'email') return 'email';
-  if (channel === 'whatsapp' || channel === 'sms') return 'phone';
+  if (channel === 'whatsapp' || channel === 'sms' || channel === 'voice') return 'phone';
   return null;
 }
 

@@ -1,3 +1,4 @@
+import type { KnowledgeTopic } from '@temari/contracts';
 import { ApiError, query } from '../../lib/api';
 
 export const settingsKeys = {
@@ -22,8 +23,11 @@ export const fetchConnections = () => query('connection.list', {});
 export const fetchWebhooks = () => query('webhook.list', {});
 export const fetchMcpServers = () => query('mcp_server.list', {});
 export const fetchEventTypes = () => query('event.list', {});
-export const fetchKnowledge = (cursor?: string) =>
-  query('knowledge.list', cursor ? { cursor } : {});
+export const fetchKnowledge = (cursor?: string, topic?: KnowledgeTopic) =>
+  query('knowledge.list', {
+    ...(cursor ? { cursor } : {}),
+    ...(topic ? { topic } : {}),
+  });
 
 export const fetchBlockedRecords = (cursor?: { updated_at: string; id: string }) =>
   query('import.records', {

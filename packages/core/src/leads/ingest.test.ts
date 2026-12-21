@@ -356,6 +356,29 @@ describe('lead.ingest', () => {
     expect(kept[0]?.replyUntil).toEqual(new Date(second));
   });
 
+  it('stores agent_name on ingest and a reinquiry without it keeps it', async () => {
+    const first = await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      agent_name: 'Sofía',
+    }, context(accountA)) as { lead_id: string };
+    const got = await executeQuery(db, 'lead.get', {
+      lead_id: first.lead_id,
+    }, context(accountA)) as { agent_name: string | null };
+    expect(got.agent_name).toBe('Sofía');
+
+    await executeCommand(db, 'lead.ingest', {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+    }, context(accountA));
+    const [stored] = await db.select().from(leads).where(eq(leads.id, first.lead_id));
+    expect(stored?.agentName).toBe('Sofía');
+    const kept = await executeQuery(db, 'lead.get', {
+      lead_id: first.lead_id,
+    }, context(accountA)) as { agent_name: string | null };
+    expect(kept.agent_name).toBe('Sofía');
+  });
+
   it('rejects an invalid reply_until', async () => {
     await expect(executeCommand(db, 'lead.ingest', {
       contacts: [{ kind: 'phone', value: '55 1234 5678' }],

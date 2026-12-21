@@ -23,6 +23,7 @@ function received(leadId: string, conversationId: string, messageId: string): Ev
       lead_id: leadId,
       conversation_id: conversationId,
       message_id: messageId,
+      attachments: [],
       ref_source: null,
       ref_id: null,
     },

@@ -472,6 +472,39 @@ export function AssistantTab() {
             </div>
           )}
           <div className="space-y-3">
+            <h3 className="text-sm font-semibold">Identidad</h3>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label htmlFor="asistente-nombre">Nombre del asistente</Label>
+                <Input
+                  id="asistente-nombre"
+                  value={knobs.agent_name ?? ''}
+                  maxLength={60}
+                  onChange={(event) => setKnobs((prev) => ({
+                    ...prev,
+                    agent_name: event.target.value === '' ? null : event.target.value,
+                  }))}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label htmlFor="asistente-presentacion">Presentación</Label>
+                <Input
+                  id="asistente-presentacion"
+                  value={knobs.presentation ?? ''}
+                  maxLength={200}
+                  onChange={(event) => setKnobs((prev) => ({
+                    ...prev,
+                    presentation: event.target.value === '' ? null : event.target.value,
+                  }))}
+                />
+                <p className="text-xs text-muted-foreground">
+                  {'Variables: {{agent.name}}, {{account.name}}. Vacío usa "asistente virtual de {{account.name}}" (o "{{agent.name}}, asistente virtual de {{account.name}}" si hay nombre).'}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-3">
             <h3 className="text-sm font-semibold">Objetivo y tono</h3>
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-1.5">
@@ -620,6 +653,9 @@ export function AssistantTab() {
                     handoff_message: event.target.value === '' ? null : event.target.value,
                   }))}
                 />
+                <p className="text-xs text-muted-foreground">
+                  {'Variables: {{agent.name}}, {{account.name}}, {{lead.name}}.'}
+                </p>
                 <div className="flex items-start justify-between gap-3">
                   {handoffMessageMissing && (
                     <p role="alert" className="text-sm text-destructive">

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { QualificationField } from '../commands/assistant.ts';
+import { ConversationTag } from '../commands/conversation.ts';
 import { LeadSource } from '../common.ts';
 import { LeadStage } from '../queries/lead-list.ts';
 
@@ -99,6 +100,7 @@ export const leadHandedOffV1 = {
     ref_source: z.string().nullable(),
     ref_id: z.string().nullable(),
     reason: z.string().min(1).max(500),
+    tags: z.array(ConversationTag),
   }),
 } as const;
 

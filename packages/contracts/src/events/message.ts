@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MessageChannel } from '../message.ts';
+import { MessageAttachments, MessageChannel } from '../message.ts';
 
 export const messageReceivedV1 = {
   type: 'temari.message.received.v1',
@@ -9,6 +9,7 @@ export const messageReceivedV1 = {
     lead_id: z.uuid(),
     conversation_id: z.uuid(),
     message_id: z.uuid(),
+    attachments: MessageAttachments,
     ref_source: z.string().nullable(),
     ref_id: z.string().nullable(),
   }),
@@ -30,6 +31,9 @@ export const messageDeliveryRequestedV1 = {
     /** The route captured for this channel; null when there is none. */
     address: z.string().max(320).nullable(),
     transport_ref: z.string().max(300).nullable(),
+    /** Email subject when the message has one. */
+    subject: z.string().max(300).optional(),
+    attachments: MessageAttachments,
   }),
 } as const;
 

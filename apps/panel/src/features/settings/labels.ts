@@ -8,6 +8,7 @@ import {
   type FollowUpPreset,
   type HandoffMessageMode,
   type HandoffTrigger,
+  type KnowledgeTopic,
   type OfferScope,
   type OffersMode,
   type Opener,
@@ -20,6 +21,13 @@ import type { z } from 'zod';
 import type { CountryCode } from '../../lib/timezones';
 
 export type ConnectionItem = z.output<typeof connectionList.output>['items'][number];
+
+export const topicLabels: Record<KnowledgeTopic, string> = {
+  general: 'General',
+  complaint: 'Quejas',
+  legal: 'Legal',
+};
+export const topicOptions = Object.keys(topicLabels) as KnowledgeTopic[];
 
 export const countryLabels: Record<CountryCode, string> = {
   MX: 'México',
@@ -65,6 +73,8 @@ export const requiredFieldLabels: Record<RequiredField, string> = {
 export const handoffLabels: Record<HandoffTrigger, string> = {
   price_negotiation: 'Negocia el precio',
   financing: 'Pregunta por financiamiento',
+  complaint: 'Quejas',
+  legal: 'Preguntas legales',
 };
 
 export const handoffMessageModeLabels: Record<HandoffMessageMode, string> = {

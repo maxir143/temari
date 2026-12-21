@@ -1,6 +1,6 @@
 import type {
-  Actor, ConversationMeta, CsvFileTestSummary, CsvMapping, EventEnvelope, MessageMeta,
-  SecretMetadata, qualificationFields,
+  Actor, ConversationMeta, ConversationTag, CsvFileTestSummary, CsvMapping, EventEnvelope, MessageAttachment,
+  MessageMeta, SecretMetadata, qualificationFields,
 } from '@temari/contracts';
 import type { z } from 'zod';
 import { sql } from 'drizzle-orm';
@@ -77,6 +77,8 @@ export const assistantConfigs = pgTable('assistant_configs', {
   handoffMessage: text('handoff_message'),
   opener: text('opener').notNull().default('assistant'),
   offerScope: text('offer_scope').notNull().default('inventory'),
+  agentName: text('agent_name'),
+  presentation: text('presentation'),
   isActive: boolean('is_active').notNull().default(false),
   createdBy: jsonb('created_by').$type<Actor>().notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -97,7 +99,7 @@ export const assistantConfigs = pgTable('assistant_configs', {
   ),
   check(
     'assistant_configs_handoff_on_check',
-    sql`${t.handoffOn} <@ array['price_negotiation','financing']::text[]`,
+    sql`${t.handoffOn} <@ array['price_negotiation','financing','complaint','legal']::text[]`,
   ),
   check(
     'assistant_configs_pace_check',
@@ -184,10 +186,12 @@ export const knowledgeNotes = pgTable('knowledge_notes', {
     .references(() => accounts.id),
   title: text('title').notNull(),
   body: text('body').notNull(),
+  topic: text('topic').$type<'general' | 'complaint' | 'legal'>().notNull().default('general'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   tenantIsolation(),
+  check('knowledge_notes_topic_check', sql`${t.topic} in ('general', 'complaint', 'legal')`),
   index('knowledge_notes_account_updated_at_idx').on(t.accountId, t.updatedAt),
 ]);
 
@@ -249,6 +253,8 @@ export const leads = pgTable('leads', {
   name: text('name'),
   // Assistant playbook for this lead; null means the default playbook.
   playbook: text('playbook'),
+  // Per-lead assistant name override; null keeps the pinned config name.
+  agentName: text('agent_name'),
   // Host-anchored property for the lead; null means no anchor.
   anchorPropertyId: uuid('anchor_property_id').references(() => properties.id),
   stage: text('stage').notNull().default('new'),
@@ -293,6 +299,8 @@ export const activities = pgTable('activities', {
   startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
   endsAt: timestamp('ends_at', { withTimezone: true }),
   note: text('note'),
+  performedBy: text('performed_by'),
+  direction: text('direction'),
   metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
   refSource: text('ref_source'),
   refId: text('ref_id'),
@@ -304,6 +312,10 @@ export const activities = pgTable('activities', {
   check('activities_kind_check', sql`${t.kind} in ('call', 'appointment', 'notification')`),
   check('activities_status_check', sql`${t.status} in ('scheduled', 'done', 'cancelled')`),
   check('activities_outcome_check', sql`${t.outcome} is null or ${t.outcome} in ('held', 'no_show')`),
+  check(
+    'activities_direction_check',
+    sql`${t.direction} is null or ${t.direction} in ('inbound', 'outbound')`,
+  ),
   check(
     'activities_outcome_status_check',
     sql`(${t.kind} <> 'appointment' or ${t.status} <> 'done' or ${t.outcome} is not null) and (${t.status} = 'done' or ${t.outcome} is null)`,
@@ -474,6 +486,7 @@ export const conversations = pgTable(
     // Cutover mark: the model reads only messages after it (overwrite/repin).
     contextFrom: timestamp('context_from', { withTimezone: true }),
     meta: jsonb('meta').$type<ConversationMeta>().notNull().default({}),
+    tags: text('tags').array().$type<ConversationTag[]>().notNull().default([]),
     lastInboundAt: timestamp('last_inbound_at', { withTimezone: true }),
     optOutRequestedAt: timestamp('opt_out_requested_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -483,7 +496,11 @@ export const conversations = pgTable(
   tenantIsolation(),
     check(
       'conversations_channel_check',
-      sql`${t.channel} in ('internal', 'whatsapp', 'sms', 'email')`,
+      sql`${t.channel} in ('internal', 'whatsapp', 'sms', 'email', 'voice')`,
+    ),
+    check(
+      'conversations_tags_check',
+      sql`${t.tags} <@ array['complaint','legal']::text[]`,
     ),
     // One session per lead: the whole conversation lives in one thread.
     unique('conversations_account_lead_key').on(t.accountId, t.leadId),
@@ -525,6 +542,10 @@ export const messages = pgTable(
     /** Authoritative channel of this message; the conversation keeps the first seen. */
     channel: text('channel').notNull().default('internal'),
     body: text('body').notNull(),
+    /** Links to host-owned media; Temari stores them and never fetches them. */
+    attachments: jsonb('attachments').$type<MessageAttachment[]>().notNull().default([]),
+    /** Recorded outside this API with message.log: assistant context only. */
+    logged: boolean('logged').notNull().default(false),
     templateKey: text('template_key'),
     meta: jsonb('meta').$type<MessageMeta>().notNull().default({}),
     metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
@@ -541,7 +562,7 @@ export const messages = pgTable(
     check('messages_direction_check', sql`${t.direction} in ('inbound', 'outbound')`),
     check(
       'messages_channel_check',
-      sql`${t.channel} in ('internal', 'whatsapp', 'sms', 'email')`,
+      sql`${t.channel} in ('internal', 'whatsapp', 'sms', 'email', 'voice')`,
     ),
     check(
       'messages_status_check',

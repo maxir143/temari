@@ -10,7 +10,7 @@
 export type ClaimedAction = 'booked' | 'handed_off' | 'sent' | 'opted_out';
 
 /** What the run actually did, from successful tool results. */
-export type RunActions = { booked: boolean; handedOff: boolean; optedOut: boolean };
+export type RunActions = { booked: boolean; handedOff: boolean; optedOut: boolean; sent: boolean };
 
 // JS \b is ASCII-only ("mandé\b" never matches); this boundary treats accented letters as letters.
 const B = String.raw`(?:(?<=[\p{L}\p{N}])(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(?=[\p{L}\p{N}]))`;
@@ -81,12 +81,12 @@ export function claimedActions(text: string): ClaimedAction[] {
   return (['booked', 'handed_off', 'sent', 'opted_out'] as const).filter((action) => found.has(action));
 }
 
-/** Claimed actions the run did not perform. A link in the text backs a "sent" claim; a booking hands off. */
+/** Claimed actions the run did not perform. A successful send_email or a link in the text backs a "sent" claim; a booking hands off. */
 export function unbackedClaims(text: string, done: RunActions): ClaimedAction[] {
   return claimedActions(text).filter((action) => {
     if (action === 'booked') return !done.booked;
     if (action === 'handed_off') return !done.handedOff && !done.booked;
     if (action === 'opted_out') return !done.optedOut;
-    return !URL.test(text);
+    return !done.sent && !URL.test(text);
   });
 }

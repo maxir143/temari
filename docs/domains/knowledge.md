@@ -19,6 +19,9 @@ Give an account one place for plain-text answers (zones, buying process, FAQ) th
 - **An account holds at most 500 notes** — a shortcut limit, raise when an account hits it.
 - **List is newest-updated first with a cursor; search returns at most 5 notes** — hosts page their own list and the assistant gets a small answer set.
 - **A missing note is `not_found` on update or delete** — an edit never creates a note silently.
+- **A note has a topic: `general`, `complaint` or `legal`, default `general`** — complaint and legal answers must come from the account's own words, so topic separates the notes those questions draw on.
+- **Creating without a topic stores `general`; an update without a topic keeps the stored one** — editing text never reclassifies a note by accident.
+- **`knowledge.search` and `knowledge.list` accept an optional topic filter and return each note's topic; `knowledge_search` takes the same optional topic** — the assistant finds only the complaint or legal notes a question calls for.
 - **The assistant reads notes through `knowledge_search`, the same `knowledge.search` query hosts use** — one read path shared with hosts; notes do not emit events.
 - **No file upload, embeddings, per-lead or per-property notes, versioning or webhook events** — out of scope until a metric shows the need.
 
