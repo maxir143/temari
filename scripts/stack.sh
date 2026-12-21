@@ -240,6 +240,19 @@ seed() {
   pnpm --filter @temari/core seed "$@"
 }
 
+secrets_reencrypt() {
+  local slot
+  slot="$(find_slot)"
+  if [[ -z "$slot" ]]; then
+    echo "stack: no dev slot for this worktree; run pnpm dev first" >&2
+    exit 1
+  fi
+  load_env
+  slot_env "$slot"
+  DATABASE_URL="postgres://${POSTGRES_USER}:${POSTGRES_PASSWORD}@localhost:${POSTGRES_PORT}/${POSTGRES_DB}" \
+    pnpm --filter @temari/core secrets:reencrypt
+}
+
 db_reset() {
   local was_up=0 slot
   dev_up && was_up=1
@@ -275,9 +288,10 @@ case "${1:-status}" in
   status) status ;;
   db:reset) shift; db_reset "$@" ;;
   seed) shift; seed "$@" ;;
+  secrets:reencrypt) secrets_reencrypt ;;
   release) release ;;
   *)
-    printf 'usage: %s [dev|down|db:reset [scenario]|seed [scenario]|status|release]\n' "$0" >&2
+    printf 'usage: %s [dev|down|db:reset [scenario]|seed [scenario]|secrets:reencrypt|status|release]\n' "$0" >&2
     exit 2
     ;;
 esac

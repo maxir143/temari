@@ -108,6 +108,7 @@ export {
   webhookSubscriptions,
 } from './db/schema.ts';
 export { withAccount, withSystem, type Tx } from './db/scope.ts';
-export { decryptSecret, encryptSecret, decodeSecretsKey } from './secrets.ts';
+export { decryptSecret, encryptSecret, decodeSecretsKey, decodeSecretsKeys } from './secrets.ts';
+export { reencryptSecrets } from './secrets-reencrypt.ts';
 export type { Handler } from './pipeline.ts';
 export * from './seed/index.ts';

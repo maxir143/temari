@@ -11,6 +11,7 @@
     "down": "bash scripts/stack.sh down",
     "db:reset": "bash scripts/stack.sh db:reset",
     "seed": "bash scripts/stack.sh seed",
+    "secrets:reencrypt": "bash scripts/stack.sh secrets:reencrypt",
     "stack": "bash scripts/stack.sh",
     "worktree": "bash scripts/worktree.sh",
     "typecheck": "pnpm -r --if-present typecheck",

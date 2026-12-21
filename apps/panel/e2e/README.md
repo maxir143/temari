@@ -2,7 +2,7 @@
 
 Agent-run flows against the real compose stack (Postgres, API, worker, panel).
 No Playwright/Puppeteer dependency (Chrome still required): `Bun.WebView` drives Chrome over CDP.
-It runs locally only; the runner's Chrome is found by Bun via PATH. The simulator flow (`simulator.e2e.test.ts`) is part of this single E2E suite.
+It runs locally only; the runner's Chrome is found by Bun via PATH.
 
 ## Run
 
@@ -34,6 +34,9 @@ name, { exact: false })` when the accessible name contains more text than the
 label you are looking for. Read status regions with `statusTexts(view)`: their
 accessible name is usually empty, so their text content is what a screen reader
 announces.
+
+Gotcha: a re-render between the AX query and the CDP mark makes the node id
+stale; `byRole` re-polls.
 
 ## Accessibility rule
 

@@ -17,6 +17,7 @@ pnpm 12 via corepack (`corepack enable`). Node 24.
 - `OPERATOR_KEY` — root credential that creates accounts and, with `X-Account`, acts on any account; unset disables the operator surface. `scripts/stack.sh` requires it in `.env`; the panel dev proxy and e2e use it.
 - `WEBHOOK_ALLOW_PRIVATE` — `1` for local dev: allows http and private webhook URLs at save and fetch time. `pnpm e2e` forces it empty.
 - `SEED_EMAIL`, `LLM_PROVIDER` / `LLM_APIKEY` / `LLM_MODEL` (`LLM_BASE_URL` only for `openai_compatible`) — read only by `pnpm seed` / `pnpm db:reset <scenario>`: the seeded account's email is `SEED_EMAIL` (default `seed-<scenario>@ejemplo.test`) and gets its chat model bound. e2e never reads them.
+- `pnpm secrets:reencrypt` — rewrite every stored ciphertext under `SECRETS_KEY` after a key change (`SECRETS_KEY_PREVIOUS` = old key, decrypt only); steps in `docs/deploy.md`.
 - `pnpm e2e` — the single local E2E surface: real Postgres, API, worker and panel driven by Bun.WebView. Runs only locally; CI runs typecheck and unit tests. It owns ports `3100/8080/8081` and Postgres `5433`.
 
 ## Dev environment

@@ -172,14 +172,20 @@ export async function byRole(
       throw new Error(`Expected exactly one ${role} named "${name}", found ${matches.length}`);
     }
     if (matches.length === 1) {
-      const selector = `e2e-${++marker}`;
-      const { nodeIds } = await view.cdp('DOM.pushNodesByBackendIdsToFrontend', {
-        backendNodeIds: [matches[0].backendDOMNodeId],
-      });
-      const nodeId = nodeIds?.[0];
-      if (!nodeId) throw new Error(`Could not mark ${role} named "${name}" for CDP`);
-      await view.cdp('DOM.setAttributeValue', { nodeId, name: 'data-e2e', value: selector });
-      return `[data-e2e="${selector}"]`;
+      try {
+        const { nodeIds } = await view.cdp('DOM.pushNodesByBackendIdsToFrontend', {
+          backendNodeIds: [matches[0].backendDOMNodeId],
+        });
+        const nodeId = nodeIds?.[0];
+        if (nodeId) {
+          const selector = `e2e-${++marker}`;
+          await view.cdp('DOM.setAttributeValue', { nodeId, name: 'data-e2e', value: selector });
+          return `[data-e2e="${selector}"]`;
+        }
+      } catch (error) {
+        const stale = error instanceof Error && error.message.includes('No node with given id found');
+        if (!stale) throw error;
+      }
     }
     if (Date.now() >= deadline) {
       throw new Error(`No ${role} named "${name}" appeared within ${timeoutMs}ms`);
