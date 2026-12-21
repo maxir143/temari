@@ -1,4 +1,4 @@
-import { createDb, createDefaultHandlers, decodeSecretsKey } from '@temari/core';
+import { createDb, createDefaultHandlers, decodeSecretsKeys } from '@temari/core';
 import { log } from '@temari/core/telemetry';
 import { createAssistantModelResolver } from './assistant/model.ts';
 import { createHostToolsLoader } from './assistant/host-mcp.ts';
@@ -22,9 +22,9 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  let secretsKey: ReturnType<typeof decodeSecretsKey>;
+  let secretsKey: ReturnType<typeof decodeSecretsKeys>;
   try {
-    secretsKey = decodeSecretsKey(process.env.SECRETS_KEY);
+    secretsKey = decodeSecretsKeys(process.env.SECRETS_KEY, process.env.SECRETS_KEY_PREVIOUS);
   } catch (error) {
     console.error(error instanceof Error ? error.message : 'invalid SECRETS_KEY');
     process.exit(1);

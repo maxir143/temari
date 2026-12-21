@@ -5,7 +5,7 @@ export { createDefaultHandlers, type DefaultHandlersConfig } from './commands/in
 export { executeQuery } from './queries/pipeline.ts';
 export { CommandError } from './errors.ts';
 export { newId } from './ids.ts';
-export { decryptSecret } from './secrets.ts';
+export { decodeSecretsKeys, decryptSecret } from './secrets.ts';
 
 export {
   apiKeyCanConnect,

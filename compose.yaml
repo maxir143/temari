@@ -36,6 +36,7 @@ services:
       NODE_ENV: ${NODE_ENV:-production}
       DATABASE_URL: postgres://temari_app:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
       SECRETS_KEY: ${SECRETS_KEY:-}
+      SECRETS_KEY_PREVIOUS: ${SECRETS_KEY_PREVIOUS:-}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3100}
       # generate: openssl rand -hex 32; root credential: creates accounts and acts on any account
       OPERATOR_KEY: ${OPERATOR_KEY:-}
@@ -56,6 +57,7 @@ services:
       NODE_ENV: ${NODE_ENV:-production}
       DATABASE_URL: postgres://temari_app:${APP_DB_PASSWORD}@postgres:5432/${POSTGRES_DB}
       SECRETS_KEY: ${SECRETS_KEY:-}
+      SECRETS_KEY_PREVIOUS: ${SECRETS_KEY_PREVIOUS:-}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3100}
       WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE:-}
       WORKER_HEALTH_PORT: ${WORKER_HEALTH_PORT:-3101}

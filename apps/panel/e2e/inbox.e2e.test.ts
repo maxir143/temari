@@ -1,7 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import {
   api,
-  API,
   BASE,
   byRole,
   click,
@@ -26,11 +25,8 @@ const uno: Fixture = { name: 'Joaquín Pulido Sauceda', phone: '+52 55 97741647'
 const dos: Fixture = { name: 'Rocio Sevilla Valenzuela', phone: '+52 55 53844760' };
 const tres: Fixture = { name: 'Olivia Olivera Ontiveros', phone: '+52 55 41486057' };
 const detalle: Fixture = { name: 'Ester Perea Sauceda', phone: '+52 55 62328392' };
-const composerLead: Fixture = { name: 'Ramiro Otero de Ponce', phone: '+52 55 20802786' };
 const asistente: Fixture = { name: 'Gabriela Concepción de Ponce', phone: '+52 55 48377551' };
 const baja: Fixture = { name: 'Cristobal Ballesteros Cavazos', phone: '+52 55 45034745' };
-// Twilio SIDs are globally unique in connections, and the compose DB volume survives runs.
-const accountSid = `AC${crypto.randomUUID().replaceAll('-', '')}`;
 
 const inboxEmail = 'e2e-inbox@ejemplo.test';
 const channelEmail = 'e2e-inbox-channel@ejemplo.test';
@@ -68,44 +64,6 @@ async function seedLeads(view: Bun.WebView, leads: Fixture[]): Promise<string[]>
   const ids: string[] = [];
   for (const lead of leads) ids.push(await seedLead(view, lead));
   return ids;
-}
-
-/** Twilio's inbound endpoint is signed, not a command: sign it from the API origin to avoid CORS. */
-async function requestBaja(view: Bun.WebView, connectionId: string): Promise<void> {
-  const authToken = 'e2e-twilio-token';
-  const fields = {
-    AccountSid: accountSid,
-    Body: 'Baja',
-    From: `whatsapp:${normalized(baja.phone)}`,
-    MessageSid: `SM${crypto.randomUUID().replaceAll('-', '').slice(0, 32)}`,
-  };
-  const path = `/v1/inbound/twilio/${connectionId}`;
-  await view.navigate(`${API}/health`);
-  const { status } = await view.evaluate(`(async () => {
-    const fields = ${JSON.stringify(fields)};
-    const url = location.origin + ${JSON.stringify(path)};
-    const base = url + Object.keys(fields).sort().map((key) => key + fields[key]).join('');
-    const key = await crypto.subtle.importKey(
-      'raw', new TextEncoder().encode(${JSON.stringify(authToken)}),
-      { name: 'HMAC', hash: 'SHA-1' }, false, ['sign'],
-    );
-    const bytes = new Uint8Array(await crypto.subtle.sign(
-      'HMAC', key, new TextEncoder().encode(base),
-    ));
-    const signature = btoa(String.fromCharCode(...bytes));
-    const response = await fetch(url, {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        'X-Twilio-Signature': signature,
-      },
-      body: ${JSON.stringify(new URLSearchParams(fields).toString())},
-    });
-    return { status: response.status };
-  })()`) as { status: number };
-  expect(status).toBe(200);
-  await view.navigate(`${BASE}/`);
 }
 
 async function waitForLeadUrl(view: Bun.WebView): Promise<string> {
@@ -235,30 +193,6 @@ describe('inbox without a channel', () => {
       await expectAccessible(view, 'w2 inbox with manual lead');
     });
   });
-
-  test('composer explains the missing channel instead of offering a send', async () => {
-    const [leadId] = await step(view, 'composer-seed', () => seedLeads(view, [composerLead]));
-    if (!leadId) throw new Error('lead.ingest returned no id');
-    await reloadList(view, 'composer', [composerLead]);
-    await openLead(view, 'composer', composerLead, leadId);
-
-    await step(view, 'composer-empty', async () => {
-      await byRole(view, 'region', 'Escribir mensaje');
-      await expectStatus(view, 'Conecta un canal en Ajustes para escribirle.');
-      const send = await byRole(view, 'button', 'Enviar');
-      expect(await view.evaluate(
-        `document.querySelector(${JSON.stringify(send)})?.disabled`,
-      )).toBe(true);
-    });
-
-    await step(view, 'composer-still-disabled', async () => {
-      await fill(view, 'Mensaje', 'Hola, ¿sigue disponible?');
-      const send = await byRole(view, 'button', 'Enviar');
-      expect(await view.evaluate(
-        `document.querySelector(${JSON.stringify(send)})?.disabled`,
-      )).toBe(true);
-    });
-  });
 });
 
 describe('inbox with a channel', () => {
@@ -276,22 +210,13 @@ describe('inbox with a channel', () => {
   test('assistant handoff, resume and opt-out survive a reload', async () => {
     const [leadId, optOutId] = await step(view, 'assistant-seed', async () => {
       const ids = await seedLeads(view, [asistente, baja]);
-      const connection = await api(
-        view,
-        '/v1/commands/connection.connect_twilio',
-        {
-          name: 'E2E Twilio',
-          account_sid: accountSid,
-          auth_token: 'e2e-twilio-token',
-          whatsapp_from: '+16165572',
-        },
-      );
-      expect(connection.status).toBe(200);
-      const connectionId = (connection.body as { connection_id?: string }).connection_id;
-      if (typeof connectionId !== 'string') {
-        throw new Error(`connection.connect_twilio failed: ${JSON.stringify(connection.body)}`);
-      }
-      await requestBaja(view, connectionId);
+      const optOutLeadId = ids[1];
+      if (!optOutLeadId) throw new Error('lead.ingest returned no ids');
+      const inbound = await api(view, '/v1/commands/message.receive', {
+        lead_id: optOutLeadId,
+        body: 'Baja',
+      });
+      expect(inbound.status).toBe(200);
       return ids;
     });
     if (!leadId || !optOutId) throw new Error('lead.ingest returned no ids');

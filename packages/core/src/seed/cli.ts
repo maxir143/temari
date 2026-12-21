@@ -1,7 +1,7 @@
 import { SecretProvider } from '@temari/contracts';
 import { z } from 'zod';
 import { createDb } from '../db/client.ts';
-import { decodeSecretsKey } from '../secrets.ts';
+import { decodeSecretsKeys } from '../secrets.ts';
 import type { SeedModel } from './factories.ts';
 import { scenarios, seedScenario } from './scenarios.ts';
 
@@ -43,7 +43,7 @@ const apiKey = process.env.LLM_APIKEY?.trim() ?? '';
 const modelId = process.env.LLM_MODEL?.trim() ?? '';
 const baseUrl = process.env.LLM_BASE_URL?.trim() || undefined;
 let model: SeedModel | undefined;
-let secretsKey: ReturnType<typeof decodeSecretsKey> | undefined;
+let secretsKey: ReturnType<typeof decodeSecretsKeys> | undefined;
 
 if (!provider && !apiKey && !modelId) {
   console.error('model: skipped (LLM_PROVIDER/LLM_APIKEY/LLM_MODEL not set)');
@@ -67,7 +67,7 @@ if (!provider && !apiKey && !modelId) {
     process.exit(1);
   }
   try {
-    secretsKey = decodeSecretsKey(process.env.SECRETS_KEY);
+    secretsKey = decodeSecretsKeys(process.env.SECRETS_KEY, process.env.SECRETS_KEY_PREVIOUS);
   } catch (error) {
     console.error(`LLM_* is set but SECRETS_KEY is missing or invalid: ${(error as Error).message}`);
     process.exit(1);
