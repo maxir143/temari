@@ -3,7 +3,7 @@ import { Metadata, RefId, RefSource } from '../common.ts';
 import { Actor } from '../actor.ts';
 
 export const MessageDirection = z.enum(['inbound', 'outbound']);
-export const LeadStage = z.enum(['new', 'contacted', 'appointment', 'trash']);
+export const LeadStage = z.enum(['new', 'contacted', 'appointment', 'trash', 'discarded']);
 export const AssistantState = z.enum(['active', 'paused', 'handoff', 'opted_out']);
 export const Attention = z.enum(['handoff', 'opt_out_requested']);
 

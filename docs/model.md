@@ -30,7 +30,7 @@ erDiagram
   MCP_SERVER["Host MCP server"]
   ACCOUNT_SECRET["Account secret"]
   MODEL_SLOT["Model slot"]
-  MODEL_CALL["Model call"]
+  TOKEN_USAGE["Token usage"]
   ASSISTANT_CONFIG["Assistant config"]
   OUTBOX_EVENT["Outbox event"]
   OUTBOX_LANE["Outbox lane"]
@@ -66,8 +66,7 @@ erDiagram
   ACCOUNT ||--o{ ACCOUNT_SECRET : stores
   ACCOUNT_SECRET ||--o{ MODEL_SLOT : backs
   ACCOUNT ||--o{ MODEL_SLOT : configures
-  ACCOUNT ||--o{ MODEL_CALL : logs
-  LEAD |o--o{ MODEL_CALL : attributed_to
+  ACCOUNT ||--o{ TOKEN_USAGE : tracks
   ACCOUNT ||--o{ ASSISTANT_CONFIG : versions
   ASSISTANT_CONFIG |o--o{ CONVERSATION : "pins (round-robin)"
   ACCOUNT |o--o{ OUTBOX_EVENT : queues
@@ -89,7 +88,11 @@ stateDiagram-v2
     new --> trash : lead.trash · api_key|operator · reason required
     contacted --> trash : lead.trash · api_key|operator · reason required
     appointment --> trash : lead.trash · api_key|operator · reason required
+    new --> discarded : lead.discard · assistant|api_key|operator · reason required
+    contacted --> discarded : lead.discard · assistant|api_key|operator · reason required
+    appointment --> discarded : lead.discard · assistant|api_key|operator · reason required
     trash --> new : lead.reopen · api_key|operator · stage was trash
+    discarded --> new : lead.reopen · api_key|operator · stage was discarded
 ```
 ### 3.1b Activity status — [activities](domains/activities.md)
 `scheduled → done · appointment.outcome · api_key|operator · kind appointment, starts_at <= now, outcome held|no_show`; `done` requires an outcome and a `no_show` on a `handoff` lead resumes it to `active` (§3.2). `scheduled → cancelled · appointment.cancel · api_key|operator|assistant · kind appointment`.
@@ -106,8 +109,7 @@ stateDiagram-v2
     handoff --> opted_out : lead.opt_out · api_key|operator|assistant · lead exists
     opted_out --> active : lead.opt_in · api_key|operator · reason required
 ```
-`lead.opt_in` is the only exit from `opted_out`; `lead.assistant_resume` rejects that state and points to `lead.opt_in`. `paused`: no command sets it yet; it is a legal CHECK value only. The opt-out intent on a [Conversation](glossary.md) is orthogonal to this field: `lead.opt_out · api_key|operator|assistant · clears intent, fails queued sends` and `lead.opt_out_resolve · api_key|operator · clears intent` set and clear it ([lead-opt-out.ts:24](../packages/core/src/commands/lead-opt-out.ts#L24), [lead-opt-out-resolve.ts:20](../packages/core/src/commands/lead-opt-out-resolve.ts#L20)). A pending intent and a trashed lead blocked assistant sends when sends existed; the column keeps the record either way.
-
+`lead.opt_in` is the only exit from `opted_out`; `lead.assistant_resume` rejects that state and points to `lead.opt_in`. `paused`: no command sets it yet; it is a legal CHECK value only. The opt-out intent on a [Conversation](glossary.md) is orthogonal to this field: `lead.opt_out · api_key|operator|assistant · clears intent, fails queued sends` and `lead.opt_out_resolve · api_key|operator · clears intent` set and clear it ([lead-opt-out.ts:24](../packages/core/src/commands/lead-opt-out.ts#L24), [lead-opt-out-resolve.ts:20](../packages/core/src/commands/lead-opt-out-resolve.ts#L20)). A pending intent and a trashed or discarded lead blocked assistant sends when sends existed; the column keeps the record either way.
 ### 3.3 Message status — [conversations](domains/conversations.md)
 An inbound is written `received` (`message.receive`). Every outbound reply is written `queued` (`message.reply`): on `internal` it emits `temari.message.delivery_requested.v1` for the host to send and report, on an external channel the worker's subscriber sends it and reports. `message.delivery` moves the row: `queued → sending → sent → delivered → read`, `failed` reachable from every status and terminal (no `sent` or `delivered` from `failed`), any other backward step refused, and `sending` never resent automatically because the provider may have accepted the message. `message.delivery` on the first `sent` or `delivered` is what moves the lead to `contacted`.
 ### 3.4 Outbox event — [architecture](architecture.md)
@@ -178,7 +180,7 @@ stateDiagram-v2
 | First contact starts only when the account's [first-contact](glossary.md) setting is `auto` or the lead carries `first_contact: true`; `false` blocks it, and opt-out still wins | Proactive contact is an account choice; answering an inbound the lead started is not | [lead.ts](../packages/contracts/src/commands/lead.ts), [triggers.ts](../apps/worker/src/assistant/triggers.ts), [assistant.md](domains/assistant.md) |
 | One per-lead [assistant run](glossary.md) lease keeps one run in flight per lead | A run spans a model call, so a row lock would block its own commands | [lead-assistant-claim.ts](../packages/core/src/commands/lead-assistant-claim.ts), [assistant.md](domains/assistant.md) |
 | One session per lead (`conversations` unique on account + lead) | The whole conversation is one context; a transport must not split one person across threads | [schema.ts](../packages/core/src/db/schema.ts), [conversation.ts](../packages/core/src/conversations/conversation.ts), [conversations.md](domains/conversations.md) |
-| A send is refused for an opted-out lead, and for a trashed lead or an open opt-out intent when the actor is the assistant | Legal exposure and a runaway loop must fail before a message is stored | [message-reply.ts](../packages/core/src/commands/message-reply.ts), [leads.md](domains/leads.md) |
+| A send is refused for an opted-out lead, and for a trashed or discarded lead or an open opt-out intent when the actor is the assistant | Legal exposure and a runaway loop must fail before a message is stored | [message-reply.ts](../packages/core/src/commands/message-reply.ts), [leads.md](domains/leads.md) |
 | Session memory holds fragments, never chat text or model output | A fragment is what the next run may read; a lead's words stay in the session | [conversation-remember.ts](../packages/core/src/commands/conversation-remember.ts), [memory.md](domains/memory.md) |
 | Raw inbound is stored before mapping | A mapper bug must never lose the payload | [inbound-accept.ts](../packages/core/src/commands/inbound-accept.ts), [ingestion.md](domains/ingestion.md) |
 | A paused lane loses nothing — rows wait unclaimed | A vendor outage must not burn attempts or hide work | [outbox.ts](../packages/core/src/outbox.ts), [lanes.ts](../apps/worker/src/lanes.ts), [architecture.md](architecture.md) |

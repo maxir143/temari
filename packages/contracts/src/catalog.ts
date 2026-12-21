@@ -24,7 +24,7 @@ import {
   leadAssistantResume,
   leadHandoff,
   leadQualify,
-  modelCallRecord,
+  tokenUsageRecord,
 } from './commands/assistant.ts';
 import {
   assistantConfigCreate, assistantConfigOverwrite, assistantConfigSetActive,
@@ -37,7 +37,7 @@ import { apikeyIssue, apikeyRevoke } from './commands/apikey.ts';
 import { connectionCreate, connectionDisable } from './commands/connection.ts';
 import { inboundAccept, inboundLoad, inboundReplay, inboundTransform } from './commands/inbound.ts';
 import { leadOptIn, leadOptOut, leadOptOutResolve } from './commands/lead-opt-out.ts';
-import { leadIngest, leadReopen, leadTrash } from './commands/lead.ts';
+import { leadDiscard, leadIngest, leadReopen, leadTrash } from './commands/lead.ts';
 import { webhookCreate, webhookDelete, webhookFanout } from './commands/webhook.ts';
 import { mcpServerList } from './queries/mcp-server.ts';
 import { metadataGet } from './queries/metadata.ts';
@@ -134,6 +134,7 @@ export const commands = {
   [csvTransformPreview.name]: csvTransformPreview,
   [csvFileSettle.name]: csvFileSettle,
   [leadTrash.name]: leadTrash,
+  [leadDiscard.name]: leadDiscard,
   [leadReopen.name]: leadReopen,
   [leadOptOut.name]: leadOptOut,
   [leadOptIn.name]: leadOptIn,
@@ -149,7 +150,7 @@ export const commands = {
   [assistantSchedule.name]: assistantSchedule,
   [leadHandoff.name]: leadHandoff,
   [leadAssistantResume.name]: leadAssistantResume,
-  [modelCallRecord.name]: modelCallRecord,
+  [tokenUsageRecord.name]: tokenUsageRecord,
   [connectionCreate.name]: connectionCreate,
   [connectionDisable.name]: connectionDisable,
   [inboundAccept.name]: inboundAccept,

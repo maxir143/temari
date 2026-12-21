@@ -13,6 +13,10 @@ export type KnobColumns = {
   scheduling: string;
   offers: string;
   followUp: string;
+  handoffMessageMode: string;
+  handoffMessage: string | null;
+  opener: string;
+  offerScope: string;
 };
 
 export function knobsToColumns(knobs: AssistantKnobs): KnobColumns {
@@ -25,6 +29,10 @@ export function knobsToColumns(knobs: AssistantKnobs): KnobColumns {
     scheduling: knobs.scheduling,
     offers: knobs.offers,
     followUp: knobs.follow_up,
+    handoffMessageMode: knobs.handoff_message_mode,
+    handoffMessage: knobs.handoff_message,
+    opener: knobs.opener,
+    offerScope: knobs.offer_scope,
   };
 }
 
@@ -39,5 +47,9 @@ export function columnsToKnobs(row: KnobColumns): AssistantKnobs {
     scheduling: row.scheduling as AssistantKnobs['scheduling'],
     offers: row.offers as AssistantKnobs['offers'],
     follow_up: row.followUp as AssistantKnobs['follow_up'],
+    handoff_message_mode: row.handoffMessageMode as AssistantKnobs['handoff_message_mode'],
+    handoff_message: row.handoffMessage as AssistantKnobs['handoff_message'],
+    opener: row.opener as AssistantKnobs['opener'],
+    offer_scope: row.offerScope as AssistantKnobs['offer_scope'],
   };
 }

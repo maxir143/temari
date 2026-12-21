@@ -84,7 +84,9 @@ export async function receiveMessage(
     .where(and(eq(leads.id, parsed.lead_id), eq(leads.accountId, accountId)))
     .limit(1);
   if (!lead) throw new CommandError('invalid_input', 'lead not found');
-  if (lead.stage === 'trash') throw new CommandError('invalid_input', 'lead is trashed');
+  if (lead.stage === 'trash') {
+    throw new CommandError('invalid_input', 'lead is trashed');
+  }
   if (parsed.connection_id) {
     await checkConnection(tx, { accountId, channel: parsed.channel, connectionId: parsed.connection_id });
   }

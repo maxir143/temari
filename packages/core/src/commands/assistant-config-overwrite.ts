@@ -1,4 +1,4 @@
-import { assistantConfigOverwrite } from '@temari/contracts';
+import { AssistantKnobs, assistantConfigOverwrite } from '@temari/contracts';
 import { and, eq } from 'drizzle-orm';
 import { columnsToKnobs, knobsToColumns } from '../assistant/knobs.ts';
 import { accounts, assistantConfigs, conversations } from '../db/schema.ts';
@@ -32,9 +32,14 @@ export const assistantConfigOverwriteHandler: Handler = async (tx, input, ctx) =
   });
   if (!config) throw new CommandError('not_found', 'config_not_found');
 
-  // Patch semantics: an omitted knob keeps its stored value.
+  // Patch semantics: an omitted knob keeps its stored value; the coupled knobs
+  // (handoff message mode/text) validate on the merged result, not the patch alone.
+  const merged = AssistantKnobs.safeParse({ ...columnsToKnobs(config), ...parsed.knobs });
+  if (!merged.success) {
+    throw new CommandError('invalid_input', 'Invalid assistant knobs', merged.error.issues);
+  }
   await tx.update(assistantConfigs).set({
-    ...knobsToColumns({ ...columnsToKnobs(config), ...parsed.knobs }),
+    ...knobsToColumns(merged.data),
     updatedAt: new Date(),
   }).where(and(
     eq(assistantConfigs.id, parsed.config_id),

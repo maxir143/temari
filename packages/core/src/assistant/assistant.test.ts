@@ -159,7 +159,7 @@ describe('loadAssistantContext', () => {
         id: newId(), accountId: accountA, conversationId: session, direction: 'inbound',
         body: 'hola', status: 'received', sentBy: userActor, createdAt: new Date(base),
       },
-      // Compact pace holds 5; 12 failed sends must not push the inbound out.
+      // Compact pace holds 10; 12 failed sends must not push the inbound out.
       ...Array.from({ length: 12 }, (_, index) => ({
         id: newId(), accountId: accountA, conversationId: session, direction: 'outbound',
         body: `f${index}`, status: 'failed', sentBy: assistantActor,

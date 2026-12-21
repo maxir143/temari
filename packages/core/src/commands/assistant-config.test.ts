@@ -154,6 +154,32 @@ describe('assistant_config', () => {
     expect(cleared.items[0]!.knobs).toMatchObject({ goal: 'qualify_only', tone: null, handoff_on: [] });
   });
 
+  it('validates the handoff message on the merged knob set, not the patch alone', async () => {
+    const db = await freshDb();
+    const created = await executeCommand(db, 'assistant_config.create', {
+      knobs: { ...DEFAULT_ASSISTANT_KNOBS, handoff_message_mode: 'always', handoff_message: 'Te escribirá una persona.' },
+    }, settingsCtx(accountA)) as { config_id: string };
+
+    // Clearing the text under an enabled mode is refused on the merged result.
+    await expect(executeCommand(db, 'assistant_config.overwrite', {
+      config_id: created.config_id,
+      knobs: { handoff_message: null },
+    }, settingsCtx(accountA))).rejects.toMatchObject({ code: 'invalid_input' });
+
+    // A patch with only the other half of the pair succeeds when the stored half completes it.
+    await executeCommand(db, 'assistant_config.overwrite', {
+      config_id: created.config_id,
+      knobs: { handoff_message_mode: 'budget' },
+    }, settingsCtx(accountA));
+    const list = await executeQuery(db, 'assistant_config.list', {}, settingsCtx(accountA)) as {
+      items: Array<{ knobs: { handoff_message_mode: string; handoff_message: string | null } }>;
+    };
+    expect(list.items[0]!.knobs).toMatchObject({
+      handoff_message_mode: 'budget',
+      handoff_message: 'Te escribirá una persona.',
+    });
+  });
+
   it('forbids a caller without the settings scope (agent role)', async () => {
     const db = await freshDb();
     await expect(executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountA, ['leads:write', 'leads:read'])))

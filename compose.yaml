@@ -58,6 +58,9 @@ services:
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3100}
       WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE:-}
       MESSAGE_SENDERS_FAKE: ${MESSAGE_SENDERS_FAKE:-}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-}
     depends_on:
       migrate:
         condition: service_completed_successfully

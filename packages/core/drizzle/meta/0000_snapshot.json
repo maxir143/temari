@@ -1,5 +1,5 @@
 {
-  "id": "f88aefec-3c4a-4b47-8835-17641c7b128a",
+  "id": "17214eda-109e-490c-bb03-74a5efface1e",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -839,6 +839,33 @@
           "notNull": true,
           "default": "'standard'"
         },
+        "handoff_message_mode": {
+          "name": "handoff_message_mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'off'"
+        },
+        "handoff_message": {
+          "name": "handoff_message",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "opener": {
+          "name": "opener",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'assistant'"
+        },
+        "offer_scope": {
+          "name": "offer_scope",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'inventory'"
+        },
         "is_active": {
           "name": "is_active",
           "type": "boolean",
@@ -960,6 +987,22 @@
         "assistant_configs_follow_up_check": {
           "name": "assistant_configs_follow_up_check",
           "value": "\"assistant_configs\".\"follow_up\" in ('off', 'gentle', 'standard')"
+        },
+        "assistant_configs_handoff_message_mode_check": {
+          "name": "assistant_configs_handoff_message_mode_check",
+          "value": "\"assistant_configs\".\"handoff_message_mode\" in ('off', 'budget', 'always')"
+        },
+        "assistant_configs_opener_check": {
+          "name": "assistant_configs_opener_check",
+          "value": "\"assistant_configs\".\"opener\" in ('assistant', 'lead')"
+        },
+        "assistant_configs_offer_scope_check": {
+          "name": "assistant_configs_offer_scope_check",
+          "value": "\"assistant_configs\".\"offer_scope\" in ('inventory', 'listing')"
+        },
+        "assistant_configs_handoff_message_check": {
+          "name": "assistant_configs_handoff_message_check",
+          "value": "\"assistant_configs\".\"handoff_message_mode\" = 'off' or (\"assistant_configs\".\"handoff_message\" is not null and char_length(\"assistant_configs\".\"handoff_message\") between 1 and 500)"
         },
         "assistant_configs_version_check": {
           "name": "assistant_configs_version_check",
@@ -2614,6 +2657,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "context": {
+          "name": "context",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "consent": {
           "name": "consent",
           "type": "jsonb",
@@ -2738,7 +2787,7 @@
       "checkConstraints": {
         "leads_stage_check": {
           "name": "leads_stage_check",
-          "value": "\"leads\".\"stage\" in ('new', 'contacted', 'appointment', 'trash')"
+          "value": "\"leads\".\"stage\" in ('new', 'contacted', 'appointment', 'trash', 'discarded')"
         },
         "leads_assistant_state_check": {
           "name": "leads_assistant_state_check",
@@ -3084,204 +3133,6 @@
         "messages_ref_pair_check": {
           "name": "messages_ref_pair_check",
           "value": "(\"messages\".\"ref_source\" is null) = (\"messages\".\"ref_id\" is null)"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "public.model_calls": {
-      "name": "model_calls",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "account_id": {
-          "name": "account_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "lead_id": {
-          "name": "lead_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "purpose": {
-          "name": "purpose",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "model": {
-          "name": "model",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "slot": {
-          "name": "slot",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'chat'"
-        },
-        "provider": {
-          "name": "provider",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'openai'"
-        },
-        "prompt_version": {
-          "name": "prompt_version",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "input_tokens": {
-          "name": "input_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "output_tokens": {
-          "name": "output_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "cache_read_tokens": {
-          "name": "cache_read_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "cache_write_tokens": {
-          "name": "cache_write_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "reasoning_tokens": {
-          "name": "reasoning_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "latency_ms": {
-          "name": "latency_ms",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "outcome": {
-          "name": "outcome",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "error": {
-          "name": "error",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        }
-      },
-      "indexes": {
-        "model_calls_account_id_created_at_idx": {
-          "name": "model_calls_account_id_created_at_idx",
-          "columns": [
-            {
-              "expression": "account_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "model_calls_account_id_accounts_id_fk": {
-          "name": "model_calls_account_id_accounts_id_fk",
-          "tableFrom": "model_calls",
-          "tableTo": "accounts",
-          "columnsFrom": [
-            "account_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "model_calls_lead_id_leads_id_fk": {
-          "name": "model_calls_lead_id_leads_id_fk",
-          "tableFrom": "model_calls",
-          "tableTo": "leads",
-          "columnsFrom": [
-            "lead_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {
-        "tenant_isolation": {
-          "name": "tenant_isolation",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "temari_app"
-          ],
-          "using": "account_id = nullif(current_setting('app.account_id', true), '')::uuid",
-          "withCheck": "account_id = nullif(current_setting('app.account_id', true), '')::uuid"
-        }
-      },
-      "checkConstraints": {
-        "model_calls_slot_check": {
-          "name": "model_calls_slot_check",
-          "value": "\"model_calls\".\"slot\" in ('chat', 'images', 'audio', 'transcripts')"
-        },
-        "model_calls_provider_check": {
-          "name": "model_calls_provider_check",
-          "value": "\"model_calls\".\"provider\" in ('openai', 'anthropic', 'openai_compatible')"
-        },
-        "model_calls_outcome_check": {
-          "name": "model_calls_outcome_check",
-          "value": "\"model_calls\".\"outcome\" in ('ok', 'error')"
-        },
-        "model_calls_error_check": {
-          "name": "model_calls_error_check",
-          "value": "\"model_calls\".\"error\" is null or length(\"model_calls\".\"error\") <= 500"
         }
       },
       "isRLSEnabled": false
@@ -4567,6 +4418,83 @@
           "value": "(\"property_specs\".\"value_text\" is not null)::int + (\"property_specs\".\"value_number\" is not null)::int + (\"property_specs\".\"value_boolean\" is not null)::int = 1"
         }
       },
+      "isRLSEnabled": false
+    },
+    "public.token_usage": {
+      "name": "token_usage",
+      "schema": "",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "day": {
+          "name": "day",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "input_tokens": {
+          "name": "input_tokens",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "output_tokens": {
+          "name": "output_tokens",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "token_usage_account_id_accounts_id_fk": {
+          "name": "token_usage_account_id_accounts_id_fk",
+          "tableFrom": "token_usage",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "token_usage_account_id_day_pk": {
+          "name": "token_usage_account_id_day_pk",
+          "columns": [
+            "account_id",
+            "day"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "tenant_isolation": {
+          "name": "tenant_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "temari_app"
+          ],
+          "using": "account_id = nullif(current_setting('app.account_id', true), '')::uuid",
+          "withCheck": "account_id = nullif(current_setting('app.account_id', true), '')::uuid"
+        }
+      },
+      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.webhook_subscriptions": {

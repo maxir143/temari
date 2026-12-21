@@ -29,6 +29,10 @@ export const leadIngest = {
         whatsapp: z.boolean().optional(),
       })
       .optional(),
+    /** Free text from the host rendered to the assistant as data. */
+    context: z.string().trim().min(1).max(4000).optional().describe(
+      'Free text from the host (listing, price, URL, what the visitor saw), rendered to the assistant as data.',
+    ),
     /** Per-lead first-contact override; absent follows the account setting. */
     first_contact: z.boolean().optional(),
     metadata: MetadataPatch.optional(),
@@ -42,6 +46,16 @@ export const leadIngest = {
 export const leadTrash = {
   name: 'lead.trash',
   description: 'Call when a lead must leave the funnel. Moves it to the trash stage with a required reason; only lead.reopen brings it back to new.',
+  input: z.object({
+    lead_id: z.uuid(),
+    reason: z.string().trim().min(1).max(500),
+  }),
+  output: z.object({ lead_id: z.uuid() }),
+} as const;
+
+export const leadDiscard = {
+  name: 'lead.discard',
+  description: 'Call when the offered property is not a match; moves the lead to the discarded stage with a required reason and stops the assistant.',
   input: z.object({
     lead_id: z.uuid(),
     reason: z.string().trim().min(1).max(500),

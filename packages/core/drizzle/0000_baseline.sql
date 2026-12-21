@@ -124,6 +124,10 @@ CREATE TABLE "assistant_configs" (
 	"scheduling" text NOT NULL,
 	"offers" text NOT NULL,
 	"follow_up" text DEFAULT 'standard' NOT NULL,
+	"handoff_message_mode" text DEFAULT 'off' NOT NULL,
+	"handoff_message" text,
+	"opener" text DEFAULT 'assistant' NOT NULL,
+	"offer_scope" text DEFAULT 'inventory' NOT NULL,
 	"is_active" boolean DEFAULT false NOT NULL,
 	"created_by" jsonb NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
@@ -137,6 +141,10 @@ CREATE TABLE "assistant_configs" (
 	CONSTRAINT "assistant_configs_scheduling_check" CHECK ("assistant_configs"."scheduling" in ('same_day', 'next_day', 'planned')),
 	CONSTRAINT "assistant_configs_offers_check" CHECK ("assistant_configs"."offers" in ('one', 'three', 'five', 'full_day')),
 	CONSTRAINT "assistant_configs_follow_up_check" CHECK ("assistant_configs"."follow_up" in ('off', 'gentle', 'standard')),
+	CONSTRAINT "assistant_configs_handoff_message_mode_check" CHECK ("assistant_configs"."handoff_message_mode" in ('off', 'budget', 'always')),
+	CONSTRAINT "assistant_configs_opener_check" CHECK ("assistant_configs"."opener" in ('assistant', 'lead')),
+	CONSTRAINT "assistant_configs_offer_scope_check" CHECK ("assistant_configs"."offer_scope" in ('inventory', 'listing')),
+	CONSTRAINT "assistant_configs_handoff_message_check" CHECK ("assistant_configs"."handoff_message_mode" = 'off' or ("assistant_configs"."handoff_message" is not null and char_length("assistant_configs"."handoff_message") between 1 and 500)),
 	CONSTRAINT "assistant_configs_version_check" CHECK ("assistant_configs"."version" >= 1),
 	CONSTRAINT "assistant_configs_required_fields_nonempty_check" CHECK (cardinality("assistant_configs"."required_fields") >= 1)
 );
@@ -335,6 +343,7 @@ CREATE TABLE "leads" (
 	"assistant_run_id" uuid,
 	"assistant_run_until" timestamp with time zone,
 	"reply_until" timestamp with time zone,
+	"context" text,
 	"consent" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"qualification" jsonb DEFAULT '{}'::jsonb NOT NULL,
 	"metadata" jsonb DEFAULT '{}'::jsonb NOT NULL,
@@ -342,7 +351,7 @@ CREATE TABLE "leads" (
 	"ref_id" text,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "leads_stage_check" CHECK ("leads"."stage" in ('new', 'contacted', 'appointment', 'trash')),
+	CONSTRAINT "leads_stage_check" CHECK ("leads"."stage" in ('new', 'contacted', 'appointment', 'trash', 'discarded')),
 	CONSTRAINT "leads_assistant_state_check" CHECK ("leads"."assistant_state" in ('active', 'paused', 'handoff', 'opted_out')),
 	CONSTRAINT "leads_ref_pair_check" CHECK (("leads"."ref_source" is null) = ("leads"."ref_id" is null))
 );
@@ -390,31 +399,6 @@ CREATE TABLE "messages" (
 );
 --> statement-breakpoint
 ALTER TABLE "messages" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
-CREATE TABLE "model_calls" (
-	"id" uuid PRIMARY KEY NOT NULL,
-	"account_id" uuid NOT NULL,
-	"lead_id" uuid,
-	"purpose" text NOT NULL,
-	"model" text NOT NULL,
-	"slot" text DEFAULT 'chat' NOT NULL,
-	"provider" text DEFAULT 'openai' NOT NULL,
-	"prompt_version" text NOT NULL,
-	"input_tokens" integer NOT NULL,
-	"output_tokens" integer NOT NULL,
-	"cache_read_tokens" integer DEFAULT 0 NOT NULL,
-	"cache_write_tokens" integer DEFAULT 0 NOT NULL,
-	"reasoning_tokens" integer DEFAULT 0 NOT NULL,
-	"latency_ms" integer NOT NULL,
-	"outcome" text NOT NULL,
-	"error" text,
-	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
-	CONSTRAINT "model_calls_slot_check" CHECK ("model_calls"."slot" in ('chat', 'images', 'audio', 'transcripts')),
-	CONSTRAINT "model_calls_provider_check" CHECK ("model_calls"."provider" in ('openai', 'anthropic', 'openai_compatible')),
-	CONSTRAINT "model_calls_outcome_check" CHECK ("model_calls"."outcome" in ('ok', 'error')),
-	CONSTRAINT "model_calls_error_check" CHECK ("model_calls"."error" is null or length("model_calls"."error") <= 500)
-);
---> statement-breakpoint
-ALTER TABLE "model_calls" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "model_slots" (
 	"account_id" uuid NOT NULL,
 	"slot" text NOT NULL,
@@ -580,6 +564,16 @@ CREATE TABLE "property_specs" (
 );
 --> statement-breakpoint
 ALTER TABLE "property_specs" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "token_usage" (
+	"account_id" uuid NOT NULL,
+	"day" date NOT NULL,
+	"input_tokens" bigint NOT NULL,
+	"output_tokens" bigint NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "token_usage_account_id_day_pk" PRIMARY KEY("account_id","day")
+);
+--> statement-breakpoint
+ALTER TABLE "token_usage" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "webhook_subscriptions" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"account_id" uuid NOT NULL,
@@ -626,8 +620,6 @@ ALTER TABLE "leads" ADD CONSTRAINT "leads_account_id_accounts_id_fk" FOREIGN KEY
 ALTER TABLE "mcp_servers" ADD CONSTRAINT "mcp_servers_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "messages" ADD CONSTRAINT "messages_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "messages" ADD CONSTRAINT "messages_conversation_id_conversations_id_fk" FOREIGN KEY ("conversation_id") REFERENCES "public"."conversations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "model_calls" ADD CONSTRAINT "model_calls_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "model_calls" ADD CONSTRAINT "model_calls_lead_id_leads_id_fk" FOREIGN KEY ("lead_id") REFERENCES "public"."leads"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "model_slots" ADD CONSTRAINT "model_slots_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "model_slots" ADD CONSTRAINT "model_slots_secret_id_account_secrets_id_fk" FOREIGN KEY ("secret_id") REFERENCES "public"."account_secrets"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "outbox" ADD CONSTRAINT "outbox_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
@@ -642,6 +634,7 @@ ALTER TABLE "property_operations" ADD CONSTRAINT "property_operations_account_id
 ALTER TABLE "property_operations" ADD CONSTRAINT "property_operations_property_id_properties_id_fk" FOREIGN KEY ("property_id") REFERENCES "public"."properties"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "property_specs" ADD CONSTRAINT "property_specs_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "property_specs" ADD CONSTRAINT "property_specs_property_id_properties_id_fk" FOREIGN KEY ("property_id") REFERENCES "public"."properties"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "token_usage" ADD CONSTRAINT "token_usage_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "webhook_subscriptions" ADD CONSTRAINT "webhook_subscriptions_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "assistant_configs_account_active_idx" ON "assistant_configs" USING btree ("account_id","is_active");--> statement-breakpoint
 CREATE INDEX "conversation_memories_account_conversation_idx" ON "conversation_memories" USING btree ("account_id","conversation_id");--> statement-breakpoint
@@ -656,7 +649,6 @@ CREATE INDEX "leads_account_updated_id_idx" ON "leads" USING btree ("account_id"
 CREATE INDEX "leads_name_trgm_idx" ON "leads" USING gin ("name" gin_trgm_ops);--> statement-breakpoint
 CREATE INDEX "messages_conversation_created_idx" ON "messages" USING btree ("conversation_id","created_at");--> statement-breakpoint
 CREATE INDEX "messages_body_trgm_idx" ON "messages" USING gin ("body" gin_trgm_ops);--> statement-breakpoint
-CREATE INDEX "model_calls_account_id_created_at_idx" ON "model_calls" USING btree ("account_id","created_at");--> statement-breakpoint
 CREATE INDEX "outbox_status_available_at_idx" ON "outbox" USING btree ("status","available_at");--> statement-breakpoint
 CREATE INDEX "outbox_lane_idx" ON "outbox" USING btree ("account_id","lane") WHERE "outbox"."lane" is not null;--> statement-breakpoint
 CREATE INDEX "projects_account_id_idx" ON "projects" USING btree ("account_id");--> statement-breakpoint
@@ -682,11 +674,11 @@ CREATE POLICY "tenant_isolation" ON "lead_inquiries" AS PERMISSIVE FOR ALL TO "t
 CREATE POLICY "tenant_isolation" ON "leads" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "mcp_servers" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "messages" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
-CREATE POLICY "tenant_isolation" ON "model_calls" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "model_slots" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "projects" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "properties" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "property_charges" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "property_operations" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "property_specs" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "token_usage" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "webhook_subscriptions" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);

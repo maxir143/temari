@@ -37,7 +37,7 @@ const MAX_IDEMPOTENCY_KEY = 200;
 const INPUT_REASONS = [
   'webhook_limit', 'event_type_invalid', 'url_blocked', 'already_configured', 'mcp_server_limit',
   'too soon', 'outside availability', 'slot taken', 'lead already has an appointment',
-  'lead is trashed', 'lead not found',
+  'lead is trashed', 'lead is discarded', 'lead not found',
 ] as const;
 
 type RequestAuth =

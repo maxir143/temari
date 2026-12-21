@@ -7,6 +7,7 @@ export const stageLabels: Record<Stage, string> = {
   contacted: 'Contactado',
   appointment: 'Cita',
   trash: 'Descartado',
+  discarded: 'Descartado por el asistente',
 };
 
 export const assistantLabels: Record<AssistantState, string> = {

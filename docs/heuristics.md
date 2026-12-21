@@ -33,7 +33,7 @@ These rules are for problems that kept recurring in nolab-marketplace, nolab-lam
 - **Guardrails are code, not prompt text** — prompts drift. A deterministic policy layer does not.
 - **Narrow the tool schema, not the prompt** — closed vocabularies in schemas stopped invented values in the marketplace agent.
 - **Eval before you ship any prompt or model change** — axia's model and prompt churn (`TEMP DIAGNOSTIC`, prompt-v11 hardcoded) needed evals and baseline snapshots to stop regressions.
-- **Log every model call with tokens, latency and the prompt version** — when usage or quality moves, this is the only way to know why. Cost is derived from tokens outside this DB until a rate table exists.
+- **Track tokens per account per day, and trace calls optionally with Langfuse** — daily totals show cost headroom for limits; opt-in traces add model, latency and prompt version without storing prompts or replies in the DB.
 - **Handoff beats hallucination** — a lead who gets a wrong price is worse than a lead who waits 10 minutes for a human.
 - **Opt-out wins over everything** — it is legal exposure in both markets and a WhatsApp number-quality risk.
 

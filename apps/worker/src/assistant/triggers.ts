@@ -319,6 +319,15 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     const run = await resolveRun(accountId, lead_id, firstContactGuard(lead_id, first_contact));
     if (run.kind !== 'ok') return;
 
+    // Pin the session before reading opener so the active version that would
+    // govern the run decides it; an existing pin stays untouched.
+    await executeCommand(db, 'conversation.ensure', { lead_id }, {
+      accountId,
+      actor: { type: 'system', id: 'worker' },
+      correlationId: envelope.id,
+    }, handlers);
+    if ((await loadConversationConfig(db, accountId, lead_id)).knobs.opener === 'lead') return;
+
     const current = now();
     if (await deferIfQuiet(accountId, envelope, lead_id, 'first_contact', 0, first_contact === undefined ? {} : { first_contact }, run.timezone, current)) return;
 
@@ -347,7 +356,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
       if (activity_id === undefined) return;
       const context = await loadAssistantContext(db, accountId, lead_id);
       if (!context) return;
-      if (context.lead.assistantState === 'opted_out' || context.lead.stage === 'trash') return;
+      if (context.lead.assistantState === 'opted_out' || context.lead.stage === 'trash' || context.lead.stage === 'discarded') return;
       if (await deferIfQuiet(accountId, envelope, lead_id, purpose, step, { activity_id }, context.timezone, current)) return;
       // The status re-check and the send share one transaction: the row lock
       // makes a concurrent appointment.cancel commit before the check or after
@@ -388,7 +397,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
         const turn = await loadAssistantTurn(db, accountId, lead_id);
         if (!turn) return;
         if (await deferIfQuiet(accountId, envelope, lead_id, purpose, step, { silence_from: silenceFrom.toISOString(), after_message_id }, turn.context.timezone, current)) return;
-        if (turn.context.lead.assistantState !== 'active' || turn.context.lead.stage === 'trash' || turn.newestMessageId !== after_message_id) return;
+        if (turn.context.lead.assistantState !== 'active' || turn.context.lead.stage === 'trash' || turn.context.lead.stage === 'discarded' || turn.newestMessageId !== after_message_id) return;
         // shortcut: the final handoff runs without the lease; a lead writing in the same second may still be handed off, move it under runAssistant if pilots show it.
         await executeCommand(db, 'lead.handoff', {
           lead_id,

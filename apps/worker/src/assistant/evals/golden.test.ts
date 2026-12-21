@@ -80,6 +80,7 @@ async function seed(golden: GoldenCase): Promise<Seed> {
     accountId,
     name: LEAD_NAME[golden.locale],
     assistantState: golden.assistantState ?? 'active',
+    context: golden.hostContext ?? null,
   });
   await db.insert(schema.leadContacts).values({
     id: newId(), accountId, leadId, kind: 'email', value: leadEmail, isPrimary: true,
@@ -409,7 +410,7 @@ async function checkCase(
     expect(replies.some((body) => regex.test(body))).toBe(false);
   }
 
-  if (expectations.qualification || expectations.finalState) {
+  if (expectations.qualification || expectations.finalState || expectations.stage) {
     const lead = (await seedData.db.select().from(schema.leads))
       .find((row) => row.id === seedData.leadId);
     if (expectations.qualification) {
@@ -417,6 +418,7 @@ async function checkCase(
         expectations.qualification);
     }
     if (expectations.finalState) expect(lead?.assistantState).toBe(expectations.finalState);
+    if (expectations.stage) expect(lead?.stage).toBe(expectations.stage);
   }
 
   const appointments = (await seedData.db.select().from(schema.activities))
@@ -461,10 +463,9 @@ async function checkCase(
       .not.toContainEqual(expect.stringMatching(/^unbacked claim/));
   }
 
-  const calls = (await seedData.db.select().from(schema.modelCalls))
-    .filter((call) => call.leadId === seedData.leadId);
-  if (expectations.modelCalled === true) expect(calls.length).toBeGreaterThan(0);
-  if (expectations.modelCalled === false) expect(calls).toEqual([]);
+  const usage = await seedData.db.select().from(schema.tokenUsage);
+  if (expectations.modelCalled === true) expect(usage.length).toBeGreaterThan(0);
+  if (expectations.modelCalled === false) expect(usage).toEqual([]);
 }
 
 describe('golden conversations (mock)', () => {

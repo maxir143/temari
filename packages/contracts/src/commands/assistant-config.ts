@@ -15,6 +15,9 @@ export type HandoffTrigger = z.infer<typeof HandoffTrigger>;
 export const PacePreset = z.enum(['compact', 'standard', 'extended']);
 export type PacePreset = z.infer<typeof PacePreset>;
 
+export const HandoffMessageMode = z.enum(['off', 'budget', 'always']);
+export type HandoffMessageMode = z.infer<typeof HandoffMessageMode>;
+
 export const SchedulingPreset = z.enum(['same_day', 'next_day', 'planned']);
 export type SchedulingPreset = z.infer<typeof SchedulingPreset>;
 
@@ -23,6 +26,12 @@ export type OffersMode = z.infer<typeof OffersMode>;
 
 export const FollowUpPreset = z.enum(['off', 'gentle', 'standard']);
 export type FollowUpPreset = z.infer<typeof FollowUpPreset>;
+
+export const Opener = z.enum(['assistant', 'lead']);
+export type Opener = z.infer<typeof Opener>;
+
+export const OfferScope = z.enum(['inventory', 'listing']);
+export type OfferScope = z.infer<typeof OfferScope>;
 
 /** Field schemas shared by the full knob set and the overwrite patch. */
 const knobFields = {
@@ -36,6 +45,10 @@ const knobFields = {
   scheduling: SchedulingPreset,
   offers: OffersMode,
   follow_up: FollowUpPreset,
+  handoff_message_mode: HandoffMessageMode,
+  handoff_message: z.string().trim().min(1).max(500).nullable(),
+  opener: Opener,
+  offer_scope: OfferScope,
 };
 
 /** The closed knob set. `tone: null` means "from the account country": MX warm, ES neutral. */
@@ -48,6 +61,18 @@ export const AssistantKnobs = z.object({
   scheduling: knobFields.scheduling.default('same_day'),
   offers: knobFields.offers.default('three'),
   follow_up: knobFields.follow_up.default('standard'),
+  handoff_message_mode: knobFields.handoff_message_mode.default('off'),
+  handoff_message: knobFields.handoff_message.default(null),
+  opener: knobFields.opener.default('assistant'),
+  offer_scope: knobFields.offer_scope.default('inventory'),
+}).superRefine((knobs, ctx) => {
+  if (knobs.handoff_message_mode !== 'off' && knobs.handoff_message === null) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'handoff_message is required when handoff_message_mode is not off',
+      path: ['handoff_message'],
+    });
+  }
 });
 export type AssistantKnobs = z.infer<typeof AssistantKnobs>;
 
@@ -69,9 +94,9 @@ export const QUIET_HOURS = { start: '21:00', end: '09:00' } as const;
  * numbers, so one change updates every consumer.
  */
 export const PACE_PRESETS = {
-  compact: { replies_24h: 5, context_messages: 12, max_steps: 4 },
-  standard: { replies_24h: 8, context_messages: 20, max_steps: 6 },
-  extended: { replies_24h: 15, context_messages: 40, max_steps: 8 },
+  compact: { replies_24h: 10, context_messages: 12, max_steps: 4 },
+  standard: { replies_24h: 20, context_messages: 20, max_steps: 6 },
+  extended: { replies_24h: 40, context_messages: 40, max_steps: 8 },
 } as const satisfies Record<PacePreset, { replies_24h: number; context_messages: number; max_steps: number }>;
 
 export const FOLLOW_UP_PRESETS = {

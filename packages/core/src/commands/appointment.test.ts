@@ -425,6 +425,16 @@ describe('activities and agent availability', () => {
       expect(await db.select().from(activities)).toEqual([]);
     });
 
+    it('refuses booking on a discarded lead for every actor', async () => {
+      await db.update(leads).set({ stage: 'discarded' }).where(eq(leads.id, leadId));
+      const input = { lead_id: leadId, starts_at: MX_MONDAY };
+      for (const actor of [apiKeyActor, userActor, assistantActor]) {
+        await expect(executeCommand(db, 'appointment.book', input, context(accountA, actor)))
+          .rejects.toMatchObject({ code: 'invalid_input', message: 'lead is discarded' });
+      }
+      expect(await db.select().from(activities)).toEqual([]);
+    });
+
     it('refuses a start in the past or less than 60 minutes away', async () => {
       for (const starts_at of [
         '2020-01-06T10:00:00-06:00',

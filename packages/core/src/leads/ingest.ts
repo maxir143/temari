@@ -192,6 +192,7 @@ export async function ingestLead(
       accountId,
       name: input.name ?? null,
       replyUntil: input.reply_until === undefined ? null : new Date(input.reply_until),
+      context: input.context ?? null,
       consent: input.consent ?? {},
       metadata,
       refSource: ref?.source ?? null,
@@ -263,9 +264,12 @@ export async function ingestLead(
     ref,
     account.leadRefPolicy,
   );
-  if (input.reply_until !== undefined) {
+  if (input.reply_until !== undefined || input.context !== undefined) {
     await tx.update(leads)
-      .set({ replyUntil: new Date(input.reply_until) })
+      .set({
+        ...(input.reply_until === undefined ? {} : { replyUntil: new Date(input.reply_until) }),
+        ...(input.context === undefined ? {} : { context: input.context }),
+      })
       .where(eq(leads.id, leadId));
   }
   if (ref && !externalRef) {

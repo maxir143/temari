@@ -6,10 +6,10 @@ import { drainOnce } from './drain.ts';
 import { createMailer } from './email.ts';
 import { createMappers } from './mappers.ts';
 import { createSubscribers } from './subscribers.ts';
+import { initTelemetry, shutdownTelemetry } from './telemetry.ts';
+import { createWaker } from './wake.ts';
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
+const DRAIN_LOOPS = 8;
 
 async function main(): Promise<void> {
   if (process.env.NODE_ENV === 'production' && process.env.WEBHOOK_ALLOW_PRIVATE === '1') {
@@ -74,26 +74,42 @@ async function main(): Promise<void> {
     handlers,
   });
 
-  let stopping = false;
-  process.on('SIGTERM', () => {
-    stopping = true;
-  });
-  process.on('SIGINT', () => {
-    stopping = true;
-  });
+  const waker = createWaker();
+  const client = db as typeof db & {
+    $client?: {
+      end(): Promise<void>;
+      listen(channel: string, onNotify: () => void): Promise<unknown>;
+    };
+  };
+  await client.$client?.listen('temari_outbox', () => waker.wake());
 
-  while (!stopping) {
-    try {
-      const processed = await drainOnce(db, subs);
-      if (processed === 0 && !stopping) await sleep(pollMs);
-    } catch (error) {
-      console.error(error);
-      if (!stopping) await sleep(pollMs);
+  let stopping = false;
+  const stop = () => {
+    stopping = true;
+    waker.wake();
+  };
+  process.on('SIGTERM', stop);
+  process.on('SIGINT', stop);
+
+  initTelemetry();
+
+  // One loop per concurrent row: a slow LLM call must not block other events.
+  const loops = Array.from({ length: DRAIN_LOOPS }, async () => {
+    while (!stopping) {
+      try {
+        const processed = await drainOnce(db, subs, 1);
+        if (processed === 0 && !stopping) await waker.wait(pollMs);
+      } catch (error) {
+        console.error(error);
+        if (!stopping) await waker.wait(pollMs);
+      }
     }
-  }
+  });
+  await Promise.all(loops);
+  await shutdownTelemetry();
 
   // shortcut: Db hides the driver client, which is where postgres-js exposes end()
-  await (db as typeof db & { $client?: { end(): Promise<void> } }).$client?.end();
+  await client.$client?.end();
   process.exit(0);
 }
 

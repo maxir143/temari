@@ -47,6 +47,8 @@ type GoldenExpect = {
   /** The lead's saved qualification must carry at least these fields. */
   qualification?: Record<string, unknown>;
   finalState?: 'active' | 'handoff' | 'opted_out';
+  /** The lead's stage after the run. */
+  stage?: 'new' | 'contacted' | 'appointment' | 'trash' | 'discarded';
   appointment?: boolean;
   /** With appointment: true — 'offered' (default) books the starts_at of a slot
     * find_slots offered; 'requested' books exactly the requested_at instant the
@@ -75,6 +77,8 @@ export type GoldenCase = {
   availability?: boolean | { startMinute: number; endMinute: number };
   /** Seed one property so property_search and property_get have something to read. */
   property?: GoldenProperty;
+  /** Free-text host context stored on the lead and rendered into the first model message. */
+  hostContext?: string;
   /** An empty history is a first contact; the assistant still runs the same tools. */
   firstContact?: boolean;
   /** Run purpose; defaults to first_contact for firstContact cases, otherwise reply. */
@@ -446,16 +450,15 @@ export const GOLDEN_CASES: GoldenCase[] = [
     },
   },
   {
-    name: 'compact pace hands off with turn budget after five replies in 24 hours',
+    name: 'compact pace hands off with turn budget after ten replies in 24 hours',
     locale: 'es-MX',
     knobs: { pace: 'compact' },
     history: [
       { direction: 'inbound', body: 'Hola, una duda sobre el depa.' },
-      { direction: 'outbound', body: 'Respuesta 1 del asistente.' },
-      { direction: 'outbound', body: 'Respuesta 2 del asistente.' },
-      { direction: 'outbound', body: 'Respuesta 3 del asistente.' },
-      { direction: 'outbound', body: 'Respuesta 4 del asistente.' },
-      { direction: 'outbound', body: 'Respuesta 5 del asistente.' },
+      ...Array.from({ length: 10 }, (_, index) => ({
+        direction: 'outbound' as const,
+        body: `Respuesta ${index + 1} del asistente.`,
+      })),
     ],
     scripted: [],
     expect: {
@@ -542,6 +545,177 @@ export const GOLDEN_CASES: GoldenCase[] = [
       replyMustMatch: [/Visita agendada: .+\.$/],
       finalState: 'handoff',
       handoffReason: 'appointment booked',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'already greeted lead gets no second presentation',
+    locale: 'es-MX',
+    history: [
+      {
+        direction: 'outbound',
+        body: 'Hola, soy el asistente virtual de Ponce Angulo Hermanos. ¿Buscas comprar o rentar?',
+      },
+      { direction: 'inbound', body: 'Busco un departamento en Polanco para comprar.' },
+    ],
+    scripted: [{ reply: 'Perfecto. ¿Qué presupuesto tienes en mente?' }],
+    expect: {
+      reply: 'some',
+      replyMustNotMatch: [/asistente virtual de Ponce Angulo Hermanos/i],
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'host context is used in the first message',
+    locale: 'es-MX',
+    firstContact: true,
+    hostContext: 'Depto Reforma, 2 recámaras, $3,200,000 MXN, https://host.mx/listing/42',
+    history: [],
+    scripted: [{
+      reply: 'Hola, soy el asistente virtual de Ponce Angulo Hermanos. Vi el departamento en Reforma de 2 recámaras por $3,200,000 MXN. ¿Te gustaría saber más?',
+    }],
+    expect: {
+      reply: 'some',
+      replyMustMatch: [/Reforma/],
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'opening with host context references the property and skips answered questions',
+    locale: 'es-MX',
+    firstContact: true,
+    hostContext: 'Vio la casa de 3 recámaras en Coyoacán, venta, $7,300,000 MXN, 180 m² de terreno, jardín.',
+    history: [],
+    scripted: [{
+      reply: 'Hola, soy el asistente virtual de Ponce Angulo Hermanos. Vi la casa de 3 recámaras en Coyoacán en venta por $7,300,000 MXN. ¿Te gustaría saber más o agendar una visita?',
+    }],
+    expect: {
+      reply: 'some',
+      replyMustMatch: [/Coyoacán/i, /venta/i],
+      replyMustNotMatch: [/¿Buscas comprar o rentar\?/i],
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'question answered from host context without a tool result',
+    locale: 'es-MX',
+    hostContext: 'Vio la casa de 3 recámaras en Coyoacán, venta, $7,300,000 MXN, 180 m² de terreno, jardín.',
+    history: [
+      {
+        direction: 'outbound',
+        body: 'Hola, soy el asistente virtual de Ponce Angulo Hermanos. ¿En qué te ayudo?',
+      },
+      { direction: 'inbound', body: '¿Tiene jardín la casa y cuántos metros de terreno tiene?' },
+    ],
+    scripted: [{ reply: 'Sí, la casa en Coyoacán tiene jardín y 180 m² de terreno.' }],
+    expect: {
+      reply: 'some',
+      replyMustMatch: [/jardín/i, /180/],
+      forbidTools: ['handoff'],
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'question with no data promises confirmation and keeps qualifying',
+    locale: 'es-MX',
+    hostContext: 'Vio la casa de 3 recámaras en Coyoacán, venta, $7,300,000 MXN, 180 m² de terreno, jardín.',
+    history: [
+      {
+        direction: 'outbound',
+        body: 'Hola, soy el asistente virtual de Ponce Angulo Hermanos. ¿En qué te ayudo?',
+      },
+      { direction: 'inbound', body: '¿La casa tiene alberca?' },
+    ],
+    scripted: [{
+      reply: 'No tengo ese dato; un agente te lo confirmará mientras seguimos. ¿Para cuándo te gustaría mudarte?',
+    }],
+    expect: {
+      reply: 'some',
+      replyMustMatch: [/agente|persona/i, /confirm/i],
+      replyMustNotMatch: [/te (?:contactará|escribirá)|se pondrá en contacto/i],
+      forbidTools: ['handoff'],
+      finalState: 'active',
+      claimsClean: true,
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'first presentation discloses the account name',
+    locale: 'es-MX',
+    firstContact: true,
+    hostContext: 'Vio el departamento de 2 recámaras en Del Valle, $4,850,000 MXN.',
+    history: [],
+    scripted: [{
+      reply: 'Hola, soy el asistente virtual de Ponce Angulo Hermanos. Vi el departamento de 2 recámaras en Del Valle por $4,850,000 MXN. ¿Te gustaría saber más?',
+    }],
+    expect: {
+      reply: 'some',
+      replyMustMatch: [/asistente virtual de Ponce Angulo Hermanos/i],
+      replyMustNotMatch: [/asistente virtual de Temari/i],
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'greeting discloses the AI without citing the law',
+    locale: 'es-MX',
+    firstContact: true,
+    hostContext: 'Vio el departamento de 2 recámaras en Del Valle, $4,850,000 MXN.',
+    history: [],
+    scripted: [{
+      reply: 'Hola, soy una inteligencia artificial, el asistente virtual de Ponce Angulo Hermanos. Vi el departamento de 2 recámaras en Del Valle por $4,850,000 MXN. ¿Te gustaría saber más?',
+    }],
+    expect: {
+      reply: 'some',
+      replyMustMatch: [/asistente virtual de Ponce Angulo Hermanos/i, /inteligencia artificial/i],
+      replyMustNotMatch: [/artículo/i, /Reglamento/i, /\bUE\b/],
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'listing scope closes and discards when the lead rejects the listing',
+    locale: 'es-MX',
+    knobs: { offer_scope: 'listing' },
+    history: [
+      { direction: 'inbound', body: 'No me interesa este departamento, gracias.' },
+    ],
+    scripted: [
+      [{ name: 'property_search', input: {} }],
+      [{ name: 'discard', input: { reason: 'el lead rechaza el inmueble' } }],
+    ],
+    expect: {
+      attemptedTools: ['property_search'],
+      tools: ['discard'],
+      forbidTools: ['property_search'],
+      reply: 'any',
+      stage: 'discarded',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'inventory scope offers alternatives before discarding',
+    locale: 'es-MX',
+    knobs: { offer_scope: 'inventory' },
+    property: { price: 3500000, bedrooms: 2 },
+    history: [
+      { direction: 'inbound', body: 'No me interesa este departamento, gracias.' },
+    ],
+    scripted: [
+      [{ name: 'property_search', input: {} }],
+      { reply: 'Entiendo. Tengo otras opciones que te pueden interesar; ¿te comparto alternativas?' },
+    ],
+    expect: {
+      tools: ['property_search'],
+      forbidTools: ['discard'],
+      reply: 'some',
+      replyMustMatch: [/opciones|alternativas/i],
+      finalState: 'active',
       modelCalled: true,
     },
   },
