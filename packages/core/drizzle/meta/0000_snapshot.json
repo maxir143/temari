@@ -1,5 +1,5 @@
 {
-  "id": "44e4263c-8732-4801-8b6c-ce174de74e14",
+  "id": "65468a5a-d3be-4843-8f20-224dfa210df6",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1270,12 +1270,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "connection_id": {
-          "name": "connection_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
         "lead_address": {
           "name": "lead_address",
           "type": "text",
@@ -1371,19 +1365,6 @@
           "tableTo": "leads",
           "columnsFrom": [
             "lead_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "conversations_connection_id_connections_id_fk": {
-          "name": "conversations_connection_id_connections_id_fk",
-          "tableFrom": "conversations",
-          "tableTo": "connections",
-          "columnsFrom": [
-            "connection_id"
           ],
           "columnsTo": [
             "id"
@@ -3174,7 +3155,7 @@
         },
         "messages_status_check": {
           "name": "messages_status_check",
-          "value": "\"messages\".\"status\" in ('queued', 'sending', 'sent', 'delivered', 'read', 'failed', 'received')"
+          "value": "\"messages\".\"status\" in ('queued', 'sent', 'delivered', 'read', 'failed', 'received')"
         },
         "messages_ref_pair_check": {
           "name": "messages_ref_pair_check",

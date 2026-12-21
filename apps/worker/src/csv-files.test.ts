@@ -1,8 +1,7 @@
 import { executeCommand, type CommandContext, type Db } from '@temari/core';
 import { createTestDb, schema } from '@temari/core/testing';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { drainOnce } from './drain.ts';
-import { createMappers } from './mappers.ts';
 import { createSubscribers } from './subscribers.ts';
 
 const accountId = '018f0000-0000-7000-8000-00000000000a';
@@ -37,7 +36,7 @@ const ctx: CommandContext = {
 };
 
 async function drain(db: Db): Promise<void> {
-  const subs = createSubscribers({ db, mailer: { send: vi.fn() }, mappers: createMappers() });
+  const subs = createSubscribers({ db });
   for (let pass = 0; pass < 10; pass += 1) {
     if (await drainOnce(db, subs) === 0) break;
   }

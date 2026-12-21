@@ -1,18 +1,10 @@
 import { EventEnvelope, type EventEnvelope as Envelope } from '@temari/contracts';
-import { newId, type Db } from '@temari/core';
-import { createTestDb, schema } from '@temari/core/testing';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Mailer, Mail } from './email.ts';
+import { newId } from '@temari/core';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createLaneSubscribers } from './lanes.ts';
 
 const accountId = '018f0000-0000-7000-8000-00000000000a';
-const otherAccount = '018f0000-0000-7000-8000-00000000000b';
-const emails = {
-  account: 'juana94@corpfolder.com',
-  other: 'mariano23@hotmail.com',
-};
 const probeAt = '2026-12-04T00:15:00.000Z';
-const rawError = 'Bearer secret123 provider said webhook delivery failed with status 503';
 
 function envelope(type: string, lane: string, source = accountId): Envelope {
   return EventEnvelope.parse({
@@ -23,99 +15,47 @@ function envelope(type: string, lane: string, source = accountId): Envelope {
     subject: `lane/${lane}`,
     time: '2026-12-04T00:00:00.000Z',
     data: type === 'temari.lane.opened.v1'
-      ? { lane, opened_at: '2026-12-04T00:00:00.000Z', probe_at: probeAt, last_error: rawError }
+      ? { lane, opened_at: '2026-12-04T00:00:00.000Z', probe_at: probeAt }
       : { lane, closed_by: 'resume' },
     temariactor: { type: 'system', id: 'outbox_lanes' },
     temaricorrelation: 'cmd_test',
   });
 }
 
-describe('lane alerts', () => {
-  let db: Db;
-  let mails: Mail[];
-  let mailer: Mailer;
+describe('lane subscribers', () => {
+  afterEach(() => vi.restoreAllMocks());
 
-  beforeEach(async () => {
-    vi.restoreAllMocks();
-    db = await createTestDb();
-    await db.insert(schema.accounts).values([
-      {
-        id: accountId, email: emails.account, name: 'A',
-        country: 'MX', timezone: 'America/Mexico_City',
-      },
-      {
-        id: otherAccount, email: emails.other, name: 'B',
-        country: 'MX', timezone: 'America/Mexico_City',
-      },
-    ]);
-    mails = [];
-    mailer = { send: async (mail) => { mails.push(mail); } };
-  }, 30_000);
+  it('logs an opened lane as one JSON line with its account, lane and state', async () => {
+    const log = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
 
-  it('mails the account email once per opening, without vendor error text', async () => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const opened = envelope('temari.lane.opened.v1', 'send:conn-1');
-    const subs = createLaneSubscribers({ db, mailer });
+    await createLaneSubscribers()['temari.lane.opened.v1']?.[0]!(
+      envelope('temari.lane.opened.v1', 'webhook:conn-1'),
+    );
 
-    await subs['temari.lane.opened.v1']?.[0]!(opened);
-
-    expect(mails.map((mail) => mail.to)).toEqual([emails.account]);
-    expect(mails[0]).toMatchObject({ subject: 'Algunos eventos están en pausa' });
-    expect(mails.map((mail) => mail.idempotencyKey)).toEqual([
-      `${opened.id}:${emails.account}`,
-    ]);
-    for (const mail of mails) {
-      expect(mail.text).toContain('envío');
-      expect(mail.text).toContain(probeAt);
-      expect(mail.text).toContain('No se pierde ningún dato');
-      expect(mail.text).toContain('revisar la conversación');
-      expect(mail.text).not.toContain('panel');
-      expect(mail.text).not.toContain(rawError);
-      expect(mail.text).not.toContain('Bearer');
-      expect(mail.text).not.toContain('503');
-    }
-    expect(log).toHaveBeenCalledWith(JSON.stringify({
+    expect(log).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
+      level: 'info',
       event: 'temari.lane.opened.v1',
       account_id: accountId,
-      lane: 'send:conn-1',
+      lane: 'webhook:conn-1',
       state: 'open',
-    }));
+    });
   });
 
-  it.each([
-    ['ingest:conn-2', 'ingesta'],
-    ['webhook:sub-3', 'webhook'],
-  ])('names the %s lane kind as %s in Spanish', async (lane, label) => {
-    await createLaneSubscribers({ db, mailer })['temari.lane.opened.v1']?.[0]!(
-      envelope('temari.lane.opened.v1', lane),
+  it('logs a closed lane as one JSON line', async () => {
+    const log = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+
+    await createLaneSubscribers()['temari.lane.closed.v1']?.[0]!(
+      envelope('temari.lane.closed.v1', 'ingest:conn-2'),
     );
-    expect(mails.map((mail) => mail.text)).toEqual([
-      expect.stringContaining(label),
-    ]);
-  });
 
-  it('logs a closed lane without emailing anyone', async () => {
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const closed = envelope('temari.lane.closed.v1', 'send:conn-1');
-
-    await createLaneSubscribers({ db, mailer })['temari.lane.closed.v1']?.[0]!(closed);
-
-    expect(mails).toEqual([]);
-    expect(log).toHaveBeenCalledWith(JSON.stringify({
+    expect(log).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
+      level: 'info',
       event: 'temari.lane.closed.v1',
       account_id: accountId,
-      lane: 'send:conn-1',
+      lane: 'ingest:conn-2',
       state: 'closed',
-    }));
-  });
-
-  it('ignores a lane event with no account', async () => {
-    await createLaneSubscribers({ db, mailer })['temari.lane.opened.v1']?.[0]!(
-      EventEnvelope.parse({
-        ...envelope('temari.lane.opened.v1', 'send:conn-1'),
-        source: 'temari/system',
-      }),
-    );
-    expect(mails).toEqual([]);
+    });
   });
 });

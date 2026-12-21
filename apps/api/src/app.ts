@@ -12,6 +12,7 @@ import {
   type Db,
   type Handler,
 } from '@temari/core';
+import { log, meter } from '@temari/core/telemetry';
 import type { Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { HTTPException } from 'hono/http-exception';
@@ -33,6 +34,12 @@ export type CreateAppOptions = {
   handlers?: Partial<Record<CommandName, Handler>>;
 };
 
+declare module 'hono' {
+  interface ContextVariableMap {
+    correlationId: string;
+  }
+}
+
 const MAX_IDEMPOTENCY_KEY = 200;
 const INPUT_REASONS = [
   'webhook_limit', 'event_type_invalid', 'url_blocked', 'already_configured', 'mcp_server_limit',
@@ -52,6 +59,28 @@ export function createApp({ db, operatorKey, handlers }: CreateAppOptions) {
         return c.json({ error: 'invalid_input', issues: result.error.issues }, 400);
       }
     },
+  });
+
+  app.use('*', async (c, next) => {
+    if (c.req.path === '/health') return next();
+    const started = performance.now();
+    const correlationId = c.req.header('x-request-id') ?? newId();
+    c.set('correlationId', correlationId);
+    await next();
+    const durationMs = performance.now() - started;
+    const method = c.req.method;
+    const route = c.req.routePath || c.req.path;
+    const status = c.res.status;
+    log('info', 'http.request', {
+      method,
+      route,
+      status,
+      duration_ms: Math.round(durationMs),
+      correlation_id: correlationId,
+    });
+    const currentMeter = meter();
+    currentMeter.createCounter('temari.http.requests').add(1, { method, route, status });
+    currentMeter.createHistogram('temari.http.duration').record(durationMs, { method, route, status });
   });
 
   // Bound JSON buffering before zod parses it. CSV imports need a larger ceiling.
@@ -127,18 +156,19 @@ export function createApp({ db, operatorKey, handlers }: CreateAppOptions) {
         accountId: authenticated.accountId,
         actor: authenticated.actor,
         scopes: authenticated.scopes,
-        correlationId: c.req.header('x-request-id') ?? newId(),
+        correlationId: c.get('correlationId'),
       },
       handlers,
     );
   });
 
   app.get('/health', async (c) => {
+    c.header('Cache-Control', 'no-store');
     try {
       await db.execute('select 1');
       return c.json({ ok: true }, 200);
     } catch {
-      console.error('health check failed');
+      log('error', 'health.check_failed');
       return c.json({ ok: false }, 503);
     }
   });
@@ -175,7 +205,7 @@ export function createApp({ db, operatorKey, handlers }: CreateAppOptions) {
     });
 
     app.openapi(route, async (c) => {
-      const correlationId = c.req.header('x-request-id') ?? newId();
+      const correlationId = c.get('correlationId');
       const idempotencyKey = c.req.header('Idempotency-Key');
       if (
         idempotencyKey !== undefined &&
@@ -229,7 +259,7 @@ export function createApp({ db, operatorKey, handlers }: CreateAppOptions) {
     });
 
     app.openapi(route, async (c) => {
-      const authenticated = await requestContext(c, c.req.header('x-request-id') ?? newId());
+      const authenticated = await requestContext(c, c.get('correlationId'));
       if (!authenticated.ok) {
         return c.json({ error: authenticated.error }, authenticated.status);
       }

@@ -9,6 +9,18 @@ Temari ships no TLS. A self-hoster puts their own reverse proxy (Caddy, Traefik,
 - The panel is an optional private dev helper: never expose it, never route a domain to `127.0.0.1:8080`, and never rely on it for auth. It has no authentication and its proxy injects `OPERATOR_KEY` server-side. Auth, sign-up and people management are the host's layer.
 - The panel container's nginx proxies `/v1` to `PANEL_API_UPSTREAM` with `OPERATOR_KEY` in `Authorization`; keep it on localhost/private network, never internet-facing.
 
+## Health checks
+
+- API `GET /health` and worker `GET /health` on `WORKER_HEALTH_PORT` return 200 when the DB answers and 503 when it does not; the worker also returns 503 while shutting down — a proxy or supervisor gets a usable status without internal error details.
+- Both health responses send `Cache-Control: no-store` — no proxy serves a stale status after a failure or recovery.
+
+## Telemetry
+
+- API and worker always write one JSON log line per event to stdout (`error` to stderr) — an operator gets structured logs without a collector.
+- OTLP export of logs, metrics and traces happens only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, and standard OpenTelemetry env vars such as `OTEL_EXPORTER_OTLP_HEADERS` apply — an unset endpoint exports nothing.
+- Metric names: `temari.http.requests`, `temari.http.duration`, `temari.outbox.processed`, `temari.lane.opened`, `temari.lane.closed` — alerts and dashboards bind to these names.
+- Langfuse tracing stays keyed on its own `LANGFUSE_*` env vars, independent of OTLP — either can be enabled without the other.
+
 ## Headless bootstrap
 
 1. Generate the operator key (`openssl rand -hex 32`) and set `OPERATOR_KEY` in the API environment. An unset value disables the operator surface.

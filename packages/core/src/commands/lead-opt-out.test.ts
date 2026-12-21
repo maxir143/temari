@@ -22,17 +22,16 @@ import { leadOptOutResolveHandler } from './lead-opt-out-resolve.ts';
 type OptOutResult = { output: { lead_id: string }; events: EmittedEvent[] };
 
 async function seedPending(db: Awaited<ReturnType<typeof freshDb>>, assistantState = 'active') {
-  const { leadId, connectionId } = await seedLead(db, { assistantState });
+  const { leadId } = await seedLead(db, { assistantState });
   await db.insert(conversations).values({
     id: newId(),
     accountId: accountA,
     leadId,
     channel: 'whatsapp',
-    connectionId,
     leadAddress: phone,
     optOutRequestedAt: new Date('2026-12-03T18:00:00.000Z'),
   });
-  return { leadId, connectionId };
+  return { leadId };
 }
 
 function optOut(db: Awaited<ReturnType<typeof freshDb>>, leadId: string, actor: Actor) {
@@ -85,18 +84,15 @@ describe('lead.opt_out', () => {
       accountId: accountA,
       leadId: other.leadId,
       channel: 'whatsapp',
-      connectionId: other.connectionId,
       leadAddress: '+525512345679',
     });
 
     const queuedWhatsapp = newId();
     const queuedSms = newId();
-    const sending = newId();
     const sent = newId();
     const otherQueued = newId();
     const seedRows: { id: string; conversationId: string; status: string }[] = [
       { id: queuedWhatsapp, conversationId: whatsappId, status: 'queued' },
-      { id: sending, conversationId: whatsappId, status: 'sending' },
       { id: sent, conversationId: whatsappId, status: 'sent' },
       { id: queuedSms, conversationId: otherConversationId, status: 'queued' },
       { id: otherQueued, conversationId: otherConversationId, status: 'queued' },
@@ -115,7 +111,6 @@ describe('lead.opt_out', () => {
     const byId = new Map(rows.map((row) => [row.id, row]));
     expect(byId.get(queuedWhatsapp)).toMatchObject({ status: 'failed', error: 'lead opted out' });
     expect(byId.get(queuedSms)).toMatchObject({ status: 'queued', error: null });
-    expect(byId.get(sending)).toMatchObject({ status: 'sending', error: null });
     expect(byId.get(sent)).toMatchObject({ status: 'sent', error: null });
     expect(byId.get(otherQueued)).toMatchObject({ status: 'queued', error: null });
   });

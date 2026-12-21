@@ -10,7 +10,6 @@ export type AssistantContact = { kind: string; value: string };
 export type AssistantConversation = {
   id: string;
   channel: string;
-  connectionId: string | null;
   leadAddress: string | null;
   lastInboundAt: Date | null;
   optOutRequestedAt: Date | null;
@@ -305,7 +304,6 @@ async function readContext(
     tx.select({
       id: conversations.id,
       channel: conversations.channel,
-      connectionId: conversations.connectionId,
       leadAddress: conversations.leadAddress,
       lastInboundAt: conversations.lastInboundAt,
       optOutRequestedAt: conversations.optOutRequestedAt,

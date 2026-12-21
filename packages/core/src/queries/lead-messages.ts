@@ -23,7 +23,6 @@ export const leadMessagesHandler: QueryHandler = async (tx, input, ctx) => {
     .select({
       id: conversations.id,
       channel: conversations.channel,
-      connectionId: conversations.connectionId,
       address: conversations.leadAddress,
       lastInboundAt: conversations.lastInboundAt,
     })
@@ -80,7 +79,6 @@ export const leadMessagesHandler: QueryHandler = async (tx, input, ctx) => {
     conversations: conversationRows.map((conversation) => ({
       id: conversation.id,
       channel: conversation.channel,
-      connection_id: conversation.connectionId,
       address: conversation.address,
       last_inbound_at: conversation.lastInboundAt?.toISOString() ?? null,
     })),

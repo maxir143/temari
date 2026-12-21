@@ -2,26 +2,23 @@
  * Recorridos del hito omnichannel (report-only): walks 8, 9 y 10 de
  * `plan/PLAN.md` § "Prove — omnichannel milestone walks".
  *
- * Walk 8 es UI pura (canal interno, regresión). Walk 9 inyecta un entrante de
- * whatsapp porque el receptor de webhooks del proveedor todavía no existe: se
- * crean la fila `connections` (source='whatsapp'), la fila `inbound_records` y
- * la fila `outbox` de `temari.inbound.received.v1` tal como las escribiría
- * `inbound.accept`. Desde ahí corre el worker real del compose:
- * mapper → `inbound.transform` → `inbound.load` → `message.receive` → asistente
- * → `message.reply` (queued) → lane `send:<connection_id>` → sender falso →
- * `message.delivery`. Walk 10 comprueba el filtro por canal y la búsqueda de
- * `lead.messages` (la bandeja no tiene buscador de hilo todavía: ver FAIL).
- * Walk 10 maneja ese buscador y el selector de canal por UI.
+ * Walk 8 es UI pura (canal interno, regresión). Walk 9 es el camino del host:
+ * `lead.ingest` y luego `message.receive` por API con canal whatsapp, ref,
+ * `lead_address` y `transport_ref`; el worker real del compose corre el asistente
+ * → `message.reply` (queued) → `temari.message.delivery_requested.v1` con la
+ * ruta capturada; el host reporta `message.delivery` y la fila pasa a sent. Walk
+ * 10 comprueba el filtro por canal y la búsqueda de `lead.messages` (la bandeja
+ * no tiene buscador de hilo todavía: ver FAIL). Walk 10 maneja ese buscador y el
+ * selector de canal por UI.
  *
  * Aserciones blandas (`check`): cada walk anota PASS/FAIL y siempre termina.
  *
  * Modelo: el compose e2e no tiene proveedor de modelo (no hay clave hospedada y
  * el slot es por cuenta). Para que el asistente real produzca una respuesta se
  * levanta un contenedor auxiliar en la red del compose que responde la única
- * llamada OpenAI-compatible (`model-stub.mjs`), igual que `MESSAGE_SENDERS_FAKE=1`
- * hace con los transportes. Los contenedores no alcanzan puertos del host en
- * esta máquina, así que el stub vive en la red del compose. Es preparación de
- * fixture, no una aserción rebajada.
+ * llamada OpenAI-compatible (`model-stub.mjs`). Los contenedores no alcanzan
+ * puertos del host en esta máquina, así que el stub vive en la red del compose.
+ * Es preparación de fixture, no una aserción rebajada.
  */
 import { afterAll, beforeAll, test } from 'bun:test';
 import {
@@ -132,14 +129,6 @@ async function waitForBody(
   return { ok: false, body };
 }
 
-async function accountId(view: Bun.WebView): Promise<string> {
-  const { status, body } = await api(view, '/v1/queries/account.me', {});
-  if (status !== 200) throw new Error(`account.me devolvió ${status}`);
-  const id = (body as { account?: { id?: string } }).account?.id;
-  if (typeof id !== 'string') throw new Error(`account.me sin id: ${JSON.stringify(body)}`);
-  return id;
-}
-
 /** Container IP on the compose network: containers cannot reach host ports here. */
 async function containerIp(name: string): Promise<string> {
   const ip = await sh([
@@ -213,65 +202,26 @@ async function bindStubModel(view: Bun.WebView, baseUrl: string): Promise<void> 
   }
 }
 
-/** Seeded `connections` row: `connection.create` still accepts api|csv only. */
-async function seedWhatsappConnection(account: string, label: string): Promise<string> {
-  const id = crypto.randomUUID();
-  await dbScalar(
-    `insert into connections (id, account_id, source, name, status)
-     values ('${id}', '${account}', 'whatsapp', '${escaped(label)}', 'active') returning id`,
-  );
-  return id;
-}
-
-type WhatsappInbound = { connectionId: string; inboundId: string; body: string };
-
-/**
- * Fixture of walks 9/10: the vendor webhook receiver does not exist yet, so the
- * record and its event are written exactly as `inbound.accept` writes them and
- * the worker takes it from there.
- */
-async function seedWhatsappInbound(input: {
-  account: string;
-  connectionId: string;
-  from: string;
-  body: string;
-}): Promise<WhatsappInbound> {
-  const inboundId = crypto.randomUUID();
-  const eventId = crypto.randomUUID();
-  const dedupKey = `e2e-wa-${crypto.randomUUID()}`;
-  const payload = {
-    from: input.from,
-    text: { body: input.body },
-    id: `wamid.e2e-${crypto.randomUUID().replaceAll('-', '')}`,
-    conversation_id: `wamid.thread-${crypto.randomUUID().slice(0, 8)}`,
-  };
-  const envelope = {
-    specversion: '1.0',
-    id: eventId,
-    type: 'temari.inbound.received.v1',
-    source: `temari/accounts/${input.account}`,
-    subject: `inbound_record/${inboundId}`,
-    time: new Date().toISOString(),
-    data: {
-      inbound_record_id: inboundId,
-      connection_id: input.connectionId,
-      source: 'whatsapp',
-    },
-    temariactor: { type: 'system', id: 'e2e_fixture' },
-    temaricorrelation: `cmd_e2e_fixture_${eventId}`,
-  };
-  await dbScalar(
-    `insert into inbound_records (id, account_id, connection_id, source, dedup_key, payload, status)
-     values ('${inboundId}', '${input.account}', '${input.connectionId}', 'whatsapp',
-             '${dedupKey}', '${escaped(JSON.stringify(payload))}'::jsonb, 'received') returning id`,
-  );
-  await dbScalar(
-    `insert into outbox (id, account_id, type, subject, envelope, status)
-     values ('${eventId}', '${input.account}', 'temari.inbound.received.v1',
-             'inbound_record/${inboundId}',
-             '${escaped(JSON.stringify(envelope))}'::jsonb, 'queued') returning id`,
-  );
-  return { connectionId: input.connectionId, inboundId, body: input.body };
+/** Inbound from the host: the host owns the transport and calls message.receive. */
+async function receiveWhatsapp(
+  view: Bun.WebView,
+  input: { leadId: string; address: string; body: string; transportRef: string },
+): Promise<{ messageId: string }> {
+  const { status, body } = await api(view, '/v1/commands/message.receive', {
+    lead_id: input.leadId,
+    body: input.body,
+    channel: 'whatsapp',
+    ref_source: 'host_whatsapp',
+    ref_id: `host-msg-${crypto.randomUUID()}`,
+    lead_address: input.address,
+    transport_ref: input.transportRef,
+  });
+  if (status !== 200) throw new Error(`message.receive devolvió ${status}: ${JSON.stringify(body)}`);
+  const messageId = (body as { message_id?: string }).message_id;
+  if (typeof messageId !== 'string') {
+    throw new Error(`message.receive sin id: ${JSON.stringify(body)}`);
+  }
+  return { messageId };
 }
 
 async function seedLead(
@@ -345,7 +295,6 @@ async function messageCounts(
 
 let view!: Bun.WebView;
 let stubName = '';
-let account = '';
 
 beforeAll(async () => {
   view = openView();
@@ -353,7 +302,6 @@ beforeAll(async () => {
   const stub = await startModelStub();
   stubName = stub.name;
   await step(view, 'omni-model', () => bindStubModel(view, stub.baseUrl));
-  account = await accountId(view);
 }, WALK_TIMEOUT);
 
 afterAll(() => {
@@ -412,14 +360,14 @@ test('walk 8 · canal interno: el lead escribe y el asistente responde en el cha
       `select coalesce(string_agg(channel, ','), '') from conversations where lead_id = '${leadId}'`,
     );
     const events = await dbScalar(
-      // El evento es `internal`: `markDone` borra `data` al procesarlo, así que un
-      // dispatch indebido no se ve por `lead_id`. La identidad sobrevive en el
-      // `subject` (message/<id>) de este lead, esté la fila en cola o ya procesada.
+      // El evento es público: `data` sobrevive al `markDone`, así que la respuesta se
+      // identifica por `message_id` en el `envelope`, no por el `subject`.
       `select count(*) from outbox o
-       where o.type = 'temari.message.outbound_requested.v1'
-         and exists (
-           select 1 from messages m join conversations c on c.id = m.conversation_id
-           where c.lead_id = '${leadId}' and o.subject = 'message/' || m.id::text
+       where o.type = 'temari.message.delivery_requested.v1'
+         and o.envelope->'data'->>'message_id' = (
+           select m.id::text from messages m join conversations c on c.id = m.conversation_id
+           where c.lead_id = '${leadId}' and m.direction = 'outbound'
+             and m.sent_by->>'type' = 'assistant'
          )`,
     );
     return { row, state, session, events };
@@ -428,13 +376,13 @@ test('walk 8 · canal interno: el lead escribe y el asistente responde en el cha
     `count=${db.row.value}`);
   check(walk, 'DB: la respuesta queda channel=internal status=queued', db.state === 'internal:queued', db.state);
   check(walk, 'DB: la conversación es internal', db.session === 'internal', db.session);
-  check(walk, 'DB: sin temari.message.outbound_requested.v1 en el canal interno',
-    db.events === '0', `count=${db.events}`);
+  check(walk, 'DB: exactamente un temari.message.delivery_requested.v1 para la respuesta',
+    db.events === '1', `count=${db.events}`);
 
   console.log(`walk8 summary: ${walk.failed === 0 ? 'all PASS' : `${walk.failed} FAIL`}`);
 }, WALK_TIMEOUT);
 
-test('walk 9 · whatsapp: entrante → un solo hilo → respuesta del asistente → entrega', async () => {
+test('walk 9 · whatsapp: entrante del host → un solo hilo → respuesta → entrega', async () => {
   const walk = notes('walk9');
 
   const lead = await step(view, 'walk9-seed', async () => {
@@ -443,14 +391,10 @@ test('walk 9 · whatsapp: entrante → un solo hilo → respuesta del asistente 
     const address = await dbScalar(
       `select value from lead_contacts where lead_id = '${leadId}' and kind = 'phone' limit 1`,
     );
-    const connectionId = await seedWhatsappConnection(account, 'E2E WhatsApp walk9');
-    const inbound = await seedWhatsappInbound({
-      account,
-      connectionId,
-      from: address,
-      body: `Hola, ¿sigue disponible el departamento de la colonia Roma? Ref ${runTag()}`,
-    });
-    return { leadId, name, address, inbound };
+    const body = `Hola, ¿sigue disponible el departamento de la colonia Roma? Ref ${runTag()}`;
+    const transportRef = `host-thread-${crypto.randomUUID().slice(0, 8)}`;
+    await receiveWhatsapp(view, { leadId, address, body, transportRef });
+    return { leadId, name, address, body, transportRef };
   });
 
   const conversation = await openLeadThread(view, lead.leadId, 'walk9');
@@ -459,28 +403,22 @@ test('walk 9 · whatsapp: entrante → un solo hilo → respuesta del asistente 
     const count = await waitForDb(
       `select count(*) from messages m join conversations c on c.id = m.conversation_id
        where c.lead_id = '${lead.leadId}' and m.direction = 'inbound'
-         and m.channel = 'whatsapp' and m.body = '${escaped(lead.inbound.body)}'`,
+         and m.channel = 'whatsapp' and m.body = '${escaped(lead.body)}'`,
       '1',
     );
     const session = await dbScalar(
-      `select coalesce(string_agg(channel || '|' || coalesce(connection_id::text, '')
-        || '|' || coalesce(lead_address, ''), ','), '')
+      `select count(*) || '|' || coalesce(string_agg(channel || '|' || coalesce(lead_address, ''), ','), '')
        from conversations where lead_id = '${lead.leadId}'`,
     );
-    const record = await dbScalar(
-      `select status || '|' || (transformed is not null)::text
-       from inbound_records where id = '${lead.inbound.inboundId}'`,
-    );
-    return { count, session, record };
+    return { count, session };
   });
-  check(walk, 'DB: el worker cargó el entrante como mensaje whatsapp inbound',
+  check(walk, 'DB: message.receive guardó el entrante como mensaje whatsapp inbound',
     stored.count.ok, `count=${stored.count.value}`);
-  check(walk, 'DB: una sola conversación whatsapp con la conexión sembrada y la dirección del lead',
-    stored.session === `whatsapp|${lead.inbound.connectionId}|${lead.address}`, stored.session);
-  check(walk, 'DB: inbound_records quedó loaded con transformed', stored.record === 'loaded|true', stored.record);
+  check(walk, 'DB: una sola conversación whatsapp con la dirección del lead',
+    stored.session === `1|whatsapp|${lead.address}`, stored.session);
 
   const rendered = await step(view, 'walk9-thread-inbound', async () => {
-    const seen = await waitForBody(view, conversation, lead.inbound.body);
+    const seen = await waitForBody(view, conversation, lead.body);
     const bubbles = await threadBubbles(view, conversation);
     await saveScreenshot(view, 'walk9-thread');
     return { seen, bubbles };
@@ -490,15 +428,15 @@ test('walk 9 · whatsapp: entrante → un solo hilo → respuesta del asistente 
   const firstName = lead.name.trim().split(/\s+/)[0] ?? 'Lead';
   check(walk, 'UI: la burbuja entrante se rotula con el nombre del lead',
     rendered.bubbles.some((bubble) => bubble.toLowerCase().includes(firstName.toLowerCase())
-      && bubble.toLowerCase().includes(lead.inbound.body.toLowerCase())),
+      && bubble.toLowerCase().includes(lead.body.toLowerCase())),
     `bubbles=${JSON.stringify(rendered.bubbles.map((text) => text.slice(0, 60)))}`);
 
   const reply = await step(view, 'walk9-reply-db', async () => {
-    const delivered = await waitForDb(
+    const queued = await waitForDb(
       `select count(*) from messages m join conversations c on c.id = m.conversation_id
        where c.lead_id = '${lead.leadId}' and m.direction = 'outbound'
          and m.sent_by->>'type' = 'assistant' and m.channel = 'whatsapp'
-         and m.status in ('sent', 'delivered')`,
+         and m.status = 'queued'`,
       '1',
       45_000,
     );
@@ -524,57 +462,38 @@ test('walk 9 · whatsapp: entrante → un solo hilo → respuesta del asistente 
        where c.lead_id = '${lead.leadId}' and m.direction = 'outbound'
          and m.sent_by->>'type' = 'assistant'`,
     );
-    const transport = await dbScalar(
-      `select coalesce(min(m.ref_id), '')
-       from messages m join conversations c on c.id = m.conversation_id
-       where c.lead_id = '${lead.leadId}' and m.direction = 'outbound'
-         and m.sent_by->>'type' = 'assistant'`,
-    );
-    return { delivered, state, linked, replyId, transport };
+    return { queued, state, linked, replyId };
   });
-  check(walk, 'DB: la respuesta del asistente sale por whatsapp y llega a sent|delivered',
-    reply.delivered.ok, `state=${reply.state}`);
-  check(walk, 'DB: el estado guardado es whatsapp:sent o whatsapp:delivered',
-    reply.state === 'whatsapp:sent' || reply.state === 'whatsapp:delivered', reply.state);
+  check(walk, 'DB: la respuesta del asistente queda channel=whatsapp status=queued',
+    reply.queued.ok && reply.state === 'whatsapp:queued', `state=${reply.state}`);
   check(walk, 'DB: la respuesta lleva reply_to_message_id del entrante',
     reply.linked === '1', `count=${reply.linked}`);
-  check(walk, 'DB: el sender falso escribió el ref_id',
-    reply.transport.startsWith('test-whatsapp-'), reply.transport);
 
   const events = await step(view, 'walk9-outbox-db', async () => {
-    // El evento es `internal` en el contrato: `markDone` borra `data` al procesarlo,
-    // así que la identidad del mensaje se lee del `subject` (message/<id>), no del payload.
+    // El evento es público: `data` sobrevive al `markDone`, así que la respuesta se
+    // identifica por `message_id` en el `envelope`.
     const requested = await waitForDb(
       `select count(*) from outbox
-       where type = 'temari.message.outbound_requested.v1'
-         and subject = 'message/${reply.replyId}'`,
-      '1',
-    );
-    const lane = await dbScalar(
-      `select coalesce(string_agg(coalesce(lane, ''), ','), '') from outbox
-       where type = 'temari.message.outbound_requested.v1'
-         and subject = 'message/${reply.replyId}'`,
-    );
-    const attempts = await dbScalar(
-      `select coalesce(string_agg(attempts::text, ','), '') from outbox
-       where type = 'temari.message.outbound_requested.v1'
-         and subject = 'message/${reply.replyId}'`,
-    );
-    const sent = await waitForDb(
-      `select count(*) from outbox
-       where type = 'temari.message.sent.v1'
+       where type = 'temari.message.delivery_requested.v1'
+         and subject = 'lead/${lead.leadId}'
          and envelope->'data'->>'message_id' = '${reply.replyId}'`,
       '1',
-      30_000,
     );
-    return { requested, lane, sent, attempts };
+    const route = await dbScalar(
+      `select coalesce(string_agg(
+         coalesce(envelope->'data'->>'address', '') || '|' ||
+         coalesce(envelope->'data'->>'transport_ref', ''), ','), '')
+       from outbox
+       where type = 'temari.message.delivery_requested.v1'
+         and subject = 'lead/${lead.leadId}'
+         and envelope->'data'->>'message_id' = '${reply.replyId}'`,
+    );
+    return { requested, route };
   });
-  check(walk, 'DB: outbox tiene temari.message.outbound_requested.v1 de la respuesta',
-    events.requested.ok, `count=${events.requested.value} attempts=${events.attempts}`);
-  check(walk, 'DB: la lane de envío es send:<connection_id>',
-    events.lane === `send:${lead.inbound.connectionId}`, events.lane);
-  check(walk, 'DB: outbox tiene temari.message.sent.v1 de la respuesta',
-    events.sent.ok, `count=${events.sent.value}`);
+  check(walk, 'DB: outbox tiene temari.message.delivery_requested.v1 de la respuesta',
+    events.requested.ok, `count=${events.requested.value}`);
+  check(walk, 'DB: delivery_requested lleva address y transport_ref que envió el host',
+    events.route === `${lead.address}|${lead.transportRef}`, events.route);
 
   const renderedReply = await step(view, 'walk9-thread-reply', async () => {
     const seen = await waitForBody(view, conversation, STUB_REPLY);
@@ -584,6 +503,38 @@ test('walk 9 · whatsapp: entrante → un solo hilo → respuesta del asistente 
   });
   check(walk, 'UI: el hilo muestra la respuesta del asistente',
     renderedReply.ok, renderedReply.ok ? '' : renderedReply.body.slice(0, 200));
+
+  const receipt = await step(view, 'walk9-host-receipt', async () => {
+    const delivered = await api(view, '/v1/commands/message.delivery', {
+      message_id: reply.replyId,
+      status: 'sent',
+    });
+    if (delivered.status !== 200) {
+      throw new Error(`message.delivery devolvió ${delivered.status}: ${JSON.stringify(delivered.body)}`);
+    }
+    const sent = await waitForDb(
+      `select count(*) from messages
+       where id = '${reply.replyId}' and status = 'sent'`,
+      '1',
+      30_000,
+    );
+    const sentEvent = await waitForDb(
+      `select count(*) from outbox
+       where type = 'temari.message.sent.v1'
+         and envelope->'data'->>'message_id' = '${reply.replyId}'`,
+      '1',
+      30_000,
+    );
+    const shown = await waitForBody(view, conversation, 'enviado');
+    await saveScreenshot(view, 'walk9-thread-delivered');
+    return { sent, sentEvent, shown };
+  });
+  check(walk, 'DB: el recibo del host deja la respuesta en status=sent',
+    receipt.sent.ok, `count=${receipt.sent.value}`);
+  check(walk, 'DB: outbox tiene temari.message.sent.v1 de la respuesta',
+    receipt.sentEvent.ok, `count=${receipt.sentEvent.value}`);
+  check(walk, 'UI: el hilo muestra la respuesta como enviada',
+    receipt.shown.ok, receipt.shown.ok ? '' : receipt.shown.body.slice(0, 200));
 
   console.log(`walk9 summary: ${walk.failed === 0 ? 'all PASS' : `${walk.failed} FAIL`}`);
 }, WALK_TIMEOUT);
@@ -598,8 +549,12 @@ test('walk 10 · hilo: filtro por canal y búsqueda en el cuerpo', async () => {
     const address = await dbScalar(
       `select value from lead_contacts where lead_id = '${leadId}' and kind = 'phone' limit 1`,
     );
-    const connectionId = await seedWhatsappConnection(account, 'E2E WhatsApp walk10');
-    await seedWhatsappInbound({ account, connectionId, from: address, body });
+    await receiveWhatsapp(view, {
+      leadId,
+      address,
+      body,
+      transportRef: `host-thread-${crypto.randomUUID().slice(0, 8)}`,
+    });
     const whatsapp = await waitForDb(
       `select count(*) from messages m join conversations c on c.id = m.conversation_id
        where c.lead_id = '${leadId}' and m.channel = 'whatsapp' and m.body = '${escaped(body)}'`,

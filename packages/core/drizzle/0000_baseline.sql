@@ -182,7 +182,6 @@ CREATE TABLE "conversations" (
 	"account_id" uuid NOT NULL,
 	"lead_id" uuid NOT NULL,
 	"channel" text NOT NULL,
-	"connection_id" uuid,
 	"lead_address" text,
 	"assistant_config_id" uuid,
 	"context_from" timestamp with time zone,
@@ -399,7 +398,7 @@ CREATE TABLE "messages" (
 	CONSTRAINT "messages_account_ref_key" UNIQUE("account_id","ref_source","ref_id"),
 	CONSTRAINT "messages_direction_check" CHECK ("messages"."direction" in ('inbound', 'outbound')),
 	CONSTRAINT "messages_channel_check" CHECK ("messages"."channel" in ('internal', 'whatsapp', 'sms', 'email')),
-	CONSTRAINT "messages_status_check" CHECK ("messages"."status" in ('queued', 'sending', 'sent', 'delivered', 'read', 'failed', 'received')),
+	CONSTRAINT "messages_status_check" CHECK ("messages"."status" in ('queued', 'sent', 'delivered', 'read', 'failed', 'received')),
 	CONSTRAINT "messages_ref_pair_check" CHECK (("messages"."ref_source" is null) = ("messages"."ref_id" is null))
 );
 --> statement-breakpoint
@@ -605,7 +604,6 @@ ALTER TABLE "conversation_memories" ADD CONSTRAINT "conversation_memories_accoun
 ALTER TABLE "conversation_memories" ADD CONSTRAINT "conversation_memories_conversation_id_conversations_id_fk" FOREIGN KEY ("conversation_id") REFERENCES "public"."conversations"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conversations" ADD CONSTRAINT "conversations_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conversations" ADD CONSTRAINT "conversations_lead_id_leads_id_fk" FOREIGN KEY ("lead_id") REFERENCES "public"."leads"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
-ALTER TABLE "conversations" ADD CONSTRAINT "conversations_connection_id_connections_id_fk" FOREIGN KEY ("connection_id") REFERENCES "public"."connections"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "conversations" ADD CONSTRAINT "conversations_assistant_config_id_assistant_configs_id_fk" FOREIGN KEY ("assistant_config_id") REFERENCES "public"."assistant_configs"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "csv_files" ADD CONSTRAINT "csv_files_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "csv_mappings" ADD CONSTRAINT "csv_mappings_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint

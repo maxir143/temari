@@ -87,8 +87,8 @@ async function seedListLead(
     optOut?: boolean;
     accountId?: string;
   } = {},
-): Promise<{ leadId: string; connectionId: string }> {
-  const { leadId, connectionId } = await seedLead(db, {
+): Promise<{ leadId: string }> {
+  const { leadId } = await seedLead(db, {
     accountId: options.accountId,
     leadPhone: person.phone,
     leadEmail: person.email,
@@ -110,7 +110,6 @@ async function seedListLead(
       accountId: options.accountId ?? accountA,
       leadId,
       channel: 'whatsapp',
-      connectionId,
       leadAddress: person.phone,
       optOutRequestedAt: options.optOut ? updatedAt : null,
     });
@@ -126,7 +125,7 @@ async function seedListLead(
       updatedAt,
     });
   }
-  return { leadId, connectionId };
+  return { leadId };
 }
 
 describe('query pipeline and lead queries', () => {
@@ -443,15 +442,15 @@ describe('query pipeline and lead queries', () => {
   });
 
   it('exposes an open opt-out intent on lead.get without crossing accounts', async () => {
-    const { leadId: optedOutLeadId, connectionId: aConnectionId } = await seedLead(db, {
+    const { leadId: optedOutLeadId } = await seedLead(db, {
       leadPhone: people[0]!.phone,
       leadEmail: people[0]!.email,
     });
-    const { leadId: cleanLeadId, connectionId: cleanConnectionId } = await seedLead(db, {
+    const { leadId: cleanLeadId } = await seedLead(db, {
       leadPhone: people[1]!.phone,
       leadEmail: people[1]!.email,
     });
-    const { leadId: bLeadId, connectionId: bConnectionId } = await seedLead(db, {
+    const { leadId: bLeadId } = await seedLead(db, {
       accountId: accountB,
       leadPhone: people[2]!.phone,
       leadEmail: people[2]!.email,
@@ -463,7 +462,6 @@ describe('query pipeline and lead queries', () => {
         accountId: accountA,
         leadId: optedOutLeadId,
         channel: 'whatsapp',
-        connectionId: aConnectionId,
         leadAddress: people[0]!.phone,
         optOutRequestedAt: new Date('2026-12-04T12:00:00.000Z'),
       },
@@ -472,7 +470,6 @@ describe('query pipeline and lead queries', () => {
         accountId: accountA,
         leadId: cleanLeadId,
         channel: 'sms',
-        connectionId: cleanConnectionId,
         leadAddress: people[1]!.phone,
       },
       {
@@ -480,7 +477,6 @@ describe('query pipeline and lead queries', () => {
         accountId: accountB,
         leadId: bLeadId,
         channel: 'whatsapp',
-        connectionId: bConnectionId,
         leadAddress: people[2]!.phone,
         optOutRequestedAt: new Date('2026-12-04T12:00:00.000Z'),
       },
@@ -490,7 +486,6 @@ describe('query pipeline and lead queries', () => {
         accountId: accountB,
         leadId: cleanLeadId,
         channel: 'sms',
-        connectionId: bConnectionId,
         leadAddress: people[3]!.phone,
         optOutRequestedAt: new Date('2026-12-04T12:00:00.000Z'),
       },
@@ -527,7 +522,7 @@ describe('query pipeline and lead queries', () => {
   });
 
   it('pages messages newest first without repeating a row', async () => {
-    const { leadId, connectionId } = await seedLead(db, {
+    const { leadId } = await seedLead(db, {
       leadPhone: people[7]!.phone,
       leadEmail: people[7]!.email,
     });
@@ -537,7 +532,6 @@ describe('query pipeline and lead queries', () => {
       accountId: accountA,
       leadId,
       channel: 'email',
-      connectionId,
       leadAddress: people[7]!.email,
       lastInboundAt: new Date('2026-12-04T10:00:00.000Z'),
     });
@@ -585,70 +579,13 @@ describe('query pipeline and lead queries', () => {
     expect(conversationsSeen).toEqual([{
       id: conversationId,
       channel: 'email',
-      connection_id: connectionId,
       address: people[7]!.email,
       last_inbound_at: '2026-12-04T10:00:00.000Z',
     }]);
   });
 
-  it('returns the lead session connection_id without crossing accounts', async () => {
-    const { leadId, connectionId } = await seedLead(db, {
-      leadPhone: people[7]!.phone,
-      leadEmail: people[7]!.email,
-    });
-    const { leadId: bLeadId, connectionId: bConnectionId } = await seedLead(db, {
-      accountId: accountB,
-      leadPhone: people[0]!.phone,
-      leadEmail: people[0]!.email,
-    });
-    const conversationId = newId();
-    await db.insert(conversations).values([
-      {
-        id: conversationId,
-        accountId: accountA,
-        leadId,
-        channel: 'internal',
-        connectionId,
-        leadAddress: people[7]!.phone,
-      },
-      // Owned by B but attached to A's lead id: neither reader may see the
-      // other account's conversation or connection.
-      {
-        id: newId(),
-        accountId: accountB,
-        leadId,
-        channel: 'sms',
-        connectionId: bConnectionId,
-        leadAddress: people[6]!.phone,
-      },
-      {
-        id: newId(),
-        accountId: accountB,
-        leadId: bLeadId,
-        channel: 'whatsapp',
-        connectionId: bConnectionId,
-        leadAddress: people[0]!.phone,
-      },
-    ]);
-
-    const messagesFor = async (id: string, accountId = accountA) =>
-      (await executeQuery(db, 'lead.messages', { lead_id: id }, queryCtx(accountId))) as {
-        conversations: Array<{ id: string; connection_id: string }>;
-      };
-
-    const aResult = await messagesFor(leadId);
-    expect(aResult.conversations).toEqual([
-      expect.objectContaining({ id: conversationId, connection_id: connectionId }),
-    ]);
-    expect((await messagesFor(bLeadId, accountB)).conversations).toEqual([
-      expect.objectContaining({ connection_id: bConnectionId }),
-    ]);
-    const bForALead = await messagesFor(leadId, accountB);
-    expect(bForALead.conversations.map((item) => item.connection_id)).not.toContain(connectionId);
-  });
-
   it('keeps microsecond precision when paging lead.messages', async () => {
-    const { leadId, connectionId } = await seedLead(db, {
+    const { leadId } = await seedLead(db, {
       leadPhone: people[7]!.phone,
       leadEmail: people[7]!.email,
     });
@@ -658,7 +595,6 @@ describe('query pipeline and lead queries', () => {
       accountId: accountA,
       leadId,
       channel: 'email',
-      connectionId,
       leadAddress: people[7]!.email,
     });
     const stamps = [
@@ -712,7 +648,7 @@ describe('query pipeline and lead queries', () => {
       message: 'A-ONLY',
       updatedAt: '2026-12-04T12:00:00.000Z',
     });
-    const { leadId: bLeadId, connectionId: bConnectionId } = await seedListLead(db, people[3]!, {
+    const { leadId: bLeadId } = await seedListLead(db, people[3]!, {
       accountId: accountB,
       message: 'B-SECRET',
       updatedAt: '2026-12-04T13:00:00.000Z',
@@ -735,7 +671,6 @@ describe('query pipeline and lead queries', () => {
       accountId: accountB,
       leadId: aLeadId,
       channel: 'sms',
-      connectionId: bConnectionId,
       leadAddress: people[3]!.phone,
     });
     await db.insert(messages).values({

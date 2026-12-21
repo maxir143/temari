@@ -1,11 +1,11 @@
-import { messageReply, type ChannelRoute, type MessageChannel } from '@temari/contracts';
+import { messageReply, type MessageChannel } from '@temari/contracts';
 import { and, desc, eq } from 'drizzle-orm';
 import { latestOptOutRequestedAt, loadOrCreateSession } from '../conversations/conversation.ts';
 import { readChannelRoute } from '../conversations/route.ts';
 import { leads, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
-import type { EmittedEvent, Handler } from '../pipeline.ts';
+import type { Handler } from '../pipeline.ts';
 
 const ACTOR_TYPES = ['api_key', 'operator', 'assistant'];
 
@@ -89,7 +89,7 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
   }
 
   const messageId = newId();
-  // Nothing is sent on write: the host delivers internal and the worker delivers transports.
+  // Nothing is sent on write: the host delivers every reply and reports back with message.delivery.
   const status = 'queued';
   await tx.insert(messages).values({
     id: messageId,
@@ -109,10 +109,14 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
     updatedAt: now,
   });
 
-  const events: EmittedEvent[] = [];
-  if (channel === 'internal') {
-    // The host delivers the owned channel; its receipt is what marks it sent.
-    events.push({
+  // The route is captured here, in the same transaction as the queued write: a later
+  // inbound on another channel must not change where this reply goes. A legacy string
+  // route stores only the thread ref, so the address still falls back to the session.
+  const storedRoute = readChannelRoute(session.meta, channel);
+
+  return {
+    output: { message_id: messageId, conversation_id: session.id },
+    events: [{
       type: 'temari.message.delivery_requested.v1',
       accountId,
       subject: `lead/${lead.id}`,
@@ -124,37 +128,9 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
         body: parsed.body,
         ref_source: null,
         ref_id: null,
+        address: storedRoute?.address ?? session.leadAddress ?? null,
+        transport_ref: storedRoute?.transport_ref ?? null,
       },
-    });
-  } else {
-    // The route is captured here, in the same transaction as the queued write: a later
-    // inbound on another channel must not change where this reply goes.
-    // Per field: a legacy string route stores only the thread ref, so the address and
-    // connection still come from the session instead of being dropped by the fallback.
-    const storedRoute = readChannelRoute(session.meta, channel);
-    const route: ChannelRoute = {
-      connection_id: storedRoute?.connection_id ?? session.connectionId,
-      address: storedRoute?.address ?? session.leadAddress,
-      transport_ref: storedRoute?.transport_ref ?? null,
-    };
-    events.push({
-      type: 'temari.message.outbound_requested.v1',
-      accountId,
-      subject: `message/${messageId}`,
-      lane: route.connection_id ? `send:${route.connection_id}` : undefined,
-      data: {
-        lead_id: lead.id,
-        conversation_id: session.id,
-        message_id: messageId,
-        channel,
-        ref_source: null,
-        ref_id: null,
-        connection_id: route.connection_id,
-        address: route.address,
-        transport_ref: route.transport_ref,
-      },
-    });
-  }
-
-  return { output: { message_id: messageId, conversation_id: session.id }, events };
+    }],
+  };
 };

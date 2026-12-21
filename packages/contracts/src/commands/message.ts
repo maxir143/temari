@@ -5,20 +5,18 @@ import { MessageChannel } from '../message.ts';
 // A transport may cap the body harder; the session's ConversationMeta owns that cap.
 const body = z.string().trim().min(1).max(4000);
 
-/** Inbound on the owned conversation. A transport resolves the lead before calling it. */
+/** Inbound on the owned conversation. A host resolves the lead before calling it. */
 export const messageReceive = {
   name: 'message.receive',
-  description: "Call when a lead or transport sends an inbound message. Stores it on the lead's session and ignores a retry with the same ref; opt-out words record a pending baja intent, not an opt-out.",
+  description: "Call when a lead's message reaches the host. Stores it on the lead's session and ignores a retry with the same ref; opt-out words record a pending baja intent, not an opt-out.",
   input: withRefPair(z.object({
     lead_id: z.uuid(),
     body,
     channel: MessageChannel.default('internal'),
-    /** Host or transport id; a retried delivery with the same ref stores nothing twice. */
+    /** Host id; a retried delivery with the same ref stores nothing twice. */
     ref_source: RefSource.optional(),
     ref_id: RefId.optional(),
-    /** The connection that carried it; the session keeps the first one it saw. */
-    connection_id: z.uuid().optional(),
-    /** The address the transport replies to; the session keeps the first one it saw. */
+    /** The address the host replies to; the session keeps the first one it saw. */
     lead_address: z.string().trim().min(1).max(320).optional(),
     /** Provider thread id, stored per channel on the session. */
     transport_ref: z.string().trim().min(1).max(300).optional(),
@@ -34,7 +32,7 @@ export const messageReceive = {
   output: z.object({ message_id: z.uuid(), conversation_id: z.uuid(), created: z.boolean() }),
 } as const;
 
-/** Outbound reply on the lead's session. Every channel queues it; delivery confirms it. */
+/** Outbound reply on the lead's session. Every channel queues it; the host delivers it. */
 export const messageReply = {
   name: 'message.reply',
   description: "Call to send an outbound reply to a lead. It is queued on the lead's last inbound channel and nothing is sent here; automated replies are withheld when the send window has closed.",
@@ -53,10 +51,10 @@ export const messageReply = {
   }),
 } as const;
 
-/** A transport receipt, worker dispatch result or host receipt for an internal reply. */
+/** A host receipt for any outbound message. */
 export const messageDelivery = {
   name: 'message.delivery',
-  description: 'Call with a transport receipt or a host result for an internal message. Status only moves forward and failed is terminal; the first sent or delivered receipt moves a new lead to contacted.',
+  description: 'Call with a host receipt for an outbound message. Status only moves forward and failed is terminal; the first sent or delivered receipt moves a new lead to contacted.',
   input: withRefPair(z.object({
     message_id: z.uuid(),
     status: z.enum(['sent', 'delivered', 'read', 'failed']),

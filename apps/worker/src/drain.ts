@@ -1,6 +1,7 @@
 import { EventEnvelope, type EventType } from '@temari/contracts';
 import { RetryableError } from '@temari/adapters';
 import { claimBatch, markDone, markFailed, type Db } from '@temari/core';
+import { meter } from '@temari/core/telemetry';
 import type { Subscriber } from './subscribers.ts';
 
 /** An adapter retryable error, or any error that says `retryable: true`, opens a lane. */
@@ -25,14 +26,19 @@ export async function drainOnce(
         await subscriber(envelope);
       }
       await markDone(db, row.id, row.lockedAt!);
+      meter().createCounter('temari.outbox.processed').add(1, { type: row.type, outcome: 'done' });
     } catch (error) {
-      await markFailed(
+      const status = await markFailed(
         db,
         row.id,
         error instanceof Error ? error.message : String(error),
         row.lockedAt!,
         { retryable: isRetryable(error) },
       );
+      meter().createCounter('temari.outbox.processed').add(1, {
+        type: row.type,
+        outcome: status === 'failed' ? 'failed' : 'retry',
+      });
     }
   }
 

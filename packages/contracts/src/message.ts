@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { RefId, RefSource, withRefPair } from './common.ts';
 
 /**
  * `internal` is the conversation entity Temari owns: the only channel that ships.
@@ -10,7 +9,7 @@ export const MessageChannel = z.enum(['internal', 'whatsapp', 'sms', 'email']);
 export type MessageChannel = z.infer<typeof MessageChannel>;
 
 export const MessageStatus = z.enum([
-  'queued', 'sending', 'sent', 'delivered', 'read', 'failed', 'received',
+  'queued', 'sent', 'delivered', 'read', 'failed', 'received',
 ]);
 export type MessageStatus = z.infer<typeof MessageStatus>;
 
@@ -26,12 +25,11 @@ export const MessageMeta = z.strictObject({
 export type MessageMeta = z.infer<typeof MessageMeta>;
 
 /**
- * Where a channel reaches this lead: the connection that carries it, the normalized
- * address it answers to, and the provider thread a reply must stay in. Captured when
- * the inbound arrives, so a later reply cannot borrow another channel's connection.
+ * Where a channel reaches this lead: the normalized address it answers to and the
+ * provider thread a reply must stay in. Captured when the inbound arrives, so a
+ * later reply cannot borrow another channel's route.
  */
 export const ChannelRoute = z.strictObject({
-  connection_id: z.uuid().nullable(),
   address: z.string().max(320).nullable(),
   transport_ref: z.string().max(300).nullable(),
 });
@@ -59,16 +57,3 @@ export const ConversationMeta = z.strictObject({
 });
 export type ConversationMeta = z.infer<typeof ConversationMeta>;
 
-/**
- * One inbound message after the transport translated it: the neutral shape
- * `message.receive` needs, plus the address the transport knows instead of a lead id.
- */
-export const InboundMessage = withRefPair(z.strictObject({
-  channel: MessageChannel,
-  from_address: z.string().trim().min(1).max(320),
-  body: z.string().trim().min(1).max(4000),
-  ref_source: RefSource.optional(),
-  ref_id: RefId.optional(),
-  transport_ref: z.string().trim().min(1).max(300).optional(),
-}));
-export type InboundMessage = z.infer<typeof InboundMessage>;

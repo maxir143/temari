@@ -41,6 +41,7 @@ services:
       OPERATOR_KEY: ${OPERATOR_KEY:-}
       WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE:-}
       TRUST_PROXY: ${TRUST_PROXY:-}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -57,13 +58,16 @@ services:
       SECRETS_KEY: ${SECRETS_KEY:-}
       PUBLIC_URL: ${PUBLIC_URL:-http://localhost:3100}
       WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE:-}
-      MESSAGE_SENDERS_FAKE: ${MESSAGE_SENDERS_FAKE:-}
+      WORKER_HEALTH_PORT: ${WORKER_HEALTH_PORT:-3101}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
       LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-}
     depends_on:
       migrate:
         condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${WORKER_HEALTH_PORT:-3101}:${WORKER_HEALTH_PORT:-3101}"
 
   panel:
     build:

@@ -66,6 +66,6 @@ Empty contact cells are skipped. With no phone or email the mapper throws
 mapping is fixed. Headers named in the mapping must exist in the file; an unknown
 one is `invalid_input` on the command itself.
 
-One account has one `csv` connection with no secret. Each row is stored verbatim
-as `{ row, mapping }` through `inbound.accept`, deduplicated by the sha256 of the
-row JSON. Re-importing the same file therefore creates no new inbound records.
+One account has one `csv` connection with no secret. The CSV upload path stores
+each row verbatim as an inbound record, deduplicated by the sha256 of the row
+JSON. Re-importing the same file therefore creates no new inbound records.

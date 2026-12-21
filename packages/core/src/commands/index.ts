@@ -26,7 +26,6 @@ import {
   csvFileUploadHandler,
   csvTransformPreviewHandler,
 } from './csv-files.ts';
-import { inboundAcceptHandler } from './inbound-accept.ts';
 import { inboundLoadHandler } from './inbound-load.ts';
 import { inboundReplayHandler } from './inbound-replay.ts';
 import { inboundTransformHandler } from './inbound-transform.ts';
@@ -141,7 +140,6 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'token_usage.record': tokenUsageRecordHandler,
     'connection.create': connectionCreateHandler,
     'connection.disable': connectionDisableHandler,
-    'inbound.accept': inboundAcceptHandler,
     'inbound.transform': inboundTransformHandler,
     'inbound.load': inboundLoadHandler,
     'inbound.replay': inboundReplayHandler,

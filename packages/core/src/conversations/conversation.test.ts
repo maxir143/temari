@@ -45,7 +45,6 @@ describe('loadOrCreateSession', () => {
       accountId: accountA,
       leadId: '018f0000-0000-7000-8000-0000000000c2',
       channel: 'whatsapp',
-      connectionId: null,
       leadAddress: null,
       meta: {},
       optOutRequestedAt: null,
@@ -64,13 +63,13 @@ describe('loadOrCreateSession', () => {
 
   it('keeps both channel routes when two receives create the session at once', async () => {
     const db = await freshDb();
-    const { leadId, connectionId } = await seedLead(db, { connectionSource: 'whatsapp' });
+    const { leadId } = await seedLead(db);
 
     await Promise.all([
       executeCommand(
         db,
         'message.receive',
-        { lead_id: leadId, body: 'Hola', channel: 'whatsapp', connection_id: connectionId },
+        { lead_id: leadId, body: 'Hola', channel: 'whatsapp', lead_address: '+525512345678' },
         context(accountA, userActor),
       ),
       executeCommand(

@@ -113,11 +113,11 @@ describe('assistant lease', () => {
 describe('loadAssistantContext', () => {
   it('reads the reply dedupe beyond the trimmed message window', async () => {
     const db = await freshDb();
-    const { leadId, connectionId } = await seedLead(db);
+    const { leadId } = await seedLead(db);
     const base = Date.UTC(2030, 0, 1, 12);
     const session = newId();
     await db.insert(conversations).values({
-      id: session, accountId: accountA, leadId, channel: 'email', connectionId, leadAddress: email,
+      id: session, accountId: accountA, leadId, channel: 'email', leadAddress: email,
     });
     const inboundId = newId();
     await db.insert(messages).values([
@@ -148,11 +148,11 @@ describe('loadAssistantContext', () => {
 
   it('keeps the unanswered inbound when failed outbounds fill the window', async () => {
     const db = await freshDb();
-    const { leadId, connectionId } = await seedLead(db);
+    const { leadId } = await seedLead(db);
     const base = Date.UTC(2030, 0, 1, 12);
     const session = newId();
     await db.insert(conversations).values({
-      id: session, accountId: accountA, leadId, channel: 'email', connectionId, leadAddress: email,
+      id: session, accountId: accountA, leadId, channel: 'email', leadAddress: email,
     });
     await db.insert(messages).values([
       {
@@ -174,11 +174,11 @@ describe('loadAssistantContext', () => {
 
   it('counts recent assistant replies beyond the display slice', async () => {
     const db = await freshDb();
-    const { leadId, connectionId } = await seedLead(db);
+    const { leadId } = await seedLead(db);
     const conversationId = newId();
     await db.insert(conversations).values({
       id: conversationId, accountId: accountA, leadId, channel: 'email',
-      connectionId, leadAddress: email, lastInboundAt: new Date(),
+      leadAddress: email, lastInboundAt: new Date(),
     });
     const now = Date.now();
     await db.insert(messages).values([
@@ -211,7 +211,7 @@ describe('loadAssistantContext', () => {
 
   it('reads qualification, contacts and the last 20 messages oldest first', async () => {
     const db = await freshDb();
-    const { leadId, connectionId } = await seedLead(db);
+    const { leadId } = await seedLead(db);
     const base = Date.UTC(2030, 0, 1, 12);
     await db.update(leads).set({
       name: 'Ana',
@@ -227,7 +227,6 @@ describe('loadAssistantContext', () => {
       accountId: accountA,
       leadId,
       channel: 'whatsapp',
-      connectionId,
       leadAddress: phone,
       lastInboundAt: new Date(base),
       optOutRequestedAt: new Date(base),
@@ -250,7 +249,6 @@ describe('loadAssistantContext', () => {
       accountId: accountA,
       leadId: other.leadId,
       channel: 'sms',
-      connectionId: other.connectionId,
       leadAddress: '+525500000001',
     });
     await db.insert(messages).values({
@@ -305,7 +303,6 @@ describe('loadAssistantContext', () => {
       accountId: accountB,
       leadId: other.leadId,
       channel: 'sms',
-      connectionId: other.connectionId,
       leadAddress: '+525500000002',
     });
     await db.insert(messages).values({

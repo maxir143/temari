@@ -100,7 +100,7 @@ describe('webhook delivery resource bounds', () => {
   });
 
   it('closes the dispatcher when a non-2xx delivery throws', async () => {
-    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
     const subscriptionId = await subscribe();
     const close = vi.fn(async () => {});
     const { promise } = deliverWith(subscriptionId, 503, close);

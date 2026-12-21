@@ -1,12 +1,11 @@
-import { createFakeSenders } from '@temari/adapters';
 import { createDb, createDefaultHandlers, decodeSecretsKey } from '@temari/core';
+import { log } from '@temari/core/telemetry';
 import { createAssistantModelResolver } from './assistant/model.ts';
 import { createHostToolsLoader } from './assistant/host-mcp.ts';
 import { drainOnce } from './drain.ts';
-import { createMailer } from './email.ts';
-import { createMappers } from './mappers.ts';
+import { startHealthServer } from './health.ts';
 import { createSubscribers } from './subscribers.ts';
-import { initTelemetry, shutdownTelemetry } from './telemetry.ts';
+import { initTelemetry } from './telemetry.ts';
 import { createWaker } from './wake.ts';
 
 const DRAIN_LOOPS = 8;
@@ -14,10 +13,6 @@ const DRAIN_LOOPS = 8;
 async function main(): Promise<void> {
   if (process.env.NODE_ENV === 'production' && process.env.WEBHOOK_ALLOW_PRIVATE === '1') {
     console.error('WEBHOOK_ALLOW_PRIVATE=1 is forbidden in production');
-    process.exit(1);
-  }
-  if (process.env.NODE_ENV === 'production' && process.env.MESSAGE_SENDERS_FAKE === '1') {
-    console.error('MESSAGE_SENDERS_FAKE=1 is forbidden in production');
     process.exit(1);
   }
 
@@ -42,6 +37,13 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
+  const healthConfigured = process.env.WORKER_HEALTH_PORT;
+  const healthPort = healthConfigured === undefined ? undefined : Number(healthConfigured);
+  if (healthPort !== undefined && (!Number.isInteger(healthPort) || healthPort <= 0)) {
+    console.error(`WORKER_HEALTH_PORT must be a positive integer, received ${JSON.stringify(healthConfigured)}`);
+    process.exit(1);
+  }
+
   // Read once: a delivery uses the same decision as webhook.create in the API.
   const webhookAllowPrivate = process.env.WEBHOOK_ALLOW_PRIVATE === '1';
 
@@ -63,11 +65,6 @@ async function main(): Promise<void> {
 
   const subs = createSubscribers({
     db,
-    mailer: createMailer(),
-    mappers: createMappers(),
-    // Dev-only transports: no vendor client ships yet; fakes are opt-in so a real
-    // deployment fails delivery honestly instead of marking messages sent.
-    senders: process.env.MESSAGE_SENDERS_FAKE === '1' ? createFakeSenders() : undefined,
     secretsKey,
     assistant: { ...assistant, handlers, hostTools },
     webhook: { allowPrivate: webhookAllowPrivate },
@@ -91,7 +88,17 @@ async function main(): Promise<void> {
   process.on('SIGTERM', stop);
   process.on('SIGINT', stop);
 
-  initTelemetry();
+  const healthServer = healthPort === undefined ? undefined : startHealthServer(healthPort, async () => {
+    if (stopping) return false;
+    try {
+      await db.execute('select 1');
+      return true;
+    } catch {
+      return false;
+    }
+  });
+
+  const telemetry = initTelemetry();
 
   // One loop per concurrent row: a slow LLM call must not block other events.
   const loops = Array.from({ length: DRAIN_LOOPS }, async () => {
@@ -100,13 +107,19 @@ async function main(): Promise<void> {
         const processed = await drainOnce(db, subs, 1);
         if (processed === 0 && !stopping) await waker.wait(pollMs);
       } catch (error) {
-        console.error(error);
+        log('error', 'drain.error', {
+          message: error instanceof Error ? error.message : String(error),
+        });
         if (!stopping) await waker.wait(pollMs);
       }
     }
   });
   await Promise.all(loops);
-  await shutdownTelemetry();
+  await telemetry.shutdown();
+
+  if (healthServer) {
+    await new Promise<void>((resolve) => healthServer.close(() => resolve()));
+  }
 
   // shortcut: Db hides the driver client, which is where postgres-js exposes end()
   await client.$client?.end();

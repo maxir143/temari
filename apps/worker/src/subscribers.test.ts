@@ -1,15 +1,14 @@
-import { RetryableError } from '@temari/adapters';
+import { eq } from 'drizzle-orm';
 import {
   EventEnvelope,
   events,
   isInternalEvent,
+  webhookDeliveryRequestedV1,
   type EventType,
 } from '@temari/contracts';
-import { drainOnce } from './drain.ts';
 import { executeCommand, newId, type CommandContext, type Db, type SecretKey } from '@temari/core';
 import { createTestAccount, createTestDb, encryptSecret, schema } from '@temari/core/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { createMappers } from './mappers.ts';
 import { createSubscribers } from './subscribers.ts';
 
 let accountId = '018f0000-0000-7000-8000-00000000000a';
@@ -29,13 +28,78 @@ const leadEnvelope = EventEnvelope.parse({
   temaricorrelation: 'cmd_test',
 });
 
-function context(account: string | null): CommandContext {
+function context(account: string): CommandContext {
   return {
     accountId: account,
-    actor: account ? { type: 'api_key', id: 'test_key' } : { type: 'system', id: 'test_runner' },
+    actor: { type: 'api_key', id: 'test_key' },
     correlationId: 'cmd_test',
-    ...(account ? { scopes: ['connections:write' as const] } : {}),
+    scopes: ['connections:write' as const],
   };
+}
+
+const csvPayload = (secret?: string) => ({
+  row_index: 1,
+  target: 'lead',
+  values: {
+    name: 'Ana',
+    contacts: { phone: '55 1234 5678' },
+    ...(secret ? { note: secret } : {}),
+  },
+});
+
+async function seedCsvInbound(
+  db: Db,
+  payload: unknown = csvPayload(),
+): Promise<{ connectionId: string; inboundRecordId: string }> {
+  accountId = (await createTestAccount(db, { name: 'Test broker' })).accountId;
+  otherAccountId = (await createTestAccount(db, { name: 'Other broker' })).accountId;
+  const connection = await executeCommand(
+    db,
+    'connection.create',
+    { source: 'csv', name: 'Test CSV' },
+    context(accountId),
+  ) as { connection_id: string; secret: string };
+  const inboundRecordId = newId();
+  await db.insert(schema.inboundRecords).values({
+    id: inboundRecordId,
+    accountId,
+    connectionId: connection.connection_id,
+    source: 'csv',
+    dedupKey: inboundRecordId,
+    payload,
+    status: 'received',
+  });
+  return { connectionId: connection.connection_id, inboundRecordId };
+}
+
+function receivedEnvelope(
+  connectionId: string,
+  inboundRecordId: string,
+  sourceAccount = accountId,
+) {
+  return EventEnvelope.parse({
+    specversion: '1.0',
+    id: newId(),
+    type: 'temari.inbound.received.v1',
+    source: `temari/accounts/${sourceAccount}`,
+    subject: `inbound_record/${inboundRecordId}`,
+    time: '2026-12-03T00:00:00.000Z',
+    data: { inbound_record_id: inboundRecordId, connection_id: connectionId, source: 'csv' },
+    temariactor: { type: 'system', id: 'worker' },
+    temaricorrelation: 'cmd_test',
+  });
+}
+
+function transformedEnvelope(
+  connectionId: string,
+  inboundRecordId: string,
+  sourceAccount = accountId,
+) {
+  return EventEnvelope.parse({
+    ...receivedEnvelope(connectionId, inboundRecordId, sourceAccount),
+    id: newId(),
+    type: 'temari.inbound.transformed.v1',
+  });
 }
 
 async function seedWebhookSubscription(
@@ -54,57 +118,6 @@ async function seedWebhookSubscription(
   });
 }
 
-async function seedInbound(
-  db: Db,
-  payload: unknown = { form_id: 'lead-form' },
-): Promise<{ connectionId: string; inboundRecordId: string }> {
-  accountId = (await createTestAccount(db, { name: 'Test broker' })).accountId;
-  otherAccountId = (await createTestAccount(db, { name: 'Other broker' })).accountId;
-  const connection = await executeCommand(
-    db,
-    'connection.create',
-    { source: 'api', name: 'Test API' },
-    context(accountId),
-  ) as { connection_id: string; secret: string };
-  const accepted = await executeCommand(
-    db,
-    'inbound.accept',
-    { connection_id: connection.connection_id, payload },
-    { ...context(accountId), actor: { type: 'system', id: 'worker' } },
-  ) as { inbound_record_id: string };
-  return { connectionId: connection.connection_id, inboundRecordId: accepted.inbound_record_id };
-}
-
-function transformedEnvelope(
-  connectionId: string,
-  inboundRecordId: string,
-  sourceAccount = accountId,
-) {
-  return EventEnvelope.parse({
-    ...receivedEnvelope(connectionId, inboundRecordId, sourceAccount),
-    id: newId(),
-    type: 'temari.inbound.transformed.v1',
-  });
-}
-
-function receivedEnvelope(
-  connectionId: string,
-  inboundRecordId: string,
-  sourceAccount = accountId,
-) {
-  return EventEnvelope.parse({
-    specversion: '1.0',
-    id: newId(),
-    type: 'temari.inbound.received.v1',
-    source: `temari/accounts/${sourceAccount}`,
-    subject: `inbound_record/${inboundRecordId}`,
-    time: '2026-12-03T00:00:00.000Z',
-    data: { inbound_record_id: inboundRecordId, connection_id: connectionId, source: 'api' },
-    temariactor: { type: 'system', id: 'worker' },
-    temaricorrelation: 'cmd_test',
-  });
-}
-
 describe('createSubscribers', () => {
   let db: Db;
 
@@ -112,34 +125,24 @@ describe('createSubscribers', () => {
     db = await createTestDb();
   });
 
-  it('transforms then loads a received event with a fake mapper', async () => {
-    const { connectionId, inboundRecordId } = await seedInbound(db);
-    const lead = {
-      contacts: [{ kind: 'phone' as const, value: '55 1234 5678' }],
-      source: 'api' as const,
-    };
-    const mapper = vi.fn(async () => lead);
-    const subscribers = createSubscribers({
-      db,
-      mailer: { send: vi.fn() },
-      mappers: { ...createMappers(), api: mapper },
-    });
+  it('transforms then loads a received CSV event', async () => {
+    const { connectionId, inboundRecordId } = await seedCsvInbound(db);
+    const subscribers = createSubscribers({ db });
     const received = subscribers['temari.inbound.received.v1']?.[0];
     const load = subscribers['temari.inbound.transformed.v1']?.[0];
 
     await received?.(receivedEnvelope(connectionId, inboundRecordId));
 
-    expect(mapper).toHaveBeenCalledWith(
-      { form_id: 'lead-form' },
-      { id: connectionId, accountId },
-    );
     let [record] = await db.select().from(schema.inboundRecords);
     expect(record).toMatchObject({ status: 'transformed', leadId: null });
-    expect(record?.transformed).toMatchObject(lead);
+    expect(record?.transformed).toMatchObject({
+      name: 'Ana',
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'csv',
+    });
     expect(await db.select().from(schema.leads)).toEqual([]);
 
     await load?.(transformedEnvelope(connectionId, inboundRecordId));
-    expect(mapper).toHaveBeenCalledTimes(1);
     [record] = await db.select().from(schema.inboundRecords);
     expect(record).toMatchObject({ status: 'loaded', leadId: expect.any(String) });
     expect(await db.select().from(schema.leads)).toHaveLength(1);
@@ -148,22 +151,13 @@ describe('createSubscribers', () => {
   });
 
   it('scopes the record read to the account in the event source', async () => {
-    const { connectionId, inboundRecordId } = await seedInbound(db);
-    const mapper = vi.fn(async () => ({
-      contacts: [{ kind: 'phone' as const, value: '55 1234 5678' }],
-      source: 'api' as const,
-    }));
-    const subscribers = createSubscribers({
-      db,
-      mailer: { send: vi.fn() },
-      mappers: { ...createMappers(), api: mapper },
-    });
+    const { connectionId, inboundRecordId } = await seedCsvInbound(db);
+    const subscribers = createSubscribers({ db });
     const received = subscribers['temari.inbound.received.v1']?.[0];
 
     await expect(received?.(receivedEnvelope(connectionId, inboundRecordId, otherAccountId)))
       .rejects.toThrow('inbound record not found');
 
-    expect(mapper).not.toHaveBeenCalled();
     const [record] = await db.select().from(schema.inboundRecords);
     expect(record).toMatchObject({ status: 'received' });
     expect(await db.select().from(schema.leads)).toEqual([]);
@@ -171,18 +165,8 @@ describe('createSubscribers', () => {
 
   it('never logs the raw payload while mapping', async () => {
     const secret = 'raw-payload-must-not-be-logged-4242';
-    const { connectionId, inboundRecordId } = await seedInbound(db, { email: secret });
-    const subscribers = createSubscribers({
-      db,
-      mailer: { send: vi.fn() },
-      mappers: {
-        ...createMappers(),
-        api: async () => ({
-          contacts: [{ kind: 'email' as const, value: 'ana@example.com' }],
-          source: 'api' as const,
-            }),
-      },
-    });
+    const { connectionId, inboundRecordId } = await seedCsvInbound(db, csvPayload(secret));
+    const subscribers = createSubscribers({ db });
     const received = subscribers['temari.inbound.received.v1']?.[0];
     const spies = (['log', 'info', 'warn', 'error', 'debug'] as const).map((level) =>
       vi.spyOn(console, level).mockImplementation(() => undefined));
@@ -200,60 +184,23 @@ describe('createSubscribers', () => {
   });
 
   it('blocks a record when the mapper throws', async () => {
-    const { connectionId, inboundRecordId } = await seedInbound(db);
-    const mapper = vi.fn(async () => {
-      throw new Error('x'.repeat(600));
-    });
-    const subscribers = createSubscribers({
-      db,
-      mailer: { send: vi.fn() },
-      mappers: { ...createMappers(), api: mapper },
-    });
+    const { connectionId, inboundRecordId } = await seedCsvInbound(db, {});
+    const subscribers = createSubscribers({ db });
     const received = subscribers['temari.inbound.received.v1']?.[0];
 
     await received?.(receivedEnvelope(connectionId, inboundRecordId));
 
     const [record] = await db.select().from(schema.inboundRecords);
-    expect(record).toMatchObject({
-      status: 'blocked', reason: 'x'.repeat(500), blockedPhase: 'transform',
-    });
+    expect(record).toMatchObject({ status: 'blocked', blockedPhase: 'transform' });
     const events = await db.select().from(schema.outbox);
     expect(events.map((row) => row.type)).toContain('temari.inbound.blocked.v1');
     expect(events.find((row) => row.type === 'temari.inbound.blocked.v1')?.envelope.data)
       .toMatchObject({ phase: 'transform' });
   });
 
-  it('retries a retryable mapper error without blocking the record', async () => {
-    await seedInbound(db);
-    const mapper = vi.fn(async () => { throw new RetryableError('vendor unavailable'); });
-    const subscribers = createSubscribers({
-      db,
-      mailer: { send: vi.fn() },
-      mappers: { ...createMappers(), api: mapper },
-    });
-
-    expect(await drainOnce(db, subscribers)).toBeGreaterThan(0);
-
-    const [record] = await db.select().from(schema.inboundRecords);
-    expect(record).toMatchObject({ status: 'received', reason: null, blockedPhase: null });
-    const received = (await db.select().from(schema.outbox))
-      .filter((row) => row.type === 'temari.inbound.received.v1');
-    expect(received).toHaveLength(1);
-    expect(received[0]).toMatchObject({ status: 'queued', attempts: 1 });
-    expect(mapper).toHaveBeenCalledTimes(1);
-  });
-
   it('skips a redelivered event after the record was handled', async () => {
-    const { connectionId, inboundRecordId } = await seedInbound(db);
-    const mapper = vi.fn(async () => ({
-      contacts: [{ kind: 'phone' as const, value: '55 1234 5678' }],
-      source: 'api' as const,
-    }));
-    const subscribers = createSubscribers({
-      db,
-      mailer: { send: vi.fn() },
-      mappers: { ...createMappers(), api: mapper },
-    });
+    const { connectionId, inboundRecordId } = await seedCsvInbound(db);
+    const subscribers = createSubscribers({ db });
     const received = subscribers['temari.inbound.received.v1']?.[0];
     await executeCommand(db, 'inbound.transform', {
       inbound_record_id: inboundRecordId,
@@ -263,30 +210,24 @@ describe('createSubscribers', () => {
 
     await received?.(receivedEnvelope(connectionId, inboundRecordId));
 
-    expect(mapper).not.toHaveBeenCalled();
     const [record] = await db.select().from(schema.inboundRecords);
     expect(record).toMatchObject({ status: 'blocked', reason: 'already handled' });
     expect(await db.select().from(schema.outbox)).toHaveLength(eventsBefore.length);
   });
 
   it('blocks at load when the transformed lead has no valid contact', async () => {
-    const { connectionId, inboundRecordId } = await seedInbound(db);
-    const mapper = vi.fn(async () => ({
-      contacts: [{ kind: 'phone' as const, value: 'not-a-phone' }],
-      source: 'api' as const,
-    }));
-    const subscribers = createSubscribers({
-      db,
-      mailer: { send: vi.fn() },
-      mappers: { ...createMappers(), api: mapper },
+    const { connectionId, inboundRecordId } = await seedCsvInbound(db, {
+      row_index: 1,
+      target: 'lead',
+      values: { name: 'Ana', contacts: { phone: 'not-a-phone' } },
     });
+    const subscribers = createSubscribers({ db });
     const received = subscribers['temari.inbound.received.v1']?.[0];
     const load = subscribers['temari.inbound.transformed.v1']?.[0];
 
     await received?.(receivedEnvelope(connectionId, inboundRecordId));
     await load?.(transformedEnvelope(connectionId, inboundRecordId));
 
-    expect(mapper).toHaveBeenCalledTimes(1);
     const [record] = await db.select().from(schema.inboundRecords);
     expect(record).toMatchObject({
       status: 'blocked', reason: 'no valid contact', blockedPhase: 'load',
@@ -298,66 +239,51 @@ describe('createSubscribers', () => {
       .toMatchObject({ phase: 'load' });
   });
 
-  it('replays a load block without calling the mapper again', async () => {
-    const { connectionId, inboundRecordId } = await seedInbound(db);
-    const mapper = vi.fn(async () => ({
-      contacts: [{ kind: 'phone' as const, value: 'not-a-phone' }],
-      source: 'api' as const,
-    }));
-    const subscribers = createSubscribers({
-      db,
-      mailer: { send: vi.fn() },
-      mappers: { ...createMappers(), api: mapper },
+  it('replays a load block without re-mapping the record', async () => {
+    const { connectionId, inboundRecordId } = await seedCsvInbound(db, {
+      row_index: 1,
+      target: 'lead',
+      values: { name: 'Ana', contacts: { phone: 'not-a-phone' } },
     });
+    const subscribers = createSubscribers({ db });
     const received = subscribers['temari.inbound.received.v1']?.[0];
     const load = subscribers['temari.inbound.transformed.v1']?.[0];
     await received?.(receivedEnvelope(connectionId, inboundRecordId));
     await load?.(transformedEnvelope(connectionId, inboundRecordId));
     await db.update(schema.outbox).set({ status: 'done', processedAt: new Date() });
-    // The mapping is fixed by editing the stored neutral lead, not by re-running the vendor.
     await db.update(schema.inboundRecords).set({
-      transformed: { contacts: [{ kind: 'email', value: 'ana@example.com' }], source: 'api' },
-    });
+      transformed: { contacts: [{ kind: 'email', value: 'ana@example.com' }], source: 'csv' },
+    }).where(eq(schema.inboundRecords.id, inboundRecordId));
 
     expect(await executeCommand(db, 'inbound.replay', {
       inbound_record_id: inboundRecordId,
-    }, { ...context(accountId), scopes: ['connections:write'] })).toEqual({ status: 'transformed' });
+    }, context(accountId))).toEqual({ status: 'transformed' });
     await load?.(transformedEnvelope(connectionId, inboundRecordId));
 
-    expect(mapper).toHaveBeenCalledTimes(1);
     const [record] = await db.select().from(schema.inboundRecords);
     expect(record).toMatchObject({ status: 'loaded', leadId: expect.any(String) });
     expect(await db.select().from(schema.leads)).toHaveLength(1);
   });
 
-  it('replays a transform block through the mapper', async () => {
-    const { connectionId, inboundRecordId } = await seedInbound(db);
-    const mapper = vi.fn()
-      .mockRejectedValueOnce(new Error('mapping is broken'))
-      .mockResolvedValueOnce({
-        contacts: [{ kind: 'phone' as const, value: '55 1234 5678' }],
-        source: 'api' as const,
-        });
-    const subscribers = createSubscribers({
-      db,
-      mailer: { send: vi.fn() },
-      mappers: { ...createMappers(), api: mapper },
-    });
+  it('replays a transform block through the CSV mapper', async () => {
+    const { connectionId, inboundRecordId } = await seedCsvInbound(db, {});
+    const subscribers = createSubscribers({ db });
     const received = subscribers['temari.inbound.received.v1']?.[0];
     const load = subscribers['temari.inbound.transformed.v1']?.[0];
     await received?.(receivedEnvelope(connectionId, inboundRecordId));
     expect((await db.select().from(schema.inboundRecords))[0])
       .toMatchObject({ status: 'blocked', blockedPhase: 'transform' });
-    await db.update(schema.outbox).set({ status: 'done', processedAt: new Date() });
+    await db.update(schema.inboundRecords)
+      .set({ payload: csvPayload() })
+      .where(eq(schema.inboundRecords.id, inboundRecordId));
 
     expect(await executeCommand(db, 'inbound.replay', {
       inbound_record_id: inboundRecordId,
-    }, { ...context(accountId), scopes: ['connections:write'] })).toEqual({ status: 'received' });
+    }, context(accountId))).toEqual({ status: 'received' });
     await received?.(receivedEnvelope(connectionId, inboundRecordId));
     expect((await db.select().from(schema.inboundRecords))[0]?.status).toBe('transformed');
     await load?.(transformedEnvelope(connectionId, inboundRecordId));
 
-    expect(mapper).toHaveBeenCalledTimes(2);
     expect((await db.select().from(schema.inboundRecords))[0]?.status).toBe('loaded');
     expect(await db.select().from(schema.leads)).toHaveLength(1);
   });
@@ -384,8 +310,6 @@ describe('createSubscribers', () => {
       });
       const handlers = createSubscribers({
         db,
-        mailer: { send: vi.fn() },
-        mappers: {},
         assistant: { model: {} as never, modelId: 'test-model' },
       })['temari.message.received.v1'] ?? [];
       expect(new Set(handlers).size).toBe(2);
@@ -398,9 +322,46 @@ describe('createSubscribers', () => {
       expect(types).toHaveLength(1);
     });
 
+    it('fans out a whatsapp delivery request to its subscribed webhook', async () => {
+      await seedWebhookSubscription(db, ['temari.message.delivery_requested.v1']);
+      const leadId = newId();
+      const reply = EventEnvelope.parse({
+        specversion: '1.0',
+        id: newId(),
+        type: 'temari.message.delivery_requested.v1',
+        source: `temari/accounts/${accountId}`,
+        subject: `lead/${leadId}`,
+        time: '2026-12-04T00:00:00.000Z',
+        data: {
+          lead_id: leadId,
+          conversation_id: newId(),
+          message_id: newId(),
+          channel: 'whatsapp',
+          body: 'Hola, te ayudo',
+          ref_source: null,
+          ref_id: null,
+          address: '+525512345678',
+          transport_ref: 'host-thread-1',
+        },
+        temariactor: { type: 'system', id: 'worker' },
+        temaricorrelation: 'cmd_test',
+      });
+      const fanout = createSubscribers({
+        db,
+      })['temari.message.delivery_requested.v1']?.[0];
+      expect(fanout).toBeDefined();
+
+      await fanout?.(reply);
+
+      const rows = (await db.select().from(schema.outbox))
+        .filter((row) => row.type === webhookDeliveryRequestedV1.type);
+      expect(rows).toHaveLength(1);
+      expect(webhookDeliveryRequestedV1.data.parse(rows[0]!.envelope.data).event).toEqual(reply);
+    });
+
     it('writes no outbox or idempotency row when no subscription matches', async () => {
       const fanout = createSubscribers({
-        db, mailer: { send: vi.fn() }, mappers: {},
+        db,
       })['temari.lead.ingested.v1']?.[0];
 
       await fanout?.(leadEnvelope);
@@ -410,7 +371,7 @@ describe('createSubscribers', () => {
     });
 
     it('is never registered for internal events', () => {
-      const subs = createSubscribers({ db, mailer: { send: vi.fn() }, mappers: {} });
+      const subs = createSubscribers({ db });
       const fanout = subs['temari.lead.ingested.v1']?.[0];
       expect(fanout).toBeDefined();
       expect(subs['temari.webhook.delivery_requested.v1']).toHaveLength(1);

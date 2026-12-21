@@ -1,12 +1,12 @@
 import { z } from 'zod';
-import { LeadSource } from '../common.ts';
+import { ConnectionSource, LeadSource } from '../common.ts';
 
 export const inboundReceivedV1 = {
   type: 'temari.inbound.received.v1',
   data: z.object({
     inbound_record_id: z.uuid(),
     connection_id: z.uuid(),
-    source: LeadSource,
+    source: ConnectionSource,
   }),
   internal: true,
 } as const;

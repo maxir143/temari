@@ -10,20 +10,8 @@ import {
   userActor,
 } from '../conversations/test-support.ts';
 import type { Db } from '../db/client.ts';
-import { connections, conversations, leads, messages, outbox } from '../db/schema.ts';
-import { newId } from '../ids.ts';
+import { conversations, leads, messages, outbox } from '../db/schema.ts';
 import { executeCommand } from '../pipeline.ts';
-
-async function addConnection(
-  db: Db,
-  accountId: string,
-  source: 'whatsapp' | 'sms' | 'email',
-  status: 'active' | 'disabled' = 'active',
-): Promise<string> {
-  const id = newId();
-  await db.insert(connections).values({ id, accountId, source, name: `Test ${source}`, status });
-  return id;
-}
 
 async function channelsOf(db: Db, conversationId: string) {
   const rows = await db
@@ -100,13 +88,12 @@ describe('message.receive channel', () => {
       db, 'message.receive', { lead_id: leadId, body: 'Hola', channel: 'internal' },
       context(accountA, userActor),
     ) as { conversation_id: string };
-    const whatsappConnection = await addConnection(db, accountA, 'whatsapp');
     const second = await executeCommand(
       db, 'message.receive', {
         lead_id: leadId,
         body: 'Hola por WhatsApp',
         channel: 'whatsapp',
-        connection_id: whatsappConnection,
+        lead_address: '+525512345678',
       },
       context(accountA, userActor),
     ) as { conversation_id: string };
@@ -119,55 +106,10 @@ describe('message.receive channel', () => {
   });
 });
 
-describe('message.receive connection', () => {
-  it('rejects a connection another account owns', async () => {
+describe('message.receive route', () => {
+  it('stores the per-channel route from the inbound address and thread and replies on it', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
-    const foreign = await addConnection(db, accountB, 'whatsapp');
-
-    await expect(executeCommand(
-      db,
-      'message.receive',
-      { lead_id: leadId, body: 'Hola', channel: 'whatsapp', connection_id: foreign },
-      context(accountA, userActor),
-    )).rejects.toMatchObject({ code: 'invalid_input', message: 'connection not found' });
-    expect(await db.select().from(messages)).toEqual([]);
-  });
-
-  it('rejects an own connection that does not carry the message channel', async () => {
-    const db = await freshDb();
-    const { leadId } = await seedLead(db);
-    const whatsappConnection = await addConnection(db, accountA, 'whatsapp');
-
-    await expect(executeCommand(
-      db,
-      'message.receive',
-      { lead_id: leadId, body: 'Hola', channel: 'email', connection_id: whatsappConnection },
-      context(accountA, userActor),
-    )).rejects.toMatchObject({
-      code: 'invalid_input',
-      message: 'connection does not carry this channel',
-    });
-    expect(await db.select().from(messages)).toEqual([]);
-  });
-
-  it('rejects a disabled connection', async () => {
-    const db = await freshDb();
-    const { leadId } = await seedLead(db);
-    const disabled = await addConnection(db, accountA, 'whatsapp', 'disabled');
-
-    await expect(executeCommand(
-      db,
-      'message.receive',
-      { lead_id: leadId, body: 'Hola', channel: 'whatsapp', connection_id: disabled },
-      context(accountA, userActor),
-    )).rejects.toMatchObject({ code: 'invalid_input', message: 'connection is disabled' });
-  });
-
-  it('stores the per-channel route from the inbound connection and address', async () => {
-    const db = await freshDb();
-    const { leadId } = await seedLead(db);
-    const whatsappConnection = await addConnection(db, accountA, 'whatsapp');
 
     const received = await executeCommand(
       db,
@@ -176,7 +118,6 @@ describe('message.receive connection', () => {
         lead_id: leadId,
         body: 'Hola',
         channel: 'whatsapp',
-        connection_id: whatsappConnection,
         lead_address: '+52 55 1234 5678',
         transport_ref: 'wa_thread_1',
       },
@@ -189,10 +130,24 @@ describe('message.receive connection', () => {
       .where(eq(conversations.id, received.conversation_id));
     expect(session?.meta.transport).toEqual({
       whatsapp: {
-        connection_id: whatsappConnection,
         address: '+525512345678',
         transport_ref: 'wa_thread_1',
       },
+    });
+
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Te contesto' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+    const requested = (await db.select().from(outbox))
+      .find((row) => row.type === 'temari.message.delivery_requested.v1');
+    expect(requested?.envelope.data).toMatchObject({
+      message_id: reply.message_id,
+      channel: 'whatsapp',
+      address: '+525512345678',
+      transport_ref: 'wa_thread_1',
     });
   });
 });
@@ -309,15 +264,31 @@ describe('message.receive transport_ref guard', () => {
 });
 
 describe('message.receive external route guard', () => {
+  it('rejects a whatsapp inbound with neither an address nor a stored route', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+
+    await expect(executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', channel: 'whatsapp' },
+      context(accountA, userActor),
+    )).rejects.toMatchObject({
+      code: 'invalid_input',
+      message: 'external inbound needs an address',
+    });
+    expect(await db.select().from(messages)).toEqual([]);
+  });
+
   // Regression: an external inbound with neither field made a later reply fall back to
-  // the session's whatsapp connection and phone number for an email.
+  // the session's whatsapp address for an email.
   it('rejects an external inbound whose channel has no route yet', async () => {
     const db = await freshDb();
-    const { leadId, connectionId } = await seedLead(db, { connectionSource: 'whatsapp' });
+    const { leadId } = await seedLead(db);
     await executeCommand(
       db,
       'message.receive',
-      { lead_id: leadId, body: 'Hola', channel: 'whatsapp', connection_id: connectionId },
+      { lead_id: leadId, body: 'Hola', channel: 'whatsapp', lead_address: '+525512345678' },
       context(accountA, userActor),
     );
 
@@ -328,18 +299,18 @@ describe('message.receive external route guard', () => {
       context(accountA, userActor),
     )).rejects.toMatchObject({
       code: 'invalid_input',
-      message: 'external inbound needs a connection or an address',
+      message: 'external inbound needs an address',
     });
     expect(await db.select().from(messages)).toHaveLength(1);
   });
 
-  it('accepts an email inbound carrying only an address and stores a null connection', async () => {
+  it('accepts an email inbound carrying only an address and stores its route', async () => {
     const db = await freshDb();
-    const { leadId, connectionId } = await seedLead(db, { connectionSource: 'whatsapp' });
+    const { leadId } = await seedLead(db);
     await executeCommand(
       db,
       'message.receive',
-      { lead_id: leadId, body: 'Hola', channel: 'whatsapp', connection_id: connectionId },
+      { lead_id: leadId, body: 'Hola', channel: 'whatsapp', lead_address: '+525512345678' },
       context(accountA, userActor),
     );
 
@@ -355,14 +326,14 @@ describe('message.receive external route guard', () => {
       .from(conversations)
       .where(eq(conversations.id, received.conversation_id));
     expect(session?.meta.transport).toEqual({
-      whatsapp: { connection_id: connectionId, address: null, transport_ref: null },
-      email: { connection_id: null, address: 'ana@example.com', transport_ref: null },
+      whatsapp: { address: '+525512345678', transport_ref: null },
+      email: { address: 'ana@example.com', transport_ref: null },
     });
   });
 
   it('reuses the channel route when a later inbound carries neither field', async () => {
     const db = await freshDb();
-    const { leadId } = await seedLead(db, { connectionSource: 'whatsapp' });
+    const { leadId } = await seedLead(db);
 
     const first = await executeCommand(
       db,
@@ -383,7 +354,7 @@ describe('message.receive external route guard', () => {
       .from(conversations)
       .where(eq(conversations.id, first.conversation_id));
     expect(session?.meta.transport?.email)
-      .toEqual({ connection_id: null, address: 'ana@example.com', transport_ref: null });
+      .toEqual({ address: 'ana@example.com', transport_ref: null });
   });
 });
 

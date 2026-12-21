@@ -34,10 +34,35 @@ describe('api app', () => {
 
   const operator = { ...json, Authorization: `Bearer ${OPERATOR_KEY}` };
 
+  it('logs one http.request line with the matched route and none for /health', async () => {
+    const log = vi.spyOn(process.stdout, 'write').mockImplementation(() => true);
+
+    await app.request('/health');
+    expect(log).not.toHaveBeenCalled();
+
+    const res = await app.request('/v1/commands/account.create?ignored=query', {
+      method: 'POST',
+      headers: { ...json, 'x-request-id': 'corr-1' },
+      body: JSON.stringify({ ...accountInput, email: 'nadie@ejemplo.test' }),
+    });
+    expect(res.status).toBe(401);
+    expect(log).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(log.mock.calls[0]?.[0]))).toMatchObject({
+      level: 'info',
+      event: 'http.request',
+      method: 'POST',
+      route: '/v1/commands/account.create',
+      status: 401,
+      duration_ms: expect.any(Number),
+      correlation_id: 'corr-1',
+    });
+  });
+
   it('reports health with a working database', async () => {
     const res = await app.request('/health');
 
     expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
     expect(await res.json()).toEqual({ ok: true });
   });
 
@@ -551,6 +576,7 @@ describe('api app', () => {
 
   it('reports a database failure on /health without leaking details', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(process.stderr, 'write').mockImplementation(() => true);
     const failingApp = createApp({
       db: stubDb({
         execute: async () => {
@@ -563,6 +589,7 @@ describe('api app', () => {
     const res = await failingApp.request('/health');
     const text = await res.text();
     expect(res.status).toBe(503);
+    expect(res.headers.get('cache-control')).toBe('no-store');
     expect(JSON.parse(text)).toEqual({ ok: false });
     expect(text).not.toContain('secret-db-detail');
   });
