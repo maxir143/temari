@@ -1152,24 +1152,31 @@ describe('runAssistant', () => {
   });
 
   it('runs first contact when only a logged outbound exists', async () => {
-    await addHistory(seedData, [{
-      direction: 'outbound',
-      body: 'Te compartí la ficha por correo ayer.',
-      status: 'sent',
-      sentBy: { type: 'api_key', id: 'broker' },
-      logged: true,
-      createdAt: new Date(Date.now() - 60_000),
-    }]);
+    // Pin the clock to a sendable hour so quiet hours (21:00-09:00 America/Mexico_City) never block proactive sends.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-17T16:00:00.000Z'));
+    try {
+      await addHistory(seedData, [{
+        direction: 'outbound',
+        body: 'Te compartí la ficha por correo ayer.',
+        status: 'sent',
+        sentBy: { type: 'api_key', id: 'broker' },
+        logged: true,
+        createdAt: new Date(Date.now() - 60_000),
+      }]);
 
-    const result = await runAssistant({
-      db: seedData.db, model: modelWith(textStep('Hola, con gusto te ayudo.')), modelId: MODEL_ID,
-    }, { ...jobFor(seedData), purpose: 'first_contact' });
+      const result = await runAssistant({
+        db: seedData.db, model: modelWith(textStep('Hola, con gusto te ayudo.')), modelId: MODEL_ID,
+      }, { ...jobFor(seedData), purpose: 'first_contact' });
 
-    expect(result).toMatchObject({ status: 'replied' });
-    const outbound = (await seedData.db.select().from(schema.messages))
-      .filter((message) => message.direction === 'outbound' && !message.logged);
-    expect(outbound).toHaveLength(1);
-    await assertLeaseReleased(seedData);
+      expect(result).toMatchObject({ status: 'replied' });
+      const outbound = (await seedData.db.select().from(schema.messages))
+        .filter((message) => message.direction === 'outbound' && !message.logged);
+      expect(outbound).toHaveLength(1);
+      await assertLeaseReleased(seedData);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('skips first contact with lead wrote first when an inbound message exists', async () => {
