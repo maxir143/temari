@@ -1,0 +1,243 @@
+import { SCHEDULING_PRESETS, type AssistantKnobs } from '@temari/contracts';
+import {
+  CommandError,
+  executeQuery,
+  findOpenSlots,
+  type CommandContext,
+  type Db,
+} from '@temari/core';
+import { z } from 'zod';
+import {
+  formatRange,
+  formatSlot,
+  localDay,
+  localInstant,
+  nextDay,
+  pickOffers,
+  snapRequest,
+  type MergedRange,
+  type Slot,
+} from './scheduling.ts';
+
+type OpenSlot = { startsAt: Date; endsAt: Date };
+
+export const findSlotsInput = z.object({
+  days: z.int().min(1).max(14).optional(),
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+});
+
+type FindSlotsInput = z.infer<typeof findSlotsInput>;
+
+type OfferPayload = {
+  slots?: Array<{ label: string; starts_at: string }>;
+  ranges?: Array<{ label: string; day: string }>;
+};
+
+type OwnVisit = {
+  startsAt: Date;
+  endsAt: Date;
+  propertyName: string | null;
+};
+
+/** Shared booking helpers used by both the reply run and the listening run. */
+export function createVisitHelpers(input: {
+  db: Db;
+  accountId: string;
+  leadId: string;
+  readCtx: CommandContext;
+  timeZone: string;
+  locale: string;
+  knobs: AssistantKnobs;
+}) {
+  const { db, accountId, leadId, readCtx, timeZone, locale, knobs } = input;
+
+  const noticeStart = () =>
+    new Date(Date.now() + SCHEDULING_PRESETS[knobs.scheduling].notice_minutes * 60_000);
+
+  /** Range offers need every slot of the window; one/three only the first few. */
+  const rangeOffers = () => knobs.offers === 'five' || knobs.offers === 'full_day';
+
+  /** Tool payload in the offers mode's shape: discrete slots for `one`/`three`,
+   * merged ranges for `five`/`full_day`. Labels in the account's locale and
+   * timezone. */
+  function offersPayload(slots: OpenSlot[], day?: string): OfferPayload {
+    const mode = knobs.offers;
+    const offers = pickOffers(slots, mode, timeZone, day ? { day } : {});
+    if (mode === 'one' || mode === 'three') {
+      return {
+        slots: (offers as Slot[]).map((slot) => ({
+          label: formatSlot(slot, locale, timeZone),
+          starts_at: slot.startsAt.toISOString(),
+        })),
+      };
+    }
+    return {
+      ranges: (offers as MergedRange[]).map((range) => ({
+        label: formatRange(range, locale, timeZone),
+        day: range.day,
+      })),
+    };
+  }
+
+  /** Start of a local day as an instant in the account timezone. */
+  function dayStartOf(day: string): Date {
+    return localInstant(`${day}T00:00`, timeZone);
+  }
+
+  /**
+   * One/three offers need distinct start times, so widen the search until every
+   * offer exists or the search runs out of rows.
+   */
+  async function offerSlots(
+    search: { from: Date; days: number; until?: Date; durationMinutes: number },
+    day: string | undefined,
+    wanted: number,
+  ): Promise<OpenSlot[]> {
+    for (let limit = 10; ; limit = Math.min(limit * 5, 500)) {
+      const slots = await findOpenSlots(db, accountId, { ...search, limit });
+      const times = new Set(slots
+        .filter((slot) => day === undefined || localDay(slot.startsAt.getTime(), timeZone) === day)
+        .map((slot) => slot.startsAt.getTime()));
+      if (times.size >= wanted || slots.length < limit || limit === 500) return slots;
+    }
+  }
+
+  /** `find_slots` tool output in the configured offers mode. */
+  async function findSlots({ days, day }: FindSlotsInput): Promise<OfferPayload> {
+    // A day-scoped search must reach that day: core applies the row limit
+    // before the day filter, so earlier days would otherwise starve it. The
+    // window ends at the next local midnight, so a 25-hour DST day keeps its
+    // last hour.
+    const from = day
+      ? new Date(Math.max(dayStartOf(day).getTime(), noticeStart().getTime()))
+      : noticeStart();
+    const until = day ? dayStartOf(nextDay(day)) : null;
+    const slots = rangeOffers()
+      ? await findOpenSlots(db, accountId, {
+          from, days: days ?? 7, durationMinutes: 60, limit: 500,
+          ...(until ? { until } : {}),
+        })
+      : await offerSlots(
+          {
+            from, days: day ? 2 : days ?? 7, durationMinutes: 60,
+            ...(until ? { until } : {}),
+          },
+          day,
+          knobs.offers === 'one' ? 1 : 3,
+        );
+    return offersPayload(slots, day);
+  }
+
+  /**
+   * Snaps a local requested time onto real availability (shared by booking and
+   * rescheduling). A visit being moved is excluded from the overlap count.
+   */
+  async function snapVisit(
+    requested_at: string,
+    durationMinutes: number,
+    excludeActivityId?: string,
+  ): Promise<
+    | { ok: true; startsAt: Date; endsAt: Date }
+    | { ok: false; error: 'not_available'; options: OfferPayload }
+  > {
+    const requested = localInstant(requested_at, timeZone);
+    const day = requested_at.slice(0, 10);
+    const dayStart = dayStartOf(day);
+    // Probes reach −15 and +60 min, so the snap window opens an hour earlier.
+    const snapFrom = new Date(Math.max(
+      requested.getTime() - 3_600_000,
+      noticeStart().getTime(),
+    ));
+    const slots = await findOpenSlots(db, accountId, {
+      from: snapFrom,
+      days: 1,
+      durationMinutes,
+      limit: 500,
+      ...(excludeActivityId === undefined ? {} : { excludeActivityId }),
+    });
+    const snapped = snapRequest(requested, slots, durationMinutes);
+    if (!snapped) {
+      // Nothing fits: the day's offers (or the next day's) give the model
+      // real alternatives to offer again.
+      const daySlots = await findOpenSlots(db, accountId, {
+        from: new Date(Math.max(dayStart.getTime(), noticeStart().getTime())),
+        days: 3,
+        durationMinutes,
+        limit: 500,
+        ...(excludeActivityId === undefined ? {} : { excludeActivityId }),
+      });
+      let options = offersPayload(daySlots, day);
+      const empty = knobs.offers === 'one' || knobs.offers === 'three'
+        ? (options.slots ?? []).length === 0
+        : (options.ranges ?? []).length === 0;
+      if (empty) options = offersPayload(daySlots, nextDay(day));
+      return { ok: false, error: 'not_available', options };
+    }
+    return {
+      ok: true,
+      startsAt: snapped.startsAt,
+      endsAt: new Date(snapped.startsAt.getTime() + durationMinutes * 60_000),
+    };
+  }
+
+  /** An upcoming scheduled visit of this lead, or null when it is another lead's, past or not scheduled. */
+  async function ownUpcomingVisit(activityId: string): Promise<OwnVisit | null> {
+    let output: unknown;
+    try {
+      output = await executeQuery(db, 'lead.get', { lead_id: leadId }, readCtx);
+    } catch (error) {
+      if (error instanceof CommandError) return null;
+      throw error;
+    }
+    const appointments = (output as {
+      appointments: Array<{
+        id: string;
+        starts_at: string;
+        ends_at: string | null;
+        property_name: string | null;
+      }>;
+    }).appointments;
+    const found = appointments.find((appointment) => appointment.id === activityId);
+    if (!found) return null;
+    const startsAt = new Date(found.starts_at);
+    if (startsAt.getTime() <= Date.now()) return null;
+    return {
+      startsAt,
+      endsAt: found.ends_at === null
+        ? new Date(startsAt.getTime() + 3_600_000)
+        : new Date(found.ends_at),
+      propertyName: found.property_name,
+    };
+  }
+
+  return {
+    findSlots,
+    snapVisit,
+    ownUpcomingVisit,
+  };
+}
+
+export function bookedConfirmation(
+  slot: Slot,
+  propertyName: string | null,
+  locale: string,
+  timeZone: string,
+): string {
+  return `Visita agendada: ${formatSlot(slot, locale, timeZone)}${propertyName === null ? '' : `, ${propertyName}`}.`;
+}
+
+export function rescheduledConfirmation(
+  slot: Slot,
+  locale: string,
+  timeZone: string,
+): string {
+  return `Visita reagendada: ${formatSlot(slot, locale, timeZone)}.`;
+}
+
+export function cancelledConfirmation(
+  slot: Slot,
+  locale: string,
+  timeZone: string,
+): string {
+  return `Visita cancelada: ${formatSlot(slot, locale, timeZone)}.`;
+}

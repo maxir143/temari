@@ -1,12 +1,16 @@
 import {
   propertyGet, propertyList, propertySearch,
   Rollup,
+  type LocationMatch,
 } from '@temari/contracts';
 import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
 import { properties, propertyOperations, propertySpecs } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
-import { loadProperty, propertyFilters } from '../inventory/property.ts';
+import {
+  loadActivePlaces, loadZones, placeTupleMatchSql, resolveLocations,
+} from '../inventory/places.ts';
+import { effectivePlaceLateralSql, loadProperty, propertyFilters } from '../inventory/property.ts';
 import type { Tx } from '../pipeline.ts';
 import { encodeCursor, requireCursor } from './cursor.ts';
 import type { QueryHandler } from './pipeline.ts';
@@ -118,13 +122,18 @@ export const propertyGetHandler: QueryHandler = async (tx, input, ctx) => {
     ref_source: row.refSource,
     ref_id: row.refId,
     ...(parsed.include_metadata === true ? { metadata: row.metadata } : {}),
+    media: row.media,
     location: {
       latitude: found.location.latitude,
       longitude: found.location.longitude,
+      state: found.places.state,
+      city: found.places.city,
+      neighborhood: found.places.neighborhood,
       address: found.location.address,
       address_private: found.location.address_private,
     },
     location_inherited: found.location.inherited,
+    places_inherited: found.places.inherited,
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
     delivery: found.delivery.stage === null ? null : {
@@ -164,6 +173,9 @@ export const propertyListHandler: QueryHandler = async (tx, input, ctx) => {
     metadata: properties.metadata,
     latitude: properties.latitude,
     longitude: properties.longitude,
+    state: properties.state,
+    city: properties.city,
+    neighborhood: properties.neighborhood,
     address: properties.address,
     addressIsPrivate: properties.addressIsPrivate,
     createdAt: properties.createdAt,
@@ -199,6 +211,9 @@ export const propertyListHandler: QueryHandler = async (tx, input, ctx) => {
       location: {
         latitude: row.latitude,
         longitude: row.longitude,
+        state: row.state,
+        city: row.city,
+        neighborhood: row.neighborhood,
         address: row.address,
         address_private: row.addressIsPrivate,
       },
@@ -261,6 +276,37 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
           and ${operationMatch(sql`child.id`, parsed)})))`);
   }
 
+  // shortcut: no geometry, radius or map search; add PostGIS when a host needs distance.
+  let locationResults: LocationMatch[] | undefined;
+  if (parsed.locations) {
+    const [places, zoneRows] = await Promise.all([
+      loadActivePlaces(tx, accountId),
+      loadZones(tx, accountId),
+    ]);
+    const resolutions = await resolveLocations(tx, accountId, parsed.locations, places, zoneRows);
+    locationResults = resolutions.map(({ text, matched, names, suggestions }) => ({
+      text, matched, names, suggestions,
+    }));
+    const matchedPlaces = new Map<string, {
+      state: string | null; city: string | null; neighborhood: string | null;
+    }>();
+    for (const resolution of resolutions) {
+      for (const place of resolution.places) {
+        matchedPlaces.set(
+          JSON.stringify([place.state, place.city, place.neighborhood]),
+          place,
+        );
+      }
+    }
+    if (matchedPlaces.size === 0) {
+      return { items: [], locations: locationResults };
+    }
+    where.push(placeTupleMatchSql([...matchedPlaces.values()], {
+      state: sql<string | null>`place.state`,
+      city: sql<string | null>`place.city`,
+      neighborhood: sql<string | null>`place.neighborhood`,
+    }));
+  }
   const rows = await tx.select({
     id: properties.id,
     name: properties.name,
@@ -269,8 +315,14 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
     use: properties.use,
     address: properties.address,
     addressIsPrivate: properties.addressIsPrivate,
+    state: sql<string | null>`place.state`,
+    city: sql<string | null>`place.city`,
+    neighborhood: sql<string | null>`place.neighborhood`,
     deliveryStage: properties.deliveryStage,
-  }).from(properties).where(and(...where))
+    mediaCount: sql<number>`jsonb_array_length(${properties.media})::int`,
+  }).from(properties)
+    .leftJoinLateral(sql`${effectivePlaceLateralSql()} as place`, sql`true`)
+    .where(and(...where))
     .orderBy(desc(properties.updatedAt), desc(properties.id))
     .limit(parsed.limit);
   const ids = rows.map((row) => row.id);
@@ -316,6 +368,7 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
   }
 
   return {
+    ...(locationResults === undefined ? {} : { locations: locationResults }),
     items: rows.map((row) => ({
       id: row.id,
       name: row.name,
@@ -326,6 +379,11 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
       use: row.use,
       use_label: row.use ? label(`use.${row.use}`) : null,
       address: row.addressIsPrivate ? null : row.address,
+      place: {
+        state: row.state,
+        city: row.city,
+        neighborhood: row.neighborhood,
+      },
       delivery_stage: row.deliveryStage,
       delivery_stage_label: row.deliveryStage
         ? label(`delivery_stage.${row.deliveryStage}`)
@@ -339,6 +397,7 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
           : null,
       })),
       specs: specsById.get(row.id) ?? { bedrooms: null, bathrooms: null, built_area: null, lot_area: null },
+      media_count: row.mediaCount,
       rollup: (CONTAINER_KINDS as readonly string[]).includes(row.kind)
         ? rollups.get(row.id) ?? EMPTY_ROLLUP
         : null,

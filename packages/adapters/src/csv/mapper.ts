@@ -98,19 +98,10 @@ export function csvLeadMapper(payload: unknown): LeadInput {
     for (const entry of contactValues(value)) contacts.push({ kind, value: entry });
   }
 
-  const consent = record(values.consent);
   const refId = textValue(values.ref_id);
   return {
     ...(textValue(values.name) ? { name: textValue(values.name) } : {}),
     ...(refId ? { ref_source: 'csv', ref_id: refId } : {}),
-    ...(consent && Object.keys(consent).length > 0
-      ? {
-        consent: {
-          ...(typeof consent.marketing === 'boolean' ? { marketing: consent.marketing } : {}),
-          ...(typeof consent.whatsapp === 'boolean' ? { whatsapp: consent.whatsapp } : {}),
-        },
-      }
-      : {}),
     contacts,
     source: 'csv',
   };
@@ -210,6 +201,9 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
   const locationValues = record(values.location);
   const latitude = numberValue(locationValues?.latitude);
   const longitude = numberValue(locationValues?.longitude);
+  const state = textValue(locationValues?.state);
+  const city = textValue(locationValues?.city);
+  const neighborhood = textValue(locationValues?.neighborhood);
   const address = textValue(locationValues?.address);
   // parse_bool produces a real boolean; it must reach the flag without going through textValue
   const privateRaw = locationValues?.address_private;
@@ -219,6 +213,9 @@ export function csvPropertyMapper(payload: unknown): PropertyInput {
     ...(latitude !== undefined && longitude !== undefined
       ? { latitude, longitude }
       : {}),
+    ...(state ? { state } : {}),
+    ...(city ? { city } : {}),
+    ...(neighborhood ? { neighborhood } : {}),
     ...(address ? { address } : {}),
     ...(typeof privateRaw === 'boolean'
       ? { address_private: privateRaw }

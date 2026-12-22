@@ -1,4 +1,4 @@
-import { vocabularyLookup } from '@temari/contracts';
+import { vocabularyLookup, type MessageCategory } from '@temari/contracts';
 import { formatDateTime, formatTime } from '../../lib/dates';
 import type { AssistantState, Lead, LeadMessage, Stage } from './types';
 
@@ -17,21 +17,20 @@ export const assistantLabels: Record<AssistantState, string> = {
   opted_out: 'Dio de baja',
 };
 
-const takeoverBase = 'Tomaste el control';
+export const takeoverLeadCopy = 'Tomaste el control: responde desde tu sistema conectado. El asistente no conversa con el lead hasta que lo reactives.';
 
-export const takeoverLeadCopy = `${takeoverBase}: responde desde tu sistema conectado. El asistente no enviará mensajes hasta que lo reactives.`;
-
-export const takeoverChatCopy = `${takeoverBase} de este lead: el asistente no responderá hasta que lo reactives desde Conversaciones.`;
+export const takeoverChatCopy = 'Tomaste el control de este lead: el asistente no responde hasta que lo reactives desde Conversaciones. Si está escuchando, puede mover o cancelar una visita y te avisa.';
 
 export const tagLabels: Record<Lead['tags'][number], string> = {
   complaint: 'Queja',
   legal: 'Legal',
 };
 
-export const attachmentKindLabels: Record<LeadMessage['attachments'][number]['kind'], string> = {
+export const mediaTypeLabels: Record<LeadMessage['attachments'][number]['type'], string> = {
   image: 'Imagen',
   audio: 'Audio',
   video: 'Video',
+  web_page: 'Página web',
   file: 'Archivo',
 };
 
@@ -52,6 +51,16 @@ export const appointmentDurationOptions = [30, 60, 90, 120] as const;
 export const visitOutcomeLabels: Record<'held' | 'no_show', string> = {
   held: 'Asistió',
   no_show: 'No asistió',
+};
+
+export const messageCategoryLabels: Record<MessageCategory, string> = {
+  first_contact: 'Primer contacto',
+  reply: 'Respuesta',
+  follow_up: 'Seguimiento',
+  visit_reminder: 'Recordatorio de visita',
+  rebook: 'Reagendar visita',
+  handoff: 'Traspaso a humano',
+  email: 'Correo',
 };
 
 const relativeFormatter = new Intl.RelativeTimeFormat('es', { numeric: 'auto', style: 'short' });

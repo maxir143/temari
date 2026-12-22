@@ -2,7 +2,7 @@ import {
   parentKindAllowed, projectMemberAllowed, propertyUpsert,
   type PropertyKind,
 } from '@temari/contracts';
-import { and, asc, eq, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns, or, sql, type SQL } from 'drizzle-orm';
 import type { z } from 'zod';
 import {
   projects, properties, propertyCharges, propertyOperations, propertySpecs,
@@ -123,6 +123,12 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     if (Object.hasOwn(input, 'project_id') && existing.projectId !== input.project_id) {
       patch.projectId = input.project_id ?? null; fields.push('project_id');
     }
+    if (input.media !== undefined) {
+      if (canonicalHash(existing.media ?? []) !== canonicalHash(input.media)) {
+        patch.media = input.media;
+        fields.push('media');
+      }
+    }
     const location = input.location;
     if (location) {
       let locationChanged = false;
@@ -132,6 +138,18 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
         patch.latitude = location.latitude ?? null;
         patch.longitude = location.longitude ?? null;
         locationChanged = true;
+      }
+      if (Object.hasOwn(location, 'state')
+        && existing.state !== (location.state ?? null)) {
+        patch.state = location.state ?? null; locationChanged = true;
+      }
+      if (Object.hasOwn(location, 'city')
+        && existing.city !== (location.city ?? null)) {
+        patch.city = location.city ?? null; locationChanged = true;
+      }
+      if (Object.hasOwn(location, 'neighborhood')
+        && existing.neighborhood !== (location.neighborhood ?? null)) {
+        patch.neighborhood = location.neighborhood ?? null; locationChanged = true;
       }
       if (Object.hasOwn(location, 'address')
         && existing.address !== (location.address ?? null)) {
@@ -380,8 +398,11 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     projectId: input.project_id ?? null,
     kind: input.kind, use: input.use ?? null, subtype: input.subtype ?? null,
     name: input.name, description: input.description ?? null,
+    media: input.media ?? [],
     active: input.active ?? false,
     latitude: location?.latitude ?? null, longitude: location?.longitude ?? null,
+    state: location?.state ?? null, city: location?.city ?? null,
+    neighborhood: location?.neighborhood ?? null,
     address: location?.address ?? null,
     // private by default: a street address an import shares by accident cannot be taken back
     addressIsPrivate: location?.address_private ?? true,
@@ -456,12 +477,60 @@ export async function loadNeutralProperty(
   return upsertProperty(tx, input, ctx);
 }
 
-/** Read helpers for the query handlers. Group specs, delivery and location inherit from the parent at read time. */
+/**
+ * Lateral subquery with a property's effective place names, computed once per row.
+ * A property with any own name keeps its own three; one with none reads all three
+ * from its nearest ancestor that has any (at most unit → building → development).
+ */
+export function effectivePlaceLateralSql(): SQL {
+  // Drizzle renders columns unqualified inside sql``; qualify the outer row by hand
+  // so the lateral subquery cannot bind to the aliased ancestor tables.
+  return sql`(
+    select src.state, src.city, src.neighborhood
+    from (
+      select 0 as depth, "properties".state, "properties".city, "properties".neighborhood
+      union all
+      select 1, place_parent.state, place_parent.city, place_parent.neighborhood
+      from properties place_parent
+      where place_parent.id = "properties".parent_id
+        and place_parent.account_id = "properties".account_id
+      union all
+      select 2, place_grandparent.state, place_grandparent.city, place_grandparent.neighborhood
+      from properties place_mid
+      join properties place_grandparent
+        on place_grandparent.id = place_mid.parent_id
+       and place_grandparent.account_id = "properties".account_id
+      where place_mid.id = "properties".parent_id
+        and place_mid.account_id = "properties".account_id
+    ) src
+    where src.state is not null or src.city is not null or src.neighborhood is not null
+    order by src.depth
+    limit 1
+  )`;
+}
+
+/** Read helpers for the query handlers. Group specs, delivery, location and places inherit from the parent at read time. */
 export async function loadProperty(tx: Tx, accountId: string, propertyId: string) {
-  const [row] = await tx.select().from(properties).where(and(
-    eq(properties.id, propertyId), eq(properties.accountId, accountId),
-  )).limit(1);
-  if (!row) return null;
+  const [record] = await tx.select({
+    ...getTableColumns(properties),
+    effectiveState: sql<string | null>`place.state`,
+    effectiveCity: sql<string | null>`place.city`,
+    effectiveNeighborhood: sql<string | null>`place.neighborhood`,
+  }).from(properties)
+    .leftJoinLateral(sql`${effectivePlaceLateralSql()} as place`, sql`true`)
+    .where(and(
+      eq(properties.id, propertyId), eq(properties.accountId, accountId),
+    )).limit(1);
+  if (!record) return null;
+  const { effectiveState, effectiveCity, effectiveNeighborhood, ...row } = record;
+  const hasOwnPlaces = row.state !== null || row.city !== null || row.neighborhood !== null;
+  const places = {
+    state: effectiveState,
+    city: effectiveCity,
+    neighborhood: effectiveNeighborhood,
+    inherited: !hasOwnPlaces
+      && (effectiveState !== null || effectiveCity !== null || effectiveNeighborhood !== null),
+  };
 
   const parentColumns = {
     latitude: properties.latitude, longitude: properties.longitude,
@@ -544,6 +613,7 @@ export async function loadProperty(tx: Tx, accountId: string, propertyId: string
       address_private: locationSource.addressIsPrivate,
       inherited: locationSource !== row,
     },
+    places,
     delivery: {
       stage: row.deliveryStage ?? parent?.deliveryStage ?? null,
       date: row.deliveryStage !== null ? row.deliveryDate : parent?.deliveryDate ?? null,

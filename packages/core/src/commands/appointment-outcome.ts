@@ -13,10 +13,47 @@ export const appointmentOutcomeHandler: Handler = async (tx, input, ctx) => {
   const accountId = ctx.accountId;
   const now = new Date();
 
+  const [found] = await tx
+    .select({
+      id: activities.id,
+      leadId: activities.leadId,
+      kind: activities.kind,
+      status: activities.status,
+    })
+    .from(activities)
+    .where(and(eq(activities.id, parsed.activity_id), eq(activities.accountId, accountId)))
+    .limit(1);
+  if (
+    !found
+    || found.kind !== 'appointment'
+    || found.status !== 'scheduled'
+  ) {
+    throw new CommandError('invalid_input', 'appointment not found');
+  }
+  if (found.leadId === null) {
+    throw new CommandError('invalid_input', 'appointment has no lead');
+  }
+  const leadId = found.leadId;
+
+  // One lock order across appointment paths: account, lead, activity.
+  const [lead] = await tx
+    .select({
+      id: leads.id,
+      assistantState: leads.assistantState,
+      refSource: leads.refSource,
+      refId: leads.refId,
+    })
+    .from(leads)
+    .where(and(eq(leads.id, leadId), eq(leads.accountId, accountId)))
+    .limit(1)
+    .for('update');
+  if (!lead) throw new CommandError('invalid_input', 'appointment not found');
+
   const [appointment] = await tx
     .select({
       id: activities.id,
       leadId: activities.leadId,
+      propertyId: activities.propertyId,
       kind: activities.kind,
       status: activities.status,
       startsAt: activities.startsAt,
@@ -31,6 +68,7 @@ export const appointmentOutcomeHandler: Handler = async (tx, input, ctx) => {
     !appointment
     || appointment.kind !== 'appointment'
     || appointment.status !== 'scheduled'
+    || appointment.leadId !== leadId
   ) {
     throw new CommandError('invalid_input', 'appointment not found');
   }
@@ -48,7 +86,8 @@ export const appointmentOutcomeHandler: Handler = async (tx, input, ctx) => {
     subject: `activity/${appointment.id}`,
     data: {
       activity_id: appointment.id,
-      lead_id: appointment.leadId,
+      lead_id: leadId,
+      property_id: appointment.propertyId ?? null,
       outcome: parsed.outcome,
       ref_source: appointment.refSource,
       ref_id: appointment.refId,
@@ -57,18 +96,7 @@ export const appointmentOutcomeHandler: Handler = async (tx, input, ctx) => {
 
   // Same effect as lead.assistant_resume, only for handoff and only on no_show.
   if (parsed.outcome === 'no_show') {
-    const [lead] = await tx
-      .select({
-        id: leads.id,
-        assistantState: leads.assistantState,
-        refSource: leads.refSource,
-        refId: leads.refId,
-      })
-      .from(leads)
-      .where(and(eq(leads.id, appointment.leadId), eq(leads.accountId, accountId)))
-      .limit(1)
-      .for('update');
-    if (lead?.assistantState === 'handoff') {
+    if (lead.assistantState === 'handoff') {
       await tx.update(leads)
         .set({ assistantState: 'active', updatedAt: now })
         .where(eq(leads.id, lead.id));

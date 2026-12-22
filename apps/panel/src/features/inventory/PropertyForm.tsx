@@ -8,6 +8,7 @@ import {
   DELIVERY_DATE_PRECISIONS,
   DELIVERY_FINISHES,
   DELIVERY_STAGES,
+  MEDIA_TYPES,
   PROPERTY_PARENT_KINDS,
   PROPERTY_SUBTYPES,
   PROPERTY_USES,
@@ -15,6 +16,7 @@ import {
   parentKindAllowed,
   projectMemberAllowed,
   propertyUpsert,
+  type MediaType,
   type PropertyKind,
 } from '@temari/contracts';
 import { Skeleton } from '../../components/loading';
@@ -44,11 +46,13 @@ import {
   emptyFormState,
   flattenProperties,
   issueMessages,
+  mediaFailureMessage,
   FINANCIALS_SECTION_ERROR,
   SPECS_SECTION_ERROR,
   saveErrorMessage,
   stateFromProperty,
   validateForm,
+  type MediaForm,
   type PropertyFormMeta,
   type PropertyFormValues,
   type PropertyGet,
@@ -72,15 +76,27 @@ const ERROR_FIELD_IDS: Record<string, string> = {
   description: 'pf-description',
   latitude: 'pf-latitude',
   longitude: 'pf-longitude',
+  state: 'pf-state',
+  city: 'pf-city',
+  neighborhood: 'pf-neighborhood',
   address: 'pf-address',
   delivery_stage: 'pf-delivery-stage',
   delivery_date_precision: 'pf-delivery-date-precision',
   delivery_finish: 'pf-delivery-finish',
 };
 
+const MEDIA_TYPE_LABELS: Record<MediaType, string> = {
+  image: 'Imagen',
+  video: 'Video',
+  audio: 'Audio',
+  web_page: 'Página web',
+  file: 'Archivo',
+};
+
 function focusFirstInvalidField(
   form: HTMLFormElement | null,
   errors: Record<string, string>,
+  mediaRow: number | null,
 ): void {
   if (!form) return;
   const candidates: HTMLElement[] = [];
@@ -92,6 +108,13 @@ function focusFirstInvalidField(
     }
     if (key === 'specs') {
       const element = form.querySelector<HTMLElement>('[id^="pf-spec-"]');
+      if (element) candidates.push(element);
+      continue;
+    }
+    if (key === 'media') {
+      const element = mediaRow === null
+        ? form.querySelector<HTMLElement>('[id^="pf-media-"]')
+        : form.querySelector<HTMLElement>(`#pf-media-${mediaRow}-url`);
       if (element) candidates.push(element);
       continue;
     }
@@ -176,6 +199,7 @@ export function PropertyForm({ mode, propertyId, prefill }: {
   const [initial, setInitial] = useState<PropertyFormValues | null>(null);
   const [meta, setMeta] = useState<PropertyFormMeta>(CREATE_META);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [mediaErrorRow, setMediaErrorRow] = useState<number | null>(null);
   const [saved, setSaved] = useState(false);
   const [created, setCreated] = useState(() =>
     mode === 'edit' && Boolean((location.state as { justCreated?: boolean } | null)?.justCreated));
@@ -219,12 +243,29 @@ export function PropertyForm({ mode, propertyId, prefill }: {
         return;
       }
       await queryClient.invalidateQueries({ queryKey: ['property.get', propertyId] });
+      const refreshed = propertyId
+        ? queryClient.getQueryData<PropertyGet>(['property.get', propertyId])
+        : undefined;
+      const refreshedMeta = refreshed
+        ? stateFromProperty(refreshed, defaultCurrency).meta
+        : null;
       // Línea base = lo enviado: las ediciones hechas mientras guardaba siguen sucias.
       setInitial(vars.snapshot);
       // La entrega ya guardada es propia: el siguiente guardado puede limpiarla.
       setMeta((current) => ({
         ...current,
-        hadOwnDelivery: !current.deliveryInherited && !vars.snapshot.no_delivery,
+        ...(refreshedMeta
+          ? {
+            locationInherited: refreshedMeta.locationInherited,
+            inheritedLocationText: refreshedMeta.inheritedLocationText,
+            placesInherited: refreshedMeta.placesInherited,
+            inheritedPlacesText: refreshedMeta.inheritedPlacesText,
+            deliveryInherited: refreshedMeta.deliveryInherited,
+            inheritedSpecs: refreshedMeta.inheritedSpecs,
+          }
+          : {}),
+        hadOwnDelivery: !(refreshedMeta?.deliveryInherited ?? current.deliveryInherited)
+          && !vars.snapshot.no_delivery,
       }));
       // Solo si nada cambió durante el guardado: si no, el formulario sigue sucio.
       setSaved(valuesRef.current === vars.snapshot);
@@ -252,9 +293,35 @@ export function PropertyForm({ mode, propertyId, prefill }: {
     update({ [which]: text } as Partial<PropertyFormValues>);
   };
 
-  function showFieldErrors(errors: Record<string, string>): void {
+  const onMediaChange = (index: number, patch: Partial<MediaForm>): void => {
+    update({
+      media: values.media.map((row, rowIndex) => (rowIndex === index ? { ...row, ...patch } : row)),
+    });
+  };
+
+  const addMedia = (): void => {
+    update({ media: [...values.media, { type: 'image', url: '', text: '' }] });
+  };
+
+  const removeMedia = (index: number): void => {
+    update({ media: values.media.filter((_, rowIndex) => rowIndex !== index) });
+  };
+
+  const moveMedia = (index: number, delta: -1 | 1): void => {
+    const target = index + delta;
+    if (target < 0 || target >= values.media.length) return;
+    const next = [...values.media];
+    const item = next[index];
+    if (!item) return;
+    next.splice(index, 1);
+    next.splice(target, 0, item);
+    update({ media: next });
+  };
+
+  function showFieldErrors(errors: Record<string, string>, mediaRow: number | null = null): void {
     setFieldErrors(errors);
-    focusFirstInvalidField(formRef.current, errors);
+    setMediaErrorRow(mediaRow);
+    focusFirstInvalidField(formRef.current, errors, mediaRow);
   }
 
   function submit(event: FormEvent): void {
@@ -282,7 +349,14 @@ export function PropertyForm({ mode, propertyId, prefill }: {
     }
     const parsed = propertyUpsert.input.safeParse(input);
     if (!parsed.success) {
-      showFieldErrors(issueMessages(parsed.error));
+      const errors = issueMessages(parsed.error);
+      const mediaError = mediaFailureMessage(parsed.error, input.media);
+      let mediaRow: number | null = null;
+      if (mediaError) {
+        errors.media = mediaError.message;
+        mediaRow = mediaError.row;
+      }
+      showFieldErrors(errors, mediaRow);
       return;
     }
     setFieldErrors({});
@@ -326,6 +400,7 @@ export function PropertyForm({ mode, propertyId, prefill }: {
   const showParent = values.kind !== 'development';
   const showProject = !values.parent_id && projectMemberAllowed(values.kind, false);
   const locationInherited = mode === 'edit' && meta.locationInherited;
+  const placesInherited = mode === 'edit' && meta.placesInherited;
   const deliveryInherited = mode === 'edit' && meta.deliveryInherited;
   const parent = values.parent_id ? catalogById.get(values.parent_id) : undefined;
 
@@ -494,6 +569,45 @@ export function PropertyForm({ mode, propertyId, prefill }: {
               Ubicación heredada de la propiedad padre: {meta.inheritedLocationText}
             </p>
           )}
+          {placesInherited && (
+            <p className="text-xs text-muted-foreground">
+              {meta.inheritedPlacesText
+                ? `Nombres de lugar heredados de la propiedad padre: ${meta.inheritedPlacesText}.`
+                : 'Nombres de lugar heredados de la propiedad padre.'}
+            </p>
+          )}
+          <div className="grid gap-4 sm:grid-cols-3">
+            <Field label="Estado" htmlFor="pf-state" error={fieldErrors.state}>
+              <Input
+                id="pf-state"
+                value={values.state}
+                maxLength={120}
+                onChange={(event) => update({ state: event.target.value })}
+                aria-invalid={Boolean(fieldErrors.state)}
+                aria-describedby={fieldErrors.state ? 'pf-state-error' : undefined}
+              />
+            </Field>
+            <Field label="Ciudad" htmlFor="pf-city" error={fieldErrors.city}>
+              <Input
+                id="pf-city"
+                value={values.city}
+                maxLength={120}
+                onChange={(event) => update({ city: event.target.value })}
+                aria-invalid={Boolean(fieldErrors.city)}
+                aria-describedby={fieldErrors.city ? 'pf-city-error' : undefined}
+              />
+            </Field>
+            <Field label="Colonia" htmlFor="pf-neighborhood" error={fieldErrors.neighborhood}>
+              <Input
+                id="pf-neighborhood"
+                value={values.neighborhood}
+                maxLength={120}
+                onChange={(event) => update({ neighborhood: event.target.value })}
+                aria-invalid={Boolean(fieldErrors.neighborhood)}
+                aria-describedby={fieldErrors.neighborhood ? 'pf-neighborhood-error' : undefined}
+              />
+            </Field>
+          </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <Field label="Latitud" htmlFor="pf-latitude" error={fieldErrors.latitude}>
               <Input
@@ -545,6 +659,110 @@ export function PropertyForm({ mode, propertyId, prefill }: {
             />
             <Label htmlFor="pf-address-private">Dirección privada (el asistente no la comparte)</Label>
           </div>
+        </Section>
+
+        <Section title="Fotos, videos y enlaces">
+          <p className="text-sm text-muted-foreground">
+            El asistente ve los primeros 10 en este orden. Máximo 50, sin URLs repetidas.
+          </p>
+          {fieldErrors.media && (
+            <p id="pf-media-error" role="alert" className="text-sm text-destructive">{fieldErrors.media}</p>
+          )}
+          {values.media.length === 0 && (
+            <p className="text-sm text-muted-foreground">Sin enlaces.</p>
+          )}
+          {values.media.length > 0 && (
+            <ol
+              className="space-y-3"
+              aria-describedby={fieldErrors.media ? 'pf-media-error' : undefined}
+            >
+              {values.media.map((media, index) => (
+                <li key={index} className="space-y-2 border border-hairline p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs text-muted-foreground">Enlace {index + 1}</p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={index === 0}
+                        aria-label={`Subir enlace ${index + 1}`}
+                        onClick={() => moveMedia(index, -1)}
+                      >
+                        Subir
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={index === values.media.length - 1}
+                        aria-label={`Bajar enlace ${index + 1}`}
+                        onClick={() => moveMedia(index, 1)}
+                      >
+                        Bajar
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        aria-label={`Quitar enlace ${index + 1}`}
+                        onClick={() => removeMedia(index)}
+                      >
+                        Quitar
+                      </Button>
+                    </div>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-[9rem_minmax(0,1fr)]">
+                    <Field label="Tipo" htmlFor={`pf-media-${index}-type`}>
+                      <Select
+                        value={media.type}
+                        onValueChange={(value) => onMediaChange(index, { type: value as MediaType })}
+                      >
+                        <SelectTrigger id={`pf-media-${index}-type`} className="w-full">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {MEDIA_TYPES.map((type) => (
+                            <SelectItem key={type} value={type}>{MEDIA_TYPE_LABELS[type]}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </Field>
+                    <Field label="URL https" htmlFor={`pf-media-${index}-url`}>
+                      <Input
+                        id={`pf-media-${index}-url`}
+                        type="url"
+                        className="font-mono text-xs md:text-xs"
+                        value={media.url}
+                        placeholder="https://…"
+                        maxLength={2000}
+                        onChange={(event) => onMediaChange(index, { url: event.target.value })}
+                        aria-invalid={Boolean(fieldErrors.media) && mediaErrorRow === index}
+                        aria-describedby={Boolean(fieldErrors.media) && mediaErrorRow === index ? 'pf-media-error' : undefined}
+                      />
+                    </Field>
+                  </div>
+                  <Field label="Texto (opcional)" htmlFor={`pf-media-${index}-text`}>
+                    <Textarea
+                      id={`pf-media-${index}-text`}
+                      value={media.text}
+                      maxLength={4000}
+                      onChange={(event) => onMediaChange(index, { text: event.target.value })}
+                    />
+                  </Field>
+                </li>
+              ))}
+            </ol>
+          )}
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={values.media.length >= 50}
+            onClick={addMedia}
+          >
+            Agregar enlace
+          </Button>
         </Section>
 
         <Section title="Entrega">

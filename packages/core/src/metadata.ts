@@ -1,22 +1,24 @@
 import { LIMITS } from '@temari/contracts';
 import { CommandError } from './errors.ts';
-import { activities, leads, messages, projects, properties } from './db/schema.ts';
+import { activities, leads, messages, projects, properties, zones } from './db/schema.ts';
 
 type TenantMetadataTable =
   | typeof leads
   | typeof properties
   | typeof projects
+  | typeof zones
   | typeof activities
   | typeof messages;
 
 /** Account metadata is keyed by the caller's own id, not by a tenant id. */
 export const metadataTables: Record<
-  'lead' | 'property' | 'project' | 'activity' | 'message',
+  'lead' | 'property' | 'project' | 'zone' | 'activity' | 'message',
   TenantMetadataTable
 > = {
   lead: leads,
   property: properties,
   project: projects,
+  zone: zones,
   activity: activities,
   message: messages,
 };

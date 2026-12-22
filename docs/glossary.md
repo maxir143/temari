@@ -19,8 +19,9 @@ Structure (relations, state machines) lives in model.md.
 - **Panel words** — stages `new | contacted | appointment | trash | discarded` are Nuevo, Contactado, Cita, Descartado, Descartado por el asistente; assistant states `active | paused | handoff | opted_out` are Asistente activo, En pausa, Con humano, Dio de baja.
 - **Deal** — a commercial opportunity that links a lead to a property. Created when a lead moves past appointment. (planned, phase 1)
 - **Deal stage** — `proposal → legal → win | lost`. `lost` requires a reason. `win` and `lost` are terminal. (planned, phase 1)
-- **Activity** — a scheduled or logged item on a lead or deal: `call | appointment | notification`. In the original brief this was called an "event". It was renamed so that "event" can keep its meaning below.
-- **Visit outcome** — how a started appointment ended: `held` or `no_show`, recorded by an `api_key` or `operator` on a scheduled appointment whose start time has passed.
+- **Activity** — a scheduled or logged item on a lead or account: `call | appointment | notification`. In the original brief this was called an "event". It was renamed so that "event" can keep its meaning below.
+- **Busy time** — a scheduled appointment with no lead (`activities.lead_id` null), recorded with `force` by `api_key` or `operator` to block calendar time; it occupies one place of visit capacity, has no visit outcome, moves no lead stage and can be cancelled like any appointment.
+- **Visit outcome** — how a started appointment with a lead ended: `held` or `no_show`, recorded by an `api_key` or `operator` on a scheduled appointment whose start time has passed.
 - **Visit capacity** — how many scheduled appointments may overlap in one account calendar (1–50, default 1); set by `account.visit_capacity_set`.
 - **No-show** — a visit outcome of `no_show`; on it a `handoff` lead returns to `active`, the same effect as `lead.assistant_resume`.
 - **Availability** — the account's weekly open slots (weekday, local start/end, IANA timezone) that appointments must fit inside; one calendar per account.
@@ -40,12 +41,13 @@ Structure (relations, state machines) lives in model.md.
 - **Charge** — a cost under a property's financials: kind (`maintenance_fee | property_tax | deposit | agency_fee`), amount, currency and period (`once | month | quarter | year`), optionally tied to the sale or the rental.
 - **Rollup** — the read-time summary of a container's units: totals, availability and from-price.
 - **Property card** — the compact, labeled property summary a search returns to the assistant.
-- **Property brief** — the full, labeled property detail the assistant reads; core builds it with privacy applied.
-- **Metadata** — the host-owned JSON object on a lead, property, project, activity, message or account; Temari stores and returns it and never reads it.
+- **Property brief** — the full, labeled property detail the assistant reads, including the first 10 media links without metadata; core builds it with privacy applied.
+- **Metadata** — the host-owned JSON object on a lead, property, project, zone, activity, message or account; Temari stores and returns it and never reads it.
 - **Ref** — the host's identity of an entity: `ref_source` (the host app or channel name) plus `ref_id` (its id there), both or neither.
 - **External ref** — for leads, the history row of every source that sent the lead (`lead_external_refs`); properties no longer have external refs.
-- **Location** — a property's coordinates (search key, never sent to the assistant) plus one free-text address with a private flag; place names derive from the coordinates.
-- **Place** — a named area or point in the places database (country, state, municipality, neighborhood, point of interest) with a boundary when it has one; shared by all accounts.
+- **Location** — a property's coordinates (search key, never sent to the assistant), its state, city and neighborhood place names and one free-text address with a private flag.
+- **Place** — a named area stored on a property as state, city or neighborhood; public even when the address is private.
+- **Zone** — an account-owned location alias or group of places: a name, aliases and members `{ state?, city?, neighborhood? }` matched against effective property places; resolved in property search before place names.
 - **Knowledge note** — account-written plain-text note (title, body and topic `general` | `complaint` | `legal`, default `general`) the assistant searches with `knowledge_search` for answers; tenant-scoped, no files or embeddings.
 
 ## Messaging
@@ -58,13 +60,14 @@ Structure (relations, state machines) lives in model.md.
 - **Opt-out intent** — an open baja request on a lead, closed only by `lead.opt_out` or `lead.opt_out_resolve`.
 - **Conversation** — the session between one lead and the account: one row per lead, channel plus transport metadata.
 - **Message** — one inbound or outbound item in a conversation. It carries the host's [Ref](#ref) for dedup.
+- **Message category** — why our code sent an outbound message: `first_contact | reply | follow_up | visit_reminder | rebook | handoff | email`, or null for a human send, an inbound or a logged message; set from the run purpose, never by the model or the caller, and carried on message events and `lead.messages` so the host picks its template.
 - **Logged message** — a past message the host already sent or received outside this API, recorded with `message.log` as assistant context only (`logged = true`): no event, reply, stage move, route or send-window change, and the model reads it marked `[registrado por el corredor, fecha, canal]`.
-- **Attachment** — a link to media the host owns, `{ kind: image|audio|video|file, url (https), mime?, name?, caption?, transcript? }`, up to 10 per message. Temari stores the link only and never fetches or hosts the file; the host supplies audio transcripts, and the assistant sees captions and transcripts as text markers after the body (`[imagen: …]`, `[audio: …]`, `[video: …]`, `[archivo: …]`).
+- **Media link** — a link to media the host owns, `{ type: image|video|audio|web_page|file, url (https, ≤2000), text? (≤4000), metadata? (≤2 KB) }`, up to 10 per message and 50 per property. Temari stores the link only and never fetches or hosts the file, and the assistant sees type, text and url as text markers after the body (`[imagen: …]`, `[video: …]`, `[audio: …]`, `[página web: …]`, `[archivo: …]`, or `[<type> sin descripción: <url>]`), never metadata.
 - **Logged call** — a past phone call the host already had with a lead, recorded with `call.log` as an activity (`kind = call`, `status = done`) with direction, optional duration, who made it and a note: assistant context only, no event, stage move or assistant-state change.
 - **Session memory** — short text fragments of durable facts (budget, zone, timing, stage moves) appended to a conversation after a turn by [compaction](domains/memory.md) and fed back to the assistant.
 - **Compaction** — turning finished turns into session memory fragments, so the next run reads facts instead of re-deriving them.
 - **Assistant state** — orthogonal to lead stage: `active | paused | handoff | opted_out`. Never merge it into the funnel stage; `lead.opt_in` is the only exit from `opted_out`.
-- **Assistant config** — a versioned set of closed knobs (goal, tone, required fields, handoff triggers, pace, scheduling and offers presets, opener, offer scope, agent name, presentation, handoff message mode and text) that one assistant run reads. Each save is a new version; overwrite is the discouraged exception. Panel words: "Configuración del asistente", "Versión", "Activa", "En prueba".
+- **Assistant config** — a versioned set of closed knobs (goal, tone, required fields, handoff triggers, pace, scheduling and offers presets, opener, offer scope, after handoff, agent name, presentation, handoff message mode and text) that one assistant run reads. Each save is a new version; overwrite is the discouraged exception. Panel words: "Configuración del asistente", "Versión", "Activa", "En prueba".
 - **Agent name** — the assistant's name for one conversation: the lead's `agent_name` override from `lead.ingest` wins over the pinned config's `agent_name` knob (default null).
 - **Opener** — the assistant knob (`assistant | lead`, default `assistant`) choosing who opens the conversation: the assistant greets on ingestion or waits for the lead's first message.
 - **Offer scope** — the assistant knob (`inventory | listing`, default `inventory`) that decides what the assistant does when the lead says the property is not for them: `inventory` searches other matching properties before `discard`, `listing` stays on the host context listing and closes politely with `discard`.
@@ -78,7 +81,9 @@ Structure (relations, state machines) lives in model.md.
 - **Preset** — a named bundle of values for one assistant knob (`pace`, `scheduling`, `offers`), defined as constants in the contracts.
 - **Assistant run** — one fenced execution of the assistant for a lead, from an event trigger to lease release.
 - **Assistant lease** — a fenced per-lead claim held for one run, expiring by TTL; release is checked against the run id.
-- **Handoff** — the assistant stops and a human owns the conversation. Only a human command resumes the assistant.
+- **Handoff** — the assistant stops and a human owns the conversation; the session may keep [Listening](#listening) without writing to the lead. Only a human command resumes the assistant.
+- **Listening** — the `conversations.listening` flag, meaningful only while the lead is in `handoff`: the `after_handoff` knob (`listen | off`, default `listen`) is copied into it on handoff, `conversation.listen_set` overrides one session, and each eligible lead message makes one model call (purpose `listen`) that may move or cancel a visit in one transaction with the fixed `reply` text and alert the human, never writing its own words to the lead; `after_handoff: off` stops those calls.
+- **Handoff note** — the newest note (trimmed 1–1000) from `lead.handoff`, stored on `conversations.handoff_note` / `handoff_note_at` and returned by `lead.get` only while the lead's assistant state is `handoff`; the next handoff replaces it or clears it when it carries no note, and an assistant repeat while already in `handoff` emits `temari.lead.handed_off.v1` with `repeat: true` and carries the note.
 - **Conversation tag** — `complaint | legal` on a conversation (`conversations.tags`), set by `conversation.tag` (assistant, api_key or operator; idempotent) and cleared by `conversation.untag` (api_key or operator); returned by `lead.get` and carried on `temari.lead.handed_off.v1`.
 - **Handoff trigger** — a reason the assistant hands the lead to a human: the base triggers (asks for a person, financial advice, visit booked) plus the config's `handoff_on` values `price_negotiation | financing | complaint | legal` (default none).
 - **Follow-up** — an assistant message sent after the lead did not answer the assistant's last message; a chain of them runs on the account's follow-up preset and ends in a handoff.

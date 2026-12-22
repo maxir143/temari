@@ -54,7 +54,7 @@ function ctx(accountId = ACCOUNT): CommandContext {
 }
 
 type MessagesOutput = {
-  messages: Array<{ id: string; body: string }>;
+  messages: Array<{ id: string; body: string; category: string | null }>;
   next_cursor: string | null;
 };
 
@@ -169,6 +169,43 @@ describe('lead.messages', () => {
     expect(bodies(output)).toEqual(['despues']);
   });
 
+  it('returns each message category and null for an inbound or human send', async () => {
+    const seeded = await seed();
+    const hostCtx: CommandContext = {
+      ...ctx(),
+      actor: { type: 'api_key', id: 'host-user' },
+      scopes: ['leads:read', 'leads:write'],
+    };
+    await executeCommand(seeded.db, 'message.receive', {
+      lead_id: seeded.leadId,
+      body: 'Mensaje del lead',
+      channel: 'internal',
+    }, hostCtx);
+    await executeCommand(seeded.db, 'message.reply', {
+      lead_id: seeded.leadId,
+      body: 'Respuesta humana',
+    }, hostCtx);
+    await executeCommand(seeded.db, 'message.reply', {
+      lead_id: seeded.leadId,
+      body: 'Respuesta del asistente',
+    }, {
+      ...ctx(),
+      actor: { type: 'assistant', id: 'assistant' },
+      scopes: ['leads:write'],
+    });
+
+    const output = await executeQuery(seeded.db, 'lead.messages', {
+      lead_id: seeded.leadId,
+    }, ctx()) as MessagesOutput;
+
+    expect(output.messages.map((message) => ({ body: message.body, category: message.category })))
+      .toEqual([
+        { body: 'Respuesta del asistente', category: 'reply' },
+        { body: 'Respuesta humana', category: null },
+        { body: 'Mensaje del lead', category: null },
+      ]);
+  });
+
   it('returns refs and omits metadata unless include_metadata is true', async () => {
     const seeded = await seed();
     const hostCtx: CommandContext = {
@@ -224,7 +261,7 @@ describe('lead.messages', () => {
     });
   });
 
-  it('returns stored attachments on each message', async () => {
+  it('returns stored media links on each message', async () => {
     const seeded = await seed();
     const hostCtx: CommandContext = {
       ...ctx(),
@@ -232,9 +269,10 @@ describe('lead.messages', () => {
       scopes: ['leads:read', 'leads:write'],
     };
     const attachments = [{
-      kind: 'image' as const,
+      type: 'image' as const,
       url: 'https://files.example.com/fachada.jpg',
-      caption: 'Fachada',
+      text: 'Fachada',
+      metadata: { width: 800 },
     }];
     await executeCommand(seeded.db, 'message.receive', {
       lead_id: seeded.leadId,

@@ -401,6 +401,52 @@ describe('inventory deep module', () => {
     expect(stored.location).toMatchObject({ address: null, address_private: false, latitude: 19.4 });
   });
 
+  it('keeps omitted place names, clears null ones and reports location on the update event', async () => {
+    const created = await executeCommand(db, 'property.upsert', {
+      ...house('Places', '2026-01-01T00:00:00Z'),
+      location: {
+        latitude: 19.4, longitude: -99.1,
+        state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Del Valle',
+      },
+    }, context(accountA)) as { property_id: string };
+
+    await executeCommand(db, 'property.upsert', {
+      ...house('Places', '2026-01-02T00:00:00Z'),
+      property_id: created.property_id,
+      location: { latitude: 19.4, longitude: -99.1 },
+    }, context(accountA));
+    let stored = await executeQuery(db, 'property.get', {
+      property_id: created.property_id,
+    }, context(accountA)) as {
+      location: { state: string | null; city: string | null; neighborhood: string | null };
+    };
+    expect(stored.location).toMatchObject({
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Del Valle',
+    });
+
+    const cleared = await executeCommand(db, 'property.upsert', {
+      ...house('Places', '2026-01-03T00:00:00Z'),
+      property_id: created.property_id,
+      location: { state: 'Jalisco', city: null, neighborhood: null },
+    }, context(accountA)) as { updated: boolean };
+    expect(cleared.updated).toBe(true);
+    stored = await executeQuery(db, 'property.get', {
+      property_id: created.property_id,
+    }, context(accountA)) as {
+      location: { state: string | null; city: string | null; neighborhood: string | null };
+    };
+    expect(stored.location).toMatchObject({ state: 'Jalisco', city: null, neighborhood: null });
+
+    const events = await db.select().from(outbox);
+    const updatedEvents = events.filter((row) => row.type === 'temari.property.updated.v1');
+    expect(updatedEvents.at(-1)?.envelope.data).toEqual({
+      property_id: created.property_id,
+      ref_source: 'csv',
+      ref_id: 'eb-Places',
+      fields: ['location'],
+    });
+  });
+
   it('a unit without own coordinates and address inherits the parent address with its private flag', async () => {
     const building = await executeCommand(db, 'property.upsert', {
       ref_source: 'api' as const, ref_id: 'bld-inherit',
@@ -921,5 +967,63 @@ describe('inventory deep module', () => {
       property_id: created.property_id, ref_source: 'api', ref_id: 'evt-1', fields: ['name', 'metadata'],
     });
     expect(JSON.stringify(updatedEvent?.envelope.data)).not.toContain('never-events');
+  });
+
+  it('stores property media in order, keeps omitted media, replaces it and clears with []', async () => {
+    const firstLinks = [
+      { type: 'image' as const, url: 'https://cdn.example.com/sala.jpg', text: 'Sala' },
+      {
+        type: 'video' as const,
+        url: 'https://cdn.example.com/recorrido.mp4',
+        text: 'Recorrido',
+        metadata: { length_s: 42 },
+      },
+    ];
+    const created = await executeCommand(db, 'property.upsert', {
+      ...house('Media', '2026-01-02T00:00:00Z'),
+      media: firstLinks,
+    }, context(accountA)) as { property_id: string };
+
+    const get = () => executeQuery(db, 'property.get', {
+      property_id: created.property_id,
+    }, context(accountA)) as Promise<{ media: unknown[] }>;
+    expect((await get()).media).toEqual(firstLinks);
+
+    await executeCommand(db, 'property.upsert', {
+      property_id: created.property_id,
+      kind: 'house',
+      name: 'Media renombrada',
+    }, context(accountA));
+    expect((await get()).media).toEqual(firstLinks);
+
+    const reordered = [
+      { type: 'web_page' as const, url: 'https://cdn.example.com/ficha', text: 'Ficha' },
+      firstLinks[0]!,
+    ];
+    await executeCommand(db, 'property.upsert', {
+      property_id: created.property_id,
+      kind: 'house',
+      name: 'Media renombrada',
+      media: reordered,
+    }, context(accountA));
+    expect((await get()).media).toEqual(reordered);
+
+    const updated = (await db.select().from(outbox))
+      .filter((row) => row.type === 'temari.property.updated.v1')
+      .map((row) => row.envelope.data as { fields: string[] });
+    expect(updated.some((event) => event.fields.includes('media'))).toBe(true);
+
+    await executeCommand(db, 'property.upsert', {
+      property_id: created.property_id,
+      kind: 'house',
+      name: 'Media renombrada',
+      media: [],
+    }, context(accountA));
+    expect((await get()).media).toEqual([]);
+
+    await expect(executeCommand(db, 'property.upsert', {
+      ...house('Media duplicada'),
+      media: [firstLinks[0]!, firstLinks[0]!],
+    }, context(accountA))).rejects.toMatchObject({ code: 'invalid_input' });
   });
 });

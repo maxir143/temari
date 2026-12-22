@@ -162,17 +162,122 @@ describe('message.reply on a channel session', () => {
       address: null,
       transport_ref: null,
       attachments: [],
+      category: null,
+      activity_id: null,
     });
   });
 
-  it('carries a file attachment on the delivery request and stores an empty body', async () => {
+  it('stores the category our code sets for an assistant reply and null for a human send', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', channel: 'internal' },
+      context(accountA, userActor),
+    );
+
+    const assistantReply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Respuesta del asistente' },
+      context(accountA, assistantActor),
+    ) as { message_id: string };
+    expect(await stored(db, assistantReply.message_id)).toMatchObject({ category: 'reply' });
+    const assistantEvent = (await db.select().from(outbox))
+      .filter((row) => row.type === 'temari.message.delivery_requested.v1')
+      .find((row) => (row.envelope.data as { message_id: string }).message_id === assistantReply.message_id);
+    expect(assistantEvent?.envelope.data).toMatchObject({
+      category: 'reply',
+      activity_id: null,
+    });
+
+    const humanReply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Respuesta humana' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+    expect(await stored(db, humanReply.message_id)).toMatchObject({ category: null });
+    const humanEvent = (await db.select().from(outbox))
+      .filter((row) => row.type === 'temari.message.delivery_requested.v1')
+      .find((row) => (row.envelope.data as { message_id: string }).message_id === humanReply.message_id);
+    expect(humanEvent?.envelope.data).toMatchObject({
+      category: null,
+      activity_id: null,
+    });
+  });
+
+  it('ignores automation from a non-assistant caller such as an api_key', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const apiCtx: CommandContext = {
+      ...context(accountA, apiKeyActor),
+      automation: { category: 'first_contact', activityId: newId() },
+    };
+
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Respuesta de la API' },
+      apiCtx,
+    ) as { message_id: string };
+
+    expect(await stored(db, reply.message_id)).toMatchObject({ category: null });
+    const requested = (await db.select().from(outbox))
+      .filter((row) => row.type === 'temari.message.delivery_requested.v1');
+    expect(requested).toHaveLength(1);
+    expect(requested[0]?.envelope.data).toMatchObject({
+      message_id: reply.message_id,
+      category: null,
+      activity_id: null,
+    });
+  });
+
+  it('carries the stored category on sent and failed receipts', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const automatedCtx: CommandContext = {
+      ...context(accountA, assistantActor),
+      automation: { category: 'first_contact', activityId: newId() },
+    };
+    const sentReply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Primer contacto' },
+      automatedCtx,
+    ) as { message_id: string };
+    await delivery(db, { message_id: sentReply.message_id, status: 'sent' });
+    const sent = await db.select().from(outbox).where(eq(outbox.type, 'temari.message.sent.v1'));
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.envelope.data).toMatchObject({
+      message_id: sentReply.message_id,
+      category: 'first_contact',
+    });
+
+    const failedReply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Otro mensaje' },
+      automatedCtx,
+    ) as { message_id: string };
+    await delivery(db, { message_id: failedReply.message_id, status: 'failed', error: 'host rejected' });
+    const failed = await db.select().from(outbox).where(eq(outbox.type, 'temari.message.failed.v1'));
+    expect(failed).toHaveLength(1);
+    expect(failed[0]?.envelope.data).toMatchObject({
+      message_id: failedReply.message_id,
+      category: 'first_contact',
+    });
+  });
+
+  it('carries a file media link on the delivery request and stores an empty body', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
     const attachments = [{
-      kind: 'file' as const,
+      type: 'file' as const,
       url: 'https://files.example.com/ficha.pdf',
-      name: 'Ficha.pdf',
-      mime: 'application/pdf',
+      text: 'Ficha del departamento en PDF',
+      metadata: { name: 'Ficha.pdf', mime: 'application/pdf' },
     }];
 
     const reply = await executeCommand(
@@ -397,6 +502,60 @@ describe('message.reply send window', () => {
       reason: 'window_closed',
       reply_until: replyUntil,
       body: 'Te atiendo por aquí',
+      attachments: [],
+      channel: 'internal',
+      category: 'reply',
+      activity_id: null,
+      ref_source: null,
+      ref_id: null,
+    });
+  });
+
+  it('withholds an assistant reply with media links and carries them in the event', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const replyUntil = new Date(Date.now() - 60_000).toISOString();
+    const received = await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', reply_until: replyUntil },
+      context(accountA, userActor),
+    ) as { conversation_id: string };
+
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      {
+        lead_id: leadId,
+        body: 'Te comparto la foto',
+        attachments: [{
+          type: 'image',
+          url: 'https://files.example.com/fachada.jpg',
+          text: 'Fachada',
+        }],
+      },
+      context(accountA, assistantActor),
+    );
+
+    expect(reply).toEqual({ conversation_id: received.conversation_id, withheld: true });
+    const outbound = (await db.select().from(messages))
+      .filter((message) => message.direction === 'outbound');
+    expect(outbound).toEqual([]);
+    const withheld = await db.select().from(outbox).where(eq(outbox.type, 'temari.message.withheld.v1'));
+    expect(withheld).toHaveLength(1);
+    expect(withheld[0]?.envelope.data).toEqual({
+      lead_id: leadId,
+      reason: 'window_closed',
+      reply_until: replyUntil,
+      body: 'Te comparto la foto',
+      attachments: [{
+        type: 'image',
+        url: 'https://files.example.com/fachada.jpg',
+        text: 'Fachada',
+      }],
+      channel: 'internal',
+      category: 'reply',
+      activity_id: null,
       ref_source: null,
       ref_id: null,
     });

@@ -16,6 +16,7 @@ import {
   leads,
   messages,
   outbox,
+  properties,
 } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { executeCommand, type CommandContext } from '../pipeline.ts';
@@ -364,11 +365,21 @@ describe('query pipeline and lead queries', () => {
     });
     const past = new Date(Date.now() - 5 * 86_400_000);
     const future = new Date(Date.now() + 2 * 86_400_000);
+    const propertyId = newId();
+    await db.insert(properties).values({
+      id: propertyId,
+      accountId: accountA,
+      kind: 'house',
+      subtype: 'detached',
+      name: 'Casa del Lead',
+      active: true,
+    });
     await db.insert(activities).values([
       {
         id: newId(),
         accountId: accountA,
         leadId,
+        propertyId,
         kind: 'appointment',
         status: 'scheduled',
         startsAt: future,
@@ -412,6 +423,8 @@ describe('query pipeline and lead queries', () => {
       appointments: Array<{
         status: string;
         starts_at: string;
+        property_id: string | null;
+        property_name: string | null;
         ref_source: string | null;
         ref_id: string | null;
         metadata?: unknown;
@@ -435,6 +448,8 @@ describe('query pipeline and lead queries', () => {
     expect(result.appointments[0]).toMatchObject({
       status: 'scheduled',
       starts_at: future.toISOString(),
+      property_id: propertyId,
+      property_name: 'Casa del Lead',
       ref_source: 'host',
       ref_id: 'appointment-1',
     });

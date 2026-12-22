@@ -49,3 +49,14 @@ export const conversationUntag = {
   }),
   output: z.object({ tags: z.array(ConversationTag) }),
 } as const;
+
+/** Turn the listening flag on or off for a lead already in handoff. */
+export const conversationListenSet = {
+  name: 'conversation.listen_set',
+  description: 'Call to switch the listening flag of a lead already in handoff. While listening, the assistant reads each lead message and can move or cancel a visit and alert the human; it never chats with the lead.',
+  input: z.object({
+    lead_id: z.uuid(),
+    listening: z.boolean(),
+  }),
+  output: z.object({ listening: z.boolean() }),
+} as const;

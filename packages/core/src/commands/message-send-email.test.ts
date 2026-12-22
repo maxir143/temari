@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import {
   accountA,
+  apiKeyActor,
   assistantActor,
   context,
   email,
@@ -36,6 +37,7 @@ describe('message.send_email', () => {
       direction: 'outbound',
       channel: 'email',
       status: 'queued',
+      category: 'email',
       meta: { subject: 'Ficha del departamento' },
     });
     const requested = (await db.select().from(outbox))
@@ -48,6 +50,34 @@ describe('message.send_email', () => {
       address: email,
       transport_ref: null,
       subject: 'Ficha del departamento',
+      category: 'email',
+      activity_id: null,
+    });
+  });
+
+  it('stores no category for a human email even when automation is present', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+
+    const sent = await executeCommand(
+      db,
+      'message.send_email',
+      { lead_id: leadId, subject: 'Ficha', body: 'Contenido' },
+      {
+        ...context(accountA, apiKeyActor),
+        automation: { category: 'rebook' },
+      },
+    ) as { message_id: string };
+
+    const [stored] = await db.select().from(messages).where(eq(messages.id, sent.message_id));
+    expect(stored?.category).toBeNull();
+    const requested = (await db.select().from(outbox))
+      .filter((row) => row.type === 'temari.message.delivery_requested.v1');
+    expect(requested).toHaveLength(1);
+    expect(requested[0]?.envelope.data).toMatchObject({
+      message_id: sent.message_id,
+      category: null,
+      activity_id: null,
     });
   });
 
@@ -134,6 +164,10 @@ describe('message.send_email', () => {
       reason: 'window_closed',
       reply_until: replyUntil,
       body: 'Contenido del correo',
+      attachments: [],
+      channel: 'email',
+      category: 'email',
+      activity_id: null,
     });
   });
 });

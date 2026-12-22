@@ -87,9 +87,9 @@ describe('message.log', () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
     const attachments = [{
-      kind: 'image' as const,
+      type: 'image' as const,
       url: 'https://files.example.com/recibo.jpg',
-      caption: 'Recibo de apartado',
+      text: 'Recibo de apartado',
     }];
 
     const logged = await executeCommand(db, 'message.log', {

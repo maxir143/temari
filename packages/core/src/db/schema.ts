@@ -1,6 +1,6 @@
 import type {
-  Actor, ConversationMeta, ConversationTag, CsvFileTestSummary, CsvMapping, EventEnvelope, MessageAttachment,
-  MessageMeta, SecretMetadata, qualificationFields,
+  Actor, ConversationMeta, ConversationTag, CsvFileTestSummary, CsvMapping, EventEnvelope, MediaLink,
+  MessageCategory, MessageMeta, SecretMetadata, ZoneMember, qualificationFields,
 } from '@temari/contracts';
 import type { z } from 'zod';
 import { sql } from 'drizzle-orm';
@@ -77,6 +77,7 @@ export const assistantConfigs = pgTable('assistant_configs', {
   handoffMessage: text('handoff_message'),
   opener: text('opener').notNull().default('assistant'),
   offerScope: text('offer_scope').notNull().default('inventory'),
+  afterHandoff: text('after_handoff').notNull().default('listen'),
   agentName: text('agent_name'),
   presentation: text('presentation'),
   isActive: boolean('is_active').notNull().default(false),
@@ -130,6 +131,10 @@ export const assistantConfigs = pgTable('assistant_configs', {
     sql`${t.offerScope} in ('inventory', 'listing')`,
   ),
   check(
+    'assistant_configs_after_handoff_check',
+    sql`${t.afterHandoff} in ('listen', 'off')`,
+  ),
+  check(
     'assistant_configs_handoff_message_check',
     sql`${t.handoffMessageMode} = 'off' or (${t.handoffMessage} is not null and char_length(${t.handoffMessage}) between 1 and 500)`,
   ),
@@ -157,6 +162,31 @@ export const projects = pgTable('projects', {
   check('projects_ref_pair_check', sql`(${t.refSource} is null) = (${t.refId} is null)`),
   unique('projects_account_ref_key').on(t.accountId, t.refSource, t.refId),
   index('projects_account_id_idx').on(t.accountId),
+]);
+
+/** Account-owned location alias or group of places the assistant resolves in search. */
+export const zones = pgTable('zones', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id').notNull().references(() => accounts.id),
+  name: text('name').notNull(),
+  aliases: text('aliases').array().notNull().default([]),
+  members: jsonb('members').$type<ZoneMember[]>().notNull(),
+  metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+  refSource: text('ref_source'),
+  refId: text('ref_id'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  tenantIsolation(),
+  check('zones_name_length_check', sql`char_length(${t.name}) between 1 and 80`),
+  check('zones_aliases_count_check', sql`cardinality(${t.aliases}) <= 20`),
+  check(
+    'zones_members_shape_check',
+    sql`jsonb_typeof(${t.members}) = 'array' and jsonb_array_length(${t.members}) between 1 and 100`,
+  ),
+  check('zones_ref_pair_check', sql`(${t.refSource} is null) = (${t.refId} is null)`),
+  unique('zones_account_ref_key').on(t.accountId, t.refSource, t.refId),
+  index('zones_account_id_idx').on(t.accountId),
 ]);
 
 /** Per-account label overrides for vocabulary keys in one locale. */
@@ -265,7 +295,6 @@ export const leads = pgTable('leads', {
   replyUntil: timestamp('reply_until', { withTimezone: true }),
   // Host context from ingestion (listing, price, URL); data for the assistant.
   context: text('context'),
-  consent: jsonb('consent').notNull().default({}),
   qualification: jsonb('qualification').$type<z.infer<typeof qualificationFields>>().notNull().default({}),
   metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
   refSource: text('ref_source'),
@@ -291,8 +320,9 @@ export const activities = pgTable('activities', {
     .notNull()
     .references(() => accounts.id),
   leadId: uuid('lead_id')
-    .notNull()
     .references(() => leads.id),
+  propertyId: uuid('property_id')
+    .references(() => properties.id),
   kind: text('kind').notNull(),
   status: text('status').notNull(),
   outcome: text('outcome'),
@@ -310,6 +340,8 @@ export const activities = pgTable('activities', {
 }, (t) => [
   tenantIsolation(),
   check('activities_kind_check', sql`${t.kind} in ('call', 'appointment', 'notification')`),
+  check('activities_lead_kind_check', sql`${t.kind} = 'appointment' or ${t.leadId} is not null`),
+  check('activities_property_kind_check', sql`${t.kind} = 'appointment' or ${t.propertyId} is null`),
   check('activities_status_check', sql`${t.status} in ('scheduled', 'done', 'cancelled')`),
   check('activities_outcome_check', sql`${t.outcome} is null or ${t.outcome} in ('held', 'no_show')`),
   check(
@@ -323,6 +355,7 @@ export const activities = pgTable('activities', {
   check('activities_ends_at_check', sql`${t.endsAt} is null or ${t.endsAt} > ${t.startsAt}`),
   check('activities_ref_pair_check', sql`(${t.refSource} is null) = (${t.refId} is null)`),
   unique('activities_account_ref_key').on(t.accountId, t.refSource, t.refId),
+  index('activities_account_starts_at_idx').on(t.accountId, t.startsAt, t.id),
 ]);
 
 // Per-account daily token totals, kept for future per-account limits. The day is UTC.
@@ -489,6 +522,9 @@ export const conversations = pgTable(
     tags: text('tags').array().$type<ConversationTag[]>().notNull().default([]),
     lastInboundAt: timestamp('last_inbound_at', { withTimezone: true }),
     optOutRequestedAt: timestamp('opt_out_requested_at', { withTimezone: true }),
+    listening: boolean('listening').notNull().default(false),
+    handoffNote: text('handoff_note'),
+    handoffNoteAt: timestamp('handoff_note_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -501,6 +537,14 @@ export const conversations = pgTable(
     check(
       'conversations_tags_check',
       sql`${t.tags} <@ array['complaint','legal']::text[]`,
+    ),
+    check(
+      'conversations_handoff_note_check',
+      sql`(${t.handoffNote} is null) = (${t.handoffNoteAt} is null)`,
+    ),
+    check(
+      'conversations_handoff_note_length_check',
+      sql`${t.handoffNote} is null or char_length(${t.handoffNote}) between 1 and 1000`,
     ),
     // One session per lead: the whole conversation lives in one thread.
     unique('conversations_account_lead_key').on(t.accountId, t.leadId),
@@ -543,9 +587,11 @@ export const messages = pgTable(
     channel: text('channel').notNull().default('internal'),
     body: text('body').notNull(),
     /** Links to host-owned media; Temari stores them and never fetches them. */
-    attachments: jsonb('attachments').$type<MessageAttachment[]>().notNull().default([]),
+    attachments: jsonb('attachments').$type<MediaLink[]>().notNull().default([]),
     /** Recorded outside this API with message.log: assistant context only. */
     logged: boolean('logged').notNull().default(false),
+    /** Why our code sent it; null for a human send, inbound or logged message. */
+    category: text('category').$type<MessageCategory>(),
     templateKey: text('template_key'),
     meta: jsonb('meta').$type<MessageMeta>().notNull().default({}),
     metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
@@ -567,6 +613,10 @@ export const messages = pgTable(
     check(
       'messages_status_check',
       sql`${t.status} in ('queued', 'sent', 'delivered', 'read', 'failed', 'received')`,
+    ),
+    check(
+      'messages_category_check',
+      sql`${t.category} is null or ${t.category} in ('first_contact', 'reply', 'follow_up', 'visit_reminder', 'rebook', 'handoff', 'email')`,
     ),
     check('messages_ref_pair_check', sql`(${t.refSource} is null) = (${t.refId} is null)`),
     unique('messages_account_ref_key').on(t.accountId, t.refSource, t.refId),
@@ -715,9 +765,13 @@ export const properties = pgTable(
     subtype: text('subtype'),
     name: text('name').notNull(),
     description: text('description'),
+    media: jsonb('media').$type<MediaLink[]>().notNull().default([]),
     active: boolean('active').notNull().default(false),
     latitude: doublePrecision('latitude'),
     longitude: doublePrecision('longitude'),
+    state: text('state'),
+    city: text('city'),
+    neighborhood: text('neighborhood'),
     address: text('address'),
     addressIsPrivate: boolean('address_is_private').notNull().default(true),
     deliveryStage: text('delivery_stage'),
@@ -769,6 +823,10 @@ export const properties = pgTable(
     check(
       'properties_project_member_check',
       sql`${t.projectId} is null or (${t.parentId} is null and ${t.kind} <> 'unit')`,
+    ),
+    check(
+      'properties_media_check',
+      sql`jsonb_typeof(${t.media}) = 'array' and jsonb_array_length(${t.media}) <= 50`,
     ),
     check('properties_ref_pair_check', sql`(${t.refSource} is null) = (${t.refId} is null)`),
     unique('properties_account_ref_key').on(t.accountId, t.refSource, t.refId),

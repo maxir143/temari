@@ -7,14 +7,21 @@ import {
 } from './assistant-config.ts';
 
 describe('assistant config knobs', () => {
-  it('defaults pace to standard, opener to assistant and the handoff message to off with no text', () => {
+  it('defaults pace to standard, opener to assistant, listening after handoff and the handoff message to off with no text', () => {
     expect(DEFAULT_ASSISTANT_KNOBS).toMatchObject({
       pace: 'standard',
       opener: 'assistant',
+      after_handoff: 'listen',
       handoff_message_mode: 'off',
       handoff_message: null,
       offer_scope: 'inventory',
     });
+  });
+
+  it('accepts only listen or off as after_handoff', () => {
+    expect(AssistantKnobs.parse({ after_handoff: 'off' }).after_handoff).toBe('off');
+    expect(AssistantKnobs.parse({ after_handoff: 'listen' }).after_handoff).toBe('listen');
+    expect(AssistantKnobs.safeParse({ after_handoff: 'always' }).success).toBe(false);
   });
 
   it('accepts complaint and legal as handoff triggers', () => {

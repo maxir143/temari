@@ -19,16 +19,71 @@ export const availabilitySet = {
 
 export const appointmentBook = {
   name: 'appointment.book',
-  description: 'Call to schedule a visit for a lead. Needs an availability window, at least one hour of notice and room under the account visit capacity; a Ref pair makes retries idempotent, and booking moves the lead stage to appointment.',
+  description: 'Call to schedule a visit or busy time. Optional lead and property (default the lead anchor); no lead needs force (api_key/operator), which skips notice, availability, capacity and one-visit; a lead visit moves stage.',
   input: withRefPair(z.object({
-    lead_id: z.uuid(),
+    lead_id: z.uuid().optional(),
     starts_at: z.iso.datetime({ offset: true }),
     duration_minutes: z.int().min(15).max(240).default(60),
+    property_id: z.uuid().nullable().optional(),
+    property_ref_source: RefSource.optional(),
+    property_ref_id: RefId.optional(),
+    force: z.boolean().optional(),
     note: z.string().max(500).optional(),
     ref_source: RefSource.optional(),
     ref_id: RefId.optional(),
     metadata: MetadataPatch.optional(),
-  })),
+  })).superRefine((value, ctx) => {
+    if ((value.property_ref_source === undefined) !== (value.property_ref_id === undefined)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'property_ref_source and property_ref_id must be sent together',
+        path: ['property_ref_id'],
+      });
+    }
+    if (
+      (value.property_ref_source !== undefined || value.property_ref_id !== undefined)
+      && value.property_id !== undefined
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'property_id excludes property_ref_source and property_ref_id',
+        path: ['property_id'],
+      });
+    }
+  }),
+  output: z.object({
+    activity_id: z.uuid(),
+    starts_at: z.iso.datetime({ offset: true }),
+    ends_at: z.iso.datetime({ offset: true }),
+  }),
+} as const;
+
+
+export const appointmentUpdate = {
+  name: 'appointment.update',
+  description: 'Call to reschedule a scheduled visit or busy time, change its length, property, note or metadata, by activity id or host ref pair. At least one field changes.',
+  input: z.object({
+    activity_id: z.uuid().optional(),
+    ref_source: RefSource.optional(),
+    ref_id: RefId.optional(),
+    starts_at: z.iso.datetime({ offset: true }).optional(),
+    duration_minutes: z.int().min(15).max(240).optional(),
+    property_id: z.uuid().nullable().optional(),
+    note: z.string().max(500).nullable().optional(),
+    metadata: MetadataPatch.optional(),
+    force: z.boolean().optional(),
+  }).refine((value) => {
+    const hasRef = value.ref_source !== undefined || value.ref_id !== undefined;
+    return (value.activity_id !== undefined) !== hasRef
+      && (value.ref_source !== undefined) === (value.ref_id !== undefined);
+  }, { message: 'exactly one of activity_id or ref_source + ref_id is required' }).refine(
+    (value) => value.starts_at !== undefined
+      || value.duration_minutes !== undefined
+      || value.property_id !== undefined
+      || value.note !== undefined
+      || value.metadata !== undefined,
+    { message: 'at least one change is required' },
+  ),
   output: z.object({
     activity_id: z.uuid(),
     starts_at: z.iso.datetime({ offset: true }),
@@ -38,11 +93,17 @@ export const appointmentBook = {
 
 export const appointmentCancel = {
   name: 'appointment.cancel',
-  description: 'Call to cancel a scheduled visit. Only scheduled visits are affected, and the lead stage and assistant state stay unchanged.',
+  description: 'Call to cancel a scheduled visit or busy time, by activity id or by host ref pair (exactly one). Only scheduled appointments are affected, and the lead stage and assistant state stay unchanged.',
   input: z.object({
-    activity_id: z.uuid(),
+    activity_id: z.uuid().optional(),
+    ref_source: RefSource.optional(),
+    ref_id: RefId.optional(),
     reason: z.string().max(500).optional(),
-  }),
+  }).refine((value) => {
+    const hasRef = value.ref_source !== undefined || value.ref_id !== undefined;
+    return (value.activity_id !== undefined) !== hasRef
+      && (value.ref_source !== undefined) === (value.ref_id !== undefined);
+  }, { message: 'exactly one of activity_id or ref_source + ref_id is required' }),
   output: z.object({ activity_id: z.uuid() }),
 } as const;
 
@@ -67,7 +128,7 @@ export const VisitOutcome = z.enum(['held', 'no_show']);
 
 export const appointmentOutcome = {
   name: 'appointment.outcome',
-  description: 'Call to record how a started visit ended. Allowed for api_key or operator only, on a scheduled visit whose start has passed; a no_show resumes the assistant for a handoff lead.',
+  description: 'Call to record how a started visit ended. Allowed for api_key or operator only, on a scheduled visit with a lead whose start has passed; a no_show resumes the assistant for a handoff lead.',
   input: z.object({
     activity_id: z.uuid(),
     outcome: VisitOutcome,

@@ -1,8 +1,8 @@
-import type { Actor, FirstContact, MessageAttachment, MessageMeta } from '@temari/contracts';
+import type { Actor, FirstContact, MediaLink, MessageMeta } from '@temari/contracts';
 import { and, asc, desc, eq, gt, gte, inArray, lt, ne, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import {
-  accounts, activities, conversationMemories, conversations, leadContacts, leads, messages,
+  accounts, activities, conversationMemories, conversations, leadContacts, leads, messages, properties,
 } from '../db/schema.ts';
 import { withAccount, type Tx } from '../db/scope.ts';
 
@@ -13,6 +13,8 @@ export type AssistantConversation = {
   leadAddress: string | null;
   lastInboundAt: Date | null;
   optOutRequestedAt: Date | null;
+  listening: boolean;
+  tags: string[];
 };
 export type AssistantMessage = {
   id: string;
@@ -20,7 +22,7 @@ export type AssistantMessage = {
   direction: string;
   channel: string;
   body: string;
-  attachments: MessageAttachment[];
+  attachments: MediaLink[];
   status: string;
   logged: boolean;
   createdAt: Date;
@@ -60,6 +62,12 @@ export type AssistantContext = {
     durationSeconds: number | null;
     note: string | null;
   }>;
+  /** Upcoming scheduled visits of the lead, soonest first. */
+  visits: Array<{
+    activityId: string;
+    startsAt: Date;
+    propertyName: string | null;
+  }>;
 };
 
 /** Counts real replies, not the display slice returned to build the prompt. */
@@ -81,6 +89,35 @@ export async function countRecentAssistantReplies(
         eq(messages.direction, 'outbound'),
         eq(messages.logged, false),
         sql`${messages.sentBy}->>'type' = 'assistant'`,
+        gte(messages.createdAt, since),
+      ));
+    return row?.count ?? 0;
+  });
+}
+
+/** Counts lead inbound messages in the last window; logged context rows do not count. */
+export async function countRecentInboundMessages(
+  db: Db,
+  accountId: string,
+  leadId: string,
+  since: Date,
+): Promise<number> {
+  return withAccount(db, accountId, async (tx) => {
+    const conversationIds = tx
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(and(
+        eq(conversations.accountId, accountId),
+        eq(conversations.leadId, leadId),
+      ));
+    const [row] = await tx
+      .select({ count: sql<number>`count(*)::int` })
+      .from(messages)
+      .where(and(
+        eq(messages.accountId, accountId),
+        inArray(messages.conversationId, conversationIds),
+        eq(messages.direction, 'inbound'),
+        eq(messages.logged, false),
         gte(messages.createdAt, since),
       ));
     return row?.count ?? 0;
@@ -180,6 +217,38 @@ async function readReplyDedupe(
   return { newestInbound, answered: answer !== undefined, newestMessageId, assistantAnswerId, newestAssistantOutboundId };
 }
 
+/** Newest stored message of this lead carrying a media link with `url`; any direction or logged. */
+export async function findNewestMessageWithMedia(
+  db: Db,
+  accountId: string,
+  leadId: string,
+  url: string,
+): Promise<{ id: string } | null> {
+  return withAccount(db, accountId, async (tx) => {
+    const conversationIds = tx
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(and(
+        eq(conversations.accountId, accountId),
+        eq(conversations.leadId, leadId),
+      ));
+    const [row] = await tx
+      .select({ id: messages.id })
+      .from(messages)
+      .where(and(
+        eq(messages.accountId, accountId),
+        inArray(messages.conversationId, conversationIds),
+        sql`exists (
+          select 1 from jsonb_array_elements(${messages.attachments}) as link
+          where link->>'url' = ${url}
+        )`,
+      ))
+      .orderBy(desc(messages.createdAt), desc(messages.id))
+      .limit(1);
+    return row ?? null;
+  });
+}
+
 /** Account-scoped appointment read for reminder checks. */
 export async function loadAppointment(
   db: Db,
@@ -187,7 +256,7 @@ export async function loadAppointment(
   activityId: string,
 ): Promise<{
   id: string;
-  leadId: string;
+  leadId: string | null;
   kind: string;
   status: string;
   startsAt: Date;
@@ -209,6 +278,66 @@ export async function loadAppointment(
 }
 
 /**
+ * Locks account then lead and reports whether the lead is still listening:
+ * in `handoff`, stage not trash/discarded, and the session flag on.
+ */
+export async function lockListeningLead(
+  tx: Tx,
+  accountId: string,
+  leadId: string,
+): Promise<boolean> {
+  const [account] = await tx
+    .select({ id: accounts.id })
+    .from(accounts)
+    .where(eq(accounts.id, accountId))
+    .limit(1)
+    .for('no key update');
+  if (!account) return false;
+  const [lead] = await tx
+    .select({
+      id: leads.id,
+      stage: leads.stage,
+      assistantState: leads.assistantState,
+    })
+    .from(leads)
+    .where(and(eq(leads.id, leadId), eq(leads.accountId, accountId)))
+    .limit(1)
+    .for('update');
+  if (!lead) return false;
+  if (
+    lead.assistantState !== 'handoff'
+    || lead.stage === 'trash'
+    || lead.stage === 'discarded'
+  ) return false;
+  const [session] = await tx
+    .select({ listening: conversations.listening })
+    .from(conversations)
+    .where(and(
+      eq(conversations.accountId, accountId),
+      eq(conversations.leadId, leadId),
+    ))
+    .limit(1);
+  return session?.listening === true;
+}
+
+/**
+ * Runs `fn` under the account -> lead lock order, passing whether the lead is
+ * still listening. Callers decide whether to write; opt-out is the one write
+ * that lands whatever the flag says.
+ */
+export async function withListeningLead<T>(
+  db: Db,
+  accountId: string,
+  leadId: string,
+  fn: (tx: Tx, listening: boolean) => Promise<T>,
+): Promise<T> {
+  return withAccount(db, accountId, async (tx) => {
+    const listening = await lockListeningLead(tx, accountId, leadId);
+    return fn(tx, listening);
+  });
+}
+
+/**
  * Runs `fn` in the transaction that re-checks the appointment, holding the row
  * lock so a concurrent `appointment.cancel` commits before the check or after
  * the send - never between them. `fn` runs only if the activity is a scheduled
@@ -222,6 +351,21 @@ export async function withScheduledAppointment<T>(
   fn: (tx: Tx, startsAt: Date) => Promise<T>,
 ): Promise<T | undefined> {
   return withAccount(db, accountId, async (tx) => {
+    // One lock order across appointment paths: account, lead, activity.
+    const [account] = await tx
+      .select({ id: accounts.id })
+      .from(accounts)
+      .where(eq(accounts.id, accountId))
+      .limit(1)
+      .for('no key update');
+    if (!account) return undefined;
+    const [lead] = await tx
+      .select({ id: leads.id })
+      .from(leads)
+      .where(and(eq(leads.id, leadId), eq(leads.accountId, accountId)))
+      .limit(1)
+      .for('update');
+    if (!lead) return undefined;
     const [appointment] = await tx
       .select({ id: activities.id, startsAt: activities.startsAt })
       .from(activities)
@@ -342,6 +486,31 @@ async function readContext(
         }]
       : []);
 
+  const visitRows = await tx
+    .select({
+      activityId: activities.id,
+      startsAt: activities.startsAt,
+      propertyName: properties.name,
+    })
+    .from(activities)
+    .leftJoin(properties, and(
+      eq(properties.id, activities.propertyId),
+      eq(properties.accountId, accountId),
+    ))
+    .where(and(
+      eq(activities.accountId, accountId),
+      eq(activities.leadId, leadId),
+      eq(activities.kind, 'appointment'),
+      eq(activities.status, 'scheduled'),
+      gt(activities.startsAt, new Date()),
+    ))
+    .orderBy(asc(activities.startsAt), asc(activities.id));
+  const visits: AssistantContext['visits'] = visitRows.map((visit) => ({
+    activityId: visit.activityId,
+    startsAt: visit.startsAt,
+    propertyName: visit.propertyName ?? null,
+  }));
+
   const [contacts, conversationsForLead] = await Promise.all([
     tx.select({ kind: leadContacts.kind, value: leadContacts.value })
       .from(leadContacts)
@@ -356,6 +525,8 @@ async function readContext(
       leadAddress: conversations.leadAddress,
       lastInboundAt: conversations.lastInboundAt,
       optOutRequestedAt: conversations.optOutRequestedAt,
+      listening: conversations.listening,
+      tags: conversations.tags,
     })
       .from(conversations)
       .where(and(
@@ -468,5 +639,6 @@ async function readContext(
     greeted,
     startedBy,
     calls,
+    visits,
   };
 }

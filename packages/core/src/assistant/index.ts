@@ -1,9 +1,13 @@
 export { loadModelSlot } from './secrets.ts';
 export {
   countRecentAssistantReplies,
+  countRecentInboundMessages,
+  findNewestMessageWithMedia,
   loadAssistantContext,
   loadAssistantTurn,
   loadAppointment,
+  lockListeningLead,
+  withListeningLead,
   withScheduledAppointment,
   type AssistantContext,
   type AssistantTurn,

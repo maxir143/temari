@@ -1,6 +1,13 @@
 import { Badge } from '../../components/ui/badge';
 import { AssistantAvatar, type AvatarMood } from './AssistantAvatar';
-import { attachmentKindLabels, leadMessageLabel, messageTime, statusLabel, whoLabel } from './labels';
+import {
+  leadMessageLabel,
+  mediaTypeLabels,
+  messageCategoryLabels,
+  messageTime,
+  statusLabel,
+  whoLabel,
+} from './labels';
 import type { LeadMessage } from './types';
 
 function messageMood(message: LeadMessage): AvatarMood {
@@ -39,6 +46,9 @@ export function MessageBubble({
           )}
           {who && <span>{who}</span>}
           <time dateTime={message.created_at}>{messageTime(message.created_at)}</time>
+          {message.category && message.category !== 'reply' && (
+            <Badge variant="outline">{messageCategoryLabels[message.category]}</Badge>
+          )}
           {message.logged && <Badge variant="secondary">Registrado</Badge>}
         </div>
         {message.body ? (
@@ -48,24 +58,19 @@ export function MessageBubble({
         ) : null}
         {message.attachments.length > 0 && (
           <ul className="mt-1 space-y-1">
-            {message.attachments.map((attachment, index) => {
-              const title = attachment.name ?? attachment.caption;
-              const kindLabel = attachmentKindLabels[attachment.kind];
+            {message.attachments.map((media, index) => {
+              const text = media.text;
+              const typeLabel = mediaTypeLabels[media.type];
               return (
-                <li key={`${attachment.url}-${index}`} className="text-sm">
+                <li key={`${media.url}-${index}`} className="text-sm">
                   <a
-                    href={attachment.url}
+                    href={media.url}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="break-all text-primary underline underline-offset-4"
                   >
-                    {title ? `${kindLabel}: ${title}` : kindLabel}
+                    {text ? `${typeLabel}: ${text}` : typeLabel}
                   </a>
-                  {attachment.transcript && (
-                    <p className="mt-0.5 whitespace-pre-wrap break-words text-xs text-muted-foreground">
-                      {attachment.transcript}
-                    </p>
-                  )}
                 </li>
               );
             })}

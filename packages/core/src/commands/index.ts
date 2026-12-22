@@ -9,6 +9,7 @@ import { apikeyIssueHandler } from './apikey-issue.ts';
 import { appointmentBookHandler } from './appointment-book.ts';
 import { appointmentCancelHandler } from './appointment-cancel.ts';
 import { appointmentOutcomeHandler } from './appointment-outcome.ts';
+import { appointmentUpdateHandler } from './appointment-update.ts';
 import { callLogHandler } from './call-log.ts';
 import { assistantConfigCreateHandler } from './assistant-config-create.ts';
 import { assistantScheduleHandler } from './assistant-schedule.ts';
@@ -44,6 +45,7 @@ import { leadAssistantResumeHandler } from './lead-assistant-resume.ts';
 import { leadHandoffHandler } from './lead-handoff.ts';
 import { leadQualifyHandler } from './lead-qualify.ts';
 import { conversationAssistantRepinHandler } from './conversation-assistant-repin.ts';
+import { conversationListenSetHandler } from './conversation-listen-set.ts';
 import { conversationEnsureHandler } from './conversation-ensure.ts';
 import { conversationRememberHandler } from './conversation-remember.ts';
 import { conversationTagHandler } from './conversation-tag.ts';
@@ -51,6 +53,7 @@ import { conversationUntagHandler } from './conversation-untag.ts';
 import { messageDeliveryHandler } from './message-delivery.ts';
 import { metadataSetHandler } from './metadata-set.ts';
 import { messageLogHandler } from './message-log.ts';
+import { messageMediaDescribeHandler } from './message-media-describe.ts';
 import { messageReceiveHandler } from './message-receive.ts';
 import { messageReplyHandler } from './message-reply.ts';
 import { messageSendEmailHandler } from './message-send-email.ts';
@@ -58,6 +61,8 @@ import { tokenUsageRecordHandler } from './token-usage-record.ts';
 import { modelSlotClearHandler } from './model-slot-clear.ts';
 import { modelSlotSetHandler } from './model-slot-set.ts';
 import { projectUpsertHandler } from './project-upsert.ts';
+import { zoneUpsertHandler } from './zone-upsert.ts';
+import { zoneDeleteHandler } from './zone-delete.ts';
 import { propertyUpsertHandler } from './property-upsert.ts';
 import { vocabularyResetHandler } from './vocabulary-reset.ts';
 import { vocabularySetHandler } from './vocabulary-set.ts';
@@ -95,6 +100,8 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'model_slot.clear': modelSlotClearHandler,
     'property.upsert': propertyUpsertHandler,
     'project.upsert': projectUpsertHandler,
+    'zone.upsert': zoneUpsertHandler,
+    'zone.delete': zoneDeleteHandler,
     'vocabulary.set': vocabularySetHandler,
     'vocabulary.reset': vocabularyResetHandler,
     'knowledge.upsert': knowledgeUpsertHandler,
@@ -115,6 +122,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'appointment.book': appointmentBookHandler,
     'appointment.cancel': appointmentCancelHandler,
     'appointment.outcome': appointmentOutcomeHandler,
+    'appointment.update': appointmentUpdateHandler,
     'lead.ingest': leadIngestHandler,
     'csv_mapping.save': csvMappingSaveHandler,
     'csv_mapping.delete': csvMappingDeleteHandler,
@@ -135,6 +143,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'lead.qualify': leadQualifyHandler,
     'message.receive': messageReceiveHandler,
     'message.log': messageLogHandler,
+    'message.media_describe': messageMediaDescribeHandler,
     'message.reply': messageReplyHandler,
     'message.send_email': messageSendEmailHandler,
     'message.delivery': messageDeliveryHandler,
@@ -142,6 +151,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'conversation.remember': conversationRememberHandler,
     'conversation.tag': conversationTagHandler,
     'conversation.untag': conversationUntagHandler,
+    'conversation.listen_set': conversationListenSetHandler,
     'lead.assistant_claim': leadAssistantClaimHandler,
     'assistant.schedule': assistantScheduleHandler,
     'lead.assistant_release': leadAssistantReleaseHandler,

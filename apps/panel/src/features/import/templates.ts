@@ -17,8 +17,6 @@ const EXAMPLES: Record<CsvTarget, Record<string, [string, string]>> = {
     ref_id: ['web-2026-001', 'meta-2026-042'],
     'contacts.phone': ['+34600111222', '+5215512345678'],
     'contacts.email': ['ana.gomez@example.com', 'carlos.perez@example.com'],
-    'consent.marketing': ['true', 'false'],
-    'consent.whatsapp': ['true', 'true'],
   },
   property: {
     ref_id: ['PISO-001', 'CASA-014'],
@@ -31,6 +29,9 @@ const EXAMPLES: Record<CsvTarget, Record<string, [string, string]>> = {
     'location.latitude': ['40.4262', '40.4592'],
     'location.longitude': ['-3.7042', '-3.6431'],
     'location.address': ['Calle Fuencarral 24, Madrid', 'Calle del Olmo 7, Madrid'],
+    'location.state': ['Comunidad de Madrid', 'Comunidad de Madrid'],
+    'location.city': ['Madrid', 'Madrid'],
+    'location.neighborhood': ['Malasaña', 'La Moraleja'],
     'financials.sale.price': ['285000', '895000'],
     'financials.sale.currency': ['EUR', 'EUR'],
     'financials.rental.price': ['1450', '3200'],

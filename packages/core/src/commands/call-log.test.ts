@@ -15,6 +15,13 @@ import { executeCommand } from '../pipeline.ts';
 const STARTED_AT = '2026-06-15T15:30:00.000-06:00';
 
 describe('call.log', () => {
+  it('requires a lead', async () => {
+    const db = await freshDb();
+    await expect(executeCommand(db, 'call.log', {
+      started_at: STARTED_AT,
+      direction: 'outbound',
+    }, context(accountA, userActor))).rejects.toMatchObject({ code: 'invalid_input' });
+  });
   it('stores a done call with ends_at from duration and leaves outbox empty', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);

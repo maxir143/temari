@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { and, eq, gt, isNull, lt, or } from 'drizzle-orm';
+import { and, eq, gt, isNull, lt, ne, or } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { accounts, activities, agentAvailability } from '../db/schema.ts';
 import { withAccount } from '../db/scope.ts';
@@ -108,6 +108,8 @@ const slotSearch = z.object({
   until: z.date().optional(),
   durationMinutes: z.number().int().min(15).max(240).default(60),
   limit: z.number().int().min(1).max(500).default(10),
+  /** Ignore one appointment when counting overlapping places (a visit being moved). */
+  excludeActivityId: z.uuid().optional(),
 });
 
 export type OpenSlot = { startsAt: Date; endsAt: Date };
@@ -150,6 +152,9 @@ export async function findOpenSlots(
         eq(activities.status, 'scheduled'),
         lt(activities.startsAt, new Date(windowEndMs + parsed.durationMinutes * 60_000)),
         or(isNull(activities.endsAt), gt(activities.endsAt, parsed.from)),
+        ...(parsed.excludeActivityId === undefined
+          ? []
+          : [ne(activities.id, parsed.excludeActivityId)]),
       ));
 
     const open: OpenSlot[] = [];

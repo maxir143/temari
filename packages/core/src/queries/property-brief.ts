@@ -60,6 +60,11 @@ export const propertyBriefHandler: QueryHandler = async (tx, input, ctx) => {
     // Code guard: a private address travels as no address at all, and no
     // coordinates ever leave core (docs/domains/properties.md).
     address: found.location.address_private ? null : found.location.address,
+    place: {
+      state: found.places.state,
+      city: found.places.city,
+      neighborhood: found.places.neighborhood,
+    },
     delivery,
     operations: found.operations.map((operation) => ({
       type: operation.type,
@@ -94,6 +99,11 @@ export const propertyBriefHandler: QueryHandler = async (tx, input, ctx) => {
         : spec.value,
       unit: spec.unit,
       inherited: spec.inherited,
+    })),
+    media: row.media.slice(0, 10).map((link) => ({
+      type: link.type,
+      url: link.url,
+      ...(link.text === undefined ? {} : { text: link.text }),
     })),
     rollup,
   };

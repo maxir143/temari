@@ -38,6 +38,9 @@ export type Opener = z.infer<typeof Opener>;
 export const OfferScope = z.enum(['inventory', 'listing']);
 export type OfferScope = z.infer<typeof OfferScope>;
 
+export const AfterHandoff = z.enum(['listen', 'off']);
+export type AfterHandoff = z.infer<typeof AfterHandoff>;
+
 /** Field schemas shared by the full knob set and the overwrite patch. */
 const knobFields = {
   goal: AssistantGoal,
@@ -54,6 +57,7 @@ const knobFields = {
   handoff_message: z.string().trim().min(1).max(500).nullable().superRefine(checkTemplateVars),
   opener: Opener,
   offer_scope: OfferScope,
+  after_handoff: AfterHandoff,
   agent_name: z.string().trim().min(1).max(60).nullable(),
   presentation: z.string().trim().min(1).max(200).nullable().superRefine((value, ctx) => {
     checkTemplateVars(value, ctx, PRESENTATION_VARS);
@@ -74,6 +78,7 @@ export const AssistantKnobs = z.object({
   handoff_message: knobFields.handoff_message.default(null),
   opener: knobFields.opener.default('assistant'),
   offer_scope: knobFields.offer_scope.default('inventory'),
+  after_handoff: knobFields.after_handoff.default('listen'),
   agent_name: knobFields.agent_name.default(null),
   presentation: knobFields.presentation.default(null),
 }).superRefine((knobs, ctx) => {

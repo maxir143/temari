@@ -44,8 +44,11 @@ const MAX_IDEMPOTENCY_KEY = 200;
 const INPUT_REASONS = [
   'webhook_limit', 'event_type_invalid', 'url_blocked', 'already_configured', 'mcp_server_limit',
   'too soon', 'outside availability', 'slot taken', 'lead already has an appointment',
-  'lead is trashed', 'lead is discarded', 'lead not found',
+  'lead is trashed', 'lead is discarded', 'lead not found', 'lead required',
+  'end must be after start', 'appointment has no lead', 'appointment not found',
   'playbook not found', 'property not found', 'every config_id must share one playbook',
+  'zone_name_taken', 'zone_name_required', 'zone_members_required', 'zone_ref_mismatch',
+  'lead not in handoff',
 ] as const;
 
 type RequestAuth =

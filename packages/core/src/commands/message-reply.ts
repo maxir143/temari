@@ -1,4 +1,4 @@
-import { messageReply, type MessageChannel } from '@temari/contracts';
+import { messageReply, type MessageCategory, type MessageChannel } from '@temari/contracts';
 import { and, desc, eq } from 'drizzle-orm';
 import { loadOrCreateSession } from '../conversations/conversation.ts';
 import { readChannelRoute } from '../conversations/route.ts';
@@ -14,6 +14,13 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
   if (!ctx.accountId) throw new CommandError('forbidden');
   if (!ACTOR_TYPES.includes(ctx.actor.type)) throw new CommandError('forbidden');
   const accountId = ctx.accountId;
+  // Our code sets the category, never the model or a caller: an automated send
+  // takes it from the run context, any other actor stays null even with automation.
+  const automation = ctx.actor.type === 'assistant' ? ctx.automation : undefined;
+  const category: MessageCategory | null = ctx.actor.type === 'assistant'
+    ? (automation?.category ?? 'reply')
+    : null;
+  const activityId = automation?.activityId ?? null;
 
   const { lead, automated } = await lockSendGate(tx, {
     accountId,
@@ -60,6 +67,10 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
         leadId: lead.id,
         replyUntil: lead.replyUntil,
         body,
+        attachments: parsed.attachments ?? [],
+        channel,
+        category,
+        activityId,
       })],
     };
   }
@@ -81,5 +92,7 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
     actor: ctx.actor,
     address: storedRoute?.address ?? session.leadAddress ?? null,
     transportRef: storedRoute?.transport_ref ?? null,
+    category,
+    activityId,
   });
 };

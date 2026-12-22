@@ -1,9 +1,10 @@
 import { en, es, es_MX, Faker } from '@faker-js/faker';
-import { Email, PLAYBOOK_TEMPLATES } from '@temari/contracts';
+import { Email, PLAYBOOK_TEMPLATES, type MediaLink } from '@temari/contracts';
 import type { Db } from '../db/client.ts';
 import type { SecretKey } from '../secrets.ts';
 import {
   bookAppointment,
+  bookBusyTime,
   createAccount,
   createAssistantConfig,
   createConversation,
@@ -11,6 +12,7 @@ import {
   createLead,
   createProject,
   createProperty,
+  createZone,
   logCall,
   logMessage,
   setChatModel,
@@ -23,6 +25,7 @@ import {
   type LeadHandle,
   type ProjectHandle,
   type PropertyHandle,
+  type ZoneHandle,
   type SeedContext,
   type SeedModel,
 } from './factories.ts';
@@ -33,6 +36,7 @@ export type SeedHandle = {
   account: AccountHandle;
   projects: ProjectHandle[];
   properties: PropertyHandle[];
+  zones: ZoneHandle[];
   /** Leads by stage, so a test can pick one without re-querying. */
   leads: { new: LeadHandle[]; contacted: LeadHandle[]; appointment: LeadHandle[]; trash: LeadHandle[] };
   conversations: ConversationHandle[];
@@ -49,7 +53,7 @@ type Scenario = {
   run: (ctx: SeedContext, account: AccountHandle) => Promise<Omit<SeedHandle, 'scenario' | 'seed' | 'account'>>;
 };
 
-const empty = { projects: [], properties: [], conversations: [], knowledgeNotes: [], leads: { new: [], contacted: [], appointment: [], trash: [] } };
+const empty = { projects: [], properties: [], zones: [], conversations: [], knowledgeNotes: [], leads: { new: [], contacted: [], appointment: [], trash: [] } };
 
 /** A broker with inventory, leads in every stage and live conversations. */
 const mxBroker: Scenario = {
@@ -68,10 +72,53 @@ const mxBroker: Scenario = {
       });
     }
     const project = await createProject(ctx);
+    const mediaSets: MediaLink[][] = [
+      [
+        { type: 'image', url: 'https://media.ejemplo.example/departamento-roma/fachada.jpg', text: 'Fachada del edificio en Roma Norte' },
+        { type: 'image', url: 'https://media.ejemplo.example/departamento-roma/sala.jpg', text: 'Sala con ventanales al jardín' },
+      ],
+      [
+        { type: 'image', url: 'https://media.ejemplo.example/departamento-condesa/recamara.jpg', text: 'Recámara principal con vestidor' },
+        { type: 'video', url: 'https://media.ejemplo.example/departamento-condesa/tour.mp4', text: 'Recorrido en video del departamento' },
+        { type: 'web_page', url: 'https://media.ejemplo.example/departamento-condesa/ficha', text: 'Ficha con planos y especificaciones' },
+      ],
+      [
+        { type: 'image', url: 'https://media.ejemplo.example/casa-polanco/jardin.jpg', text: 'Jardín privado de la casa' },
+        { type: 'image', url: 'https://media.ejemplo.example/casa-polanco/cocina.jpg', text: 'Cocina integral con isla' },
+        { type: 'file', url: 'https://media.ejemplo.example/casa-polanco/brochure.pdf', text: 'Brochure de la propiedad en PDF' },
+        { type: 'audio', url: 'https://media.ejemplo.example/casa-polanco/nota.ogg', text: 'Nota de voz del corredor sobre la casa' },
+      ],
+      [
+        { type: 'image', url: 'https://media.ejemplo.example/departamento-del-valle/terraza.jpg', text: 'Terraza con vista a la avenida' },
+        { type: 'web_page', url: 'https://media.ejemplo.example/departamento-del-valle/recorrido', text: 'Recorrido virtual del departamento' },
+      ],
+      [
+        { type: 'image', url: 'https://media.ejemplo.example/casa-coyoacan/fachada.jpg', text: 'Fachada de la casa en Coyoacán' },
+        { type: 'image', url: 'https://media.ejemplo.example/casa-coyoacan/estudio.jpg', text: 'Estudio con libreros empotrados' },
+        { type: 'file', url: 'https://media.ejemplo.example/casa-coyoacan/plano.pdf', text: 'Plano de distribución en PDF' },
+      ],
+    ];
     const properties: PropertyHandle[] = [];
     for (let i = 0; i < 6; i++) {
-      properties.push(await createProperty(ctx, i < 3 ? { projectId: project.projectId } : {}));
+      const media = mediaSets[i];
+      properties.push(await createProperty(ctx, {
+        ...(i < 3 ? { projectId: project.projectId } : {}),
+        ...(media === undefined ? {} : { media }),
+      }));
     }
+    const neighborhoods = [...new Set(properties.map((property) => property.neighborhood))];
+    const zones = [
+      await createZone(ctx, {
+        name: 'Ciudad de México',
+        aliases: ['CDMX'],
+        members: [{ state: 'Ciudad de México' }],
+      }),
+      await createZone(ctx, {
+        name: 'Zona Metropolitana',
+        aliases: ['la metropolitana'],
+        members: neighborhoods.map((neighborhood) => ({ neighborhood })),
+      }),
+    ];
     const leads = { new: [] as LeadHandle[], contacted: [] as LeadHandle[], appointment: [] as LeadHandle[], trash: [] as LeadHandle[] };
     for (let i = 0; i < 12; i++) {
       const lead = await createLead(ctx);
@@ -86,7 +133,10 @@ const mxBroker: Scenario = {
       await createConversation(ctx, leads.contacted[1]!, { reply: true }),
       await createConversation(ctx, leads.new[0]!),
     ];
-    for (const [i, lead] of leads.appointment.entries()) await bookAppointment(ctx, lead, 3 + i);
+    for (const [i, lead] of leads.appointment.entries()) {
+      await bookAppointment(ctx, lead, 3 + i, { property_id: properties[i]!.propertyId });
+    }
+    await bookBusyTime(ctx, 5);
     await logMessage(ctx, leads.contacted[1]!, {
       channel: 'email',
       body: 'Hola, te comparto por correo la ficha del departamento en Del Valle que vimos ayer; cualquier duda me escribes por aquí.',
@@ -125,7 +175,7 @@ const mxBroker: Scenario = {
         body: 'La compraventa se formaliza ante notario con el contrato firmado y el certificado de libertad de gravamen. El comprador tiene derecho a revisar el contrato antes de firmar, a recibir el reglamento de copropiedad y, en caso de incumplimiento, a solicitar la devolución de su apartado conforme a las cláusulas pactadas.',
       }),
     ];
-    return { projects: [project], properties, leads, conversations, knowledgeNotes };
+    return { projects: [project], properties, zones, leads, conversations, knowledgeNotes };
   },
 };
 

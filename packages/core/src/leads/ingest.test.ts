@@ -64,7 +64,6 @@ describe('lead.ingest', () => {
       source: 'api',
       ref_source: 'host-app',
       ref_id: 'ref-1',
-      consent: { marketing: true },
       metadata: { channel: 'web' },
     });
 
@@ -89,7 +88,6 @@ describe('lead.ingest', () => {
       refId: 'ref-1',
       metadata: { channel: 'web' },
     });
-    expect(lead?.consent).toEqual({ marketing: true });
 
     const contacts = await db.select().from(leadContacts);
     expect(contacts).toHaveLength(2);

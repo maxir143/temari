@@ -39,6 +39,7 @@ export async function loadConversationConfig(
         handoffMessage: assistantConfigs.handoffMessage,
         opener: assistantConfigs.opener,
         offerScope: assistantConfigs.offerScope,
+        afterHandoff: assistantConfigs.afterHandoff,
         agentName: assistantConfigs.agentName,
         presentation: assistantConfigs.presentation,
       })

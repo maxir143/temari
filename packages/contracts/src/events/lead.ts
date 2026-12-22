@@ -93,13 +93,15 @@ export const leadQualifiedV1 = {
 
 export const leadHandedOffV1 = {
   type: 'temari.lead.handed_off.v1',
-  label: 'Lead derivado a una persona',
+  label: 'Lead derivado o alerta para una persona',
   group: 'Leads',
   data: z.object({
     lead_id: z.uuid(),
     ref_source: z.string().nullable(),
     ref_id: z.string().nullable(),
     reason: z.string().min(1).max(500),
+    note: z.string().min(1).max(1000).nullable(),
+    repeat: z.boolean(),
     tags: z.array(ConversationTag),
   }),
 } as const;

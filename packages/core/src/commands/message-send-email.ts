@@ -14,6 +14,7 @@ export const messageSendEmailHandler: Handler = async (tx, input, ctx) => {
   if (!ctx.accountId) throw new CommandError('forbidden');
   if (!(ACTOR_TYPES as readonly string[]).includes(ctx.actor.type)) throw new CommandError('forbidden');
   const accountId = ctx.accountId;
+  const category = ctx.actor.type === 'assistant' ? 'email' as const : null;
 
   const { lead, automated } = await lockSendGate(tx, {
     accountId,
@@ -52,6 +53,10 @@ export const messageSendEmailHandler: Handler = async (tx, input, ctx) => {
         leadId: lead.id,
         replyUntil: lead.replyUntil,
         body: parsed.body,
+        attachments: [],
+        channel: 'email',
+        category,
+        activityId: null,
       })],
     };
   }
@@ -66,5 +71,7 @@ export const messageSendEmailHandler: Handler = async (tx, input, ctx) => {
     actor: ctx.actor,
     address,
     transportRef: route?.transport_ref ?? null,
+    category,
+    activityId: null,
   });
 };

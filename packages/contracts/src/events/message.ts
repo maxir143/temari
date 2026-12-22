@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MessageAttachments, MessageChannel } from '../message.ts';
+import { MediaLinks, MessageCategory, MessageChannel } from '../message.ts';
 
 export const messageReceivedV1 = {
   type: 'temari.message.received.v1',
@@ -9,7 +9,7 @@ export const messageReceivedV1 = {
     lead_id: z.uuid(),
     conversation_id: z.uuid(),
     message_id: z.uuid(),
-    attachments: MessageAttachments,
+    attachments: MediaLinks,
     ref_source: z.string().nullable(),
     ref_id: z.string().nullable(),
   }),
@@ -33,7 +33,10 @@ export const messageDeliveryRequestedV1 = {
     transport_ref: z.string().max(300).nullable(),
     /** Email subject when the message has one. */
     subject: z.string().max(300).optional(),
-    attachments: MessageAttachments,
+    attachments: MediaLinks,
+    category: MessageCategory.nullable(),
+    /** Set for a visit reminder or rebook; null otherwise. */
+    activity_id: z.uuid().nullable(),
   }),
 } as const;
 
@@ -49,6 +52,7 @@ export const messageSentV1 = {
     status: z.enum(['sent', 'delivered']),
     ref_source: z.string().nullable(),
     ref_id: z.string().nullable(),
+    category: MessageCategory.nullable(),
   }),
 } as const;
 
@@ -61,6 +65,11 @@ export const messageWithheldV1 = {
     reason: z.literal('window_closed'),
     reply_until: z.iso.datetime(),
     body: z.string(),
+    attachments: MediaLinks,
+    channel: MessageChannel,
+    category: MessageCategory.nullable(),
+    /** Set for a visit reminder or rebook; null otherwise. */
+    activity_id: z.uuid().nullable(),
     ref_source: z.string().nullable(),
     ref_id: z.string().nullable(),
   }),
@@ -77,6 +86,7 @@ export const messageFailedV1 = {
     channel: MessageChannel,
     ref_source: z.string().nullable(),
     ref_id: z.string().nullable(),
+    category: MessageCategory.nullable(),
     error: z.string().max(500).optional(),
   }),
 } as const;

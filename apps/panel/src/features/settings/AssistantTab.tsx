@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { assistantConfigList } from '@temari/contracts';
-import { DEFAULT_ASSISTANT_KNOBS, PLAYBOOK_TEMPLATES, type AssistantKnobs as Knobs } from '@temari/contracts';
+import { AfterHandoff, DEFAULT_ASSISTANT_KNOBS, PLAYBOOK_TEMPLATES, type AssistantKnobs as Knobs } from '@temari/contracts';
 import { useRef, useState } from 'react';
 import { Check } from 'lucide-react';
 import type { z } from 'zod';
@@ -24,6 +24,7 @@ import { formatDate } from '../../lib/dates';
 import { cn } from '../../lib/utils';
 import { friendlyError, isForbidden, settingsKeys } from './keys';
 import {
+  afterHandoffLabels,
   followUpPresetLabels,
   goalLabels,
   handoffLabels,
@@ -49,6 +50,7 @@ const schedulingOptions = Object.keys(schedulingPresetLabels) as (keyof typeof s
 const offersOptions = Object.keys(offersLabels) as (keyof typeof offersLabels)[];
 const openerOptions = Object.keys(openerLabels) as (keyof typeof openerLabels)[];
 const offerScopeOptions = Object.keys(offerScopeLabels) as (keyof typeof offerScopeLabels)[];
+const afterHandoffOptions = AfterHandoff.options;
 const handoffMessageModeOptions = Object.keys(handoffMessageModeLabels) as (keyof typeof handoffMessageModeLabels)[];
 const templateOptions = Object.keys(PLAYBOOK_TEMPLATES) as (keyof typeof PLAYBOOK_TEMPLATES)[];
 const templateLabels: Record<keyof typeof PLAYBOOK_TEMPLATES, string> = {
@@ -668,6 +670,30 @@ export function AssistantTab() {
                 </div>
               </div>
             )}
+            <div className="space-y-1.5">
+              <Label htmlFor="asistente-despues-traspaso">Después del traspaso</Label>
+              <Select
+                value={knobs.after_handoff}
+                onValueChange={(value) => setKnobs((prev) => ({
+                  ...prev,
+                  after_handoff: value as Knobs['after_handoff'],
+                }))}
+              >
+                <SelectTrigger id="asistente-despues-traspaso" className="w-full max-w-sm">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {afterHandoffOptions.map((afterHandoff) => (
+                    <SelectItem key={afterHandoff} value={afterHandoff}>
+                      {afterHandoffLabels[afterHandoff]}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="text-xs text-muted-foreground">
+                Si sigue escuchando, lee cada mensaje, puede mover o cancelar visitas y te avisa. Usa una llamada al modelo por mensaje.
+              </p>
+            </div>
           </div>
 
           <div className="space-y-5">

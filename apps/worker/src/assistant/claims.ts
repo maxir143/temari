@@ -7,10 +7,17 @@
  * model slot supports it reliably.
  */
 
-export type ClaimedAction = 'booked' | 'handed_off' | 'sent' | 'opted_out';
+export type ClaimedAction = 'booked' | 'rescheduled' | 'cancelled' | 'handed_off' | 'sent' | 'opted_out';
 
 /** What the run actually did, from successful tool results. */
-export type RunActions = { booked: boolean; handedOff: boolean; optedOut: boolean; sent: boolean };
+export type RunActions = {
+  booked: boolean;
+  rescheduled?: boolean;
+  cancelled?: boolean;
+  handedOff: boolean;
+  optedOut: boolean;
+  sent: boolean;
+};
 
 // JS \b is ASCII-only ("mandé\b" never matches); this boundary treats accented letters as letters.
 const B = String.raw`(?:(?<=[\p{L}\p{N}])(?![\p{L}\p{N}])|(?<![\p{L}\p{N}])(?=[\p{L}\p{N}]))`;
@@ -27,6 +34,20 @@ const PATTERNS: Record<ClaimedAction, RegExp[]> = {
     re(String.raw`\b${VISIT}\b[^.!\n]{0,40}\b(?:qued[oó]|queda|est[aá]|ha quedado)\s+(?:agendad|confirmad|reservad|registrad|programad)[ao]\b`),
     re(String.raw`\b${VISIT}\s+(?:agendad|confirmad|reservad|registrad|programad)[ao]\b`),
     re(String.raw`\bnos vemos (?:el |este |esta )?${WEEKDAY}\b`),
+  ],
+  rescheduled: [
+    re(String.raw`\b(?:reagend[eé]|reprogram[eé]|mov[ií]|cambi[eé])\b[^.!\n]{0,40}\b${VISIT}\b`),
+    re(String.raw`\b${VISIT}\b[^.!\n]{0,40}\b(?:qued[oó]|queda|est[aá]|ha quedado|ha sido|fue|se)\s+(?:reagendad|reprogramad|movid|cambiad)[ao]\b`),
+    re(String.raw`\b${VISIT}\s+(?:reagendad|reprogramad|movid|cambiad)[ao]\b`),
+    re(String.raw`\b${VISIT}\b[^.!\n]{0,25}\b(?:se\s+)?(?:reagend[oó]|reprogram[oó]|movi[oó]|cambi[oó])\b`),
+    re(String.raw`\b(?:reagendad|reprogramad|movid|cambiad)[ao]\s+(?:la |tu |su |el )?${VISIT}\b`),
+  ],
+  cancelled: [
+    re(String.raw`\b(?:cancel[eé]|anul[eé])\b[^.!\n]{0,40}\b${VISIT}\b`),
+    re(String.raw`\b${VISIT}\b[^.!\n]{0,40}\b(?:qued[oó]|queda|est[aá]|ha quedado|ha sido|fue|se)\s+(?:cancelad|anulad)[ao]\b`),
+    re(String.raw`\b${VISIT}\s+(?:cancelad|anulad)[ao]\b`),
+    re(String.raw`\b${VISIT}\b[^.!\n]{0,25}\b(?:se\s+)?(?:cancel[oó]|anul[oó])\b`),
+    re(String.raw`\b(?:cancelad|anulad)[ao]\s+(?:la |tu |su |el )?${VISIT}\b`),
   ],
   handed_off: [
     re(String.raw`\b${PERSON}\b[^.!\n]{0,40}\b(?:te|le|los|les|os)\s+(?:contactar[aá]n?|escribir[aá]n?|llamar[aá]n?|buscar[aá]n?|atender[aá]n?|va(?:n)? a (?:contactar|escribir|llamar|atender))\b`),
@@ -53,11 +74,13 @@ const PATTERNS: Record<ClaimedAction, RegExp[]> = {
 /** A handoff-shaped segment about confirming a fact or sharing an address is not a handoff claim. */
 const FACT_PROMISE = re(String.raw`confirm|direcci[oó]n|ubicaci[oó]n`);
 /** Conditions describe a future booking; they do not claim one. */
-const CONDITION = re(String.raw`\b(?:una vez que|cuando|hasta que|en cuanto|si (?:ya )?(?:tienes|hay|quieres|prefieres))\b`);
+const CONDITION = re(String.raw`\b(?:una vez que|cuando|hasta que|en cuanto|si (?:ya )?(?:tienes|hay|quieres|prefieres)|si (?:quiere|gusta|desea|prefiere) que)\b`);
 /** A negation governing the assertion kills it ("no tengo ninguna visita agendada", "tu visita no está agendada"); a stray "no" nearby ("no te preocupes, tu visita está agendada") does not. */
 const NO = String.raw`\b(?:no|ni|nunca|jam[aá]s|sin)\b`;
 const STEMS = String.raw`(?:agend|reserv|registr|confirm|apart|program)`;
-const NEGATED = re(String.raw`${NO}\s*(?:(?:tengo|hay|queda|est[aá]|he|hice|ha|fue|pued[oe]|quier[oe]|deb[oe]|podemos|tenemos)\s*)?(?:ningun[oaú]?\s*)?(?:${VISIT}\b[^.!?\n]{0,25}\b)?${STEMS}`);
+const NEGATED = re(String.raw`${NO}\s*(?:(?:tengo|hay|queda|est[aá]|he|hice|ha|fue|pued[oe]|quier[oe]|deb[oe]|podemos|tenemos|se)\s*)?(?:ningun[oaú]?\s*)?(?:${VISIT}\b[^.!?\n]{0,25}\b)?${STEMS}`);
+const CHANGE_STEMS = String.raw`(?:reagend|reprogram|mov|cambi|cancel|anul)`;
+const CHANGE_NEGATED = re(String.raw`${NO}\s*(?:(?:ha sido|tengo|hay|queda|est[aá]|he|hice|ha|fue|pued[oe]|quier[oe]|deb[oe]|podemos|tenemos|se)\s*)?(?:ningun[oaú]?\s*)?(?:(?:la|lo|las|los|le|les|me|te|nos)\s+)?(?:${VISIT}\b[^.!?\n]{0,25}\b)?${CHANGE_STEMS}`);
 const URL = /https?:\/\/\S+/i;
 
 /** Sentences, with every question split off on its own: "¿...?" offers an action, never claims it. */
@@ -75,16 +98,22 @@ export function claimedActions(text: string): ClaimedAction[] {
     for (const action of Object.keys(PATTERNS) as ClaimedAction[]) {
       if (action === 'handed_off' && FACT_PROMISE.test(segment)) continue;
       if (action === 'booked' && (CONDITION.test(segment) || NEGATED.test(segment))) continue;
+      if (
+        (action === 'rescheduled' || action === 'cancelled')
+        && (CONDITION.test(segment) || CHANGE_NEGATED.test(segment))
+      ) continue;
       if (PATTERNS[action].some((pattern) => pattern.test(segment))) found.add(action);
     }
   }
-  return (['booked', 'handed_off', 'sent', 'opted_out'] as const).filter((action) => found.has(action));
+  return (['booked', 'rescheduled', 'cancelled', 'handed_off', 'sent', 'opted_out'] as const).filter((action) => found.has(action));
 }
 
 /** Claimed actions the run did not perform. A successful send_email or a link in the text backs a "sent" claim; a booking hands off. */
 export function unbackedClaims(text: string, done: RunActions): ClaimedAction[] {
   return claimedActions(text).filter((action) => {
-    if (action === 'booked') return !done.booked;
+    if (action === 'booked') return !done.booked && !done.rescheduled;
+    if (action === 'rescheduled') return !done.rescheduled;
+    if (action === 'cancelled') return !done.cancelled;
     if (action === 'handed_off') return !done.handedOff && !done.booked;
     if (action === 'opted_out') return !done.optedOut;
     return !done.sent && !URL.test(text);

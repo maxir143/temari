@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { Metadata } from './common.ts';
 
 /**
  * `internal` is the conversation entity Temari owns: the only channel that ships.
@@ -14,20 +15,50 @@ export const MessageStatus = z.enum([
 export type MessageStatus = z.infer<typeof MessageStatus>;
 
 /**
- * A link to media the host owns; Temari stores the link and never fetches the file.
- * Captions and audio transcripts come from the host.
+ * Why our code sent an outbound message; null for a human send, an inbound or a
+ * logged message. The host picks its template from it.
  */
-export const MessageAttachment = z.strictObject({
-  kind: z.enum(['image', 'audio', 'video', 'file']),
+export const MessageCategory = z.enum([
+  'first_contact', 'reply', 'follow_up', 'visit_reminder', 'rebook', 'handoff', 'email',
+]);
+export type MessageCategory = z.infer<typeof MessageCategory>;
+
+/** UTF-8 byte length of the serialized link metadata; cap is 2 KB per link. */
+const mediaMetadataFits = (value: Record<string, unknown>) => {
+  try {
+    return new TextEncoder().encode(JSON.stringify(value)).length <= 2048;
+  } catch {
+    return false;
+  }
+};
+
+const MediaLinkMetadata = Metadata.refine(mediaMetadataFits, { message: 'metadata exceeds 2 KB' });
+
+export const MEDIA_TYPES = ['image', 'video', 'audio', 'web_page', 'file'] as const;
+export const MediaType = z.enum(MEDIA_TYPES);
+export type MediaType = z.infer<typeof MediaType>;
+
+/**
+ * A link to media the host owns; Temari stores the link and never fetches the file.
+ * The text says what the link is; the host's metadata stays out of the model.
+ */
+export const MediaLink = z.strictObject({
+  type: MediaType,
   url: z.url({ protocol: /^https$/ }).max(2000),
-  mime: z.string().max(100).optional(),
-  name: z.string().trim().min(1).max(200).optional(),
-  caption: z.string().trim().min(1).max(500).optional(),
-  transcript: z.string().trim().min(1).max(4000).optional(),
+  text: z.string().trim().min(1).max(4000).optional(),
+  metadata: MediaLinkMetadata.optional(),
 });
-export type MessageAttachment = z.infer<typeof MessageAttachment>;
-export const MessageAttachments = z.array(MessageAttachment).max(10);
-export type MessageAttachments = z.infer<typeof MessageAttachments>;
+export type MediaLink = z.infer<typeof MediaLink>;
+export const MediaLinks = z.array(MediaLink).max(10);
+export type MediaLinks = z.infer<typeof MediaLinks>;
+
+/** What the assistant reads on a property brief: the link without its metadata. */
+export const MediaLinkBrief = z.strictObject({
+  type: MediaType,
+  url: z.url({ protocol: /^https$/ }).max(2000),
+  text: z.string().trim().min(1).max(4000).optional(),
+});
+export type MediaLinkBrief = z.infer<typeof MediaLinkBrief>;
 
 /** Channel receipts: email needs the subject, Message-ID and thread for replies. */
 export const MessageMeta = z.strictObject({

@@ -1,3 +1,4 @@
+import { sql } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from '../db/client.ts';
 import { accountA, accountB, freshDb } from '../conversations/test-support.ts';
@@ -335,6 +336,327 @@ describe('property.search', () => {
   });
 });
 
+describe('property.search locations', () => {
+  let db: Db;
+
+  type SearchOut = {
+    items: Array<{ name: string; address: string | null }>;
+    locations?: Array<{
+      text: string;
+      matched: 'zone' | 'state' | 'city' | 'neighborhood' | 'none';
+      names: string[];
+      suggestions: string[];
+    }>;
+  };
+
+  const active = (name: string, location: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
+    executeCommand(db, 'property.upsert', unit(name, {
+      location: { address: `Calle ${name}`, ...location },
+      ...extra,
+    }), context(accountA)) as Promise<{ property_id: string }>;
+
+  beforeEach(async () => {
+    db = await freshDb();
+  });
+
+  it('matches exact place names ignoring accents and case, and keeps a private address hidden', async () => {
+    await active('coyoacan', {
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Coyoacán',
+      address: 'Av. Coyoacán 123', address_private: true,
+    });
+    const result = await executeQuery(db, 'property.search',
+      { locations: ['coyoacan'] }, context(accountA)) as SearchOut;
+    expect(result.locations).toEqual([{
+      text: 'coyoacan', matched: 'neighborhood',
+      names: ['Coyoacán, Ciudad de México'], suggestions: [],
+    }]);
+    expect(result.items.map((item) => item.name)).toEqual(['coyoacan']);
+    expect(result.items[0]?.address).toBeNull();
+
+    const upper = await executeQuery(db, 'property.search',
+      { locations: ['COYOACÁN'] }, context(accountA)) as SearchOut;
+    expect(upper.locations?.[0]).toMatchObject({
+      matched: 'neighborhood', names: ['Coyoacán, Ciudad de México'],
+    });
+  });
+
+  it('a zone name or alias beats an exact place name and covers all members', async () => {
+    await active('polanco-house', {
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Polanco',
+    });
+    await active('roma-house', {
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Roma Norte',
+    });
+    await executeCommand(db, 'zone.upsert', {
+      name: 'Polanco', aliases: ['polanquito'],
+      members: [{ city: 'Ciudad de México' }],
+    }, context(accountA));
+
+    const result = await executeQuery(db, 'property.search',
+      { locations: ['Polanco'] }, context(accountA)) as SearchOut;
+    expect(result.locations).toEqual([{
+      text: 'Polanco', matched: 'zone', names: ['Polanco'], suggestions: [],
+    }]);
+    expect(result.items.map((item) => item.name).sort())
+      .toEqual(['polanco-house', 'roma-house']);
+
+    const alias = await executeQuery(db, 'property.search',
+      { locations: ['polanquito'] }, context(accountA)) as SearchOut;
+    expect(alias.locations?.[0]).toMatchObject({
+      matched: 'zone', names: ['Polanco'],
+    });
+  });
+
+  it('a member with two keys requires both, and a group matches any member', async () => {
+    await active('gdl-centro', {
+      state: 'Jalisco', city: 'Guadalajara', neighborhood: 'Centro',
+    });
+    await active('gdl-zapopan', {
+      state: 'Jalisco', city: 'Zapopan', neighborhood: 'Centro',
+    });
+    await executeCommand(db, 'zone.upsert', {
+      name: 'GDL Centro',
+      members: [{ state: 'Jalisco', city: 'Guadalajara', neighborhood: 'Centro' }],
+    }, context(accountA));
+    await executeCommand(db, 'zone.upsert', {
+      name: 'Zona Grupo',
+      members: [{ city: 'Guadalajara' }, { neighborhood: 'Centro' }],
+    }, context(accountA));
+
+    const strict = await executeQuery(db, 'property.search',
+      { locations: ['GDL Centro'] }, context(accountA)) as SearchOut;
+    expect(strict.locations?.[0]).toMatchObject({ matched: 'zone', names: ['GDL Centro'] });
+    expect(strict.items.map((item) => item.name)).toEqual(['gdl-centro']);
+
+    const group = await executeQuery(db, 'property.search',
+      { locations: ['Zona Grupo'] }, context(accountA)) as SearchOut;
+    expect(group.locations?.[0]).toMatchObject({ matched: 'zone', names: ['Zona Grupo'] });
+    expect(group.items.map((item) => item.name).sort())
+      .toEqual(['gdl-centro', 'gdl-zapopan']);
+  });
+
+  it('returns both labels for a neighborhood in two cities, then narrows by its label', async () => {
+    await active('q-centro', {
+      state: 'Querétaro', city: 'Querétaro', neighborhood: 'Centro',
+    });
+    await active('c-centro', {
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Centro',
+    });
+
+    const both = await executeQuery(db, 'property.search',
+      { locations: ['Centro'] }, context(accountA)) as SearchOut;
+    expect(both.locations?.[0]).toMatchObject({
+      matched: 'neighborhood',
+      names: ['Centro, Ciudad de México', 'Centro, Querétaro'],
+    });
+    expect(both.items.map((item) => item.name).sort()).toEqual(['c-centro', 'q-centro']);
+
+    const label = await executeQuery(db, 'property.search',
+      { locations: ['Centro, Querétaro'] }, context(accountA)) as SearchOut;
+    expect(label.locations?.[0]).toEqual({
+      text: 'Centro, Querétaro', matched: 'neighborhood',
+      names: ['Centro, Querétaro'], suggestions: [],
+    });
+    expect(label.items.map((item) => item.name)).toEqual(['q-centro']);
+
+    const cityLabel = await executeQuery(db, 'property.search',
+      { locations: ['Querétaro, Querétaro'] }, context(accountA)) as SearchOut;
+    expect(cityLabel.locations?.[0]).toMatchObject({
+      matched: 'city', names: ['Querétaro, Querétaro'],
+    });
+    expect(cityLabel.items.map((item) => item.name)).toEqual(['q-centro']);
+  });
+
+  it('resolves a typo by pg_trgm similarity when one candidate is best', async () => {
+    await active('polanco-typo', {
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Polanco',
+    });
+    const result = await executeQuery(db, 'property.search',
+      { locations: ['Polancoo'] }, context(accountA)) as SearchOut;
+    expect(result.locations?.[0]).toMatchObject({
+      matched: 'neighborhood', names: ['Polanco, Ciudad de México'],
+    });
+    expect(result.items.map((item) => item.name)).toEqual(['polanco-typo']);
+  });
+
+  it('resolves a typo of a name shared by city and state to the city', async () => {
+    await active('cdmx-typo', {
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Roma Norte',
+    });
+    const result = await executeQuery(db, 'property.search',
+      { locations: ['Ciudad de Mexco'] }, context(accountA)) as SearchOut;
+    expect(result.locations?.[0]).toEqual({
+      text: 'Ciudad de Mexco',
+      matched: 'city',
+      names: ['Ciudad de México, Ciudad de México'],
+      suggestions: [],
+    });
+    expect(result.items.map((item) => item.name)).toEqual(['cdmx-typo']);
+  });
+
+  it('never suggests a zone without an active property, but an exact hit still matches it', async () => {
+    await active('polanco-solo', {
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Polanco',
+    });
+    await executeCommand(db, 'zone.upsert', {
+      name: 'Coyoacán', members: [{ state: 'Nayarit' }],
+    }, context(accountA));
+
+    const exact = await executeQuery(db, 'property.search',
+      { locations: ['Coyoacán'] }, context(accountA)) as SearchOut;
+    expect(exact.locations).toEqual([{
+      text: 'Coyoacán', matched: 'zone', names: ['Coyoacán'], suggestions: [],
+    }]);
+    expect(exact.items).toEqual([]);
+
+    const partial = await executeQuery(db, 'property.search',
+      { locations: ['Coyoa'] }, context(accountA)) as SearchOut;
+    expect(partial.locations?.[0]?.matched).toBe('none');
+    expect(partial.locations?.[0]?.suggestions).not.toContain('Coyoacán');
+    expect(partial.items).toEqual([]);
+  });
+
+  it('returns none with suggestions, and mixed found and none keeps only matched homes', async () => {
+    await active('polanco-only', { neighborhood: 'Polanco' });
+    const none = await executeQuery(db, 'property.search',
+      { locations: ['Pol'] }, context(accountA)) as SearchOut;
+    expect(none.locations).toEqual([{
+      text: 'Pol', matched: 'none', names: [], suggestions: ['Polanco'],
+    }]);
+    expect(none.items).toEqual([]);
+
+    const mixed = await executeQuery(db, 'property.search',
+      { locations: ['Polanco', 'Zzzzz'] }, context(accountA)) as SearchOut;
+    expect(mixed.locations).toHaveLength(2);
+    expect(mixed.locations?.[0]).toMatchObject({ text: 'Polanco', matched: 'neighborhood' });
+    expect(mixed.locations?.[1]).toMatchObject({ text: 'Zzzzz', matched: 'none', names: [] });
+    expect(mixed.items.map((item) => item.name)).toEqual(['polanco-only']);
+
+    const allNone = await executeQuery(db, 'property.search',
+      { locations: ['Zzzzz', 'Qqqqq'] }, context(accountA)) as SearchOut;
+    expect(allNone.items).toEqual([]);
+    expect(allNone.locations?.map((entry) => entry.matched)).toEqual(['none', 'none']);
+
+    const absent = await executeQuery(db, 'property.search', {}, context(accountA)) as SearchOut;
+    expect(absent).not.toHaveProperty('locations');
+  });
+
+  it('matches an inherited place on a unit and never suggests an inactive place', async () => {
+    const building = await executeCommand(db, 'property.upsert', {
+      ref_source: 'api', ref_id: 'bld-places',
+      kind: 'building', name: 'Torre Providencia', active: true,
+      location: { state: 'Jalisco', city: 'Guadalajara', neighborhood: 'Providencia' },
+    }, context(accountA)) as { property_id: string };
+    await executeCommand(db, 'property.upsert', {
+      ref_source: 'api', ref_id: 'unit-places',
+      kind: 'unit', subtype: 'apartment', name: 'Depto 1',
+      parent_id: building.property_id, active: true,
+    }, context(accountA));
+    await active('inactivo', {
+      state: 'Jalisco', city: 'Guadalajara', neighborhood: 'Coyoacán',
+    }, { active: false });
+
+    const inherited = await executeQuery(db, 'property.search',
+      { locations: ['Providencia'] }, context(accountA)) as SearchOut;
+    expect(inherited.locations?.[0]).toEqual({
+      text: 'Providencia', matched: 'neighborhood',
+      names: ['Providencia, Guadalajara'], suggestions: [],
+    });
+    expect(inherited.items.map((item) => item.name).sort())
+      .toEqual(['Depto 1', 'Torre Providencia']);
+
+    const inactive = await executeQuery(db, 'property.search',
+      { locations: ['Coyoacán'] }, context(accountA)) as SearchOut;
+    expect(inactive.locations?.[0]).toMatchObject({
+      matched: 'none', names: [],
+    });
+    expect(inactive.locations?.[0]?.suggestions.join(' ')).not.toContain('Coyoacán');
+    expect(inactive.items).toEqual([]);
+  });
+});
+
+describe('property.search locations under load', () => {
+  let db: Db;
+
+  const places = Array.from({ length: 10 }, (_, i) => ({
+    state: `Estado ${i}`,
+    city: `Ciudad ${i}`,
+    neighborhood: `Colonia ${i}`,
+  }));
+
+  beforeEach(async () => {
+    db = await freshDb();
+    await db.execute(sql`
+      insert into properties (
+        id, account_id, kind, use, subtype, name, active,
+        state, city, neighborhood, address_is_private
+      )
+      select
+        ('00000000-0000-4000-8000-' || lpad((1000 + p.ord - 1)::text, 12, '0'))::uuid,
+        ${accountA}::uuid,
+        'building', 'residential', 'apartment_building',
+        'Torre ' || p.ord, true,
+        p.place->>'state', p.place->>'city', p.place->>'neighborhood', true
+      from jsonb_array_elements(${JSON.stringify(places)}::jsonb)
+        with ordinality as p(place, ord)
+    `);
+    await db.execute(sql`
+      insert into properties (
+        id, account_id, parent_id, kind, use, subtype, name, active
+      )
+      select
+        ('00000000-0000-4000-8000-' || lpad((10000 + n)::text, 12, '0'))::uuid,
+        ${accountA}::uuid,
+        ('00000000-0000-4000-8000-' || lpad((1000 + (n / 300))::text, 12, '0'))::uuid,
+        'unit', 'residential', 'apartment', 'Depto ' || n, true
+      from generate_series(0, 2999) as n
+    `);
+    const zones = Array.from({ length: 50 }, (_, i) => {
+      const place = places[i % places.length]!;
+      return {
+        id: `00000000-0000-4000-8000-${String(2000 + i).padStart(12, '0')}`,
+        name: `Zona ${i}`,
+        members: i % 2 === 0
+          ? [{ neighborhood: place.neighborhood }, { state: place.state, city: place.city }]
+          : [{ state: place.state, city: place.city, neighborhood: place.neighborhood }],
+      };
+    });
+    await db.execute(sql`
+      insert into zones (id, account_id, name, aliases, members)
+      select
+        (z->>'id')::uuid,
+        ${accountA}::uuid,
+        z->>'name',
+        '{}'::text[],
+        z->'members'
+      from jsonb_array_elements(${JSON.stringify(zones)}::jsonb) as z
+    `);
+  });
+
+  it('searches 5 zones and lists 50 zone counts over 3000 active units', async () => {
+    type SearchOut = {
+      items: Array<{ place: { state: string | null; city: string | null; neighborhood: string | null } }>;
+      locations?: Array<{ text: string; matched: string; names: string[] }>;
+    };
+    type ListOut = { items: Array<{ name: string; active_properties: number }> };
+
+    const texts = ['Zona 0', 'Zona 1', 'Zona 2', 'Zona 3', 'Zona 4'];
+    const search = await executeQuery(db, 'property.search',
+      { locations: texts, limit: 10 }, context(accountA)) as SearchOut;
+    expect(search.locations).toEqual(texts.map((text) => ({
+      text, matched: 'zone', names: [text], suggestions: [],
+    })));
+    expect(search.items).toHaveLength(10);
+    expect(search.items.every((item) => [0, 1, 2, 3, 4].includes(
+      Number(item.place.neighborhood?.replace('Colonia ', '')),
+    ))).toBe(true);
+
+    const listed = await executeQuery(db, 'zone.list', {}, context(accountA)) as ListOut;
+    expect(listed.items).toHaveLength(50);
+    expect(new Set(listed.items.map((zone) => zone.active_properties))).toEqual(new Set([301]));
+  });
+});
+
 describe('property.brief', () => {
   let db: Db;
 
@@ -462,5 +784,281 @@ describe('property.brief', () => {
     const publicBrief = await executeQuery(db, 'property.brief',
       { property_id: publicChild.property_id }, context(accountA)) as { address: string | null };
     expect(publicBrief.address).toBe('Roma Norte, CDMX');
+  });
+});
+
+describe('property places', () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await freshDb();
+  });
+
+  const place = { state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Roma Norte' };
+
+  it('shows place names on card and brief while a private address stays hidden', async () => {
+    const id = await executeCommand(db, 'property.upsert', unit('place-private', {
+      location: {
+        ...place,
+        address: 'Calle 5 #12, int. 3',
+        address_private: true,
+      },
+    }), context(accountA)) as { property_id: string };
+
+    const brief = await executeQuery(db, 'property.brief',
+      { property_id: id.property_id }, context(accountA)) as {
+      address: string | null;
+      place: typeof place;
+    };
+    expect(brief.address).toBeNull();
+    expect(brief.place).toEqual(place);
+    expect(JSON.stringify(brief)).not.toContain('Calle 5 #12');
+
+    const search = await executeQuery(db, 'property.search', {}, context(accountA)) as {
+      items: Array<{ id: string; address: string | null; place: typeof place }>;
+    };
+    const card = search.items.find((item) => item.id === id.property_id);
+    expect(card?.address).toBeNull();
+    expect(card?.place).toEqual(place);
+  });
+
+  it('inherits place names from the building as one group', async () => {
+    const building = await executeCommand(db, 'property.upsert', {
+      ref_source: 'csv', ref_id: 'place-bld',
+      kind: 'building',
+      name: 'Torre',
+      active: true,
+      location: { ...place, neighborhood: 'Del Valle' },
+    }, context(accountA)) as { property_id: string };
+    const id = await executeCommand(db, 'property.upsert', unit('place-bld-unit', {
+      parent_id: building.property_id,
+      location: {},
+    }), context(accountA)) as { property_id: string };
+
+    const expected = { ...place, neighborhood: 'Del Valle' };
+    const row = await executeQuery(db, 'property.get',
+      { property_id: id.property_id }, context(accountA)) as {
+      places_inherited: boolean;
+      location: typeof place;
+    };
+    expect(row.places_inherited).toBe(true);
+    expect(row.location).toMatchObject(expected);
+
+    const search = await executeQuery(db, 'property.search', {}, context(accountA)) as {
+      items: Array<{ id: string; place: typeof place }>;
+    };
+    expect(search.items.find((item) => item.id === id.property_id)?.place).toEqual(expected);
+
+    const brief = await executeQuery(db, 'property.brief',
+      { property_id: id.property_id }, context(accountA)) as { place: typeof place };
+    expect(brief.place).toEqual(expected);
+  });
+
+  it('inherits from the development through a nameless building', async () => {
+    const development = await executeCommand(db, 'property.upsert', {
+      ref_source: 'csv', ref_id: 'place-dev',
+      kind: 'development',
+      name: 'Fraccionamiento',
+      active: true,
+      location: { ...place, state: 'Jalisco', city: 'Zapopan', neighborhood: 'Chapalita' },
+    }, context(accountA)) as { property_id: string };
+    const building = await executeCommand(db, 'property.upsert', {
+      ref_source: 'csv', ref_id: 'place-mid-building',
+      parent_id: development.property_id,
+      kind: 'building',
+      name: 'Edificio',
+      active: true,
+    }, context(accountA)) as { property_id: string };
+    const id = await executeCommand(db, 'property.upsert', unit('place-dev-unit', {
+      parent_id: building.property_id,
+      location: {},
+    }), context(accountA)) as { property_id: string };
+
+    const expected = { state: 'Jalisco', city: 'Zapopan', neighborhood: 'Chapalita' };
+    const row = await executeQuery(db, 'property.get',
+      { property_id: id.property_id }, context(accountA)) as {
+      places_inherited: boolean;
+      location: typeof place;
+    };
+    expect(row.places_inherited).toBe(true);
+    expect(row.location).toMatchObject(expected);
+
+    const search = await executeQuery(db, 'property.search', {}, context(accountA)) as {
+      items: Array<{ id: string; place: typeof place }>;
+    };
+    expect(search.items.find((item) => item.id === id.property_id)?.place).toEqual(expected);
+  });
+
+  it('never mixes its own partial place names with the ancestor names', async () => {
+    const building = await executeCommand(db, 'property.upsert', {
+      ref_source: 'csv', ref_id: 'place-partial-bld',
+      kind: 'building',
+      name: 'Torre parcial',
+      active: true,
+      location: { ...place, neighborhood: 'Del Valle' },
+    }, context(accountA)) as { property_id: string };
+    const id = await executeCommand(db, 'property.upsert', unit('place-partial-unit', {
+      parent_id: building.property_id,
+      location: { city: 'Guadalajara' },
+    }), context(accountA)) as { property_id: string };
+
+    const row = await executeQuery(db, 'property.get',
+      { property_id: id.property_id }, context(accountA)) as {
+      places_inherited: boolean;
+      location: typeof place;
+    };
+    expect(row.places_inherited).toBe(false);
+    expect(row.location).toMatchObject({ state: null, city: 'Guadalajara', neighborhood: null });
+
+    const search = await executeQuery(db, 'property.search', {}, context(accountA)) as {
+      items: Array<{ id: string; place: typeof place }>;
+    };
+    expect(search.items.find((item) => item.id === id.property_id)?.place)
+      .toEqual({ state: null, city: 'Guadalajara', neighborhood: null });
+  });
+
+  it('keeps its own address and takes the inherited place names', async () => {
+    const building = await executeCommand(db, 'property.upsert', {
+      ref_source: 'csv', ref_id: 'place-own-addr-bld',
+      kind: 'building',
+      name: 'Torre con dirección',
+      active: true,
+      location: { ...place, neighborhood: 'Del Valle' },
+    }, context(accountA)) as { property_id: string };
+    const id = await executeCommand(db, 'property.upsert', unit('place-own-addr-unit', {
+      parent_id: building.property_id,
+      location: { address: 'Av. Reforma 222', address_private: false },
+    }), context(accountA)) as { property_id: string };
+
+    const expected = { ...place, neighborhood: 'Del Valle' };
+    const row = await executeQuery(db, 'property.get',
+      { property_id: id.property_id }, context(accountA)) as {
+      location_inherited: boolean;
+      places_inherited: boolean;
+      location: { address: string | null; state: string | null; city: string | null; neighborhood: string | null };
+    };
+    expect(row.location_inherited).toBe(false);
+    expect(row.places_inherited).toBe(true);
+    expect(row.location).toMatchObject({ address: 'Av. Reforma 222', ...expected });
+
+    const brief = await executeQuery(db, 'property.brief',
+      { property_id: id.property_id }, context(accountA)) as {
+      address: string | null;
+      place: typeof place;
+    };
+    expect(brief.address).toBe('Av. Reforma 222');
+    expect(brief.place).toEqual(expected);
+
+    const search = await executeQuery(db, 'property.search', {}, context(accountA)) as {
+      items: Array<{ id: string; address: string | null; place: typeof place }>;
+    };
+    const card = search.items.find((item) => item.id === id.property_id);
+    expect(card?.address).toBe('Av. Reforma 222');
+    expect(card?.place).toEqual(expected);
+  });
+
+  it('property.list returns the stored place names, not the inherited ones', async () => {
+    const building = await executeCommand(db, 'property.upsert', {
+      ref_source: 'csv', ref_id: 'place-list-bld',
+      kind: 'building',
+      name: 'Torre list',
+      active: true,
+      location: place,
+    }, context(accountA)) as { property_id: string };
+    const id = await executeCommand(db, 'property.upsert', unit('place-list-unit', {
+      parent_id: building.property_id,
+      location: {},
+    }), context(accountA)) as { property_id: string };
+
+    const list = await executeQuery(db, 'property.list', {}, context(accountA)) as {
+      items: Array<{ id: string; location: typeof place }>;
+    };
+    expect(list.items.find((item) => item.id === id.property_id)?.location)
+      .toMatchObject({ state: null, city: null, neighborhood: null });
+    expect(list.items.find((item) => item.id === building.property_id)?.location)
+      .toMatchObject(place);
+  });
+});
+
+describe('property media', () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await freshDb();
+  });
+
+  it('property.get returns all links with metadata, brief the first 10 without metadata, and the card only the count', async () => {
+    const media = Array.from({ length: 12 }, (_, index) => ({
+      type: (index % 2 === 0 ? 'image' : 'web_page') as 'image' | 'web_page',
+      url: `https://cdn.example.com/${index}.jpg`,
+      text: `Medio ${index + 1}`,
+      ...(index === 0 ? { metadata: { secret_host_tag: 'no-debe-salir' } } : {}),
+    }));
+    const created = await executeCommand(db, 'property.upsert', unit('media-cap', { media }),
+      context(accountA)) as { property_id: string };
+
+    const get = await executeQuery(db, 'property.get', {
+      property_id: created.property_id,
+    }, context(accountA)) as { media: unknown[] };
+    expect(get.media).toEqual(media);
+
+    const brief = await executeQuery(db, 'property.brief', {
+      property_id: created.property_id,
+    }, context(accountA)) as { media: unknown[] };
+    expect(brief.media).toEqual(media.slice(0, 10).map(({ metadata: _metadata, ...link }) => link));
+    expect(JSON.stringify(brief)).not.toContain('no-debe-salir');
+    expect((brief.media[0] as Record<string, unknown>)).not.toHaveProperty('metadata');
+
+    const search = await executeQuery(db, 'property.search', {}, context(accountA)) as {
+      items: Array<Record<string, unknown>>;
+    };
+    const card = search.items.find((item) => item.name === 'media-cap');
+    expect(card?.media_count).toBe(12);
+    expect(card).not.toHaveProperty('media');
+
+    const list = await executeQuery(db, 'property.list', {}, context(accountA)) as {
+      items: Array<Record<string, unknown>>;
+    };
+    const listed = list.items.find((item) => item.name === 'media-cap');
+    expect(listed).not.toHaveProperty('media');
+    expect(listed).not.toHaveProperty('media_count');
+  });
+
+  it('never inherits media from the parent', async () => {
+    const parentMedia = [{
+      type: 'image' as const,
+      url: 'https://cdn.example.com/edificio.jpg',
+      text: 'Fachada del edificio',
+    }];
+    const building = await executeCommand(db, 'property.upsert', {
+      ref_source: 'csv', ref_id: 'media-parent',
+      kind: 'building',
+      name: 'Torre con medios',
+      active: true,
+      media: parentMedia,
+    }, context(accountA)) as { property_id: string };
+    const child = await executeCommand(db, 'property.upsert', unit('media-child', {
+      parent_id: building.property_id,
+    }), context(accountA)) as { property_id: string };
+
+    const parentGet = await executeQuery(db, 'property.get', {
+      property_id: building.property_id,
+    }, context(accountA)) as { media: unknown[] };
+    expect(parentGet.media).toEqual(parentMedia);
+
+    const childGet = await executeQuery(db, 'property.get', {
+      property_id: child.property_id,
+    }, context(accountA)) as { media: unknown[] };
+    expect(childGet.media).toEqual([]);
+
+    const childBrief = await executeQuery(db, 'property.brief', {
+      property_id: child.property_id,
+    }, context(accountA)) as { media: unknown[] };
+    expect(childBrief.media).toEqual([]);
+
+    const search = await executeQuery(db, 'property.search', {}, context(accountA)) as {
+      items: Array<{ name: string; media_count: number }>;
+    };
+    expect(search.items.find((item) => item.name === 'media-child')?.media_count).toBe(0);
   });
 });

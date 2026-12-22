@@ -68,6 +68,20 @@ describe('lead.handoff', () => {
       lead_id: always, reason: 'cliente pide agente',
     }, context(accountA, assistantActor));
     expect(await outboundBodies(db, always)).toContain('Una persona te contactará por aquí.');
+    const [handoffMessage] = await db.select({ category: messages.category }).from(messages)
+      .innerJoin(conversations, eq(messages.conversationId, conversations.id))
+      .where(and(
+        eq(conversations.leadId, always),
+        eq(messages.direction, 'outbound'),
+      ));
+    expect(handoffMessage?.category).toBe('handoff');
+    const handoffEvent = (await db.select().from(outbox))
+      .filter((row) => row.type === 'temari.message.delivery_requested.v1')
+      .find((row) => (row.envelope.data as { lead_id: string }).lead_id === always);
+    expect(handoffEvent?.envelope.data).toMatchObject({
+      category: 'handoff',
+      activity_id: null,
+    });
 
     const budget = await seedPinned(db, {
       handoff_message_mode: 'budget',
@@ -146,6 +160,10 @@ describe('lead.handoff', () => {
       reason: 'window_closed',
       reply_until: replyUntil,
       body: 'Texto bloqueado por ventana.',
+      attachments: [],
+      channel: 'internal',
+      category: 'handoff',
+      activity_id: null,
     });
     expect((await db.select().from(outbox)
       .where(eq(outbox.type, 'temari.lead.handed_off.v1')))[0]).toMatchObject({

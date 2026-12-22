@@ -17,6 +17,7 @@ export type KnobColumns = {
   handoffMessage: string | null;
   opener: string;
   offerScope: string;
+  afterHandoff: string;
   agentName: string | null;
   presentation: string | null;
 };
@@ -35,6 +36,7 @@ export function knobsToColumns(knobs: AssistantKnobs): KnobColumns {
     handoffMessage: knobs.handoff_message,
     opener: knobs.opener,
     offerScope: knobs.offer_scope,
+    afterHandoff: knobs.after_handoff,
     agentName: knobs.agent_name,
     presentation: knobs.presentation,
   };
@@ -55,6 +57,7 @@ export function columnsToKnobs(row: KnobColumns): AssistantKnobs {
     handoff_message: row.handoffMessage as AssistantKnobs['handoff_message'],
     opener: row.opener as AssistantKnobs['opener'],
     offer_scope: row.offerScope as AssistantKnobs['offer_scope'],
+    after_handoff: row.afterHandoff as AssistantKnobs['after_handoff'],
     agent_name: row.agentName,
     presentation: row.presentation,
   };

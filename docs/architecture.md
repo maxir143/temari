@@ -20,7 +20,7 @@ Any host plugs in through the API, MCP and signed webhooks; no host gets special
 
 Inbound a host calls `message.receive` with its channel, ref, `lead_address` and `transport_ref`. Outbound every reply is stored `queued` and emits `temari.message.delivery_requested.v1` on every channel; the host sends it and calls `message.delivery`. Nothing counts as sent and no lead moves to `contacted` until `message.delivery` records `sent` or `delivered`.
 
-- **Apps:** `api` (HTTP, MCP and webhook receivers), `worker` (outbox drainer and schedules), `panel` (optional private dev helper SPA), `landing` (static site).
+- **Apps:** `api` (HTTP and MCP), `worker` (outbox drainer, signed webhook delivery and assistant triggers; scheduled steps are delayed outbox events), `panel` (optional private dev helper SPA), `landing` (static site).
 - **Packages:** `core` (domain modules and commands), `contracts` (zod schemas for commands, queries and events; the only code panel and backend share), `adapters/*`.
 - **Decoupling:** the panel talks to the public API only. Anything the panel can do, an API key or MCP client can do too. Headless is proven by the panel itself.
 - **Worker wake-up:** an `outbox` insert notifies `temari_outbox`; the worker LISTENs and drains in parallel loops, and `POLL_MS` is the fallback for scheduled retries and lost notifications.
@@ -34,7 +34,7 @@ Inbound a host calls `message.receive` with its channel, ref, `lead_address` and
 | leads | `lead.ingest`, `lead.trash`, `lead.discard`, `lead.reopen`, `lead.handoff`, `lead.opt_out`, `lead.opt_in` | dedup, guarded stage, assignment, assistant trigger |
 | deals (planned) | `deal.open`, `deal.advance`, `deal.lose` | stage rules, loss reason, activity creation |
 | activities | `appointment.book`, `appointment.cancel`, `availability.set`; `activity.schedule`, `activity.log`, `activity.complete` (planned) | reminders, calendar sync, notifications |
-| inventory | `property.upsert`, `property.get`, `property.list`, `property.brief`, `property.search`, `project.upsert`, `project.get`, `project.list` | ref dedupe, parent and project rules, financials, catalog-checked specs, inheritance, labeled agent payloads with privacy applied, media/document/party side effects |
+| inventory | `property.upsert`, `property.get`, `property.list`, `property.brief`, `property.search`, `project.upsert`, `project.get`, `project.list`, `zone.upsert`, `zone.delete`, `zone.list` | ref dedupe, parent and project rules, financials, catalog-checked specs, inheritance, labeled agent payloads with privacy applied, media/document/party side effects |
 | vocabulary | `vocabulary.set`, `vocabulary.reset`, `vocabulary.get` | base dictionaries, account overrides, lookup |
 | conversations | `message.receive`, `message.reply`, `message.delivery`, `conversation.remember` | one session per lead, channel per message, opt-out gate, delivery state machine, session memory |
 | assistant | `assistant.run(lead)`, `assistant.ask(prompt, scope)` (planned) | prompts, model routing, tools, guardrails, evals |
@@ -104,7 +104,7 @@ The envelope follows CloudEvents 1.0 field names, so consumers can use standard 
 
 - Postgres is the only stateful dependency in phase 0–1. The queue is the outbox table, not a broker. PostGIS waits until map search exists.
 - Every tenant row has `account_id`. Access goes through one scoped transaction helper that sets `app.account_id`; RLS policies are the backstop: declared with `pgPolicy` in `schema.ts`, with `FORCE ROW LEVEL SECURITY`, grants and the role applied by `src/db/security*.sql` around every migrate. Tested: a query without scope fails ([RLS test](../../packages/core/src/conversations/rls.test.ts)).
-- **Leads, properties, projects, activities, messages and accounts carry `metadata`, `ref_source` and `ref_id`** — one integration shape for every host.
+- **Leads, properties, projects, zones, activities, messages and accounts carry `metadata`, `ref_source` and `ref_id`** — one integration shape for every host.
 - **`ref_source` and `ref_id` are set together or not at all** — half a ref cannot identify anything.
 - **A ref is unique per account and entity kind, except on leads** — a host id names one record; leads dedupe by contact point and keep every source in `lead_external_refs`.
 - **Metadata is any JSON object up to 16 KB serialized; a write merges shallowly: a sent key replaces, `null` deletes, an absent key stays** — partial updates and two hosts writing one entity must not wipe each other.

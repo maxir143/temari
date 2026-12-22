@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MetadataPatch, RefId, RefSource, withRefPair } from '../common.ts';
-import { MessageAttachments, MessageChannel } from '../message.ts';
+import { MediaLink, MediaLinks, MessageChannel } from '../message.ts';
 
 // A transport may cap the body harder; the session's ConversationMeta owns that cap.
 const body = z.string().trim().min(1).max(4000);
@@ -12,7 +12,7 @@ export const messageReceive = {
   input: withRefPair(z.object({
     lead_id: z.uuid(),
     body: body.optional(),
-    attachments: MessageAttachments.optional(),
+    attachments: MediaLinks.optional(),
     channel: MessageChannel.default('internal'),
     /** Host id; a retried delivery with the same ref stores nothing twice. */
     ref_source: RefSource.optional(),
@@ -31,7 +31,7 @@ export const messageReceive = {
     }
   }).refine(
     (input) => input.body !== undefined || (input.attachments?.length ?? 0) > 0,
-    { message: 'body or at least one attachment is required', path: ['body'] },
+    { message: 'body or at least one media link is required', path: ['body'] },
   ),
   output: z.object({ message_id: z.uuid(), conversation_id: z.uuid(), created: z.boolean() }),
 } as const;
@@ -45,7 +45,7 @@ export const messageLog = {
     direction: z.enum(['inbound', 'outbound']),
     channel: MessageChannel,
     body: body.optional(),
-    attachments: MessageAttachments.optional(),
+    attachments: MediaLinks.optional(),
     occurred_at: z.iso.datetime({ offset: true }),
     subject: z.string().max(300).optional(),
     ref_source: RefSource.optional(),
@@ -53,7 +53,7 @@ export const messageLog = {
     metadata: MetadataPatch.optional(),
   })).refine(
     (input) => input.body !== undefined || (input.attachments?.length ?? 0) > 0,
-    { message: 'body or at least one attachment is required', path: ['body'] },
+    { message: 'body or at least one media link is required', path: ['body'] },
   ),
   output: z.object({
     message_id: z.uuid(),
@@ -69,13 +69,13 @@ export const messageReply = {
   input: z.object({
     lead_id: z.uuid(),
     body: body.optional(),
-    attachments: MessageAttachments.optional(),
+    attachments: MediaLinks.optional(),
     reply_to_message_id: z.uuid().optional(),
     /** Defaults to the lead's last inbound message channel. */
     channel: MessageChannel.optional(),
   }).refine(
     (input) => input.body !== undefined || (input.attachments?.length ?? 0) > 0,
-    { message: 'body or at least one attachment is required', path: ['body'] },
+    { message: 'body or at least one media link is required', path: ['body'] },
   ),
   output: z.object({
     // Present on every stored reply; withheld: true only when nothing was stored.
@@ -100,6 +100,18 @@ export const messageSendEmail = {
     conversation_id: z.uuid(),
     withheld: z.literal(true).optional(),
   }),
+} as const;
+
+/** Records what one media link on a stored message is, without fetching the link. */
+export const messageMediaDescribe = {
+  name: 'message.media_describe',
+  description: 'Call to set the text of one media link on a stored message without fetching it. Unknown message or url is not_found; api_key and operator overwrite, while the assistant only fills a link without text.',
+  input: z.object({
+    message_id: z.uuid(),
+    url: MediaLink.shape.url,
+    text: z.string().trim().min(1).max(4000),
+  }),
+  output: z.object({ message_id: z.uuid() }),
 } as const;
 
 /** A host receipt for any outbound message. */

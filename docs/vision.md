@@ -40,10 +40,10 @@ Temari is the brain and the orchestrator. Any host (a CRM, a portal, an omnichan
 
 ## Legal ground rules (both markets)
 
-- **Consent and the opt-out are product features, not settings.**
+- **The host holds the legal basis (consent) before it calls Temari, because only the host sees where the lead came from.**
   - Spain: GDPR + LSSI. Unsolicited commercial messages need consent.
   - Mexico: LFPDPPP. A privacy notice (aviso de privacidad) is required.
-  - Every assistant conversation honors STOP / BAJA immediately.
+  - The opt-out stays a product feature: every assistant conversation honors STOP / BAJA immediately.
 - **AI disclosure.** EU AI Act Art. 50 transparency applies to ES users. The assistant says that it is an assistant. Make this the default in both markets.
 - **WhatsApp Business policy.** Opt-in is required. Outside the 24h customer-service window, only approved templates can be sent. Lead Ads opt-in wording must cover WhatsApp contact.
 - **Scraping.** Portal terms forbid it, and harvesting personal data of private sellers is a GDPR problem in ES. The "scraping assistant" may only import listings the user owns or is authorized to publish.

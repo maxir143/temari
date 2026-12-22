@@ -31,10 +31,10 @@ export const leadAssistantResumeHandler: Handler = async (tx, input, ctx) => {
     return { output: { lead_id: lead.id }, events: [] };
   }
 
+  const now = new Date();
   await tx.update(leads)
-    .set({ assistantState: 'active', updatedAt: new Date() })
+    .set({ assistantState: 'active', updatedAt: now })
     .where(eq(leads.id, lead.id));
-
   return {
     output: { lead_id: lead.id },
     events: [{

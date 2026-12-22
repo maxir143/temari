@@ -313,7 +313,7 @@ describe('createSubscribers', () => {
         db,
         assistant: { model: {} as never, modelId: 'test-model' },
       })['temari.message.received.v1'] ?? [];
-      expect(new Set(handlers).size).toBe(2);
+      expect(new Set(handlers).size).toBe(3);
 
       await handlers[0]!(messageEnvelope);
       await handlers.at(-1)!(messageEnvelope);
@@ -344,6 +344,8 @@ describe('createSubscribers', () => {
           address: '+525512345678',
           transport_ref: 'host-thread-1',
           attachments: [],
+          category: null,
+          activity_id: null,
         },
         temariactor: { type: 'system', id: 'worker' },
         temaricorrelation: 'cmd_test',

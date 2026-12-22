@@ -61,6 +61,7 @@ function dueEvent(
     silenceFrom?: string;
     afterMessageId?: string;
     firstContact?: boolean;
+    startsAt?: string;
   } = {},
 ): EventEnvelope {
   return EventEnvelope.parse({
@@ -78,6 +79,7 @@ function dueEvent(
       ...(options.silenceFrom === undefined ? {} : { silence_from: options.silenceFrom }),
       ...(options.afterMessageId === undefined ? {} : { after_message_id: options.afterMessageId }),
       ...(options.firstContact === undefined ? {} : { first_contact: options.firstContact }),
+      ...(options.startsAt === undefined ? {} : { starts_at: options.startsAt }),
     },
     temariactor: { type: 'system', id: 'test_runner' },
     temaricorrelation: 'cmd_test',
@@ -137,7 +139,7 @@ function dueSubscriber(db: Db, now: () => Date, model = firstContactModel()) {
 function messageSubscriber(db: Db, now: () => Date) {
   return createAssistantSubscribers({
     db, model: firstContactModel(), modelId: 'mock-model', now,
-  })['temari.message.received.v1']?.[0];
+  })['temari.message.received.v1']?.at(-1);
 }
 
 async function pinFollowUp(config: 'off' | 'gentle' | 'standard', db: Db, conversationId: string) {
@@ -254,7 +256,11 @@ describe('assistant triggers', () => {
       body: 'Hola, ¿en qué zona buscas?',
       status: 'queued',
       conversationId: seeded.conversationId,
+      category: 'reply',
     });
+    const requested = (await db.select().from(schema.outbox))
+      .filter((row) => row.type === 'temari.message.delivery_requested.v1');
+    expect(requested[0]?.envelope.data).toMatchObject({ category: 'reply', activity_id: null });
     expect((await db.select().from(schema.leads))[0]?.stage).toBe('new');
   });
 
@@ -312,9 +318,9 @@ describe('assistant triggers', () => {
     const without = subscribers(db, false);
     const withAssistant = subscribers(db);
 
-    // Webhook fan-out stays; only the assistant handler is absent.
+    // Webhook fan-out stays; only the assistant handlers are absent.
     expect(without['temari.message.received.v1']).toHaveLength(1);
-    expect(withAssistant['temari.message.received.v1']).toHaveLength(2);
+    expect(withAssistant['temari.message.received.v1']).toHaveLength(3);
   });
 
   it('makes first contact on the owned conversation when an api lead is ingested', async () => {
@@ -945,7 +951,7 @@ describe('assistant triggers', () => {
 
 function bookedEvent(
   activityId: string,
-  leadId: string,
+  leadId: string | null,
   startsAt: Date,
 ): EventEnvelope {
   const endsAt = new Date(startsAt.getTime() + 3_600_000);
@@ -959,6 +965,7 @@ function bookedEvent(
     data: {
       activity_id: activityId,
       lead_id: leadId,
+      property_id: null,
       starts_at: startsAt.toISOString(),
       ends_at: endsAt.toISOString(),
       ref_source: null,
@@ -969,9 +976,38 @@ function bookedEvent(
   });
 }
 
+function updatedEvent(
+  activityId: string,
+  leadId: string | null,
+  startsAt: Date,
+  previousStartsAt: Date,
+): EventEnvelope {
+  const endsAt = new Date(startsAt.getTime() + 3_600_000);
+  return EventEnvelope.parse({
+    specversion: '1.0',
+    id: newId(),
+    type: 'temari.appointment.updated.v1',
+    source: `temari/accounts/${ACCOUNT}`,
+    subject: `activity/${activityId}`,
+    time: new Date().toISOString(),
+    data: {
+      activity_id: activityId,
+      lead_id: leadId,
+      property_id: null,
+      starts_at: startsAt.toISOString(),
+      ends_at: endsAt.toISOString(),
+      previous_starts_at: previousStartsAt.toISOString(),
+      ref_source: null,
+      ref_id: null,
+    },
+    temariactor: { type: 'api_key', id: 'test_key' },
+    temaricorrelation: 'cmd_test',
+  });
+}
+
 async function seedAppointment(
   db: Db,
-  leadId: string,
+  leadId: string | null,
   options: { startsAt: Date; status?: string },
 ): Promise<string> {
   const activityId = newId();
@@ -994,6 +1030,12 @@ function bookedSubscriber(db: Db, now: () => Date = TEN_AM_MX) {
   })['temari.appointment.booked.v1']?.[0];
 }
 
+function updatedSubscriber(db: Db, now: () => Date = TEN_AM_MX) {
+  return createAssistantSubscribers({
+    db, model: firstContactModel(), modelId: 'mock-model', now,
+  })['temari.appointment.updated.v1']?.[0];
+}
+
 function outboundMessages(db: Db) {
   return db.select().from(schema.messages).then((rows) =>
     rows.filter((message) => message.direction === 'outbound'));
@@ -1004,6 +1046,17 @@ describe('visit reminders', () => {
 
   beforeEach(async () => {
     db = await createTestDb();
+  });
+
+  it('schedules nothing for a booking with no lead', async () => {
+    await seed(db);
+    const startsAt = new Date('2026-12-20T17:00:00.000Z');
+    const activityId = await seedAppointment(db, null, { startsAt });
+    const event = bookedEvent(activityId, null, startsAt);
+
+    await bookedSubscriber(db, TEN_AM_MX)?.(event);
+
+    expect(await dueRows(db)).toEqual([]);
   });
 
   it('schedules both reminders for a visit booked 3 days ahead', async () => {
@@ -1021,11 +1074,17 @@ describe('visit reminders', () => {
       .sort((a, b) => (a.data as { step: number }).step - (b.data as { step: number }).step);
     expect(reminders[0]).toMatchObject({
       at: '2026-12-19T17:00:00.000Z',
-      data: { lead_id: seeded.leadId, purpose: 'visit_reminder', step: 0, activity_id: activityId },
+      data: {
+        lead_id: seeded.leadId, purpose: 'visit_reminder',
+        starts_at: startsAt.toISOString(), step: 0, activity_id: activityId,
+      },
     });
     expect(reminders[1]).toMatchObject({
       at: '2026-12-20T15:00:00.000Z',
-      data: { lead_id: seeded.leadId, purpose: 'visit_reminder', step: 1, activity_id: activityId },
+      data: {
+        lead_id: seeded.leadId, purpose: 'visit_reminder',
+        starts_at: startsAt.toISOString(), step: 1, activity_id: activityId,
+      },
     });
 
     await bookedSubscriber(db, TEN_AM_MX)?.(event);
@@ -1046,6 +1105,7 @@ describe('visit reminders', () => {
     expect(rows[0]!.envelope.data).toMatchObject({
       lead_id: seeded.leadId,
       purpose: 'visit_reminder',
+      starts_at: startsAt.toISOString(),
       step: 1,
       activity_id: activityId,
     });
@@ -1081,7 +1141,7 @@ describe('visit reminders', () => {
     const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
     const now = () => new Date('2026-12-19T16:00:00.000Z');
     const event = dueEvent(seeded.leadId, {
-      purpose: 'visit_reminder', step: 0, activityId,
+      purpose: 'visit_reminder', startsAt: startsAt.toISOString(), step: 0, activityId,
     });
     const subscriber = dueSubscriber(db, now);
 
@@ -1093,7 +1153,16 @@ describe('visit reminders', () => {
     expect(outbound[0]).toMatchObject({
       body: 'Hola, te recordamos tu visita de mañana, domingo 20 de diciembre a las 11:00. Si necesitas cambiarla, respóndenos por aquí.',
       status: 'queued',
+      category: 'visit_reminder',
       sentBy: { type: 'assistant', id: 'assistant' },
+    });
+    const requested = (await db.select().from(schema.outbox))
+      .filter((row) => row.type === 'temari.message.delivery_requested.v1');
+    expect(requested).toHaveLength(1);
+    expect(requested[0]?.envelope.data).toMatchObject({
+      message_id: outbound[0]!.id,
+      category: 'visit_reminder',
+      activity_id: activityId,
     });
     expect(await db.select().from(schema.tokenUsage)).toEqual([]);
   });
@@ -1105,7 +1174,7 @@ describe('visit reminders', () => {
     const now = () => new Date('2026-12-19T16:00:00.000Z');
 
     await dueSubscriber(db, now)?.(dueEvent(seeded.leadId, {
-      purpose: 'visit_reminder', step: 0, activityId,
+      purpose: 'visit_reminder', startsAt: startsAt.toISOString(), step: 0, activityId,
     }));
 
     expect(await outboundMessages(db)).toEqual([]);
@@ -1119,7 +1188,7 @@ describe('visit reminders', () => {
     const now = () => new Date('2026-12-20T15:00:00.000Z');
 
     await dueSubscriber(db, now)?.(dueEvent(seeded.leadId, {
-      purpose: 'visit_reminder', step: 1, activityId,
+      purpose: 'visit_reminder', startsAt: startsAt.toISOString(), step: 1, activityId,
     }));
 
     const outbound = await outboundMessages(db);
@@ -1139,7 +1208,7 @@ describe('visit reminders', () => {
       ['temari.assistant.due.v1']?.[0];
 
     await subscriber?.(dueEvent(seeded.leadId, {
-      purpose: 'visit_reminder', step: 1, activityId,
+      purpose: 'visit_reminder', startsAt: startsAt.toISOString(), step: 1, activityId,
     }));
 
     expect(await outboundMessages(db)).toHaveLength(1);
@@ -1156,7 +1225,7 @@ describe('visit reminders', () => {
     vi.setSystemTime(now());
     try {
       await dueSubscriber(db, now)?.(dueEvent(seeded.leadId, {
-        purpose: 'visit_reminder', step: 0, activityId,
+        purpose: 'visit_reminder', startsAt: startsAt.toISOString(), step: 0, activityId,
       }));
     } finally {
       vi.useRealTimers();
@@ -1169,17 +1238,21 @@ describe('visit reminders', () => {
     expect(withheld[0]?.envelope.data).toMatchObject({
       lead_id: seeded.leadId,
       reason: 'window_closed',
+      attachments: [],
+      channel: 'internal',
+      category: 'visit_reminder',
+      activity_id: activityId,
     });
   });
 
-  it('defers a due reminder inside quiet hours and keeps the activity id', async () => {
+  it('defers a due reminder inside quiet hours and keeps the activity id and starts_at', async () => {
     const seeded = await seed(db);
     const startsAt = new Date('2026-12-20T17:00:00.000Z');
     const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
     const at10pm = () => new Date('2026-12-19T04:00:00.000Z');
 
     await dueSubscriber(db, at10pm)?.(dueEvent(seeded.leadId, {
-      purpose: 'visit_reminder', step: 0, activityId,
+      purpose: 'visit_reminder', startsAt: startsAt.toISOString(), step: 0, activityId,
     }));
 
     expect(await outboundMessages(db)).toEqual([]);
@@ -1189,6 +1262,7 @@ describe('visit reminders', () => {
     expect(rows[0]!.envelope.data).toMatchObject({
       lead_id: seeded.leadId,
       purpose: 'visit_reminder',
+      starts_at: startsAt.toISOString(),
       step: 0,
       activity_id: activityId,
     });
@@ -1201,7 +1275,7 @@ describe('visit reminders', () => {
     const now = () => new Date('2026-12-20T15:00:00.000Z');
 
     await dueSubscriber(db, now)?.(dueEvent(seeded.leadId, {
-      purpose: 'visit_reminder', step: 0, activityId,
+      purpose: 'visit_reminder', startsAt: startsAt.toISOString(), step: 0, activityId,
     }));
 
     const outbound = await outboundMessages(db);
@@ -1229,11 +1303,81 @@ describe('visit reminders', () => {
     await set(seeded.leadId);
 
     await expect(dueSubscriber(db, now)?.(dueEvent(seeded.leadId, {
-      purpose: 'visit_reminder', step: 0, activityId,
+      purpose: 'visit_reminder', startsAt: startsAt.toISOString(), step: 0, activityId,
     }))).resolves.toBeUndefined();
 
     expect(await outboundMessages(db)).toEqual([]);
     expect(await dueRows(db)).toEqual([]);
+  });
+  it('schedules reminders for the new time and skips the old due', async () => {
+    const seeded = await seed(db);
+    const oldStarts = new Date('2026-12-20T17:00:00.000Z');
+    const newStarts = new Date('2026-12-22T17:00:00.000Z');
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt: oldStarts });
+    await bookedSubscriber(db, TEN_AM_MX)?.(bookedEvent(activityId, seeded.leadId, oldStarts));
+
+    await db.update(schema.activities)
+      .set({ startsAt: newStarts, endsAt: new Date(newStarts.getTime() + 3_600_000) })
+      .where(eq(schema.activities.id, activityId));
+    await updatedSubscriber(db, TEN_AM_MX)?.(
+      updatedEvent(activityId, seeded.leadId, newStarts, oldStarts),
+    );
+
+    const rows = await dueRows(db);
+    const forStarts = (starts: Date) => rows.filter((row) =>
+      (row.envelope.data as { starts_at?: string }).starts_at === starts.toISOString());
+    expect(forStarts(newStarts)).toHaveLength(2);
+    expect(forStarts(oldStarts)).toHaveLength(2);
+
+    const oldDue = forStarts(oldStarts).find((row) =>
+      (row.envelope.data as { step: number }).step === 0)!;
+    await dueSubscriber(db, () => new Date('2026-12-19T17:00:00.000Z'))?.(oldDue.envelope);
+    expect(await outboundMessages(db)).toEqual([]);
+
+    const newDue = forStarts(newStarts).find((row) =>
+      (row.envelope.data as { step: number }).step === 0)!;
+    await dueSubscriber(db, () => new Date('2026-12-21T17:00:00.000Z'))?.(newDue.envelope);
+    const outbound = await outboundMessages(db);
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]?.body).toContain('martes 22 de diciembre a las 11:00');
+  });
+
+  it('sends each reminder once when a visit moves away and back', async () => {
+    const seeded = await seed(db);
+    const first = new Date('2026-12-20T17:00:00.000Z');
+    const away = new Date('2026-12-22T17:00:00.000Z');
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt: first });
+    await bookedSubscriber(db, TEN_AM_MX)?.(bookedEvent(activityId, seeded.leadId, first));
+
+    await db.update(schema.activities)
+      .set({ startsAt: away, endsAt: new Date(away.getTime() + 3_600_000) })
+      .where(eq(schema.activities.id, activityId));
+    await updatedSubscriber(db, TEN_AM_MX)?.(
+      updatedEvent(activityId, seeded.leadId, away, first),
+    );
+    await db.update(schema.activities)
+      .set({ startsAt: first, endsAt: new Date(first.getTime() + 3_600_000) })
+      .where(eq(schema.activities.id, activityId));
+    await updatedSubscriber(db, TEN_AM_MX)?.(
+      updatedEvent(activityId, seeded.leadId, first, away),
+    );
+
+    const rows = await dueRows(db);
+    const firstStep0 = rows.filter((row) =>
+      (row.envelope.data as { starts_at?: string; step: number }).starts_at === first.toISOString()
+      && (row.envelope.data as { step: number }).step === 0);
+    const awayStep0 = rows.find((row) =>
+      (row.envelope.data as { starts_at?: string; step: number }).starts_at === away.toISOString()
+      && (row.envelope.data as { step: number }).step === 0)!;
+    expect(firstStep0).toHaveLength(2);
+
+    await dueSubscriber(db, () => new Date('2026-12-21T17:00:00.000Z'))?.(awayStep0.envelope);
+    expect(await outboundMessages(db)).toEqual([]);
+
+    const now = () => new Date('2026-12-19T17:00:00.000Z');
+    const subscriber = dueSubscriber(db, now);
+    for (const row of firstStep0) await subscriber?.(row.envelope);
+    expect(await outboundMessages(db)).toHaveLength(1);
   });
 });
 
@@ -1283,6 +1427,25 @@ describe('rebook offer', () => {
     })['temari.appointment.completed.v1']?.[0];
   }
 
+  it('gives the rebook run the host tools', async () => {
+    const seeded = await seed(db);
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
+    const close = vi.fn(async () => {});
+    const hostTools = vi.fn(async () => ({ tools: {}, close }));
+    const subscriber = createAssistantSubscribers({
+      db, model: firstContactModel(), modelId: 'mock-model', hostTools, now: () => at,
+    })['temari.appointment.completed.v1']?.[0];
+
+    await withFixedTime(at, async () => {
+      const event = await outcomeEvent(activityId, 'no_show');
+      await subscriber?.(event);
+    });
+
+    expect(hostTools).toHaveBeenCalledWith(ACCOUNT);
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(await outboundMessages(db)).toHaveLength(1);
+  });
+
   it('sends one rebook message for a no_show on a lead resumed by the outcome', async () => {
     const seeded = await seed(db, { assistantState: 'handoff' });
     const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
@@ -1316,6 +1479,15 @@ describe('rebook offer', () => {
     expect(outbound[0]).toMatchObject({
       body: 'Claro, ¿qué día te acomoda para tu visita?',
       status: 'queued',
+      category: 'rebook',
+    });
+    const requested = (await db.select().from(schema.outbox))
+      .filter((row) => row.type === 'temari.message.delivery_requested.v1');
+    expect(requested).toHaveLength(1);
+    expect(requested[0]?.envelope.data).toMatchObject({
+      message_id: outbound[0]!.id,
+      category: 'rebook',
+      activity_id: activityId,
     });
     const visit = new Intl.DateTimeFormat('es-MX', {
       dateStyle: 'full',
@@ -1394,7 +1566,15 @@ describe('rebook offer', () => {
 
     const outbound = await outboundMessages(db);
     expect(outbound).toHaveLength(1);
-    expect(outbound[0]).toMatchObject({ status: 'queued' });
+    expect(outbound[0]).toMatchObject({ status: 'queued', category: 'rebook' });
+    const requested = (await db.select().from(schema.outbox))
+      .filter((row) => row.type === 'temari.message.delivery_requested.v1');
+    expect(requested).toHaveLength(1);
+    expect(requested[0]?.envelope.data).toMatchObject({
+      message_id: outbound[0]!.id,
+      category: 'rebook',
+      activity_id: activityId,
+    });
     const usage = await db.select().from(schema.tokenUsage);
     expect(usage).toHaveLength(1);
     expect(usage[0]).toMatchObject({ accountId: ACCOUNT, inputTokens: 10, outputTokens: 6 });
