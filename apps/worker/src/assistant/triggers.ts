@@ -4,15 +4,16 @@ import {
   appointmentUpdatedV1,
   assistantDueV1,
   DEFAULT_ASSISTANT_KNOBS,
-  FOLLOW_UP_PRESETS,
   leadIngestedV1,
   messageReceivedV1,
   accountFromSource,
+  resolveFollowUp,
+  resolveQuietHours,
   type AssistantDuePurpose,
+  type AssistantKnobs,
   type CommandName,
   type EventEnvelope,
   type EventType,
-  type FollowUpPreset,
   type ModelSlot,
 } from '@temari/contracts';
 import {
@@ -51,12 +52,12 @@ export type AssistantSubscriberDeps = {
   now?: () => Date;
 };
 
-type FollowUpPresetShape = (typeof FOLLOW_UP_PRESETS)[FollowUpPreset];
+type ResolvedFollowUp = ReturnType<typeof resolveFollowUp>;
 
 const VISIT_REMINDER_OFFSETS_HOURS = [24, 2] as const;
 
-function handoffHoursFor(preset: FollowUpPresetShape, step: number): number | null {
-  return preset.steps_hours.length === step ? preset.handoff_after_hours : null;
+function handoffHoursFor(followUp: ResolvedFollowUp, step: number): number | null {
+  return followUp.steps_hours.length === step ? followUp.handoff_after_hours : null;
 }
 
 function visitReminderBody(step: number, startsAt: Date, timeZone: string, current: Date): string {
@@ -142,12 +143,12 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     };
   }
 
-  async function followUpKnob(accountId: string, leadId: string): Promise<FollowUpPreset> {
+  async function conversationKnobs(accountId: string, leadId: string): Promise<AssistantKnobs> {
     try {
-      return (await loadConversationConfig(db, accountId, leadId)).knobs.follow_up;
+      return (await loadConversationConfig(db, accountId, leadId)).knobs;
     } catch (error) {
       if (error instanceof Error && error.message === 'conversation not found') {
-        return DEFAULT_ASSISTANT_KNOBS.follow_up;
+        return DEFAULT_ASSISTANT_KNOBS;
       }
       throw error;
     }
@@ -157,20 +158,22 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     accountId: string,
     envelope: EventEnvelope,
     leadId: string,
-    knobsFollowUp: FollowUpPreset,
+    knobs: AssistantKnobs,
     options: { step: number; silenceFrom: Date; afterMessageId?: string; timezone: string },
   ): Promise<void> {
-    const preset = FOLLOW_UP_PRESETS[knobsFollowUp];
+    const followUp = resolveFollowUp(knobs);
+    const quietHours = resolveQuietHours(knobs);
     let hours: number | null = null;
-    if (options.step < preset.steps_hours.length) {
-      hours = preset.steps_hours[options.step]!;
-    } else if (preset.handoff_after_hours !== null && options.step === preset.steps_hours.length) {
-      hours = preset.handoff_after_hours;
+    if (options.step < followUp.steps_hours.length) {
+      hours = followUp.steps_hours[options.step]!;
+    } else if (followUp.handoff_after_hours !== null && options.step === followUp.steps_hours.length) {
+      hours = followUp.handoff_after_hours;
     }
     if (hours === null) return;
     const at = nextSendableAt(
       new Date(options.silenceFrom.getTime() + hours * 3_600_000),
       options.timezone,
+      quietHours,
     );
     await executeCommand(db, 'assistant.schedule', {
       lead_id: leadId,
@@ -196,8 +199,8 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     // A skipped result carries an anchor only when a retry recovers a reply that
     // committed before its chain was scheduled; the schedule idempotency key dedupes
     // the original attempt.
-    const knob = await followUpKnob(accountId, leadId);
-    await scheduleNext(accountId, envelope, leadId, knob, {
+    const knobs = await conversationKnobs(accountId, leadId);
+    await scheduleNext(accountId, envelope, leadId, knobs, {
       step: 0,
       silenceFrom: now(),
       afterMessageId: result.messageId,
@@ -222,7 +225,8 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     timezone: string,
     current: Date,
   ): Promise<boolean> {
-    const sendableAt = nextSendableAt(current, timezone);
+    const knobs = await conversationKnobs(accountId, leadId);
+    const sendableAt = nextSendableAt(current, timezone, resolveQuietHours(knobs));
     if (sendableAt.getTime() <= current.getTime()) return false;
     await executeCommand(db, 'assistant.schedule', {
       lead_id: leadId,
@@ -246,12 +250,13 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
   ): Promise<void> {
     const context = await loadAssistantContext(db, accountId, input.leadId);
     if (!context) return;
+    const quietHours = resolveQuietHours(await conversationKnobs(accountId, input.leadId));
     const current = now();
     const startsAt = new Date(input.startsAt);
     for (const [step, hours] of VISIT_REMINDER_OFFSETS_HOURS.entries()) {
       const target = new Date(startsAt.getTime() - hours * 3_600_000);
       if (target.getTime() < current.getTime()) continue;
-      const at = nextSendableAt(target, context.timezone);
+      const at = nextSendableAt(target, context.timezone, quietHours);
       if (at.getTime() >= startsAt.getTime()) continue;
       await executeCommand(db, 'assistant.schedule', {
         lead_id: input.leadId,
@@ -465,9 +470,9 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
 
     // The final handoff is a plain command: it must run even when the account has no model slot.
     if (purpose === 'follow_up') {
-      const knob = await followUpKnob(accountId, lead_id);
-      const preset = FOLLOW_UP_PRESETS[knob];
-      const handoffHours = handoffHoursFor(preset, step);
+      const knobs = await conversationKnobs(accountId, lead_id);
+      const followUp = resolveFollowUp(knobs);
+      const handoffHours = handoffHoursFor(followUp, step);
       // The final step is a handoff only once its preset deadline has come, so a step
       // scheduled under a previous preset is not reinterpreted by a knob change.
       if (
@@ -496,13 +501,13 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     if (run.kind === 'skipped' || run.kind === 'inactive') return;
     if (run.kind === 'no_model') {
       if (purpose === 'follow_up') {
-        const knob = await followUpKnob(accountId, lead_id);
-        const preset = FOLLOW_UP_PRESETS[knob];
-        const handoffHours = handoffHoursFor(preset, step);
+        const knobs = await conversationKnobs(accountId, lead_id);
+        const followUp = resolveFollowUp(knobs);
+        const handoffHours = handoffHoursFor(followUp, step);
         // Without a hosted slot intermediate steps stay silent, but the chain still
         // advances so its final handoff, which needs no model, happens.
-        if (step < preset.steps_hours.length || handoffHours !== null) {
-          await scheduleNext(accountId, envelope, lead_id, knob, {
+        if (step < followUp.steps_hours.length || handoffHours !== null) {
+          await scheduleNext(accountId, envelope, lead_id, knobs, {
             step: handoffHours !== null ? step : step + 1,
             silenceFrom,
             ...(after_message_id === undefined ? {} : { afterMessageId: after_message_id }),
@@ -527,10 +532,10 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
       return;
     }
 
-    const knob = await followUpKnob(accountId, lead_id);
-    const preset = FOLLOW_UP_PRESETS[knob];
-    const handoffStep = handoffHoursFor(preset, step) !== null;
-    if (step < preset.steps_hours.length || handoffStep) {
+    const knobs = await conversationKnobs(accountId, lead_id);
+    const followUp = resolveFollowUp(knobs);
+    const handoffStep = handoffHoursFor(followUp, step) !== null;
+    if (step < followUp.steps_hours.length || handoffStep) {
       const result = await runAssistant({ db, ...run.resolved, handlers, hostTools }, {
         accountId,
         leadId: lead_id,
@@ -542,7 +547,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
       // An early handoff step reschedules the handoff event from the same silence_from
       // origin; a skipped result with a recovered anchor also advances the chain.
       if (result.messageId !== undefined) {
-        await scheduleNext(accountId, envelope, lead_id, knob, {
+        await scheduleNext(accountId, envelope, lead_id, knobs, {
           step: handoffStep ? step : step + 1,
           silenceFrom,
           afterMessageId: result.messageId,

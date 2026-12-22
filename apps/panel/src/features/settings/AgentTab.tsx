@@ -2,7 +2,6 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Scope, type apikeyList } from '@temari/contracts';
 import { useState, type FormEvent } from 'react';
 import type { z } from 'zod';
-import { Link } from 'react-router';
 import { ConfirmDialog } from '../../components/confirm-dialog';
 import { Skeleton } from '../../components/loading';
 import { Badge } from '../../components/ui/badge';
@@ -158,10 +157,10 @@ export function AgentTab() {
     <div className="space-y-6">
       <section aria-labelledby="agente-claves-title" className="border-t border-foreground pt-4 space-y-4">
         <div>
-          <h2 id="agente-claves-title" className="text-base font-semibold">Claves de agente</h2>
+          <h2 id="agente-claves-title" className="text-base font-semibold">Claves para API y MCP</h2>
           <p className="max-w-prose text-sm text-muted-foreground">
-            Tu agente se conecta a Temari por MCP con una clave permanente. La clave se muestra una
-            sola vez; guárdala al crearla.
+            Tu sistema o tu agente se conecta a Temari con una clave permanente. La clave se muestra
+            una sola vez; guárdala al crearla.
           </p>
         </div>
 
@@ -207,10 +206,7 @@ export function AgentTab() {
         )}
 
         <p className="text-sm text-muted-foreground">
-          ¿Primera vez?{' '}
-          <Link to="/ajustes/conectar" className="text-primary underline underline-offset-4">
-            Ver pasos en Conectar
-          </Link>
+          Por API o MCP ajustas horas de seguimiento, límites, versiones, pruebas, vocabulario y servidores MCP.
         </p>
 
         {items.length === 0 && !keys.isError && (

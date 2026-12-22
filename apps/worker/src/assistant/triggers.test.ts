@@ -1,4 +1,4 @@
-import { DEFAULT_ASSISTANT_KNOBS, EventEnvelope } from '@temari/contracts';
+import { DEFAULT_ASSISTANT_KNOBS, EventEnvelope, type AssistantKnobs } from '@temari/contracts';
 import { executeCommand, newId, type Db } from '@temari/core';
 import { eq } from 'drizzle-orm';
 import { schema } from '@temari/core/testing';;
@@ -142,20 +142,24 @@ function messageSubscriber(db: Db, now: () => Date) {
   })['temari.message.received.v1']?.at(-1);
 }
 
-async function pinFollowUp(config: 'off' | 'gentle' | 'standard', db: Db, conversationId: string) {
+async function pinKnobs(db: Db, conversationId: string, knobs: Partial<AssistantKnobs>) {
   const ctx = {
     accountId: ACCOUNT,
     actor: { type: 'api_key' as const, id: 'test' },
     scopes: ['connections:write' as const],
-    correlationId: 'pin_follow_up',
+    correlationId: 'pin_knobs',
   };
   const created = await executeCommand(db, 'assistant_config.create', {
-    knobs: { ...DEFAULT_ASSISTANT_KNOBS, follow_up: config },
+    knobs: { ...DEFAULT_ASSISTANT_KNOBS, ...knobs },
   }, ctx) as { config_id: string };
   await executeCommand(db, 'conversation.assistant_repin', {
     conversation_id: conversationId,
     config_id: created.config_id,
   }, ctx);
+}
+
+async function pinFollowUp(config: 'off' | 'gentle' | 'standard', db: Db, conversationId: string) {
+  await pinKnobs(db, conversationId, { follow_up: config });
 }
 
 const SILENCE_FROM = '2026-12-17T16:00:00.000Z';
@@ -661,6 +665,93 @@ describe('assistant triggers', () => {
       step: 0,
       silence_from: '2026-12-17T16:00:00.000Z',
       after_message_id: reply!.id,
+    });
+  });
+
+  it('schedules a custom follow-up at its own hours and hands off at its own deadline', async () => {
+    const seeded = await seed(db);
+    await pinKnobs(db, seeded.conversationId, {
+      follow_up_custom: { steps_hours: [2, 4], handoff_after_hours: 6 },
+    });
+    await messageSubscriber(db, TEN_AM_MX)?.(received(
+      seeded.leadId, seeded.conversationId, seeded.messageId,
+    ));
+
+    const rows = await dueRows(db);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.availableAt.toISOString()).toBe('2026-12-17T18:00:00.000Z');
+    expect(rows[0]!.envelope.data).toMatchObject({
+      purpose: 'follow_up',
+      step: 0,
+      silence_from: '2026-12-17T16:00:00.000Z',
+    });
+    const reply = (await db.select().from(schema.messages))
+      .find((message) => message.direction === 'outbound')!;
+
+    const atDeadline = () => new Date('2026-12-17T22:00:00.000Z');
+    await dueSubscriber(db, atDeadline)?.(dueEvent(seeded.leadId, {
+      purpose: 'follow_up',
+      step: 2,
+      silenceFrom: '2026-12-17T16:00:00.000Z',
+      afterMessageId: reply.id,
+    }));
+    const handoff = (await db.select().from(schema.outbox))
+      .find((row) => row.type === 'temari.lead.handed_off.v1');
+    expect(handoff?.envelope.data).toMatchObject({ reason: 'no reply' });
+    const [lead] = await db.select().from(schema.leads);
+    expect(lead?.assistantState).toBe('handoff');
+  });
+
+  it('uses custom quiet hours to defer a follow-up', async () => {
+    const seeded = await seedAwaitingFollowUp(db);
+    await pinKnobs(db, seeded.conversationId, {
+      quiet_hours: { start: '20:00', end: '11:00' },
+    });
+    const at10 = () => new Date('2026-12-18T16:00:00.000Z');
+    await dueSubscriber(db, at10)?.(dueEvent(seeded.leadId, {
+      purpose: 'follow_up',
+      step: 0,
+      silenceFrom: SILENCE_FROM,
+      afterMessageId: seeded.replyId,
+    }));
+
+    expect(await outboundMessages(db)).toHaveLength(1);
+    const rows = await dueRows(db);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.availableAt.toISOString()).toBe('2026-12-18T17:00:00.000Z');
+    expect(rows[0]!.envelope.data).toMatchObject({
+      purpose: 'follow_up',
+      step: 0,
+      silence_from: SILENCE_FROM,
+      after_message_id: seeded.replyId,
+    });
+  });
+
+  it('uses custom quiet hours to defer a visit reminder', async () => {
+    const seeded = await seed(db);
+    const startsAt = new Date('2026-12-20T17:00:00.000Z');
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
+    await pinKnobs(db, seeded.conversationId, {
+      quiet_hours: { start: '20:00', end: '11:00' },
+    });
+    const at10 = () => new Date('2026-12-19T16:00:00.000Z');
+
+    await dueSubscriber(db, at10)?.(dueEvent(seeded.leadId, {
+      purpose: 'visit_reminder',
+      startsAt: startsAt.toISOString(),
+      step: 0,
+      activityId,
+    }));
+
+    expect(await outboundMessages(db)).toEqual([]);
+    const rows = await dueRows(db);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.availableAt.toISOString()).toBe('2026-12-19T17:00:00.000Z');
+    expect(rows[0]!.envelope.data).toMatchObject({
+      purpose: 'visit_reminder',
+      starts_at: startsAt.toISOString(),
+      step: 0,
+      activity_id: activityId,
     });
   });
 

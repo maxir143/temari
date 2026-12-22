@@ -3,7 +3,14 @@ import {
   AssistantKnobs,
   AssistantKnobsPatch,
   DEFAULT_ASSISTANT_KNOBS,
+  FOLLOW_UP_PRESETS,
   PACE_PRESETS,
+  QUIET_HOURS,
+  SCHEDULING_PRESETS,
+  resolveFollowUp,
+  resolveNoticeMinutes,
+  resolvePace,
+  resolveQuietHours,
 } from './assistant-config.ts';
 
 describe('assistant config knobs', () => {
@@ -123,5 +130,104 @@ describe('assistant config knobs', () => {
       handoff_message_mode: 'always',
       handoff_message: 'x'.repeat(500),
     }).success).toBe(true);
+  });
+
+  it('defaults the custom knobs to null so the presets apply', () => {
+    expect(DEFAULT_ASSISTANT_KNOBS).toMatchObject({
+      follow_up_custom: null,
+      pace_custom: null,
+      notice_minutes: null,
+      quiet_hours: null,
+    });
+    expect(resolveFollowUp(DEFAULT_ASSISTANT_KNOBS)).toEqual(FOLLOW_UP_PRESETS.standard);
+    expect(resolvePace(DEFAULT_ASSISTANT_KNOBS)).toEqual(PACE_PRESETS.standard);
+    expect(resolveNoticeMinutes(DEFAULT_ASSISTANT_KNOBS)).toBe(SCHEDULING_PRESETS.same_day.notice_minutes);
+    expect(resolveQuietHours(DEFAULT_ASSISTANT_KNOBS)).toEqual(QUIET_HOURS);
+  });
+
+  it('validates follow_up_custom steps and handoff deadline', () => {
+    const valid = {
+      steps_hours: [1, 24, 720],
+      handoff_after_hours: 1440,
+    };
+    expect(AssistantKnobs.parse({ follow_up_custom: valid }).follow_up_custom).toEqual(valid);
+    expect(AssistantKnobs.parse({
+      follow_up_custom: { steps_hours: [12], handoff_after_hours: null },
+    }).follow_up_custom).toEqual({ steps_hours: [12], handoff_after_hours: null });
+
+    for (const steps_hours of [[], [0], [721], [24, 24], [48, 24], [1, 2, 3, 4, 5, 6]]) {
+      expect(AssistantKnobs.safeParse({
+        follow_up_custom: { steps_hours, handoff_after_hours: null },
+      }).success).toBe(false);
+    }
+    for (const handoff_after_hours of [0, 1441, 24, 12]) {
+      expect(AssistantKnobs.safeParse({
+        follow_up_custom: { steps_hours: [12, 24], handoff_after_hours },
+      }).success).toBe(false);
+    }
+    expect(AssistantKnobs.safeParse({
+      follow_up_custom: { steps_hours: [12, 24], handoff_after_hours: 25 },
+    }).success).toBe(true);
+
+    const custom = AssistantKnobs.parse({
+      follow_up: 'off',
+      follow_up_custom: { steps_hours: [6], handoff_after_hours: 12 },
+    });
+    expect(resolveFollowUp(custom)).toEqual({ steps_hours: [6], handoff_after_hours: 12 });
+    expect(AssistantKnobsPatch.safeParse({ follow_up_custom: null }).success).toBe(true);
+  });
+
+  it('validates pace_custom and lets it win over pace', () => {
+    const valid = { replies_24h: 1, context_messages: 4, max_steps: 2 };
+    expect(AssistantKnobs.parse({ pace_custom: valid }).pace_custom).toEqual(valid);
+    expect(AssistantKnobs.safeParse({
+      pace_custom: { replies_24h: 100, context_messages: 100, max_steps: 12 },
+    }).success).toBe(true);
+    for (const pace_custom of [
+      { replies_24h: 0, context_messages: 10, max_steps: 3 },
+      { replies_24h: 101, context_messages: 10, max_steps: 3 },
+      { replies_24h: 10, context_messages: 3, max_steps: 3 },
+      { replies_24h: 10, context_messages: 101, max_steps: 3 },
+      { replies_24h: 10, context_messages: 10, max_steps: 1 },
+      { replies_24h: 10, context_messages: 10, max_steps: 13 },
+    ]) {
+      expect(AssistantKnobs.safeParse({ pace_custom: pace_custom }).success).toBe(false);
+    }
+    const custom = AssistantKnobs.parse({
+      pace: 'compact',
+      pace_custom: { replies_24h: 7, context_messages: 9, max_steps: 3 },
+    });
+    expect(resolvePace(custom)).toEqual({ replies_24h: 7, context_messages: 9, max_steps: 3 });
+  });
+
+  it('bounds notice_minutes and lets it win over scheduling', () => {
+    expect(AssistantKnobs.parse({ notice_minutes: 0 }).notice_minutes).toBe(0);
+    expect(AssistantKnobs.parse({ notice_minutes: 43200 }).notice_minutes).toBe(43200);
+    expect(AssistantKnobs.safeParse({ notice_minutes: -1 }).success).toBe(false);
+    expect(AssistantKnobs.safeParse({ notice_minutes: 43201 }).success).toBe(false);
+    const custom = AssistantKnobs.parse({ scheduling: 'planned', notice_minutes: 0 });
+    expect(resolveNoticeMinutes(custom)).toBe(0);
+  });
+
+  it('accepts quiet hours only when stricter than the default window', () => {
+    const strict = { start: '20:00', end: '10:00' };
+    expect(AssistantKnobs.parse({ quiet_hours: strict }).quiet_hours).toEqual(strict);
+    expect(AssistantKnobs.parse({ quiet_hours: QUIET_HOURS }).quiet_hours).toEqual(QUIET_HOURS);
+    for (const quiet_hours of [
+      { start: '22:00', end: '09:00' },
+      { start: '21:00', end: '08:00' },
+      { start: '09:30', end: '09:00' },
+      { start: '20:30', end: '20:00' },
+      { start: '21:00', end: '20:30' },
+      { start: '9:00', end: '21:00' },
+      { start: '25:00', end: '09:00' },
+    ]) {
+      expect(AssistantKnobs.safeParse({ quiet_hours }).success).toBe(false);
+    }
+    expect(AssistantKnobs.safeParse({
+      quiet_hours: { start: '21:00', end: '09:00' },
+    }).success).toBe(true);
+    const custom = AssistantKnobs.parse({ quiet_hours: { start: '20:00', end: '11:00' } });
+    expect(resolveQuietHours(custom)).toEqual({ start: '20:00', end: '11:00' });
   });
 });

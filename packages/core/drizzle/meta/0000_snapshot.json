@@ -1,5 +1,5 @@
 {
-  "id": "d9442628-dec0-4cce-b6e0-1ac53fe1fd6c",
+  "id": "a2532e0c-bdd7-404b-afc9-dfed2fef6865",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -960,6 +960,30 @@
         "presentation": {
           "name": "presentation",
           "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "follow_up_custom": {
+          "name": "follow_up_custom",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "pace_custom": {
+          "name": "pace_custom",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "notice_minutes": {
+          "name": "notice_minutes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "quiet_hours": {
+          "name": "quiet_hours",
+          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },

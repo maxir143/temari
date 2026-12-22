@@ -78,7 +78,7 @@ Structure (relations, state machines) lives in model.md.
 - **Active set** — the assistant config versions of one [playbook](#playbook) currently serving new conversations: one or more, split evenly by round-robin. Only `assistant_config.set_active` changes it.
 - **Pin** — the assistant config version a conversation was created with. A pin never moves on its own; only a manual repin, an overwrite or a playbook switch on `lead.ingest` moves it.
 - **Cutover** — the moment a conversation starts running on a different assistant config version; `conversations.context_from` marks it, and the model reads only messages after it plus session memory.
-- **Preset** — a named bundle of values for one assistant knob (`pace`, `scheduling`, `offers`), defined as constants in the contracts.
+- **Preset** — a named bundle of values for one assistant knob (`pace`, `scheduling`, `follow_up`, `offers`), defined as constants in the contracts; a nullable custom knob (`pace_custom`, `notice_minutes`, `follow_up_custom`, `quiet_hours`) overrides it when set and null returns to the preset.
 - **Assistant run** — one fenced execution of the assistant for a lead, from an event trigger to lease release.
 - **Assistant lease** — a fenced per-lead claim held for one run, expiring by TTL; release is checked against the run id.
 - **Handoff** — the assistant stops and a human owns the conversation; the session may keep [Listening](#listening) without writing to the lead. Only a human command resumes the assistant.
@@ -87,7 +87,7 @@ Structure (relations, state machines) lives in model.md.
 - **Conversation tag** — `complaint | legal` on a conversation (`conversations.tags`), set by `conversation.tag` (assistant, api_key or operator; idempotent) and cleared by `conversation.untag` (api_key or operator); returned by `lead.get` and carried on `temari.lead.handed_off.v1`.
 - **Handoff trigger** — a reason the assistant hands the lead to a human: the base triggers (asks for a person, financial advice, visit booked) plus the config's `handoff_on` values `price_negotiation | financing | complaint | legal` (default none).
 - **Follow-up** — an assistant message sent after the lead did not answer the assistant's last message; a chain of them runs on the account's follow-up preset and ends in a handoff.
-- **Quiet hours** — 21:00–09:00 in the account's timezone; first contact and follow-ups wait for 09:00, replies to an inbound do not.
+- **Quiet hours** — the account's local no-send window, default 21:00–09:00 in its timezone (`quiet_hours` can only extend the no-send window: end ≥ 09:00, start ≤ 21:00, end at least 60 minutes before start; sends allowed inside [end, start)); first contact, follow-ups and visit reminders wait for the window start, replies to an inbound do not.
 - **First contact** (Primer contacto) — the assistant's opening message to a new lead; the per-account setting `auto | off` (default `off`) permits it, and `lead.ingest` can override per lead with `first_contact`. Replies to an inbound always run.
 - **Unbacked claim** — assistant reply text stating an action (booked, handed off, sent, opted out) that no successful tool call of the same run performed.
 - **Template** — a provider-approved message, needed on WhatsApp outside the 24h window.

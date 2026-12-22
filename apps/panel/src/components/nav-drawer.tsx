@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router';
 import { query } from '../lib/api';
 import { humanizeEmail } from '../lib/humanize-email';
-import { isDomainPath, navDomains, settingsGroups } from '../lib/nav';
+import { isDomainPath, navDomains, settingsGroupId, settingsGroups } from '../lib/nav';
 import { cn } from '../lib/utils';
 import { useLogout } from '../lib/useLogout';
 import { Button } from './ui/button';
@@ -113,7 +113,7 @@ export function NavDrawer({ open, onClose }: { open: boolean; onClose: () => voi
                 {active && domain.children && (
                   <div className="ml-6 border-l border-hairline pb-1">
                     {groups.map((group, index) => {
-                      const labelId = group.label ? `drawer-grupo-${group.label.toLowerCase()}` : undefined;
+                      const labelId = group.label ? `drawer-${settingsGroupId(group.label)}` : undefined;
                       return (
                         <div key={group.label ?? 'children'} className="flex flex-col gap-0.5 py-0.5">
                           {group.label && labelId && (

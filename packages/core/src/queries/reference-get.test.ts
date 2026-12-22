@@ -1,6 +1,6 @@
 import {
   CANONICAL_PROPERTY_KINDS, CSV_TARGET_FIELDS, DEFAULT_ASSISTANT_KNOBS,
-  FOLLOW_UP_PRESETS, LIMITS, OFFERS_MODES, PACE_PRESETS, SCHEDULING_PRESETS,
+  FOLLOW_UP_PRESETS, LIMITS, OFFERS_MODES, PACE_PRESETS, QUIET_HOURS, SCHEDULING_PRESETS,
   SPEC_CATALOG, TRANSFORM_OP_META, referenceGet,
 } from '@temari/contracts';
 import { describe, expect, it } from 'vitest';
@@ -20,6 +20,7 @@ describe('reference.get', () => {
         pace_presets: unknown;
         follow_up_presets: unknown;
         scheduling_presets: unknown;
+        quiet_hours: unknown;
         offers_modes: unknown;
       };
     };
@@ -38,6 +39,7 @@ describe('reference.get', () => {
     expect(result.assistant.pace_presets).toEqual(PACE_PRESETS);
     expect(result.assistant.follow_up_presets).toEqual(FOLLOW_UP_PRESETS);
     expect(result.assistant.scheduling_presets).toEqual(SCHEDULING_PRESETS);
+    expect(result.assistant.quiet_hours).toEqual(QUIET_HOURS);
     expect(result.assistant.offers_modes).toEqual(OFFERS_MODES);
     expect(referenceGet.output.safeParse(result).success).toBe(true);
   });

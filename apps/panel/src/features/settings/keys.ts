@@ -10,8 +10,6 @@ export const settingsKeys = {
   webhooks: ['settings', 'webhooks'] as const,
   eventTypes: ['settings', 'event-types'] as const,
   agentKeys: ['settings', 'agent-keys'] as const,
-  mcpServers: ['settings', 'mcp-servers'] as const,
-  propertiesAny: ['settings', 'properties-any'] as const,
   assistantConfigs: ['settings', 'assistant-configs'] as const,
   setupStatus: ['settings', 'setup-status'] as const,
   blockedRecords: ['import', 'records', 'blocked'] as const,
@@ -21,7 +19,6 @@ export const settingsKeys = {
 
 export const fetchConnections = () => query('connection.list', {});
 export const fetchWebhooks = () => query('webhook.list', {});
-export const fetchMcpServers = () => query('mcp_server.list', {});
 export const fetchEventTypes = () => query('event.list', {});
 export const fetchKnowledge = (cursor?: string, topic?: KnowledgeTopic) =>
   query('knowledge.list', {

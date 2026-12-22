@@ -41,6 +41,66 @@ export type OfferScope = z.infer<typeof OfferScope>;
 export const AfterHandoff = z.enum(['listen', 'off']);
 export type AfterHandoff = z.infer<typeof AfterHandoff>;
 
+const TIME_OF_DAY = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function minutesOf(value: string): number {
+  const [hours, minutes] = value.split(':').map(Number);
+  return hours! * 60 + minutes!;
+}
+
+const FollowUpCustom = z.object({
+  steps_hours: z.array(z.int().min(1).max(720)).min(1).max(5)
+    .refine((steps) => steps.every((step, index) => index === 0 || step > steps[index - 1]!), {
+      message: 'steps_hours must be strictly increasing',
+    }),
+  handoff_after_hours: z.int().min(1).max(1440).nullable(),
+}).superRefine((value, ctx) => {
+  const last = value.steps_hours.at(-1)!;
+  if (value.handoff_after_hours !== null && value.handoff_after_hours <= last) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'handoff_after_hours must be greater than the last step',
+      path: ['handoff_after_hours'],
+    });
+  }
+});
+
+const PaceCustom = z.object({
+  replies_24h: z.int().min(1).max(100),
+  context_messages: z.int().min(4).max(100),
+  max_steps: z.int().min(2).max(12),
+});
+
+const QuietHours = z.object({
+  start: z.string().regex(TIME_OF_DAY, 'start must be HH:MM'),
+  end: z.string().regex(TIME_OF_DAY, 'end must be HH:MM'),
+}).superRefine((value, ctx) => {
+  if (!TIME_OF_DAY.test(value.start) || !TIME_OF_DAY.test(value.end)) return;
+  const start = minutesOf(value.start);
+  const end = minutesOf(value.end);
+  if (end < 9 * 60) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'end must be 09:00 or later; quiet hours can only be stricter than the default',
+      path: ['end'],
+    });
+  }
+  if (start > 21 * 60) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'start must be 21:00 or earlier; quiet hours can only be stricter than the default',
+      path: ['start'],
+    });
+  }
+  if (start - end < 60) {
+    ctx.addIssue({
+      code: 'custom',
+      message: 'end must be at least 60 minutes before start',
+      path: ['end'],
+    });
+  }
+});
+
 /** Field schemas shared by the full knob set and the overwrite patch. */
 const knobFields = {
   goal: AssistantGoal,
@@ -62,6 +122,18 @@ const knobFields = {
   presentation: z.string().trim().min(1).max(200).nullable().superRefine((value, ctx) => {
     checkTemplateVars(value, ctx, PRESENTATION_VARS);
   }),
+  follow_up_custom: FollowUpCustom.nullable().describe(
+    'Overrides follow_up with custom steps_hours (hours of silence since the last message, 1 to 5 strictly increasing steps) and handoff_after_hours (later than the last step, or null for no handoff); also wins over `off`, and null returns to the preset.',
+  ),
+  pace_custom: PaceCustom.nullable().describe(
+    'Overrides pace with custom replies_24h, context_messages and max_steps; null returns to the preset.',
+  ),
+  notice_minutes: z.int().min(0).max(43200).nullable().describe(
+    'Overrides scheduling with a custom booking notice in minutes; null returns to the preset.',
+  ),
+  quiet_hours: QuietHours.nullable().describe(
+    'Overrides the default quiet hours as HH:MM in the account timezone; sends are allowed from `end` to `start`, `end` is 09:00 or later, `start` is 21:00 or earlier, and at least 60 minutes separate them. Null returns to the default.',
+  ),
 };
 
 /** The closed knob set. `tone: null` means "from the account country": MX warm, ES neutral. */
@@ -81,6 +153,10 @@ export const AssistantKnobs = z.object({
   after_handoff: knobFields.after_handoff.default('listen'),
   agent_name: knobFields.agent_name.default(null),
   presentation: knobFields.presentation.default(null),
+  follow_up_custom: knobFields.follow_up_custom.default(null),
+  pace_custom: knobFields.pace_custom.default(null),
+  notice_minutes: knobFields.notice_minutes.default(null),
+  quiet_hours: knobFields.quiet_hours.default(null),
 }).superRefine((knobs, ctx) => {
   if (knobs.handoff_message_mode !== 'off' && knobs.handoff_message === null) {
     ctx.addIssue({
@@ -102,7 +178,7 @@ export type AssistantKnobsPatch = z.infer<typeof AssistantKnobsPatch>;
 
 export const DEFAULT_ASSISTANT_KNOBS: AssistantKnobs = AssistantKnobs.parse({});
 
-/** Ready-made knob sets the panel prefills a new playbook from; `default` is not a template. */
+/** Ready-made profiles the panel offers; a profile applies only goal, opener and offer_scope. `default` is not a template. */
 export const PLAYBOOK_TEMPLATES: Record<'webchat_profile' | 'property_visit' | 'property_info', AssistantKnobs> = {
   webchat_profile: { ...DEFAULT_ASSISTANT_KNOBS, goal: 'qualify_only', opener: 'lead', offer_scope: 'inventory' },
   property_visit: { ...DEFAULT_ASSISTANT_KNOBS, goal: 'book_visit', opener: 'assistant', offer_scope: 'listing', scheduling: 'same_day' },
@@ -133,6 +209,32 @@ export const SCHEDULING_PRESETS = {
   next_day: { notice_minutes: 1440 },
   planned: { notice_minutes: 4320 },
 } as const satisfies Record<SchedulingPreset, { notice_minutes: number }>;
+
+export function resolveFollowUp(knobs: AssistantKnobs): {
+  steps_hours: readonly number[];
+  handoff_after_hours: number | null;
+} {
+  return knobs.follow_up_custom ?? FOLLOW_UP_PRESETS[knobs.follow_up];
+}
+
+export function resolvePace(knobs: AssistantKnobs): {
+  replies_24h: number;
+  context_messages: number;
+  max_steps: number;
+} {
+  return knobs.pace_custom ?? PACE_PRESETS[knobs.pace];
+}
+
+export function resolveNoticeMinutes(knobs: AssistantKnobs): number {
+  return knobs.notice_minutes ?? SCHEDULING_PRESETS[knobs.scheduling].notice_minutes;
+}
+
+export function resolveQuietHours(knobs: AssistantKnobs): {
+  start: string;
+  end: string;
+} {
+  return knobs.quiet_hours ?? QUIET_HOURS;
+}
 
 export const OFFERS_MODES = {
   one: { kind: 'slots', count: 1 },

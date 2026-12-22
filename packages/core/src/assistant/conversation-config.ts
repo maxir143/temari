@@ -42,6 +42,10 @@ export async function loadConversationConfig(
         afterHandoff: assistantConfigs.afterHandoff,
         agentName: assistantConfigs.agentName,
         presentation: assistantConfigs.presentation,
+        followUpCustom: assistantConfigs.followUpCustom,
+        paceCustom: assistantConfigs.paceCustom,
+        noticeMinutes: assistantConfigs.noticeMinutes,
+        quietHours: assistantConfigs.quietHours,
       })
       .from(conversations)
       .leftJoin(assistantConfigs, eq(conversations.assistantConfigId, assistantConfigs.id))

@@ -6,9 +6,6 @@ function minuteOf(value: string): number {
   return hours! * 60 + minutes!;
 }
 
-const START = minuteOf(QUIET_HOURS.start);
-const END = minuteOf(QUIET_HOURS.end);
-
 function dateKey(date: CalendarDate): number {
   return Date.UTC(date.year, date.month - 1, date.day);
 }
@@ -57,10 +54,16 @@ function wallInstant(date: CalendarDate, minute: number, timeZone: string): Date
   return new Date(guess);
 }
 
-/** The instant itself inside local [09:00, 21:00); otherwise the next local 09:00. */
-export function nextSendableAt(instant: Date, timeZone: string): Date {
+/** The instant itself inside local [end, start); otherwise the next local window start. */
+export function nextSendableAt(
+  instant: Date,
+  timeZone: string,
+  quietHours: { readonly start: string; readonly end: string } = QUIET_HOURS,
+): Date {
+  const start = minuteOf(quietHours.start);
+  const end = minuteOf(quietHours.end);
   const { minute } = localTime(instant, timeZone);
-  if (minute >= END && minute < START) return instant;
+  if (minute >= end && minute < start) return instant;
   const date = localDate(instant, timeZone);
-  return wallInstant(minute >= START ? addDay(date) : date, END, timeZone);
+  return wallInstant(minute >= start ? addDay(date) : date, end, timeZone);
 }

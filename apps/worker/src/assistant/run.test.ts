@@ -1,4 +1,4 @@
-import { DEFAULT_ASSISTANT_KNOBS } from '@temari/contracts';
+import { DEFAULT_ASSISTANT_KNOBS, type AssistantKnobs } from '@temari/contracts';
 import { RetryableError } from '@temari/adapters';
 import { createDefaultHandlers, executeCommand, newId, type Db, type Handler } from '@temari/core';
 import { eq } from 'drizzle-orm';
@@ -2423,6 +2423,10 @@ describe('runAssistant', () => {
       offer_scope: 'inventory' | 'listing';
       agent_name: string | null;
       presentation: string | null;
+      follow_up_custom: AssistantKnobs['follow_up_custom'];
+      pace_custom: AssistantKnobs['pace_custom'];
+      notice_minutes: number | null;
+      quiet_hours: AssistantKnobs['quiet_hours'];
     }>;
 
     async function pinConfig(
@@ -2448,6 +2452,10 @@ describe('runAssistant', () => {
         offerScope: knobs.offer_scope ?? 'inventory',
         agentName: knobs.agent_name ?? null,
         presentation: knobs.presentation ?? null,
+        followUpCustom: knobs.follow_up_custom ?? null,
+        paceCustom: knobs.pace_custom ?? null,
+        noticeMinutes: knobs.notice_minutes ?? null,
+        quietHours: knobs.quiet_hours ?? null,
         createdBy: { type: 'system', id: 'test' },
       });
       await seedData.db.update(schema.conversations).set({
@@ -3022,6 +3030,72 @@ describe('runAssistant', () => {
       expect(await runAssistant({
         db: standard.db, model: modelWith(textStep('hola')), modelId: MODEL_ID,
       }, jobFor(standard))).toMatchObject({ status: 'replied' });
+    });
+
+    it('pace_custom.replies_24h stops replies before the preset budget', async () => {
+      const replies = (count: number) => Array.from({ length: count }, (_, index) => ({
+        direction: 'outbound' as const,
+        body: 'Mensaje anterior',
+        status: 'sent',
+        sentBy: { type: 'assistant' as const, id: 'assistant' },
+        createdAt: new Date(Date.now() - index * 60_000),
+      }));
+
+      const custom = await seed();
+      await addHistory(custom, replies(3));
+      await pinConfig(custom, {
+        pace_custom: { replies_24h: 3, context_messages: 4, max_steps: 2 },
+      });
+      expect(await runAssistant({
+        db: custom.db, model: modelWith(), modelId: MODEL_ID,
+      }, jobFor(custom))).toEqual({ status: 'handed_off' });
+      expect(await custom.db.select().from(schema.tokenUsage)).toEqual([]);
+      const handoff = (await custom.db.select().from(schema.outbox))
+        .find((row) => row.type === 'temari.lead.handed_off.v1');
+      expect(handoff?.envelope.data).toMatchObject({ reason: 'turn budget' });
+    });
+
+    it('notice_minutes limits the slots find_slots offers', async () => {
+      const noticed = await seed({ agent: true });
+      await addHistory(noticed, [inbound('Hola', new Date('2030-01-07T14:00:00.000Z'))]);
+      await pinConfig(noticed, { notice_minutes: 600 });
+      const now = new Date('2030-01-07T15:00:00.000Z');
+      vi.setSystemTime(now);
+      try {
+        let offered: OfferedSlot[] = [];
+        let step = 0;
+        const model = new MockLanguageModelV4({
+          modelId: MODEL_ID,
+          doGenerate: async ({ prompt }) => {
+            step += 1;
+            if (step === 1) return toolStep([toolCall('find_slots', { days: 2 })]);
+            offered = slotsFromPrompt(prompt);
+            return toolStep([toolCall('handoff', { reason: 'Estos horarios' })]);
+          },
+        });
+
+        await runAssistant({ db: noticed.db, model, modelId: MODEL_ID }, jobFor(noticed));
+
+        expect(offered.length).toBeGreaterThan(0);
+        const earliest = now.getTime() + 600 * 60_000;
+        expect(offered.every((slot) => Date.parse(slot.starts_at) >= earliest - 1000)).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('states a non-whole-hour notice in hours and minutes and omits a zero notice', async () => {
+      const fractional = await seed();
+      await addHistory(fractional, [inbound('Hola', new Date(Date.now() - 60_000))]);
+      await pinConfig(fractional, { notice_minutes: 90 });
+      const { system } = await captureRun(fractional);
+      expect(system).toContain('No ofrezcas horarios antes de 1 hora y 30 minutos a partir de ahora.');
+
+      const zero = await seed();
+      await addHistory(zero, [inbound('Hola', new Date(Date.now() - 60_000))]);
+      await pinConfig(zero, { notice_minutes: 0 });
+      const { system: zeroSystem } = await captureRun(zero);
+      expect(zeroSystem).not.toContain('No ofrezcas horarios antes de');
     });
 
     it('the pace preset sets the step cap', async () => {

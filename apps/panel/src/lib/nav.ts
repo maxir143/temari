@@ -32,17 +32,16 @@ export const navDomains: NavDomain[] = [
     label: 'Ajustes',
     icon: Settings2,
     children: [
-      { to: '/ajustes/conectar', label: 'Conectar' },
+      { to: '/ajustes/inicio', label: 'Inicio' },
       { to: '/ajustes/claves', label: 'Claves y modelos' },
-      { to: '/ajustes/agente', label: 'Agente' },
       { to: '/ajustes/asistente', label: 'Asistente' },
       { to: '/ajustes/disponibilidad', label: 'Disponibilidad' },
+      { to: '/ajustes/conocimiento', label: 'Conocimiento' },
+      { to: '/ajustes/agente', label: 'API y MCP' },
       { to: '/ajustes/webhooks', label: 'Webhooks' },
-      { to: '/ajustes/bloqueados', label: 'Registros bloqueados' },
       { to: '/ajustes/cuenta', label: 'Cuenta' },
       { to: '/ajustes/uso', label: 'Uso' },
-      { to: '/ajustes/vocabulario', label: 'Vocabulario' },
-      { to: '/ajustes/conocimiento', label: 'Conocimiento' },
+      { to: '/ajustes/bloqueados', label: 'Registros bloqueados' },
     ],
   },
 ];
@@ -51,8 +50,9 @@ export const navDomains: NavDomain[] = [
 const ajustesChildren = navDomains.find((d) => d.to === '/ajustes')?.children ?? [];
 
 export const settingsGroups = [
-  { label: 'Conexión', items: ['Conectar', 'Claves y modelos', 'Agente', 'Webhooks'] },
-  { label: 'Asistente', items: ['Asistente', 'Disponibilidad', 'Conocimiento', 'Vocabulario'] },
+  { label: 'Empezar', items: ['Inicio', 'Claves y modelos'] },
+  { label: 'Asistente', items: ['Asistente', 'Disponibilidad', 'Conocimiento'] },
+  { label: 'Integración', items: ['API y MCP', 'Webhooks'] },
   { label: 'Cuenta', items: ['Cuenta', 'Uso', 'Registros bloqueados'] },
 ].map((group) => ({
   ...group,
@@ -62,6 +62,16 @@ export const settingsGroups = [
     return tab;
   }),
 }));
+
+export function settingsGroupId(label: string): string {
+  const slug = label
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return `grupo-${slug}`;
+}
 
 export function isDomainPath(domain: string, pathname: string): boolean {
   return pathname === domain || pathname.startsWith(`${domain}/`);

@@ -13,7 +13,7 @@ web
 Developers and internal operators of an independent agency or brokerage (1–30 seats) in Mexico and Spain, working at a desk. The panel is a private dev helper, not a public product: it has no authentication and must never be exposed.
 
 - They work the lead inbox: scan new leads, read the assistant's conversation, take over when a human is needed, and log the outcome.
-- They also configure the account: connections, API keys, availability for bookings and outbound webhooks.
+- They also set up the account: connect a model with API keys, choose a ready-made assistant profile, define availability for bookings and add outbound webhooks.
 
 ## Product Purpose
 
@@ -27,7 +27,7 @@ The assistant does the first contact. The panel is the control room over it, not
 
 Spanish UI (`lang="es"`), private dev helper with no auth: the entry page asks for the account email and sends it as `X-Account`; the Vite dev/preview proxy injects the operator key server-side, so the browser never holds a key. Desktop only; phone layouts are out of scope for now.
 
-Routes: `/cuenta` email entry (creates the account if missing); `/conversaciones` inbox with lead list, filters and new-lead dialog; `/conversaciones/:leadId` lead detail (old `/leads/:leadId` links redirect here) with header, timeline, message bubbles, composer, assistant controls (pause/resume/takeover) and opt-out actions; `/inventario` property tree (project → root → units, with rollups), `/inventario/nueva` and `/inventario/:propertyId` property form, `/inventario/proyectos` and `/inventario/proyectos/:projectId`, `/inventario/zonas` zones table (name, aliases, members, active property count) with create, edit and delete; `/ajustes` with tabs `conectar`, `claves`, `agente`, `asistente`, `disponibilidad`, `webhooks`, `bloqueados`, `cuenta`, `uso`, `vocabulario`, `conocimiento`.
+Routes: `/cuenta` email entry (creates the account if missing); `/conversaciones` inbox with lead list, filters and new-lead dialog; `/conversaciones/:leadId` lead detail (old `/leads/:leadId` links redirect here) with header, timeline, message bubbles, composer, assistant controls (pause/resume/takeover) and opt-out actions; `/inventario` property tree (project → root → units, with rollups), `/inventario/nueva` and `/inventario/:propertyId` property form, `/inventario/proyectos` and `/inventario/proyectos/:projectId`, `/inventario/zonas` zones table (name, aliases, members, active property count) with create, edit and delete; `/ajustes` with tabs `inicio`, `claves`, `agente` (API y MCP), `asistente`, `disponibilidad`, `webhooks`, `bloqueados`, `cuenta`, `uso`, `conocimiento`; `/ajustes`, `/ajustes/conectar`, `/ajustes/vocabulario` and unknown settings paths redirect to `/ajustes/inicio`.
 
 Terms come from `docs/glossary.md`. Lead stage and assistant state are separate fields (D4) and must stay visibly separate. Calls, appointments and notifications are **activities**, not events.
 
@@ -52,7 +52,7 @@ Behavior is covered by `apps/panel/e2e/` (inbox, account entry, settings) and co
 1. Answer first: whatever slows a takeover or hand-off is a defect.
 2. The human stays in control: assistant state, opt-outs and disclosure are always visible.
 3. Stage is not assistant state: never merge them in UI.
-4. Headless first: the panel is one client of the commands, never a special path.
+4. Headless first: the panel is one client of the commands, never a special path; it offers ready-made profiles and easy choices, while exact values, versions and expert settings live only in the API and MCP.
 5. Gate every feature on the Phase 0 metric.
 
 ## Accessibility & Inclusion

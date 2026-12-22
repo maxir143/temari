@@ -55,6 +55,8 @@ These rules are for problems that kept recurring in nolab-marketplace, nolab-lam
 - **Irreversible removal of a named resource asks the user to type its name (`ConfirmDialog` `confirmText`)** — a removed key or webhook cannot come back: only ciphertext is stored and the value never leaves the account.
 - **A blocked action says why and links to what blocks it** — a silently disabled "Quitar" sends users hunting for the model that still uses the key.
 - **Row actions keep fixed slots; a state change swaps the label, not the layout** — buttons that appear or resize move the target under the cursor.
+- **The panel offers ready-made profiles and a few easy choices; exact values, versions and expert settings live only in the API and MCP** — a new user starts in minutes, and power users lose nothing.
+- **A panel save keeps every value it does not show** — a form that writes defaults silently erases tuning done through the API.
 
 ## Docs and memory
 
