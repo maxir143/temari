@@ -37,4 +37,19 @@ describe('nextSendableAt', () => {
     expect(nextSendableAt(fallBefore, 'Europe/Madrid').toISOString())
       .toBe('2026-10-25T08:00:00.000Z');
   });
+
+  it('uses custom quiet hours as the local [end, start) send window', () => {
+    const quiet = { start: '20:00', end: '11:00' };
+    const inside = new Date('2026-06-15T17:00:00.000Z');
+    expect(nextSendableAt(inside, 'America/Mexico_City', quiet).toISOString())
+      .toBe(inside.toISOString());
+
+    const beforeEnd = new Date('2026-06-15T16:00:00.000Z');
+    expect(nextSendableAt(beforeEnd, 'America/Mexico_City', quiet).toISOString())
+      .toBe('2026-06-15T17:00:00.000Z');
+
+    const atStart = new Date('2026-06-16T02:00:00.000Z');
+    expect(nextSendableAt(atStart, 'America/Mexico_City', quiet).toISOString())
+      .toBe('2026-06-16T17:00:00.000Z');
+  });
 });

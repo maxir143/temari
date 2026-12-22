@@ -4,7 +4,7 @@ import {
   DEFAULT_ASSISTANT_KNOBS, DELIVERY_DATE_PRECISIONS, DELIVERY_FINISHES, DELIVERY_STAGES,
   FirstContact, FOLLOW_UP_PRESETS, isInternalEvent, LeadRefPolicy, LeadStage, LIMITS,
   MessageChannel, OFFERS_MODES, PACE_PRESETS, PRICE_BASES, PROPERTY_PARENT_KINDS,
-  PROPERTY_SUBTYPES, PROPERTY_USES, RENTAL_INCLUDES, RENTAL_PERIODS, SALE_FINANCING,
+  PROPERTY_SUBTYPES, PROPERTY_USES, QUIET_HOURS, RENTAL_INCLUDES, RENTAL_PERIODS, SALE_FINANCING,
   SCHEDULING_PRESETS, Scope, SPEC_CATALOG, TRANSFORM_OP_META, VisitOutcome, AssistantState,
   events, type EventType,
 } from '@temari/contracts';
@@ -41,6 +41,7 @@ export const referenceGetHandler: QueryHandler = async () => ({
     pace_presets: PACE_PRESETS,
     follow_up_presets: FOLLOW_UP_PRESETS,
     scheduling_presets: SCHEDULING_PRESETS,
+    quiet_hours: QUIET_HOURS,
     offers_modes: OFFERS_MODES,
   },
   enums: {

@@ -7,11 +7,12 @@ import {
   leadOptOut,
   localeForCountry,
   messageSendEmail,
-  PACE_PRESETS,
   propertyBrief,
   propertySearch,
   qualificationFields,
   renderTemplate,
+  resolvePace,
+  resolveQuietHours,
   vocabularySearch,
   type CommandName,
   type MessageChannel,
@@ -138,7 +139,7 @@ export async function runAssistant(
     }
     // The pinned knobs load once per run; the pace preset then sizes the context.
     const config = await loadRunConfig(deps.db, job.accountId, job.leadId);
-    const pace = PACE_PRESETS[config.knobs.pace];
+    const pace = resolvePace(config.knobs);
     const turn = await loadAssistantTurn(deps.db, job.accountId, job.leadId, {
       messageLimit: pace.context_messages,
     });
@@ -806,7 +807,7 @@ export async function runAssistant(
           && !rescheduled
           && !cancelled
           && !handedOff
-          && nextSendableAt(new Date(), timeZone).getTime() > Date.now()
+          && nextSendableAt(new Date(), timeZone, resolveQuietHours(config.knobs)).getTime() > Date.now()
         ) {
           throw new RetryableError('assistant quiet hours');
         }

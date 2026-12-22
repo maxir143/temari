@@ -20,6 +20,10 @@ export type KnobColumns = {
   afterHandoff: string;
   agentName: string | null;
   presentation: string | null;
+  followUpCustom: AssistantKnobs['follow_up_custom'];
+  paceCustom: AssistantKnobs['pace_custom'];
+  noticeMinutes: number | null;
+  quietHours: AssistantKnobs['quiet_hours'];
 };
 
 export function knobsToColumns(knobs: AssistantKnobs): KnobColumns {
@@ -39,6 +43,10 @@ export function knobsToColumns(knobs: AssistantKnobs): KnobColumns {
     afterHandoff: knobs.after_handoff,
     agentName: knobs.agent_name,
     presentation: knobs.presentation,
+    followUpCustom: knobs.follow_up_custom,
+    paceCustom: knobs.pace_custom,
+    noticeMinutes: knobs.notice_minutes,
+    quietHours: knobs.quiet_hours,
   };
 }
 
@@ -60,5 +68,9 @@ export function columnsToKnobs(row: KnobColumns): AssistantKnobs {
     after_handoff: row.afterHandoff as AssistantKnobs['after_handoff'],
     agent_name: row.agentName,
     presentation: row.presentation,
+    follow_up_custom: row.followUpCustom,
+    pace_custom: row.paceCustom,
+    notice_minutes: row.noticeMinutes,
+    quiet_hours: row.quietHours,
   };
 }

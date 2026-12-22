@@ -13,7 +13,7 @@ import {
 import { CSV_HEADER_SYNONYMS } from '../csv-suggest.ts';
 import { CsvDuplicateStrategy } from '../commands/csv-file.ts';
 import {
-  AssistantKnobs, FOLLOW_UP_PRESETS, OFFERS_MODES, PACE_PRESETS, SCHEDULING_PRESETS,
+  AssistantKnobs, FOLLOW_UP_PRESETS, OFFERS_MODES, PACE_PRESETS, QUIET_HOURS, SCHEDULING_PRESETS,
   FollowUpPreset, OffersMode, PacePreset, SchedulingPreset,
 } from '../commands/assistant-config.ts';
 import { AssistantState, LeadStage } from './lead-list.ts';
@@ -113,6 +113,10 @@ export const referenceGet = {
       scheduling_presets: z.record(SchedulingPreset, z.object({
         notice_minutes: z.number().int(),
       })),
+      quiet_hours: z.object({
+        start: z.literal(QUIET_HOURS.start),
+        end: z.literal(QUIET_HOURS.end),
+      }),
       offers_modes: z.record(OffersMode, z.union([
         z.object({ kind: z.literal('slots'), count: z.number().int() }),
         z.object({ kind: z.literal('ranges'), count: z.number().int() }),

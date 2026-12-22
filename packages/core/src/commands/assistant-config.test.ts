@@ -263,6 +263,52 @@ describe('assistant_config', () => {
     });
   });
 
+  it('round-trips the custom knobs and clears them back to the presets', async () => {
+    const db = await freshDb();
+    const custom = {
+      follow_up_custom: { steps_hours: [12, 36], handoff_after_hours: 72 },
+      pace_custom: { replies_24h: 7, context_messages: 10, max_steps: 4 },
+      notice_minutes: 90,
+      quiet_hours: { start: '20:00', end: '10:00' },
+    };
+    const created = await executeCommand(db, 'assistant_config.create', {
+      knobs: { ...DEFAULT_ASSISTANT_KNOBS, ...custom },
+    }, settingsCtx(accountA)) as { config_id: string };
+
+    const readKnobs = async () => {
+      const list = await executeQuery(db, 'assistant_config.list', {}, settingsCtx(accountA)) as {
+        items: Array<{ knobs: typeof custom }>;
+      };
+      return list.items[0]!.knobs;
+    };
+    expect(await readKnobs()).toMatchObject(custom);
+
+    await executeCommand(db, 'assistant_config.overwrite', {
+      config_id: created.config_id,
+      knobs: { notice_minutes: 30 },
+    }, settingsCtx(accountA));
+    expect(await readKnobs()).toMatchObject({
+      ...custom,
+      notice_minutes: 30,
+    });
+
+    await executeCommand(db, 'assistant_config.overwrite', {
+      config_id: created.config_id,
+      knobs: {
+        follow_up_custom: null,
+        pace_custom: null,
+        notice_minutes: null,
+        quiet_hours: null,
+      },
+    }, settingsCtx(accountA));
+    expect(await readKnobs()).toMatchObject({
+      follow_up_custom: null,
+      pace_custom: null,
+      notice_minutes: null,
+      quiet_hours: null,
+    });
+  });
+
   it('forbids a caller without the settings scope (agent role)', async () => {
     const db = await freshDb();
     await expect(executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountA, ['leads:write', 'leads:read'])))

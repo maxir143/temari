@@ -1,4 +1,4 @@
-import { SCHEDULING_PRESETS, type AssistantKnobs } from '@temari/contracts';
+import { resolveNoticeMinutes, type AssistantKnobs } from '@temari/contracts';
 import {
   CommandError,
   executeQuery,
@@ -51,8 +51,8 @@ export function createVisitHelpers(input: {
 }) {
   const { db, accountId, leadId, readCtx, timeZone, locale, knobs } = input;
 
-  const noticeStart = () =>
-    new Date(Date.now() + SCHEDULING_PRESETS[knobs.scheduling].notice_minutes * 60_000);
+  const noticeMinutes = resolveNoticeMinutes(knobs);
+  const noticeStart = () => new Date(Date.now() + noticeMinutes * 60_000);
 
   /** Range offers need every slot of the window; one/three only the first few. */
   const rangeOffers = () => knobs.offers === 'five' || knobs.offers === 'full_day';

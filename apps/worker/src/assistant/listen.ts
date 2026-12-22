@@ -2,8 +2,8 @@ import {
   conversationTag,
   leadOptOut,
   localeForCountry,
-  PACE_PRESETS,
   qualificationFields,
+  resolvePace,
   type CommandName,
   type ModelSlot,
   type SecretProvider,
@@ -155,7 +155,7 @@ export async function runListening(
   try {
     // Re-check state, listening flag and the newest inbound under the lease.
     const config = await loadRunConfig(deps.db, job.accountId, job.leadId);
-    const pace = PACE_PRESETS[config.knobs.pace];
+    const pace = resolvePace(config.knobs);
     const turn = await loadAssistantTurn(deps.db, job.accountId, job.leadId, {
       messageLimit: pace.context_messages,
     });

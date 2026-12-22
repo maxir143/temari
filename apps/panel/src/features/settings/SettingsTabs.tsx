@@ -1,12 +1,12 @@
 import { NavLink } from 'react-router';
-import { settingsGroups } from '../../lib/nav';
+import { settingsGroupId, settingsGroups } from '../../lib/nav';
 import { cn } from '../../lib/utils';
 
 export function SettingsTabs() {
   return (
     <nav aria-label="Secciones de ajustes" className="sticky top-0 flex flex-col gap-4 self-start">
       {settingsGroups.map((group) => {
-        const labelId = `grupo-${group.label.toLowerCase()}`;
+        const labelId = settingsGroupId(group.label);
         return (
           <div key={group.label} className="flex flex-col gap-1">
             <h2

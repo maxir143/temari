@@ -69,7 +69,7 @@ async function clickVisible(role: string, name: string, options: { exact?: boole
 test('settings tabs are reachable by name and change the URL', async () => {
   await step(view, 'tabs-start', async () => {
     await view.navigate(`${BASE}/ajustes`);
-    await waitForUrl(view, `${BASE}/ajustes/conectar`);
+    await waitForUrl(view, `${BASE}/ajustes/inicio`);
     await byRole(view, 'navigation', 'Secciones de ajustes');
     await expectAccessible(view, 'settings default tab');
   });
@@ -77,7 +77,7 @@ test('settings tabs are reachable by name and change the URL', async () => {
   const tabs = [
     { name: 'Disponibilidad', path: '/ajustes/disponibilidad' },
     { name: 'Webhooks', path: '/ajustes/webhooks' },
-    { name: 'Conectar', path: '/ajustes/conectar' },
+    { name: 'Inicio', path: '/ajustes/inicio' },
   ];
   for (const [index, tab] of tabs.entries()) {
     await step(view, `tabs-${index}`, async () => {
@@ -86,6 +86,28 @@ test('settings tabs are reachable by name and change the URL', async () => {
       await expectAccessible(view, `settings tab ${tab.name}`);
     });
   }
+});
+
+test('assistant name changes survive a reload', async () => {
+  await openSettings('/ajustes/asistente', 'assistant-name');
+  const name = `Asistente E2E ${crypto.randomUUID().slice(0, 8)}`;
+
+  await step(view, 'assistant-name-save', async () => {
+    await fill(view, 'Nombre del asistente', '');
+    await fill(view, 'Nombre del asistente', name);
+    await clickVisible('button', 'Guardar');
+    await expectStatus('Cambios guardados.');
+  });
+
+  await step(view, 'assistant-name-reload', async () => {
+    await view.reload();
+    await waitForUrl(view, `${BASE}/ajustes/asistente`);
+    const selector = await byRole(view, 'textbox', 'Nombre del asistente');
+    const value = await view.evaluate(
+      `document.querySelector(${JSON.stringify(selector)})?.value ?? ''`,
+    ) as string;
+    expect(value).toBe(name);
+  });
 });
 
 test('availability changes survive a reload', async () => {

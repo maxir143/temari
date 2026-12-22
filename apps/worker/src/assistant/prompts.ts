@@ -1,6 +1,6 @@
 import {
   DEFAULT_ASSISTANT_KNOBS,
-  SCHEDULING_PRESETS,
+  resolveNoticeMinutes,
   type AssistantKnobs,
   type MessageChannel,
 } from '@temari/contracts';
@@ -97,6 +97,16 @@ function discardFragment(
   ];
 }
 
+function noticePhrase(minutes: number): string {
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  const hourText = `${hours} ${hours === 1 ? 'hora' : 'horas'}`;
+  const minuteText = `${rest} ${rest === 1 ? 'minuto' : 'minutos'}`;
+  if (hours === 0) return minuteText;
+  if (rest === 0) return hourText;
+  return `${hourText} y ${minuteText}`;
+}
+
 function goalFragment(knobs: AssistantKnobs, n: number): string[] {
   const goal = knobs.goal;
   if (goal === 'qualify_only') {
@@ -114,14 +124,15 @@ function goalFragment(knobs: AssistantKnobs, n: number): string[] {
       'Si el lead pide una visita, llama a handoff con el motivo "visit requested".',
     ];
   }
+  const noticeMinutes = resolveNoticeMinutes(knobs);
   return [
     `Cuando ${qualifiedPhrase(n)} o el lead pida una visita, llama a find_slots.`,
     offersFragment(knobs.offers),
     'Cuando el lead diga una hora, llama a book_appointment con requested_at; si',
     'responde not_available, ofrece las opciones devueltas y pregunta de nuevo.',
-    `No ofrezcas horarios antes de ${
-      SCHEDULING_PRESETS[knobs.scheduling].notice_minutes / 60
-    } horas a partir de ahora.`,
+    ...(noticeMinutes === 0
+      ? []
+      : [`No ofrezcas horarios antes de ${noticePhrase(noticeMinutes)} a partir de ahora.`]),
     'Si el lead quiere cambiar una visita, llama a reschedule_appointment con requested_at.',
     'Si quiere cancelar, confirma una vez y llama a cancel_appointment; luego ofrécele otro horario.',
   ];

@@ -16,8 +16,8 @@ const SettingsPage = lazy(() =>
 const AvailabilityTab = lazy(() =>
   import('./features/settings/AvailabilityTab').then((m) => ({ default: m.AvailabilityTab })),
 );
-const ConnectTab = lazy(() =>
-  import('./features/settings/ConnectTab').then((m) => ({ default: m.ConnectTab })),
+const SetupTab = lazy(() =>
+  import('./features/settings/SetupTab').then((m) => ({ default: m.SetupTab })),
 );
 const SecretsTab = lazy(() =>
   import('./features/settings/SecretsTab').then((m) => ({ default: m.SecretsTab })),
@@ -54,9 +54,6 @@ const ProjectPage = lazy(() =>
 );
 const ZonesPage = lazy(() =>
   import('./pages/ZonesPage').then((m) => ({ default: m.ZonesPage })),
-);
-const VocabularyPage = lazy(() =>
-  import('./pages/VocabularyPage').then((m) => ({ default: m.VocabularyPage })),
 );
 const KnowledgeTab = lazy(() =>
   import('./features/settings/KnowledgeTab').then((m) => ({ default: m.KnowledgeTab })),
@@ -102,8 +99,8 @@ export function App() {
         <Route path="/inventario/proyectos/:projectId" element={withLoading(<ProjectPage />)} />
         <Route path="/inventario/zonas" element={withLoading(<ZonesPage />)} />
         <Route path="/ajustes" element={withLoading(<SettingsPage />)}>
-          <Route index element={<Navigate to="/ajustes/conectar" replace />} />
-          <Route path="conectar" element={withLoading(<ConnectTab />)} />
+          <Route index element={<Navigate to="/ajustes/inicio" replace />} />
+          <Route path="inicio" element={withLoading(<SetupTab />)} />
           <Route path="claves" element={withLoading(<SecretsTab />)} />
           <Route path="agente" element={withLoading(<AgentTab />)} />
           <Route path="asistente" element={withLoading(<AssistantTab />)} />
@@ -112,9 +109,8 @@ export function App() {
           <Route path="bloqueados" element={withLoading(<BlockedRecordsTab />)} />
           <Route path="cuenta" element={withLoading(<AccountTab />)} />
           <Route path="uso" element={withLoading(<UsageTab />)} />
-          <Route path="vocabulario" element={withLoading(<VocabularyPage />)} />
           <Route path="conocimiento" element={withLoading(<KnowledgeTab />)} />
-          <Route path="*" element={<Navigate to="/ajustes/conectar" replace />} />
+          <Route path="*" element={<Navigate to="/ajustes/inicio" replace />} />
         </Route>
       </Route>
       <Route path="*" element={<Navigate to="/conversaciones" replace />} />

@@ -1,5 +1,5 @@
 import type {
-  Actor, ConversationMeta, ConversationTag, CsvFileTestSummary, CsvMapping, EventEnvelope, MediaLink,
+  Actor, AssistantKnobs, ConversationMeta, ConversationTag, CsvFileTestSummary, CsvMapping, EventEnvelope, MediaLink,
   MessageCategory, MessageMeta, SecretMetadata, ZoneMember, qualificationFields,
 } from '@temari/contracts';
 import type { z } from 'zod';
@@ -80,6 +80,10 @@ export const assistantConfigs = pgTable('assistant_configs', {
   afterHandoff: text('after_handoff').notNull().default('listen'),
   agentName: text('agent_name'),
   presentation: text('presentation'),
+  followUpCustom: jsonb('follow_up_custom').$type<NonNullable<AssistantKnobs['follow_up_custom']>>(),
+  paceCustom: jsonb('pace_custom').$type<NonNullable<AssistantKnobs['pace_custom']>>(),
+  noticeMinutes: integer('notice_minutes'),
+  quietHours: jsonb('quiet_hours').$type<NonNullable<AssistantKnobs['quiet_hours']>>(),
   isActive: boolean('is_active').notNull().default(false),
   createdBy: jsonb('created_by').$type<Actor>().notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
