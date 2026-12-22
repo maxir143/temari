@@ -7,10 +7,12 @@ import { csvFileStart, csvFileTest, csvFileUpload } from './commands/csv-file.ts
 import { suggestCsvMapping } from './csv-suggest.ts';
 import { PlaybookName } from './commands/assistant-config.ts';
 import { leadIngest } from './commands/lead.ts';
+import { appointmentBook, appointmentCancel, appointmentUpdate } from './commands/activity.ts';
+import { appointmentList } from './queries/activity.ts';
 import { leadGet } from './queries/lead-get.ts';
 import { leadQualify } from './commands/assistant.ts';
 import { messageDelivery, messageLog, messageReceive, messageReply } from './commands/message.ts';
-import { MessageAttachment } from './message.ts';
+import { MediaLink } from './message.ts';
 import { propertySearch } from './queries/property.ts';
 import { propertyUpsert } from './commands/property.ts';
 import { KnowledgeTopic, knowledgeUpsert } from './commands/knowledge.ts';
@@ -113,6 +115,13 @@ describe('contracts', () => {
     }
     expect(commands['conversation.tag'].input.safeParse({ lead_id: leadId, tag: 'other' }).success).toBe(false);
     expect(commands['conversation.untag'].input.safeParse({ lead_id: leadId, tag: 'other' }).success).toBe(false);
+    expect(commands['conversation.listen_set'].input.safeParse({ lead_id: leadId, listening: true }).success).toBe(true);
+    expect(commands['conversation.listen_set'].input.safeParse({ lead_id: leadId, listening: 'yes' }).success).toBe(false);
+    expect(leadGet.output.shape.listening.safeParse(true).success).toBe(true);
+    expect(leadGet.output.shape.handoff_note.safeParse(null).success).toBe(true);
+    expect(leadGet.output.shape.handoff_note.safeParse({
+      text: 'Quiere hablar con un agente', at: '2026-12-20T12:00:00.000Z',
+    }).success).toBe(true);
     expect(leadGet.output.shape.tags.safeParse(['complaint', 'legal']).success).toBe(true);
     expect(leadGet.output.shape.tags.safeParse(['other']).success).toBe(false);
     expect(events['temari.lead.handed_off.v1'].data.safeParse({
@@ -120,6 +129,8 @@ describe('contracts', () => {
       ref_source: null,
       ref_id: null,
       reason: 'pide una persona',
+      note: null,
+      repeat: false,
       tags: ['legal'],
     }).success).toBe(true);
   });
@@ -337,6 +348,24 @@ describe('contracts', () => {
     });
   });
 
+  it('suggests the place targets from their Spanish and English headers', () => {
+    expect(suggestCsvMapping('property', ['Nombre', 'Estado', 'Ciudad', 'Colonia'])).toEqual({
+      fields: [
+        { target: 'name', columns: ['Nombre'], mode: 'single' },
+        { target: 'location.state', columns: ['Estado'], mode: 'single' },
+        { target: 'location.city', columns: ['Ciudad'], mode: 'single' },
+        { target: 'location.neighborhood', columns: ['Colonia'], mode: 'single' },
+      ],
+    });
+    expect(suggestCsvMapping('property', ['Provincia', 'Municipio', 'Barrio'])).toEqual({
+      fields: [
+        { target: 'location.state', columns: ['Provincia'], mode: 'single' },
+        { target: 'location.city', columns: ['Municipio'], mode: 'single' },
+        { target: 'location.neighborhood', columns: ['Barrio'], mode: 'single' },
+      ],
+    });
+  });
+
   it('refuses a subtype from another kind on lead.qualify, accepting it alone', () => {
     const leadId = { lead_id: '018f0000-0000-7000-8000-00000000000a' };
     expect(leadQualify.input.safeParse({ ...leadId, subtype: 'villa', kind: 'unit' }).success).toBe(false);
@@ -378,6 +407,140 @@ describe('contracts', () => {
   it('refuses an unknown vocabulary key on vocabulary.set', () => {
     expect(vocabularySet.input.safeParse({ locale: 'es-MX', key: 'spec.not_a_spec', label: 'X' }).success).toBe(false);
     expect(vocabularySet.input.safeParse({ locale: 'es-MX', key: 'spec.pool', label: 'Alberca' }).success).toBe(true);
+  });
+
+  it('validates appointment.book property alternatives and optional lead or force', () => {
+    const starts_at = '2030-01-07T10:00:00-06:00';
+    const propertyId = '018f0000-0000-7000-8000-00000000000b';
+    const valid = (value: Record<string, unknown>) => appointmentBook.input.safeParse(value).success;
+
+    expect(valid({ starts_at })).toBe(true);
+    expect(valid({ starts_at, force: true })).toBe(true);
+    expect(valid({ starts_at, property_id: null })).toBe(true);
+    expect(valid({ starts_at, property_id: propertyId })).toBe(true);
+    expect(valid({ starts_at, property_ref_source: 'host', property_ref_id: 'p-1' })).toBe(true);
+    expect(valid({ starts_at, lead_id: null })).toBe(false);
+    expect(valid({ starts_at, property_ref_source: 'host' })).toBe(false);
+    expect(valid({ starts_at, property_ref_id: 'p-1' })).toBe(false);
+    expect(valid({
+      starts_at, property_id: propertyId, property_ref_source: 'host', property_ref_id: 'p-1',
+    })).toBe(false);
+    expect(valid({
+      starts_at, property_id: null, property_ref_source: 'host', property_ref_id: 'p-1',
+    })).toBe(false);
+  });
+
+  it('requires exactly one way to identify an appointment on appointment.cancel', () => {
+    const activity_id = propertyBase.property_id;
+    const valid = (value: Record<string, unknown>) => appointmentCancel.input.safeParse(value).success;
+    expect(valid({ activity_id })).toBe(true);
+    expect(valid({ ref_source: 'host', ref_id: 'visit-1' })).toBe(true);
+    expect(valid({})).toBe(false);
+    expect(valid({ activity_id, ref_source: 'host', ref_id: 'visit-1' })).toBe(false);
+    expect(valid({ activity_id, ref_source: 'host' })).toBe(false);
+    expect(valid({ ref_source: 'host' })).toBe(false);
+    expect(valid({ ref_id: 'visit-1' })).toBe(false);
+  });
+
+  it('validates appointment.update identity, change and nullable fields', () => {
+    const activity_id = propertyBase.property_id;
+    const valid = (value: Record<string, unknown>) => appointmentUpdate.input.safeParse(value).success;
+    expect(valid({ activity_id, starts_at: '2030-01-07T10:00:00-06:00' })).toBe(true);
+    expect(valid({ ref_source: 'host', ref_id: 'visit-1', note: null })).toBe(true);
+    expect(valid({ activity_id, property_id: null, metadata: { a: 1 } })).toBe(true);
+    expect(valid({ activity_id, duration_minutes: 30, force: true })).toBe(true);
+    expect(valid({ activity_id })).toBe(false);
+    expect(valid({ activity_id, force: true })).toBe(false);
+    expect(valid({ activity_id, starts_at: '2030-01-07T10:00:00-06:00', ref_source: 'host', ref_id: 'visit-1' })).toBe(false);
+    expect(valid({ ref_source: 'host', starts_at: '2030-01-07T10:00:00-06:00' })).toBe(false);
+    expect(valid({ starts_at: '2030-01-07T10:00:00-06:00' })).toBe(false);
+  });
+
+  it('validates appointment.list filters and ref pair', () => {
+    const propertyId = propertyBase.property_id;
+    const valid = (value: Record<string, unknown>) => appointmentList.input.safeParse(value).success;
+    expect(valid({})).toBe(true);
+    expect(valid({
+      from: '2030-01-07T00:00:00-06:00',
+      to: '2030-01-08T00:00:00-06:00',
+      status: 'scheduled',
+      lead_id: propertyId,
+      property_id: propertyId,
+      ref_source: 'host',
+      ref_id: 'visit-1',
+      include_metadata: true,
+      limit: 100,
+    })).toBe(true);
+    expect(valid({ status: 'other' })).toBe(false);
+    expect(valid({ ref_source: 'host' })).toBe(false);
+    expect(valid({ limit: 101 })).toBe(false);
+  });
+
+  it('exposes nullable lead and property on appointment events with a required lead on completed', () => {
+    const activity_id = propertyBase.property_id;
+    const booked = events['temari.appointment.booked.v1'].data;
+    expect(booked.safeParse({
+      activity_id,
+      lead_id: null,
+      property_id: null,
+      starts_at: '2030-01-07T16:00:00.000Z',
+      ends_at: '2030-01-07T17:00:00.000Z',
+      ref_source: null,
+      ref_id: null,
+    }).success).toBe(true);
+    expect(booked.safeParse({
+      activity_id,
+      lead_id: null,
+      starts_at: '2030-01-07T16:00:00.000Z',
+      ends_at: '2030-01-07T17:00:00.000Z',
+      ref_source: null,
+      ref_id: null,
+    }).success).toBe(false);
+    const updated = events['temari.appointment.updated.v1'].data;
+    expect(updated.safeParse({
+      activity_id,
+      lead_id: null,
+      property_id: null,
+      starts_at: '2030-01-07T16:00:00.000Z',
+      ends_at: '2030-01-07T17:00:00.000Z',
+      previous_starts_at: '2030-01-07T15:00:00.000Z',
+      ref_source: null,
+      ref_id: null,
+    }).success).toBe(true);
+    expect(updated.safeParse({
+      activity_id,
+      lead_id: null,
+      property_id: null,
+      starts_at: '2030-01-07T16:00:00.000Z',
+      ends_at: '2030-01-07T17:00:00.000Z',
+      ref_source: null,
+      ref_id: null,
+    }).success).toBe(false);
+    const cancelled = events['temari.appointment.cancelled.v1'].data;
+    expect(cancelled.safeParse({
+      activity_id,
+      lead_id: null,
+      property_id: null,
+      ref_source: null,
+      ref_id: null,
+    }).success).toBe(true);
+    const completed = events['temari.appointment.completed.v1'].data;
+    expect(completed.safeParse({
+      activity_id,
+      lead_id: null,
+      property_id: null,
+      outcome: 'held',
+      ref_source: null,
+      ref_id: null,
+    }).success).toBe(false);
+    expect(completed.safeParse({
+      activity_id,
+      lead_id: activity_id,
+      property_id: null,
+      outcome: 'held',
+      ref_source: null,
+      ref_id: null,
+    }).success).toBe(true);
   });
 
   it('accepts only the two lead ref policies on account.lead_ref_policy_set', () => {
@@ -468,20 +631,64 @@ describe('contracts', () => {
     }).success).toBe(true);
   });
 
-  it('accepts a receive with only an image attachment and no body', () => {
+  it('accepts a receive with only a media link and no body', () => {
     const parsed = messageReceive.input.safeParse({
       lead_id: '018f0000-0000-7000-8000-00000000000a',
       attachments: [{
-        kind: 'image',
+        type: 'image',
         url: 'https://cdn.example.com/fachada.jpg',
-        caption: 'Fachada del departamento',
+        text: 'Fachada del departamento',
       }],
     });
     expect(parsed.success).toBe(true);
     if (parsed.success) expect(parsed.data.body).toBeUndefined();
   });
 
-  it('requires a body or at least one attachment on receive, reply and log', () => {
+  it('accepts every media link type and trims text', () => {
+    for (const type of ['image', 'video', 'audio', 'web_page', 'file'] as const) {
+      const parsed = MediaLink.parse({
+        type,
+        url: `https://cdn.example.com/${type}`,
+        text: '  Qué es el enlace  ',
+        metadata: { width: 1200 },
+      });
+      expect(parsed.type).toBe(type);
+      expect(parsed.text).toBe('Qué es el enlace');
+      expect(parsed.metadata).toEqual({ width: 1200 });
+    }
+    expect(MediaLink.safeParse({ type: 'image', url: 'https://cdn.example.com/a.jpg', text: '   ' }).success)
+      .toBe(false);
+    expect(MediaLink.safeParse({ type: 'image', url: 'https://cdn.example.com/a.jpg', text: 'x'.repeat(4001) }).success)
+      .toBe(false);
+  });
+
+  it('refuses a non-https media link url and more than 10 links per message', () => {
+    expect(MediaLink.safeParse({ type: 'image', url: 'http://cdn.example.com/fachada.jpg' }).success)
+      .toBe(false);
+    const link = { type: 'image', url: 'https://cdn.example.com/fachada.jpg' };
+    expect(messageReceive.input.safeParse({
+      lead_id: '018f0000-0000-7000-8000-00000000000a',
+      attachments: Array.from({ length: 10 }, (_, i) => ({ ...link, url: `https://cdn.example.com/${i}.jpg` })),
+    }).success).toBe(true);
+    expect(messageReceive.input.safeParse({
+      lead_id: '018f0000-0000-7000-8000-00000000000a',
+      attachments: Array.from({ length: 11 }, (_, i) => ({ ...link, url: `https://cdn.example.com/${i}.jpg` })),
+    }).success).toBe(false);
+  });
+
+  it('caps media link metadata at 2 KB and refuses the old attachment shape', () => {
+    const base = { type: 'file', url: 'https://cdn.example.com/ficha.pdf' };
+    expect(MediaLink.safeParse({ ...base, metadata: { blob: 'x'.repeat(2000) } }).success).toBe(true);
+    expect(MediaLink.safeParse({ ...base, metadata: { blob: 'x'.repeat(2100) } }).success).toBe(false);
+    expect(MediaLink.safeParse({
+      kind: 'file', url: 'https://cdn.example.com/ficha.pdf', name: 'Ficha.pdf', mime: 'application/pdf',
+    }).success).toBe(false);
+    expect(MediaLink.safeParse({
+      ...base, caption: 'Ficha', transcript: 'Texto',
+    }).success).toBe(false);
+  });
+
+  it('requires a body or at least one media link on receive, reply and log', () => {
     const leadId = '018f0000-0000-7000-8000-00000000000a';
     const inputs = [
       messageReceive.input.safeParse({ lead_id: leadId }),
@@ -501,33 +708,6 @@ describe('contracts', () => {
     }
   });
 
-  it('rejects a non-https attachment url', () => {
-    expect(messageReceive.input.safeParse({
-      lead_id: '018f0000-0000-7000-8000-00000000000a',
-      attachments: [{ kind: 'image', url: 'http://cdn.example.com/fachada.jpg' }],
-    }).success).toBe(false);
-  });
-
-  it('trims attachment text and rejects blank or over-long text fields', () => {
-    const parsed = MessageAttachment.parse({
-      kind: 'audio',
-      url: 'https://cdn.example.com/nota.ogg',
-      name: '  nota.ogg  ',
-      transcript: '  Busco depa en Roma  ',
-    });
-    expect(parsed.name).toBe('nota.ogg');
-    expect(parsed.transcript).toBe('Busco depa en Roma');
-    expect(MessageAttachment.safeParse({
-      kind: 'image',
-      url: 'https://cdn.example.com/fachada.jpg',
-      caption: '   ',
-    }).success).toBe(false);
-    expect(MessageAttachment.safeParse({
-      kind: 'file',
-      url: 'https://cdn.example.com/ficha.pdf',
-      name: 'x'.repeat(201),
-    }).success).toBe(false);
-  });
 
   it('accepts voice as a message.receive channel', () => {
     expect(messageReceive.input.safeParse({

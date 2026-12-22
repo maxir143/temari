@@ -3,7 +3,7 @@
 How Temari's concepts relate and which state changes are legal. Terms: [glossary](glossary.md). Single-domain rules: [docs/domains/](domains/). This doc owns structure and cross-domain invariants. Solid = built: tables in [schema.ts](../packages/core/src/db/schema.ts), handlers in [commands/](../packages/core/src/commands/), commands in [catalog.ts](../packages/contracts/src/catalog.ts); dashed = planned with phase from [vision](vision.md). Phase 1: [Deal](glossary.md), deal stage, [Owner](glossary.md), lead assignment, MCP, per-account declarative mapping, activity on a deal, activity `call`/`notification` kinds; `paused` is a built state with no command setting it, and `assistant.ask`, send rate limits, commercial soft delete and Telegram are planned (§5). Mermaid ER entities cannot be dashed: planned entities carry `(planned P1)` in the relationship label and are listed in §5; single-domain rules are linked, never copied here.
 ## 2. Concept map
 Relations and cardinality only; columns live in the schema. [Deal](glossary.md) and [Owner](glossary.md) are target shapes, not tables.
-Lead, property, project, activity, message and account carry `metadata`, `ref_source` and `ref_id`; a lead ref is not unique and `lead_external_refs` keeps every source.
+Lead, property, project, zone, activity, message and account carry `metadata`, `ref_source` and `ref_id`; a lead ref is not unique and `lead_external_refs` keeps every source.
 ```mermaid
 erDiagram
   ACCOUNT["Account"]
@@ -21,6 +21,7 @@ erDiagram
   AVAILABILITY["Availability"]
   PROPERTY["Property"]
   PROJECT["Project"]
+  ZONE["Zone"]
   ACCOUNT_VOCABULARY["Vocabulary override"]
   KNOWLEDGE_NOTE["Knowledge note"]
   PROPERTY_OPERATION["Property operation"]
@@ -50,10 +51,12 @@ erDiagram
   CONNECTION ||--o{ INBOUND_RECORD : receives
   ACCOUNT ||--o{ CSV_MAPPING : saves
   LEAD |o--o{ INBOUND_RECORD : "mapped from"
-  LEAD ||--o{ ACTIVITY : schedules
+  LEAD |o--o{ ACTIVITY : schedules
+  PROPERTY |o--o{ ACTIVITY : "visit for"
   ACCOUNT ||--o{ PROPERTY : holds
   PROJECT ||--o{ PROPERTY : groups
   ACCOUNT ||--o{ PROJECT : holds
+  ACCOUNT ||--o{ ZONE : holds
   ACCOUNT ||--o{ ACCOUNT_VOCABULARY : overrides
   ACCOUNT ||--o{ KNOWLEDGE_NOTE : holds
   PROPERTY ||--o{ PROPERTY : parents
@@ -82,8 +85,8 @@ Every built edge is `command · actor · guard`. Actors follow the handler's `AC
 stateDiagram-v2
     [*] --> new : lead.ingest · api_key|operator|system · valid contact
     new --> contacted : message.delivery · api_key|operator|system · first reply reported sent or delivered, not opted out
-    contacted --> appointment : appointment.book · api_key|operator|assistant · assistant active if automated, within availability and visit capacity
-    new --> appointment : appointment.book · api_key|operator|assistant · assistant active if automated, within availability and visit capacity
+    contacted --> appointment : appointment.book · api_key|operator|assistant · assistant active if automated; host force bypasses availability and capacity
+    new --> appointment : appointment.book · api_key|operator|assistant · assistant active if automated; host force bypasses availability and capacity
     new --> trash : lead.trash · api_key|operator · reason required
     contacted --> trash : lead.trash · api_key|operator · reason required
     appointment --> trash : lead.trash · api_key|operator · reason required
@@ -94,7 +97,7 @@ stateDiagram-v2
     discarded --> new : lead.reopen · api_key|operator · stage was discarded
 ```
 ### 3.1b Activity status — [activities](domains/activities.md)
-`scheduled → done · appointment.outcome · api_key|operator · kind appointment, starts_at <= now, outcome held|no_show`; `done` requires an outcome and a `no_show` on a `handoff` lead resumes it to `active` (§3.2). `scheduled → cancelled · appointment.cancel · api_key|operator|assistant · kind appointment`.
+`scheduled → done · appointment.outcome · api_key|operator · kind appointment, lead present, starts_at <= now, outcome held|no_show`; `scheduled → scheduled · appointment.update · api_key|operator|assistant · kind appointment, scheduled, by id or ref, at least one change; a new time or length reruns booking checks excluding itself, force api_key|operator only, assistant active|handoff only`; `scheduled → cancelled · appointment.cancel · api_key|operator|assistant · kind appointment, scheduled, by id or ref, assistant active|handoff only`; `done` requires an outcome and a `no_show` on a `handoff` lead resumes it to `active` (§3.2). Busy time is an appointment with no lead, booked with `force` by api_key|operator, counts against capacity and moves no stage; an appointment may link an optional property. Updating emits `temari.appointment.updated.v1` with `previous_starts_at`; moving a visit reschedules its reminders for the new time.
 ### 3.2 Assistant state and opt-out intent — [assistant](domains/assistant.md), [conversations](domains/conversations.md)
 ```mermaid
 stateDiagram-v2
@@ -108,9 +111,9 @@ stateDiagram-v2
     handoff --> opted_out : lead.opt_out · api_key|operator|assistant · lead exists
     opted_out --> active : lead.opt_in · api_key|operator · reason required
 ```
-`lead.opt_in` is the only exit from `opted_out`; `lead.assistant_resume` rejects that state and points to `lead.opt_in`. `paused`: no command sets it yet; it is a legal CHECK value only. The opt-out intent on a [Conversation](glossary.md) is orthogonal to this field: `lead.opt_out · api_key|operator|assistant · clears intent, fails queued sends` and `lead.opt_out_resolve · api_key|operator · clears intent` set and clear it ([lead-opt-out.ts:24](../packages/core/src/commands/lead-opt-out.ts#L24), [lead-opt-out-resolve.ts:20](../packages/core/src/commands/lead-opt-out-resolve.ts#L20)). A pending intent and a trashed or discarded lead blocked assistant sends when sends existed; the column keeps the record either way. The conversation also carries `tags` (`complaint | legal`, default empty) set and cleared by `conversation.tag` / `conversation.untag` and returned by `lead.get` ([conversation tag](glossary.md)).
+`lead.opt_in` is the only exit from `opted_out`; `lead.assistant_resume` rejects that state and points to `lead.opt_in`. `paused`: no command sets it yet; it is a legal CHECK value only. The opt-out intent on a [Conversation](glossary.md) is orthogonal to this field: `lead.opt_out · api_key|operator|assistant · clears intent, fails queued sends` and `lead.opt_out_resolve · api_key|operator · clears intent` set and clear it ([lead-opt-out.ts:24](../packages/core/src/commands/lead-opt-out.ts#L24), [lead-opt-out-resolve.ts:20](../packages/core/src/commands/lead-opt-out-resolve.ts#L20)). A pending intent and a trashed or discarded lead blocked assistant sends when sends existed; the column keeps the record either way. The conversation also carries `tags` (`complaint | legal`, default empty) set and cleared by `conversation.tag` / `conversation.untag` and returned by `lead.get` ([conversation tag](glossary.md)); `listening` (boolean, default false, meaningful only in `handoff`, copied from the pinned `after_handoff` knob on handoff and overridden by `conversation.listen_set`, with `lead.get` gating it on `handoff`); and `handoff_note` / `handoff_note_at` (newest note from an accepted `lead.handoff`; `lead.get` returns it only while the state is `handoff`, and the next handoff replaces it or clears it when it carries no note). An assistant `lead.handoff` of a lead already in `handoff` with a note changes no state, sends no handoff text and emits `temari.lead.handed_off.v1` with `repeat: true`; any other repeat does nothing.
 ### 3.3 Message status — [conversations](domains/conversations.md)
-An inbound is written `received` (`message.receive`). Every outbound reply is written `queued` (`message.reply`) and emits `temari.message.delivery_requested.v1` for the host on every channel. `message.delivery` moves the row: `queued → sent → delivered → read`, `failed` reachable from every status and terminal (no `sent` or `delivered` from `failed`), any other backward step refused. `message.delivery` on the first `sent` or `delivered` is what moves the lead to `contacted`. `message.log` (api_key|operator) writes a host-logged past message with `logged = true`, `created_at = occurred_at` and status `sent` (outbound) or `received` (inbound); it emits no event and moves no lead, route, opt-out, send window or delivery state, and the assistant ignores logged rows for dedupe, turn budget, follow-up staleness and greeting.
+An inbound is written `received` (`message.receive`). Every outbound reply is written `queued` (`message.reply`) and emits `temari.message.delivery_requested.v1` for the host on every channel. `message.delivery` moves the row: `queued → sent → delivered → read`, `failed` reachable from every status and terminal (no `sent` or `delivered` from `failed`), any other backward step refused. `message.delivery` on the first `sent` or `delivered` is what moves the lead to `contacted`. `message.log` (api_key|operator) writes a host-logged past message with `logged = true`, `created_at = occurred_at` and status `sent` (outbound) or `received` (inbound); it emits no event and moves no lead, route, opt-out, send window or delivery state, and the assistant ignores logged rows for dedupe, turn budget, follow-up staleness and greeting. `message.media_describe` (assistant|api_key|operator) updates the text of one media link on a stored message in place with no event and no run; the row is locked so concurrent describes of different links both survive.
 ### 3.4 Outbox event — [architecture](architecture.md)
 ```mermaid
 stateDiagram-v2
@@ -183,12 +186,14 @@ stateDiagram-v2
 | Session memory holds fragments, never chat text or model output | A fragment is what the next run may read; a lead's words stay in the session | [conversation-remember.ts](../packages/core/src/commands/conversation-remember.ts), [memory.md](domains/memory.md) |
 | Raw inbound is stored before mapping | A mapper bug must never lose the payload | [ingestion.md](domains/ingestion.md) |
 | A paused lane loses nothing — rows wait unclaimed | A vendor outage must not burn attempts or hide work | [outbox.ts](../packages/core/src/outbox.ts), [lanes.ts](../apps/worker/src/lanes.ts), [architecture.md](architecture.md) |
+| [Zone](glossary.md) names and aliases are unique per account after folding, and a zone matches effective property places | One word means one alias or group, and an inherited place must match like an own one | [zone.ts](../packages/core/src/inventory/zone.ts), [properties.md](domains/properties.md) |
+| Location search resolves zone, place, label, then fuzzy, and reports `none` instead of dropping the filter | Unresolved place text must never widen inventory results | [property.ts](../packages/core/src/queries/property.ts), [properties.md](domains/properties.md) |
 | Quarantine is the only row without `account_id` | The account is unknown until the body parses; an operator must still see unparseable leads | [ingestion.md](domains/ingestion.md) |
-| Availability and appointments belong to the Account: one calendar, and visit capacity (1–50, default 1) caps overlapping scheduled appointments | A double-booked calendar breaks the promise made to the lead; agent assignment is host business in appointment metadata | [schema.ts](../packages/core/src/db/schema.ts), [availability-set.ts](../packages/core/src/commands/availability-set.ts), [appointment-book.ts](../packages/core/src/commands/appointment-book.ts), [slots.ts](../packages/core/src/assistant/slots.ts) |
+| Availability and appointments belong to the Account: one calendar, visit capacity (1–50, default 1) caps overlapping scheduled appointments including busy time (one place each), a visit may link one property, and moving a visit reruns the same checks excluding itself | A double-booked calendar breaks the promise made to the lead; blocking time must hold a place, visits must show which property they are for, and a moved visit must not collide with itself | [schema.ts](../packages/core/src/db/schema.ts), [availability-set.ts](../packages/core/src/commands/availability-set.ts), [appointment-book.ts](../packages/core/src/commands/appointment-book.ts), [appointment-update.ts](../packages/core/src/commands/appointment-update.ts), [slots.ts](../packages/core/src/assistant/slots.ts) |
 
 ## 5. Planned (not built)
-- Phase 1 — [Deal](glossary.md): no deal table; [Deal stage](glossary.md): target machine in §3.8, no transition config; [Owner](glossary.md): no owner table or property FK. Lead assignment: no assignee field or command on a lead; Activity on a [Deal](glossary.md): activities are lead-only (`lead_id NOT NULL`); Activity `done`/complete outside appointments: CHECK allows `done`, no command sets it. Activity `call` and `notification` kinds: CHECK allows them, only `appointment` is written.
+- Phase 1 — [Deal](glossary.md): no deal table; [Deal stage](glossary.md): target machine in §3.8, no transition config; [Owner](glossary.md): no owner table or property FK. Lead assignment: no assignee field or command on a lead; Activity on a [Deal](glossary.md): activities have no `deal_id` (only appointments may be account-level busy time with `lead_id` null); Activity `done`/complete outside appointments: CHECK allows `done`, no command sets it. Activity `call` and `notification` kinds: CHECK allows them, only `appointment` is written.
 - Phase 1 — per-account declarative mapping (JSONata): adapters map in code today; MCP server: no surface. No transports ship: the host owns every channel and delivers `temari.message.delivery_requested.v1` itself; `channel` and `meta` are only tags ([Channel](glossary.md)).
-- Next milestone — Canonical [property shape](domains/properties.md), [vocabulary](domains/vocabulary.md) and projects are published in [contracts](../packages/contracts/src/property-shape.ts) and stored through their commands; places, geocoding and place search are planned. Long-term memory across sessions: designed in [memory.md](domains/memory.md), no table and no command.
+- Next milestone — Canonical [property shape](domains/properties.md), [vocabulary](domains/vocabulary.md) and projects are published in [contracts](../packages/contracts/src/property-shape.ts) and stored through their commands; zones and place search are built; geocoding is planned. Long-term memory across sessions: designed in [memory.md](domains/memory.md), no table and no command.
 - Phase 0 — Send rate limits: the 8-replies-per-24h stop is in the worker, not a send policy. Phase not set — `assistant.ask`: no read-only query command; Soft delete on commercial rows: webhook subscriptions have `deleted_at`, inventory rows do not.
 shortcut: diagrams are hand-written; generate them from one transition config per state machine once every machine has one (D5).

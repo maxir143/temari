@@ -1,5 +1,5 @@
 import {
-  MessageChannel, leadMessages, localeForCountry, type MessageAttachment,
+  MessageChannel, leadMessages, localeForCountry, type MediaLink,
 } from '@temari/contracts';
 import { executeQuery, type CommandContext, type Db } from '@temari/core';
 import { z } from 'zod';
@@ -7,37 +7,38 @@ import { z } from 'zod';
 /** Tool output carries a slice of each body, never the whole thread. */
 const BODY_CHARS = 500;
 
-/** Escape lead-supplied attachment text like other lead data in the prompt. */
+/** Escape lead-supplied media text and URLs like other lead data in the prompt. */
 function escapeLeadText(value: string): string {
   return value.replace(/</g, '\\u003c');
 }
 
-/** One text marker per attachment, appended after the message body for the model. */
-export function attachmentMarkers(attachments: readonly MessageAttachment[]): string {
-  return attachments.map((attachment) => {
-    switch (attachment.kind) {
-      case 'image':
-        // shortcut: images reach the model as captions only, send image parts when a model slot declares vision.
-        return `[imagen: ${escapeLeadText(attachment.caption ?? attachment.name ?? 'sin descripción')}]`;
-      case 'audio':
-        return `[audio: ${escapeLeadText(attachment.transcript ?? 'sin transcripción')}]`;
-      case 'video':
-        return `[video: ${escapeLeadText(attachment.caption ?? attachment.name ?? 'sin descripción')}]`;
-      case 'file':
-        return `[archivo: ${escapeLeadText(attachment.name ?? attachment.mime ?? 'sin nombre')}]`;
-    }
+const MEDIA_TYPE_LABEL: Record<MediaLink['type'], string> = {
+  image: 'imagen',
+  video: 'video',
+  audio: 'audio',
+  web_page: 'página web',
+  file: 'archivo',
+};
+
+/** One text marker per media link, appended after the message body for the model. */
+export function mediaLinkMarkers(links: readonly MediaLink[]): string {
+  return links.map((link) => {
+    const label = MEDIA_TYPE_LABEL[link.type];
+    if (link.text !== undefined) return `[${label}: ${escapeLeadText(link.text)}]`;
+    // shortcut: images reach the model as text only, send image parts when a model slot declares vision.
+    return `[${label} sin descripción: ${escapeLeadText(link.url)}]`;
   }).join(' ');
 }
 
-/** Message text as the model reads it: body plus host attachment markers. */
+/** Message text as the model reads it: body plus media link markers. */
 export function renderMessageText(
   body: string,
-  attachments: readonly MessageAttachment[],
+  attachments: readonly MediaLink[],
   maxChars: number,
 ): string {
   const sliced = body.slice(0, maxChars);
   if (attachments.length === 0) return sliced;
-  const markers = attachmentMarkers(attachments);
+  const markers = mediaLinkMarkers(attachments);
   return sliced === '' ? markers : `${sliced} ${markers}`;
 }
 
@@ -104,6 +105,11 @@ async function read(actor: ThreadActor, input: Record<string, unknown>): Promise
     ok: true,
     messages: page.messages.map((message) => ({
       ...message,
+      attachments: message.attachments.map((link) => ({
+        type: link.type,
+        url: link.url,
+        ...(link.text === undefined ? {} : { text: link.text }),
+      })),
       body: `${message.logged && locale && timeZone
         ? loggedMessagePrefix({ createdAt: message.created_at, channel: message.channel }, locale, timeZone)
         : ''}${renderMessageText(message.body, message.attachments, BODY_CHARS)}`,

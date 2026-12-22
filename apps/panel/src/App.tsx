@@ -52,6 +52,9 @@ const ProjectsPage = lazy(() =>
 const ProjectPage = lazy(() =>
   import('./pages/ProjectPage').then((m) => ({ default: m.ProjectPage })),
 );
+const ZonesPage = lazy(() =>
+  import('./pages/ZonesPage').then((m) => ({ default: m.ZonesPage })),
+);
 const VocabularyPage = lazy(() =>
   import('./pages/VocabularyPage').then((m) => ({ default: m.VocabularyPage })),
 );
@@ -97,6 +100,7 @@ export function App() {
         <Route path="/inventario/:propertyId" element={withLoading(<PropertyPage />)} />
         <Route path="/inventario/proyectos" element={withLoading(<ProjectsPage />)} />
         <Route path="/inventario/proyectos/:projectId" element={withLoading(<ProjectPage />)} />
+        <Route path="/inventario/zonas" element={withLoading(<ZonesPage />)} />
         <Route path="/ajustes" element={withLoading(<SettingsPage />)}>
           <Route index element={<Navigate to="/ajustes/conectar" replace />} />
           <Route path="conectar" element={withLoading(<ConnectTab />)} />

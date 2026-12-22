@@ -1,7 +1,7 @@
 import { leadGet } from '@temari/contracts';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import {
-  activities, conversations, leadContacts, leadExternalRefs, leadInquiries, leads,
+  activities, conversations, leadContacts, leadExternalRefs, leadInquiries, leads, properties,
 } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { QueryHandler } from './pipeline.ts';
@@ -103,11 +103,17 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
       status: activities.status,
       startsAt: activities.startsAt,
       endsAt: activities.endsAt,
+      propertyId: activities.propertyId,
+      propertyName: properties.name,
       note: activities.note,
       refSource: activities.refSource,
       refId: activities.refId,
     })
       .from(activities)
+      .leftJoin(properties, and(
+        eq(properties.id, activities.propertyId),
+        eq(properties.accountId, ctx.accountId),
+      ))
       .where(and(
         eq(activities.accountId, ctx.accountId),
         eq(activities.leadId, lead.id),
@@ -134,7 +140,12 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
       ))
       .orderBy(desc(activities.startsAt), desc(activities.id))
       .limit(20),
-    tx.select({ tags: conversations.tags })
+    tx.select({
+      tags: conversations.tags,
+      listening: conversations.listening,
+      handoffNote: conversations.handoffNote,
+      handoffNoteAt: conversations.handoffNoteAt,
+    })
       .from(conversations)
       .where(and(
         eq(conversations.accountId, ctx.accountId),
@@ -152,6 +163,12 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
     stage: lead.stage,
     assistant_state: lead.assistantState,
     opt_out_requested: lead.optOutRequested,
+    listening: lead.assistantState === 'handoff' && session[0]?.listening === true,
+    handoff_note: lead.assistantState === 'handoff'
+      && session[0]?.handoffNote != null
+      && session[0]?.handoffNoteAt != null
+      ? { text: session[0].handoffNote, at: session[0].handoffNoteAt.toISOString() }
+      : null,
     tags: session[0]?.tags ?? [],
     primary_phone: contacts.find((contact) => contact.kind === 'phone' && contact.isPrimary)?.value ?? null,
     primary_email: contacts.find((contact) => contact.kind === 'email' && contact.isPrimary)?.value ?? null,
@@ -187,6 +204,8 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
       status: appointment.status,
       starts_at: appointment.startsAt.toISOString(),
       ends_at: appointment.endsAt?.toISOString() ?? null,
+      property_id: appointment.propertyId ?? null,
+      property_name: appointment.propertyName ?? null,
       note: appointment.note,
       ref_source: appointment.refSource,
       ref_id: appointment.refId,

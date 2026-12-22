@@ -393,9 +393,9 @@ describe('message.receive attachments', () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
     const attachments = [{
-      kind: 'image' as const,
+      type: 'image' as const,
       url: 'https://files.example.com/fachada.jpg',
-      caption: 'Fachada del departamento',
+      text: 'Fachada del departamento',
     }];
 
     const received = await executeCommand(

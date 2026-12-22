@@ -82,6 +82,7 @@ describe('assistant.schedule', () => {
       purpose: 'visit_reminder',
       step: 1,
       activity_id: activityId,
+      starts_at: '2030-01-02T15:00:00.000Z',
       at: AT,
     }, systemContext());
 
@@ -91,6 +92,7 @@ describe('assistant.schedule', () => {
       purpose: 'visit_reminder',
       step: 1,
       activity_id: activityId,
+      starts_at: '2030-01-02T15:00:00.000Z',
     });
   });
 

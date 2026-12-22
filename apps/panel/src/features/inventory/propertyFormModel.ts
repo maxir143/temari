@@ -5,6 +5,7 @@ import {
   SPEC_CATALOG,
 } from '@temari/contracts';
 import { propertyGet, propertyUpsert } from '@temari/contracts';
+import type { MediaType } from '@temari/contracts';
 import { ApiError } from '../../lib/api';
 import { friendlyError } from '../settings/keys';
 import type { InventoryNode, InventoryProperty } from './useInventory';
@@ -32,6 +33,14 @@ export type ChargeForm = {
   operation: string;
 };
 
+/** Fila del editor de medios: el metadata del host se conserva tal cual al guardar. */
+export type MediaForm = {
+  type: MediaType;
+  url: string;
+  text: string;
+  metadata?: Record<string, unknown>;
+};
+
 export type PropertyFormValues = {
   kind: 'terrain' | 'house' | 'building' | 'unit' | 'development';
   parent_id: string;
@@ -43,6 +52,9 @@ export type PropertyFormValues = {
   active: boolean;
   latitude: string;
   longitude: string;
+  state: string;
+  city: string;
+  neighborhood: string;
   address: string;
   address_private: boolean;
   no_delivery: boolean;
@@ -58,6 +70,7 @@ export type PropertyFormValues = {
   charges: ChargeForm[];
   specs: Record<string, string>;
   specCurrency: string;
+  media: MediaForm[];
 };
 
 type InheritedSpec = PropertyGet['specs'][number];
@@ -66,6 +79,8 @@ type InheritedSpec = PropertyGet['specs'][number];
 export type PropertyFormMeta = {
   locationInherited: boolean;
   inheritedLocationText: string | null;
+  placesInherited: boolean;
+  inheritedPlacesText: string | null;
   deliveryInherited: boolean;
   hadOwnDelivery: boolean;
   inheritedSpecs: InheritedSpec[];
@@ -74,6 +89,8 @@ export type PropertyFormMeta = {
 export const CREATE_META: PropertyFormMeta = {
   locationInherited: false,
   inheritedLocationText: null,
+  placesInherited: false,
+  inheritedPlacesText: null,
   deliveryInherited: false,
   hadOwnDelivery: false,
   inheritedSpecs: [],
@@ -126,6 +143,9 @@ export function emptyFormState(): PropertyFormValues {
     active: false,
     latitude: '',
     longitude: '',
+    state: '',
+    city: '',
+    neighborhood: '',
     address: '',
     // Privada por defecto: una calle compartida por error no se puede retractar.
     address_private: true,
@@ -140,6 +160,7 @@ export function emptyFormState(): PropertyFormValues {
     charges: [],
     specs: {},
     specCurrency: '',
+    media: [],
   };
 }
 
@@ -161,6 +182,10 @@ export function stateFromProperty(property: PropertyGet, fallbackCurrency: strin
       ? String(property.location.latitude) : '',
     longitude: !property.location_inherited && property.location.longitude !== null
       ? String(property.location.longitude) : '',
+    // places heredados: los campos propios quedan vacíos para capturar los suyos.
+    state: property.places_inherited ? '' : property.location.state ?? '',
+    city: property.places_inherited ? '' : property.location.city ?? '',
+    neighborhood: property.places_inherited ? '' : property.location.neighborhood ?? '',
     // location heredada: los campos propios quedan vacíos para capturar los suyos.
     address: property.location_inherited ? '' : property.location.address ?? '',
     address_private: property.location.address_private,
@@ -187,6 +212,12 @@ export function stateFromProperty(property: PropertyGet, fallbackCurrency: strin
     })),
     specs: {},
     specCurrency: '',
+    media: property.media.map((link) => ({
+      type: link.type,
+      url: link.url,
+      text: link.text ?? '',
+      ...(link.metadata !== undefined ? { metadata: link.metadata } : {}),
+    })),
   };
   values.charges = property.financials.charges.map((charge) => ({
     kind: charge.kind,
@@ -214,11 +245,20 @@ export function stateFromProperty(property: PropertyGet, fallbackCurrency: strin
       property.location.address,
     ].filter(Boolean).join(' · ') || null
     : null;
+  const inheritedPlacesText = property.places_inherited
+    ? [
+      property.location.state ? `Estado: ${property.location.state}` : null,
+      property.location.city ? `Ciudad: ${property.location.city}` : null,
+      property.location.neighborhood ? `Colonia: ${property.location.neighborhood}` : null,
+    ].filter(Boolean).join(' · ') || null
+    : null;
   return {
     values,
     meta: {
       locationInherited: property.location_inherited,
       inheritedLocationText,
+      placesInherited: property.places_inherited,
+      inheritedPlacesText,
       deliveryInherited: property.delivery !== null && property.delivery.inherited,
       hadOwnDelivery: ownDelivery,
       inheritedSpecs: property.specs.filter((spec) => spec.inherited),
@@ -240,10 +280,16 @@ type DeliveryPatch = PropertyUpsertInput['delivery'];
 function createLocation(values: PropertyFormValues): LocationPatch | undefined {
   const latitude = coordNumber(values.latitude);
   const longitude = coordNumber(values.longitude);
+  const state = values.state.trim();
+  const city = values.city.trim();
+  const neighborhood = values.neighborhood.trim();
   const address = values.address.trim();
-  if (latitude === null && longitude === null && !address) return undefined;
+  if (latitude === null && longitude === null && !state && !city && !neighborhood && !address) return undefined;
   return {
     ...(latitude !== null || longitude !== null ? { latitude: latitude ?? undefined, longitude: longitude ?? undefined } : {}),
+    ...(state ? { state } : {}),
+    ...(city ? { city } : {}),
+    ...(neighborhood ? { neighborhood } : {}),
     ...(address ? { address } : {}),
     address_private: values.address_private,
   } as LocationPatch;
@@ -262,6 +308,12 @@ function locationPatch(values: PropertyFormValues, initial: PropertyFormValues, 
     patch.latitude = latitude ?? null;
     patch.longitude = longitude ?? null;
   }
+  const state = values.state.trim();
+  if (state !== initial.state.trim()) patch.state = state || null;
+  const city = values.city.trim();
+  if (city !== initial.city.trim()) patch.city = city || null;
+  const neighborhood = values.neighborhood.trim();
+  if (neighborhood !== initial.neighborhood.trim()) patch.neighborhood = neighborhood || null;
   const address = values.address.trim();
   if (address !== initial.address.trim()) patch.address = address || null;
   if (values.address_private !== initial.address_private) {
@@ -269,7 +321,10 @@ function locationPatch(values: PropertyFormValues, initial: PropertyFormValues, 
   } else if (meta.locationInherited) {
     // la primera ubicación propia lleva la bandera mostrada aunque coincida con la
     // heredada: core conserva la bandera guardada (podría ser pública) si el parche la omite
-    patch.address_private = values.address_private;
+    const setsOwnLocation = (typeof patch.latitude === 'number' && !Number.isNaN(patch.latitude))
+      || (typeof patch.longitude === 'number' && !Number.isNaN(patch.longitude))
+      || (typeof patch.address === 'string' && patch.address.length > 0);
+    if (setsOwnLocation) patch.address_private = values.address_private;
   }
   return Object.keys(patch).length > 0 ? (patch as LocationPatch) : undefined;
 }
@@ -362,6 +417,22 @@ function deliveryPatch(values: PropertyFormValues, initial: PropertyFormValues, 
   return createDelivery(values);
 }
 
+type MediaInput = NonNullable<PropertyUpsertInput['media']>[number];
+
+function buildMediaRow(row: MediaForm): MediaInput {
+  const text = row.text.trim();
+  return {
+    type: row.type,
+    url: row.url.trim(),
+    ...(text ? { text } : {}),
+    ...(row.metadata !== undefined ? { metadata: row.metadata } : {}),
+  };
+}
+
+function buildMedia(media: MediaForm[]): MediaInput[] {
+  return media.map(buildMediaRow);
+}
+
 export function buildCreateInput(values: PropertyFormValues): PropertyUpsertInput {
   const input: Record<string, unknown> = {
     kind: values.kind,
@@ -375,6 +446,8 @@ export function buildCreateInput(values: PropertyFormValues): PropertyUpsertInpu
   };
   const location = createLocation(values);
   if (location) input.location = location;
+  const media = buildMedia(values.media);
+  if (media.length > 0) input.media = media;
   if (!values.no_delivery) input.delivery = createDelivery(values);
   const financials = financialsSection(values.financials, values.charges);
   if (financials) input.financials = financials;
@@ -406,6 +479,10 @@ export function buildEditInput(
   if (location) input.location = location;
   const delivery = deliveryPatch(values, initial, meta);
   if (delivery !== undefined) input.delivery = delivery; // null limpia la entrega
+  // Medios: la lista completa se reemplaza; se envía solo si cambió ([] la limpia).
+  const media = buildMedia(values.media);
+  const mediaChanged = JSON.stringify(media) !== JSON.stringify(buildMedia(initial.media));
+  if (mediaChanged) input.media = media;
   // Secciones completas: se envían solo si cambiaron; enviar `{operations: []}` o `[]` limpia el conjunto.
   const financials = financialsSection(values.financials, values.charges);
   if (JSON.stringify(financials ?? null)
@@ -487,7 +564,13 @@ const ISSUE_MESSAGES: Record<string, string> = {
   project_id: 'El proyecto no es válido.',
   latitude: 'Captura latitud y longitud juntas, en grados decimales.',
   longitude: 'Captura latitud y longitud juntas, en grados decimales.',
+  state: 'El estado puede tener hasta 120 caracteres.',
+  city: 'La ciudad puede tener hasta 120 caracteres.',
+  neighborhood: 'La colonia puede tener hasta 120 caracteres.',
   address: 'Máximo 500 caracteres.',
+  media: 'Revisa los enlaces: máximo 50, sin URLs repetidas.',
+  url: 'La URL debe ser https y tener hasta 2000 caracteres.',
+  text: 'El texto del enlace no puede pasar de 4000 caracteres.',
   address_private: 'La opción Dirección privada no es válida.',
   stage: 'Elige la etapa de entrega.',
   date: 'La fecha debe tener formato AAAA-MM-DD.',
@@ -497,6 +580,38 @@ const ISSUE_MESSAGES: Record<string, string> = {
   amount: 'Captura el monto como número (0 a 1 000 000 000).',
   period: 'Elige el periodo del cargo.',
 };
+
+/** Primer error de medios del schema de contrato, en español, y la fila que nombra. */
+export function mediaFailureMessage(
+  error: z.ZodError,
+  media: readonly MediaInput[] | undefined,
+): { message: string; row: number | null } | null {
+  const issue = error.issues.find((item) => item.path[0] === 'media');
+  if (!issue) return null;
+  const [, index, field] = issue.path;
+  if (typeof index === 'number') {
+    const number = index + 1;
+    if (field === 'url') return { message: `Enlace ${number}: la URL debe ser https y tener hasta 2000 caracteres.`, row: index };
+    if (field === 'text') return { message: `Enlace ${number}: el texto no puede pasar de 4000 caracteres.`, row: index };
+    if (field === 'type') return { message: `Enlace ${number}: elige el tipo de enlace.`, row: index };
+    if (field === 'metadata') return { message: `Enlace ${number}: los metadatos del enlace no son válidos.`, row: index };
+    return { message: `Revisa el enlace ${number}.`, row: index };
+  }
+  if (issue.code === 'too_big') return { message: 'Máximo 50 enlaces por propiedad.', row: null };
+  if (issue.code === 'custom') {
+    const seen = new Set<string>();
+    let row: number | null = null;
+    for (const [i, link] of (media ?? []).entries()) {
+      if (seen.has(link.url)) {
+        row = i;
+        break;
+      }
+      seen.add(link.url);
+    }
+    return { message: 'No repitas la misma URL en dos enlaces.', row };
+  }
+  return { message: 'Revisa los enlaces: cada uno necesita tipo y URL https; máximo 50.', row: null };
+}
 
 /** Issues del schema zod → mensajes de campo en español. */
 export function issueMessages(error: z.ZodError): Record<string, string> {

@@ -66,7 +66,6 @@ describe('csvSourceMapper', () => {
       values: {
         name: 'Marta',
         contacts: { email: 'marta@example.test' },
-        consent: { marketing: true },
         attributes: { budget: 3 },
       },
     })).toEqual({
@@ -74,7 +73,6 @@ describe('csvSourceMapper', () => {
         name: 'Marta',
         contacts: [{ kind: 'email', value: 'marta@example.test' }],
         source: 'csv',
-        consent: { marketing: true },
       },
     });
   });
@@ -353,6 +351,22 @@ describe('csvSourceMapper', () => {
     }) as { property: { location: Record<string, unknown> } };
 
     expect(mapped.property.location).toEqual({ address: 'Sur 10' });
+  });
+
+  it('maps the three place targets into location', () => {
+    const mapped = csvSourceMapper({
+      row_index: 4,
+      target: 'property',
+      values: {
+        name: 'Casa Roma',
+        kind: 'casa',
+        location: { state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Roma Norte' },
+      },
+    }) as { property: { location: Record<string, unknown> } };
+
+    expect(mapped.property.location).toEqual({
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Roma Norte',
+    });
   });
 
   it('maps explicit address_private words and omits anything else', () => {

@@ -24,12 +24,6 @@ export const leadIngest = {
     ref_source: RefSource.optional(),
     ref_id: RefId.optional(),
     inbound_record_id: z.uuid().optional(),
-    consent: z
-      .object({
-        marketing: z.boolean().optional(),
-        whatsapp: z.boolean().optional(),
-      })
-      .optional(),
     /** Free text from the host rendered to the assistant as data. */
     context: z.string().trim().min(1).max(4000).optional().describe(
       'Free text from the host (listing, price, URL, what the visitor saw), rendered to the assistant as data.',

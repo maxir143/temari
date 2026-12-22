@@ -1,5 +1,6 @@
 import type { QueryName } from '@temari/contracts';
 import { accountMeHandler } from './account-me.ts';
+import { appointmentListHandler } from './appointment-list.ts';
 import { assistantConfigListHandler } from './assistant-config-list.ts';
 import { apikeyListHandler } from './apikey-list.ts';
 import { availabilityListHandler } from './availability-list.ts';
@@ -15,6 +16,7 @@ import { leadListHandler } from './lead-list.ts';
 import { leadMessagesHandler } from './lead-messages.ts';
 import { modelSlotListHandler } from './model-slot.ts';
 import { projectGetHandler, projectListHandler } from './project.ts';
+import { zoneListHandler } from './zone.ts';
 import { propertyBriefHandler } from './property-brief.ts';
 import { propertyGetHandler, propertyListHandler, propertySearchHandler } from './property.ts';
 import { vocabularyGetHandler, vocabularySearchHandler } from './vocabulary.ts';
@@ -42,6 +44,7 @@ export const defaultQueryHandlers = {
   'property.search': propertySearchHandler,
   'project.get': projectGetHandler,
   'project.list': projectListHandler,
+  'zone.list': zoneListHandler,
   'vocabulary.get': vocabularyGetHandler,
   'vocabulary.search': vocabularySearchHandler,
   'knowledge.list': knowledgeListHandler,
@@ -56,6 +59,7 @@ export const defaultQueryHandlers = {
   'event.list': eventListHandler,
   'lead.list': leadListHandler,
   'lead.get': leadGetHandler,
+  'appointment.list': appointmentListHandler,
   'lead.messages': leadMessagesHandler,
   'webhook.list': webhookListHandler,
   'lane.list': laneListHandler,

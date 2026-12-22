@@ -33,6 +33,13 @@ export function tzOffsetMs(t: number, timeZone: string): number {
   return asUtc - t;
 }
 
+/** Instant of a local wall-clock "YYYY-MM-DDTHH:mm" in `timeZone`; the second
+ * pass absorbs DST between the guess and the real offset. */
+export function localInstant(local: string, timeZone: string): Date {
+  const asUtc = Date.parse(`${local}:00Z`);
+  return new Date(asUtc - tzOffsetMs(asUtc - tzOffsetMs(asUtc, timeZone), timeZone));
+}
+
 // Instant (ms) where local wall-clock time `day` 00:00 starts in `timeZone`.
 // Second pass absorbs DST shifts between the guess and the real midnight.
 function dayStartMs(day: string, timeZone: string): number {

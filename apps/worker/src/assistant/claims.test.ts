@@ -78,6 +78,61 @@ describe('unbacked claims (docs/domains/assistant.md)', () => {
     expect(unbackedClaims(text, NOTHING)).toEqual([]);
   });
 
+  it('reschedule claims need the reschedule tool and do not trip the booked claim', () => {
+    for (const text of [
+      'Ya moví tu visita al jueves a las 10:00.',
+      'Listo, reagendé tu cita para el viernes.',
+      'Tu visita quedó reagendada para el lunes.',
+      'Visita reagendada: jueves 17:00.',
+    ]) {
+      expect(unbackedClaims(text, NOTHING)).toEqual(['rescheduled']);
+      expect(unbackedClaims(text, { ...NOTHING, rescheduled: true })).toEqual([]);
+    }
+    expect(unbackedClaims('Tu visita quedó agendada para el jueves.', { ...NOTHING, rescheduled: true }))
+      .toEqual([]);
+  });
+
+  it('cancel claims need the cancel tool', () => {
+    for (const text of [
+      'Ya cancelé tu visita del jueves.',
+      'Tu cita quedó cancelada.',
+      'Visita cancelada: jueves 17:00.',
+    ]) {
+      expect(unbackedClaims(text, NOTHING)).toEqual(['cancelled']);
+      expect(unbackedClaims(text, { ...NOTHING, cancelled: true })).toEqual([]);
+    }
+  });
+
+  it('negations and questions about moving or cancelling claim nothing', () => {
+    for (const text of [
+      'No moví tu visita; sigue el jueves.',
+      'Tu visita no está reagendada.',
+      'No cancelé tu visita.',
+      'Tu cita no está cancelada.',
+      '¿Quieres que reagende tu visita?',
+      '¿Cancelo tu visita del jueves?',
+      'Si quieres cambiar tu visita, dime.',
+    ]) {
+      expect(claimedActions(text)).toEqual([]);
+    }
+    expect(claimedActions('No te preocupes, tu visita está reagendada.')).toEqual(['rescheduled']);
+  });
+
+  it('pronoun negations and conditional offers claim no reschedule or cancel', () => {
+    for (const text of [
+      'No la moví, tu visita sigue el jueves.',
+      'No lo cancelé, tu cita sigue en pie.',
+      'Si quiere que cambie su visita, dígame.',
+      'Si quiere que reagende su visita, dígame.',
+      'Si gusta que cancele su cita, avíseme.',
+    ]) {
+      expect(claimedActions(text)).toEqual([]);
+    }
+    expect(claimedActions('Listo, ya moví tu visita al viernes.')).toEqual(['rescheduled']);
+    expect(claimedActions('No te preocupes, ya cancelé tu visita.')).toEqual(['cancelled']);
+    expect(claimedActions('Si tienes dudas, dime; ya moví tu visita.')).toEqual(['rescheduled']);
+  });
+
   it('plain answers claim nothing', () => {
     expect(claimedActions('El departamento está en venta por $3,500,000 MXN y tiene 3 recámaras.')).toEqual([]);
   });

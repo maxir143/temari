@@ -14,5 +14,14 @@ export const assistantDueV1 = {
     silence_from: z.iso.datetime({ offset: true }).optional(),
     after_message_id: z.uuid().optional(),
     first_contact: z.boolean().optional(),
+    starts_at: z.iso.datetime({ offset: true }).optional(),
+  }).superRefine((value, ctx) => {
+    if (value.purpose === 'visit_reminder' && value.starts_at === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'starts_at is required for a visit_reminder',
+        path: ['starts_at'],
+      });
+    }
   }),
 } as const;

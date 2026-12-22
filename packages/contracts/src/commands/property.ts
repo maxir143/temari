@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { MetadataPatch, RefId, RefSource, withRefPair } from '../common.ts';
+import { MediaLink } from '../message.ts';
 import {
   CanonicalSpecInput,
   PropertyDelivery,
@@ -33,6 +34,8 @@ export const propertyUpsert = {
     // Omitted keeps the stored flag; a new property starts inactive.
     active: z.boolean().optional(),
     location: PropertyLocation.optional(),
+    /** Omitted keeps the stored links; given replaces the whole list; [] clears it. */
+    media: z.array(MediaLink).max(50).optional(),
     delivery: PropertyDelivery.nullable().optional(),
     financials: PropertyFinancials.optional(),
     specs: z.array(CanonicalSpecInput).max(100).optional(),
@@ -43,6 +46,13 @@ export const propertyUpsert = {
           code: 'custom',
           message: `subtype ${value.subtype} is not allowed for kind ${value.kind}`,
           path: ['subtype'],
+        });
+      }
+      if (value.media && new Set(value.media.map((link) => link.url)).size !== value.media.length) {
+        ctx.addIssue({
+          code: 'custom',
+          message: 'media urls must be unique',
+          path: ['media'],
         });
       }
     },

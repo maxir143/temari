@@ -54,6 +54,7 @@ export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
       conversationId: messages.conversationId,
       refSource: messages.refSource,
       refId: messages.refId,
+      category: messages.category,
     })
     .from(messages)
     .where(and(eq(messages.id, parsed.message_id), eq(messages.accountId, accountId)))
@@ -100,6 +101,7 @@ export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
       channel: stored.channel,
       ref_source: refSource,
       ref_id: refId,
+      category: stored.category,
     },
   };
   const events: EmittedEvent[] = [];

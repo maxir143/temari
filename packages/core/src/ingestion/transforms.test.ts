@@ -144,13 +144,13 @@ describe('applyMapping', () => {
   it('parses Spanish booleans case-insensitively', () => {
     const mapping: CsvMapping = {
       fields: [
-        { target: 'consent.marketing', columns: ['M'], mode: 'single', transforms: [{ op: 'parse_bool' }] },
-        { target: 'consent.whatsapp', columns: ['W'], mode: 'single', transforms: [{ op: 'parse_bool' }] },
+        { target: 'location.address_private', columns: ['M'], mode: 'single', transforms: [{ op: 'parse_bool' }] },
+        { target: 'active', columns: ['W'], mode: 'single', transforms: [{ op: 'parse_bool' }] },
       ],
     };
 
-    expect(map({ M: 'Sí', W: 'NO' }, mapping).values)
-      .toEqual({ consent: { marketing: true, whatsapp: false } });
+    expect(map({ M: 'Sí', W: 'NO' }, mapping, 'property').values)
+      .toEqual({ location: { address_private: true }, active: false });
   });
 
   it('applies a constant source to every row, ignoring any columns', () => {

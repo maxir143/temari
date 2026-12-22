@@ -1,5 +1,5 @@
 import {
-  Scope, type AssistantKnobs, type KnowledgeTopic, type MessageAttachment, type MessageChannel,
+  Scope, type AssistantKnobs, type KnowledgeTopic, type MediaLink, type MessageChannel,
   type PlaybookName, type SecretProvider,
 } from '@temari/contracts';
 import type { CommandName } from '@temari/contracts';
@@ -154,7 +154,32 @@ export async function createProject(
   return { projectId: out.project_id, name };
 }
 
-export type PropertyHandle = { propertyId: string; name: string; price: number; projectId: string | null };
+export type ZoneHandle = { zoneId: string; name: string };
+
+export async function createZone(
+  ctx: SeedContext,
+  overrides: {
+    name?: string;
+    aliases?: string[];
+    members?: Array<{ state?: string; city?: string; neighborhood?: string }>;
+    ref_source?: string;
+    ref_id?: string;
+    metadata?: Record<string, unknown>;
+  } = {},
+): Promise<ZoneHandle> {
+  const name = overrides.name ?? `Zona ${ctx.faker.location.city()}`;
+  const out = await run(ctx, 'zone.upsert', {
+    name,
+    ...(overrides.aliases === undefined ? {} : { aliases: overrides.aliases }),
+    members: overrides.members ?? [{ city: ctx.faker.location.city() }],
+    ...refOverrides(overrides),
+  });
+  return { zoneId: out.zone_id, name };
+}
+
+export type PropertyHandle = {
+  propertyId: string; name: string; price: number; projectId: string | null; neighborhood: string;
+};
 
 export async function createProperty(
   ctx: SeedContext,
@@ -162,6 +187,7 @@ export async function createProperty(
     name?: string;
     projectId?: string;
     price?: number;
+    media?: MediaLink[];
     ref_source?: string;
     ref_id?: string;
     metadata?: Record<string, unknown>;
@@ -170,15 +196,23 @@ export async function createProperty(
   const { faker } = ctx;
   const name = overrides.name ?? `Casa ${faker.location.street()}`;
   const price = overrides.price ?? faker.number.int({ min: 800, max: 9000 }) * 1000;
+  const neighborhood = faker.helpers.arrayElement([
+    'Roma Norte', 'La Condesa', 'Polanco', 'Del Valle', 'Coyoacán',
+    'Juárez', 'Santa Fe', 'Nápoles', 'Escandón', 'San Ángel',
+  ]);
   const out = await run(ctx, 'property.upsert', {
     ...refOverrides(overrides),
     kind: 'house',
     subtype: 'detached',
     name,
     description: faker.lorem.sentences(2),
+    ...(overrides.media === undefined ? {} : { media: overrides.media }),
     active: true,
     project_id: overrides.projectId ?? null,
     location: {
+      state: 'Ciudad de México',
+      city: 'Ciudad de México',
+      neighborhood,
       address: faker.location.streetAddress(),
       latitude: faker.location.latitude({ min: 19.2, max: 19.6 }),
       longitude: faker.location.longitude({ min: -99.3, max: -99.0 }),
@@ -192,7 +226,7 @@ export async function createProperty(
       { key: 'built_area', scope: 'unit', value: faker.number.int({ min: 60, max: 400 }) },
     ],
   });
-  return { propertyId: out.property_id, name, price, projectId: overrides.projectId ?? null };
+  return { propertyId: out.property_id, name, price, projectId: overrides.projectId ?? null, neighborhood };
 }
 
 export type LeadHandle = { leadId: string; name: string; phone: string; email: string };
@@ -230,7 +264,7 @@ export async function createConversation(
   lead: LeadHandle,
   options: {
     reply?: boolean;
-    attachments?: MessageAttachment[];
+    attachments?: MediaLink[];
     ref_source?: string;
     ref_id?: string;
   } = {},
@@ -277,7 +311,7 @@ export async function logMessage(
     body?: string;
     occurredAt?: string;
     subject?: string;
-    attachments?: MessageAttachment[];
+    attachments?: MediaLink[];
     ref_source?: string;
     ref_id?: string;
   } = {},
@@ -363,6 +397,7 @@ export async function bookAppointment(
   lead: LeadHandle,
   daysAhead = 3,
   overrides: {
+    property_id?: string | null;
     ref_source?: string;
     ref_id?: string;
     metadata?: Record<string, unknown>;
@@ -377,6 +412,31 @@ export async function bookAppointment(
   const out = await run(ctx, 'appointment.book', {
     lead_id: lead.leadId,
     starts_at: start.toISOString(),
+    ...(overrides.property_id === undefined ? {} : { property_id: overrides.property_id }),
+    ...refOverrides(overrides),
+  });
+  return { activityId: out.activity_id, startsAt: out.starts_at };
+}
+
+/** Blocks account-level busy time with no lead, after the seeded lead visits by default. */
+export async function bookBusyTime(
+  ctx: SeedContext,
+  daysAhead = 5,
+  overrides: {
+    property_id?: string | null;
+    note?: string;
+    ref_source?: string;
+    ref_id?: string;
+    metadata?: Record<string, unknown>;
+  } = {},
+): Promise<{ activityId: string; startsAt: string }> {
+  const start = new Date(Date.now() + daysAhead * 24 * 3_600_000);
+  start.setUTCMinutes(0, 0, 0);
+  const out = await run(ctx, 'appointment.book', {
+    starts_at: start.toISOString(),
+    force: true,
+    ...(overrides.property_id === undefined ? {} : { property_id: overrides.property_id }),
+    ...(overrides.note === undefined ? {} : { note: overrides.note }),
     ...refOverrides(overrides),
   });
   return { activityId: out.activity_id, startsAt: out.starts_at };

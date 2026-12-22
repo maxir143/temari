@@ -178,6 +178,16 @@ describe('property shape', () => {
     expect(parsed.address_private).toBeUndefined();
   });
 
+  it('trims place names and keeps them optional and nullable within 1..120', () => {
+    const parsed = PropertyLocation.parse({ state: '  Jalisco  ', city: null, neighborhood: 'Centro' });
+    expect(parsed).toEqual({ state: 'Jalisco', city: null, neighborhood: 'Centro' });
+    expect(PropertyLocation.parse({}).state).toBeUndefined();
+    expect(PropertyLocation.safeParse({ state: '' }).success).toBe(false);
+    expect(PropertyLocation.safeParse({ city: '   ' }).success).toBe(false);
+    expect(PropertyLocation.safeParse({ neighborhood: 'x'.repeat(121) }).success).toBe(false);
+    expect(PropertyLocation.safeParse({ neighborhood: 'x'.repeat(120) }).success).toBe(true);
+  });
+
   it('keeps omitted address_private undefined', () => {
     expect(PropertyLocation.parse({ address: 'Calle 5 #12' }).address_private).toBeUndefined();
   });

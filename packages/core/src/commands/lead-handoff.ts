@@ -1,5 +1,6 @@
 import { leadHandoff, renderTemplate } from '@temari/contracts';
 import { and, eq } from 'drizzle-orm';
+import { loadOrCreateSession } from '../conversations/conversation.ts';
 import { accounts, assistantConfigs, conversations, leads } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { EmittedEvent, Handler } from '../pipeline.ts';
@@ -29,31 +30,69 @@ export const leadHandoffHandler: Handler = async (tx, input, ctx) => {
   if (lead.assistantState === 'opted_out') {
     throw new CommandError('invalid_input', 'lead opted out');
   }
-  // A repeated handoff changes nothing and emits nothing.
+  const note = parsed.note ?? null;
+  const now = new Date();
+
+  // A repeated handoff changes nothing and emits nothing, except an assistant
+  // listening alert: its note is stored and one repeat event reaches the host.
   if (lead.assistantState === 'handoff') {
-    return { output: { lead_id: lead.id }, events: [] };
+    if (ctx.actor.type !== 'assistant' || note === null) {
+      return { output: { lead_id: lead.id }, events: [] };
+    }
+    const repeated = await loadOrCreateSession(tx, {
+      accountId: ctx.accountId,
+      leadId: lead.id,
+      channel: 'internal',
+    });
+    await tx.update(conversations)
+      .set({ handoffNote: note, handoffNoteAt: now, updatedAt: now })
+      .where(eq(conversations.id, repeated.id));
+    return {
+      output: { lead_id: lead.id },
+      events: [{
+        type: 'temari.lead.handed_off.v1',
+        accountId: ctx.accountId,
+        subject: `lead/${lead.id}`,
+        data: {
+          lead_id: lead.id,
+          ref_source: lead.refSource,
+          ref_id: lead.refId,
+          reason: parsed.reason,
+          note,
+          repeat: true,
+          tags: repeated.tags,
+        },
+      }],
+    };
   }
 
+  const session = await loadOrCreateSession(tx, {
+    accountId: ctx.accountId,
+    leadId: lead.id,
+    channel: 'internal',
+  });
   const events: EmittedEvent[] = [];
-  // Pinned knobs decide the optional fixed handoff text; no conversation or null
-  // pin runs the built-in defaults (`off`).
-  const [pinned] = await tx
-    .select({
-      configId: conversations.assistantConfigId,
-      tags: conversations.tags,
-      mode: assistantConfigs.handoffMessageMode,
-      message: assistantConfigs.handoffMessage,
-      agentName: assistantConfigs.agentName,
-    })
-    .from(conversations)
-    .leftJoin(assistantConfigs, eq(conversations.assistantConfigId, assistantConfigs.id))
-    .where(and(
-      eq(conversations.accountId, ctx.accountId),
-      eq(conversations.leadId, lead.id),
-    ))
-    .limit(1);
-  const mode = pinned?.configId ? pinned.mode : 'off';
-  const handoffMessage = pinned?.configId ? pinned.message : null;
+  // Pinned knobs decide the optional fixed handoff text and listening after
+  // handoff; no conversation or null pin runs the built-in defaults.
+  const [pinned] = session.assistantConfigId === null
+    ? []
+    : await tx
+        .select({
+          mode: assistantConfigs.handoffMessageMode,
+          message: assistantConfigs.handoffMessage,
+          agentName: assistantConfigs.agentName,
+          afterHandoff: assistantConfigs.afterHandoff,
+        })
+        .from(assistantConfigs)
+        .where(and(
+          eq(assistantConfigs.id, session.assistantConfigId),
+          eq(assistantConfigs.accountId, ctx.accountId),
+        ))
+        .limit(1);
+  const mode = pinned?.mode ?? 'off';
+  const handoffMessage = pinned?.message ?? null;
+  const afterHandoff = pinned?.afterHandoff ?? 'listen';
+
   if (
     ctx.actor.type === 'assistant'
     && handoffMessage !== null
@@ -74,7 +113,10 @@ export const leadHandoffHandler: Handler = async (tx, input, ctx) => {
         'account.name': account?.name ?? '',
         ...(lead.name === null ? {} : { 'lead.name': lead.name }),
       });
-      const sent = await messageReplyHandler(tx, { lead_id: lead.id, body }, ctx);
+      const sent = await messageReplyHandler(tx, { lead_id: lead.id, body }, {
+        ...ctx,
+        automation: { category: 'handoff' },
+      });
       events.push(...sent.events);
     } catch (error) {
       if (!(error instanceof CommandError)) throw error;
@@ -82,8 +124,16 @@ export const leadHandoffHandler: Handler = async (tx, input, ctx) => {
   }
 
   await tx.update(leads)
-    .set({ assistantState: 'handoff', updatedAt: new Date() })
+    .set({ assistantState: 'handoff', updatedAt: now })
     .where(eq(leads.id, lead.id));
+  await tx.update(conversations)
+    .set({
+      listening: afterHandoff === 'listen',
+      handoffNote: note,
+      handoffNoteAt: note === null ? null : now,
+      updatedAt: now,
+    })
+    .where(eq(conversations.id, session.id));
 
   events.push({
     type: 'temari.lead.handed_off.v1',
@@ -94,7 +144,9 @@ export const leadHandoffHandler: Handler = async (tx, input, ctx) => {
       ref_source: lead.refSource,
       ref_id: lead.refId,
       reason: parsed.reason,
-      tags: pinned?.tags ?? [],
+      note,
+      repeat: false,
+      tags: session.tags,
     },
   });
 

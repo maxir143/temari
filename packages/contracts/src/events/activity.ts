@@ -7,9 +7,27 @@ export const appointmentBookedV1 = {
   group: 'Citas',
   data: z.object({
     activity_id: z.uuid(),
-    lead_id: z.uuid(),
+    lead_id: z.uuid().nullable(),
+    property_id: z.uuid().nullable(),
     starts_at: z.iso.datetime({ offset: true }),
     ends_at: z.iso.datetime({ offset: true }),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
+  }),
+} as const;
+
+
+export const appointmentUpdatedV1 = {
+  type: 'temari.appointment.updated.v1',
+  label: 'Cita actualizada',
+  group: 'Citas',
+  data: z.object({
+    activity_id: z.uuid(),
+    lead_id: z.uuid().nullable(),
+    property_id: z.uuid().nullable(),
+    starts_at: z.iso.datetime({ offset: true }),
+    ends_at: z.iso.datetime({ offset: true }),
+    previous_starts_at: z.iso.datetime({ offset: true }),
     ref_source: z.string().nullable(),
     ref_id: z.string().nullable(),
   }),
@@ -21,7 +39,8 @@ export const appointmentCancelledV1 = {
   group: 'Citas',
   data: z.object({
     activity_id: z.uuid(),
-    lead_id: z.uuid(),
+    lead_id: z.uuid().nullable(),
+    property_id: z.uuid().nullable(),
     ref_source: z.string().nullable(),
     ref_id: z.string().nullable(),
   }),
@@ -34,6 +53,7 @@ export const appointmentCompletedV1 = {
   data: z.object({
     activity_id: z.uuid(),
     lead_id: z.uuid(),
+    property_id: z.uuid().nullable(),
     outcome: VisitOutcome,
     ref_source: z.string().nullable(),
     ref_id: z.string().nullable(),

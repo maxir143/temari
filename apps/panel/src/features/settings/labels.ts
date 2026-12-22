@@ -3,6 +3,7 @@ import {
   OFFERS_MODES,
   PACE_PRESETS,
   SCHEDULING_PRESETS,
+  type AfterHandoff,
   type AssistantGoal,
   type AssistantTone,
   type FollowUpPreset,
@@ -91,6 +92,11 @@ export const openerLabels: Record<Opener, string> = {
 export const offerScopeLabels: Record<OfferScope, string> = {
   inventory: 'Ofrecer otros inmuebles del inventario',
   listing: 'Solo el inmueble del contexto',
+};
+
+export const afterHandoffLabels: Record<AfterHandoff, string> = {
+  listen: 'Seguir escuchando en silencio',
+  off: 'Dejar de escuchar al derivar',
 };
 
 export const pacePresetLabels: Record<PacePreset, string> = {

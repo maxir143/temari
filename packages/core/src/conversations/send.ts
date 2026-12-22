@@ -1,4 +1,4 @@
-import type { Actor, MessageAttachment, MessageChannel, MessageMeta } from '@temari/contracts';
+import type { Actor, MediaLink, MessageCategory, MessageChannel, MessageMeta } from '@temari/contracts';
 import { and, eq } from 'drizzle-orm';
 import { leads, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
@@ -49,6 +49,10 @@ export function closedWindowEvent(input: {
   leadId: string;
   replyUntil: Date;
   body: string;
+  attachments: MediaLink[];
+  channel: MessageChannel;
+  category: MessageCategory | null;
+  activityId: string | null;
 }): EmittedEvent {
   return {
     type: 'temari.message.withheld.v1',
@@ -59,6 +63,10 @@ export function closedWindowEvent(input: {
       reason: 'window_closed',
       reply_until: input.replyUntil.toISOString(),
       body: input.body,
+      attachments: input.attachments,
+      channel: input.channel,
+      category: input.category,
+      activity_id: input.activityId,
       ref_source: null,
       ref_id: null,
     },
@@ -74,11 +82,13 @@ export async function queueOutbound(
     conversationId: string;
     channel: MessageChannel;
     body: string;
-    attachments?: MessageAttachment[];
+    attachments?: MediaLink[];
     meta: MessageMeta;
     actor: Actor;
     address: string | null;
     transportRef: string | null;
+    category: MessageCategory | null;
+    activityId: string | null;
   },
 ): Promise<{ output: { message_id: string; conversation_id: string }; events: EmittedEvent[] }> {
   const messageId = newId();
@@ -93,6 +103,7 @@ export async function queueOutbound(
     body: input.body,
     attachments,
     status: 'queued',
+    category: input.category,
     meta: input.meta,
     sentBy: input.actor,
     createdAt: now,
@@ -116,6 +127,8 @@ export async function queueOutbound(
         transport_ref: input.transportRef,
         ...(input.meta.subject === undefined ? {} : { subject: input.meta.subject }),
         attachments,
+        category: input.category,
+        activity_id: input.activityId,
       },
     }],
   };

@@ -518,6 +518,29 @@ describe('api app', () => {
     });
   });
 
+  it('returns a specific reason when a zone name is already taken', async () => {
+    const key = (await createTestAccount(db)).apiKey;
+    const headers = { ...json, Authorization: `Bearer ${key}` };
+    const upsert = (name: string) => app.request('/v1/commands/zone.upsert', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        name,
+        members: [{ city: 'Ciudad de México' }],
+      }),
+    });
+
+    expect((await upsert('Zona Centro')).status).toBe(200);
+    const refused = await upsert('Zona Centro');
+
+    expect(refused.status).toBe(400);
+    expect(await refused.json()).toEqual({
+      error: 'invalid_input',
+      reason: 'zone_name_taken',
+      issues: [],
+    });
+  });
+
   it('returns 400 with a fixed issue for malformed or empty JSON bodies', async () => {
     for (const body of ['{"email":', '']) {
       const res = await app.request('/v1/commands/account.create', {

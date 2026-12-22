@@ -55,10 +55,11 @@ export const leadQualify = {
 
 export const leadHandoff = {
   name: 'lead.handoff',
-  description: 'Call when a human must take over a lead conversation, for example on price negotiation. Sets assistant state to handoff; a repeated handoff emits no event.',
+  description: 'Call when a human must take over a lead conversation, for example on price negotiation or a clear complaint. Sets assistant state to handoff; a repeated assistant handoff with a note emits a repeat event and stores the note.',
   input: z.object({
     lead_id: z.uuid(),
     reason: z.string().trim().min(1).max(500),
+    note: z.string().trim().min(1).max(1000).optional(),
   }),
   output: z.object({ lead_id: z.uuid() }),
 } as const;
@@ -78,7 +79,17 @@ export const assistantSchedule = {
     after_message_id: z.uuid().optional(),
     /** Per-lead first-contact override carried through quiet-hours deferral. */
     first_contact: z.boolean().optional(),
+    /** The visit's starts_at for purpose visit_reminder; carried through deferral. */
+    starts_at: z.iso.datetime({ offset: true }).optional(),
     at: z.iso.datetime({ offset: true }),
+  }).superRefine((value, ctx) => {
+    if (value.purpose === 'visit_reminder' && value.starts_at === undefined) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'starts_at is required for a visit_reminder',
+        path: ['starts_at'],
+      });
+    }
   }),
   output: z.object({ scheduled_at: z.iso.datetime({ offset: true }) }),
 } as const;

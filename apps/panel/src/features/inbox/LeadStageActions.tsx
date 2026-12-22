@@ -96,7 +96,9 @@ export function LeadStageActions({ lead, hasUpcoming }: { lead: Lead; hasUpcomin
   return (
     <>
       <div className="flex flex-wrap items-center justify-end gap-2">
-        {!hasUpcoming && <BookVisitDialog leadId={lead.id} />}
+        {!hasUpcoming && (
+          <BookVisitDialog leadId={lead.id} anchorPropertyId={lead.anchor_property_id} />
+        )}
         <Button
           variant="outline"
           size="sm"

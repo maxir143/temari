@@ -61,6 +61,17 @@ describe('seed scenarios', () => {
     expect(knowledge.notes).toHaveLength(6);
     expect(knowledge.notes.filter((note) => note.topic === 'complaint')).toHaveLength(1);
     expect(knowledge.notes.filter((note) => note.topic === 'legal')).toHaveLength(1);
+
+    const appointments = await executeQuery(db, 'appointment.list', {}, ctx) as {
+      items: Array<{ lead_id: string | null; property_id: string | null }>;
+    };
+    expect(appointments.items).toHaveLength(3);
+    const leadVisits = appointments.items.filter((item) => item.lead_id !== null);
+    expect(leadVisits).toHaveLength(2);
+    expect(leadVisits.every((item) => item.property_id !== null)).toBe(true);
+    const busyTime = appointments.items.filter((item) => item.lead_id === null);
+    expect(busyTime).toHaveLength(1);
+    expect(busyTime[0]?.property_id).toBeNull();
   });
 
   it('es-empty leaves the account empty', async () => {

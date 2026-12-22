@@ -2,11 +2,12 @@ import {
   accountCreate, accountFirstContactSet, accountLeadRefPolicySet, accountVisitCapacitySet,
 } from './commands/account.ts';
 import {
-  appointmentBook, appointmentCancel, appointmentOutcome, availabilitySet, callLog,
+  appointmentBook, appointmentCancel, appointmentOutcome, appointmentUpdate, availabilitySet, callLog,
 } from './commands/activity.ts';
 import { modelSlotClear, modelSlotSet } from './commands/model-slot.ts';
 import { propertyUpsert } from './commands/property.ts';
 import { projectUpsert } from './commands/project.ts';
+import { zoneDelete, zoneUpsert } from './commands/zone.ts';
 import { vocabularyReset, vocabularySet } from './commands/vocabulary.ts';
 import { knowledgeDelete, knowledgeUpsert } from './commands/knowledge.ts';
 import { mcpServerCreate, mcpServerDelete, mcpServerUpdate } from './commands/mcp-server.ts';
@@ -31,9 +32,9 @@ import {
   conversationAssistantRepin,
 } from './commands/assistant-config.ts';
 import { laneResume } from './commands/lane.ts';
-import { messageDelivery, messageLog, messageReceive, messageReply, messageSendEmail } from './commands/message.ts';
+import { messageDelivery, messageLog, messageMediaDescribe, messageReceive, messageReply, messageSendEmail } from './commands/message.ts';
 import {
-  conversationEnsure, conversationRemember, conversationTag, conversationUntag,
+  conversationEnsure, conversationListenSet, conversationRemember, conversationTag, conversationUntag,
 } from './commands/conversation.ts';
 import { apikeyIssue, apikeyRevoke } from './commands/apikey.ts';
 import { connectionCreate, connectionDisable } from './commands/connection.ts';
@@ -50,6 +51,7 @@ import { apikeyList } from './queries/apikey-list.ts';
 import { modelSlotList } from './queries/model-slot.ts';
 import { propertyBrief, propertyGet, propertyList, propertySearch } from './queries/property.ts';
 import { projectGet, projectList } from './queries/project.ts';
+import { zoneList } from './queries/zone.ts';
 import { vocabularyGet, vocabularySearch } from './queries/vocabulary.ts';
 import { knowledgeList, knowledgeSearch } from './queries/knowledge.ts';
 import { csvMappingList } from './queries/csv-mapping.ts';
@@ -61,6 +63,7 @@ import { connectionList } from './queries/connection.ts';
 import { laneList } from './queries/lane-list.ts';
 import { eventList } from './queries/event-list.ts';
 import { leadGet } from './queries/lead-get.ts';
+import { appointmentList } from './queries/activity.ts';
 import { leadList } from './queries/lead-list.ts';
 import { leadMessages } from './queries/lead-messages.ts';
 import { webhookList } from './queries/webhook-list.ts';
@@ -68,7 +71,7 @@ import { usageSummary } from './queries/usage.ts';
 import { referenceGet } from './queries/reference.ts';
 import { accountCreatedV1 } from './events/account.ts';
 import {
-  appointmentBookedV1, appointmentCancelledV1, appointmentCompletedV1,
+  appointmentBookedV1, appointmentCancelledV1, appointmentCompletedV1, appointmentUpdatedV1,
 } from './events/activity.ts';
 import { assistantDueV1 } from './events/assistant.ts';
 import { laneClosedV1, laneOpenedV1 } from './events/lane.ts';
@@ -109,6 +112,8 @@ export const commands = {
   [modelSlotClear.name]: modelSlotClear,
   [propertyUpsert.name]: propertyUpsert,
   [projectUpsert.name]: projectUpsert,
+  [zoneUpsert.name]: zoneUpsert,
+  [zoneDelete.name]: zoneDelete,
   [vocabularySet.name]: vocabularySet,
   [vocabularyReset.name]: vocabularyReset,
   [knowledgeUpsert.name]: knowledgeUpsert,
@@ -121,6 +126,7 @@ export const commands = {
   [callLog.name]: callLog,
   [appointmentBook.name]: appointmentBook,
   [appointmentCancel.name]: appointmentCancel,
+  [appointmentUpdate.name]: appointmentUpdate,
   [appointmentOutcome.name]: appointmentOutcome,
   [apikeyIssue.name]: apikeyIssue,
   [apikeyRevoke.name]: apikeyRevoke,
@@ -144,6 +150,7 @@ export const commands = {
   [leadQualify.name]: leadQualify,
   [messageReceive.name]: messageReceive,
   [messageLog.name]: messageLog,
+  [messageMediaDescribe.name]: messageMediaDescribe,
   [messageReply.name]: messageReply,
   [messageSendEmail.name]: messageSendEmail,
   [messageDelivery.name]: messageDelivery,
@@ -151,6 +158,7 @@ export const commands = {
   [conversationRemember.name]: conversationRemember,
   [conversationTag.name]: conversationTag,
   [conversationUntag.name]: conversationUntag,
+  [conversationListenSet.name]: conversationListenSet,
   [leadAssistantClaim.name]: leadAssistantClaim,
   [leadAssistantRelease.name]: leadAssistantRelease,
   [assistantSchedule.name]: assistantSchedule,
@@ -185,6 +193,7 @@ export const queries = {
   [propertySearch.name]: propertySearch,
   [projectGet.name]: projectGet,
   [projectList.name]: projectList,
+  [zoneList.name]: zoneList,
   [vocabularyGet.name]: vocabularyGet,
   [vocabularySearch.name]: vocabularySearch,
   [knowledgeList.name]: knowledgeList,
@@ -194,6 +203,7 @@ export const queries = {
   [eventList.name]: eventList,
   [leadList.name]: leadList,
   [leadGet.name]: leadGet,
+  [appointmentList.name]: appointmentList,
   [leadMessages.name]: leadMessages,
   [webhookList.name]: webhookList,
   [mcpServerList.name]: mcpServerList,
@@ -211,6 +221,7 @@ export const events = {
   [accountCreatedV1.type]: accountCreatedV1,
   [appointmentBookedV1.type]: appointmentBookedV1,
   [appointmentCancelledV1.type]: appointmentCancelledV1,
+  [appointmentUpdatedV1.type]: appointmentUpdatedV1,
   [appointmentCompletedV1.type]: appointmentCompletedV1,
   [assistantDueV1.type]: assistantDueV1,
   [leadIngestedV1.type]: leadIngestedV1,

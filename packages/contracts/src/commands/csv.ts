@@ -246,8 +246,6 @@ export const CSV_TARGET_FIELDS: Record<CsvTarget, CsvTargetField[]> = {
     { path: 'ref_id', label: 'ID externo', type: 'string' },
     { path: 'contacts.phone', label: 'Teléfono', type: 'string' },
     { path: 'contacts.email', label: 'Correo', type: 'string' },
-    { path: 'consent.marketing', label: 'Consentimiento marketing', type: 'boolean' },
-    { path: 'consent.whatsapp', label: 'Consentimiento WhatsApp', type: 'boolean' },
   ],
   property: [
     { path: 'ref_id', label: 'ID externo', type: 'string' },
@@ -261,6 +259,9 @@ export const CSV_TARGET_FIELDS: Record<CsvTarget, CsvTargetField[]> = {
     { path: 'location.longitude', label: 'Longitud', type: 'number' },
     { path: 'location.address', label: 'Dirección', type: 'string' },
     { path: 'location.address_private', label: 'Dirección privada', type: 'boolean' },
+    { path: 'location.state', label: 'Estado', type: 'string' },
+    { path: 'location.city', label: 'Ciudad', type: 'string' },
+    { path: 'location.neighborhood', label: 'Colonia o barrio', type: 'string' },
     { path: 'financials.sale.price', label: 'Precio venta', type: 'number' },
     { path: 'financials.sale.currency', label: 'Moneda venta', type: 'string' },
     { path: 'financials.rental.price', label: 'Precio renta', type: 'number' },

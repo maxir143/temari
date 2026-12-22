@@ -1,7 +1,7 @@
 import { newId, type CommandContext, type Db } from '@temari/core';
 import { createTestDb, schema } from '@temari/core/testing';
 import { describe, expect, it } from 'vitest';
-import { listMessages, searchMessages, type ThreadActor } from './thread.ts';
+import { listMessages, mediaLinkMarkers, searchMessages, type ThreadActor } from './thread.ts';
 
 const ACCOUNT = '018f0000-0000-7000-8000-00000000000a';
 const OTHER_ACCOUNT = '018f0000-0000-7000-8000-00000000000b';
@@ -28,12 +28,10 @@ async function addMessage(
   message: {
     channel: string; body: string; createdAt: Date;
     attachments?: Array<{
-      kind: 'image' | 'audio' | 'video' | 'file';
+      type: 'image' | 'audio' | 'video' | 'web_page' | 'file';
       url: string;
-      mime?: string;
-      name?: string;
-      caption?: string;
-      transcript?: string;
+      text?: string;
+      metadata?: Record<string, unknown>;
     }>;
     direction?: 'inbound' | 'outbound'; status?: string; logged?: boolean;
   },
@@ -101,15 +99,15 @@ describe('assistant message tools', () => {
     expect(bodies(await searchMessages(cut, { term: 'polanco' }))).toEqual(['nuevo Polanco']);
   });
 
-  it('appends attachment markers to bodies in list and search output', async () => {
+  it('appends media markers to bodies in list and search output', async () => {
     const seeded = await seed();
     await addMessage(seeded, {
       channel: 'whatsapp',
       body: 'Mira la foto',
       attachments: [{
-        kind: 'image',
+        type: 'image',
         url: 'https://files.example.com/fachada.jpg',
-        caption: 'Sala <principal>',
+        text: 'Sala <principal>',
       }],
       createdAt: new Date('2026-01-01T10:00:00Z'),
     });
@@ -120,22 +118,62 @@ describe('assistant message tools', () => {
       .toBe('Mira la foto [imagen: Sala \\u003cprincipal>]');
   });
 
-  it('falls back to names, mime types and placeholders in attachment markers', async () => {
+  it('renders web pages and no-text media markers from type, text and url', async () => {
     const seeded = await seed();
     await addMessage(seeded, {
       channel: 'whatsapp',
       body: '',
       attachments: [
-        { kind: 'image', url: 'https://files.example.com/a.jpg', name: 'foto.jpg' },
-        { kind: 'audio', url: 'https://files.example.com/a.ogg' },
-        { kind: 'video', url: 'https://files.example.com/a.mp4' },
-        { kind: 'file', url: 'https://files.example.com/a.bin', mime: 'application/pdf' },
+        { type: 'image', url: 'https://files.example.com/a.jpg' },
+        { type: 'video', url: 'https://files.example.com/a.mp4' },
+        { type: 'audio', url: 'https://files.example.com/a.ogg' },
+        { type: 'web_page', url: 'https://files.example.com/ficha', text: 'Ficha del departamento' },
+        { type: 'file', url: 'https://files.example.com/a.pdf' },
       ],
       createdAt: new Date('2026-01-01T10:00:00Z'),
     });
 
-    expect((await listMessages(actor(seeded), {})).messages[0]?.body)
-      .toBe('[imagen: foto.jpg] [audio: sin transcripción] [video: sin descripción] [archivo: application/pdf]');
+    expect((await listMessages(actor(seeded), {})).messages[0]?.body).toBe(
+      '[imagen sin descripción: https://files.example.com/a.jpg]'
+      + ' [video sin descripción: https://files.example.com/a.mp4]'
+      + ' [audio sin descripción: https://files.example.com/a.ogg]'
+      + ' [página web: Ficha del departamento]'
+      + ' [archivo sin descripción: https://files.example.com/a.pdf]',
+    );
+    expect(mediaLinkMarkers([{
+      type: 'web_page',
+      url: 'https://files.example.com/a?x=<1>',
+    }])).toBe('[página web sin descripción: https://files.example.com/a?x=\\u003c1>]');
+  });
+
+  it('never returns media metadata in list or search output', async () => {
+    const seeded = await seed();
+    await addMessage(seeded, {
+      channel: 'whatsapp',
+      body: 'Fachada',
+      attachments: [{
+        type: 'image',
+        url: 'https://files.example.com/fachada.jpg',
+        text: 'Fachada',
+        metadata: { secret_host_tag: 'no-debe-salir' },
+      }],
+      createdAt: new Date('2026-01-01T10:00:00Z'),
+    });
+
+    const listed = await listMessages(actor(seeded), {});
+    const searched = await searchMessages(actor(seeded), { term: 'Fachada' });
+    expect(listed.messages[0]?.attachments).toEqual([{
+      type: 'image',
+      url: 'https://files.example.com/fachada.jpg',
+      text: 'Fachada',
+    }]);
+    expect(searched.messages[0]?.attachments).toEqual([{
+      type: 'image',
+      url: 'https://files.example.com/fachada.jpg',
+      text: 'Fachada',
+    }]);
+    expect(JSON.stringify(listed)).not.toContain('no-debe-salir');
+    expect(JSON.stringify(searched)).not.toContain('no-debe-salir');
   });
 
   it('marks logged messages in list and search output', async () => {

@@ -51,6 +51,27 @@ logs. Rotate by creating a new subscription and deleting the old one.
 
 ## Delivery behavior
 
+- Appointment events (`booked`, `updated`, `cancelled`, `completed`) carry nullable
+  `property_id`; `booked`, `updated` and `cancelled` also allow `lead_id` null for
+  busy time, while `completed` keeps a non-null `lead_id` because busy time has no
+  outcome. `updated` carries `starts_at`, `ends_at` and `previous_starts_at` (equal
+  to `starts_at` when the time did not move).
+
+- Message events carry `attachments`: up to 10 media links, each
+  `{ type: image|video|audio|web_page|file, url (https), text?, metadata? }`; Temari
+  stores and forwards the URL only and never fetches it, and `metadata` is host-owned.
+  `withheld` carries the same `body` and `attachments` (empty when none) the host may
+  deliver itself.
+- Lead handed-off events (`temari.lead.handed_off.v1`) carry nullable `note`
+  (trimmed 1–1000) and boolean `repeat`; `repeat: true` means an assistant repeat
+  or listening alert on a lead already in handoff, with no handoff message sent.
+  Any other repeat emits nothing.
+- Message events carry a nullable `category` (`first_contact | reply | follow_up |
+  visit_reminder | rebook | handoff | email`, null for a human send, inbound or logged
+  message). `delivery_requested` and `withheld` also carry `activity_id` (set for a
+  visit reminder or rebook) and `withheld` carries the channel it would have used. A
+  host picks its template from `category` and may drop reminder categories it does
+  not send.
 - The worker signs and posts each delivery independently. A failing endpoint
   does not delay the other subscriptions; the outbox retries with capped
   exponential backoff (about 9 hours, up to about 11 hours with jitter) on

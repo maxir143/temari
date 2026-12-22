@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { Metadata, OperationType, RefSource, SpecScope } from '../common.ts';
+import { MediaLink, MediaLinkBrief } from '../message.ts';
 import {
   CHARGE_KINDS,
   CHARGE_PERIODS,
@@ -37,6 +38,11 @@ export const PropertyCard = z.object({
   use: PropertyUse.nullable(),
   use_label: z.string().nullable(),
   address: z.string().nullable(),
+  place: z.object({
+    state: z.string().nullable(),
+    city: z.string().nullable(),
+    neighborhood: z.string().nullable(),
+  }),
   delivery_stage: z.enum(DELIVERY_STAGES).nullable(),
   delivery_stage_label: z.string().nullable(),
   operations: z.array(z.object({
@@ -57,9 +63,10 @@ export const PropertyCard = z.object({
     lot_area: z.number().nullable(),
   }),
   rollup: Rollup.nullable(),
+  media_count: z.int().min(0),
 });
 
-/** Read shape of a stored property row. Place names are absent: they derive from coordinates at read. */
+/** Read shape of a stored property row. Place names come from the host; property.list returns the stored ones. */
 export const PropertyFields = z.object({
   id: z.uuid(),
   parent_id: z.uuid().nullable(),
@@ -75,6 +82,9 @@ export const PropertyFields = z.object({
   location: z.object({
     latitude: z.number().nullable(),
     longitude: z.number().nullable(),
+    state: z.string().nullable(),
+    city: z.string().nullable(),
+    neighborhood: z.string().nullable(),
     address: z.string().nullable(),
     address_private: z.boolean(),
   }),
@@ -91,8 +101,10 @@ export const propertyGet = {
   }),
   output: PropertyFields.extend({
     metadata: Metadata.optional(),
+    media: z.array(MediaLink).max(50),
     rollup: Rollup.nullable(),
     location_inherited: z.boolean(),
+    places_inherited: z.boolean(),
     delivery: z.object({
       stage: z.enum(DELIVERY_STAGES),
       date: z.string().nullable(),
@@ -147,6 +159,11 @@ export const propertyBrief = {
     use_label: z.string().nullable(),
     description: z.string().nullable(),
     address: z.string().nullable(),
+    place: z.object({
+      state: z.string().nullable(),
+      city: z.string().nullable(),
+      neighborhood: z.string().nullable(),
+    }),
     delivery: z.object({
       stage: z.enum(DELIVERY_STAGES),
       stage_label: z.string(),
@@ -186,13 +203,23 @@ export const propertyBrief = {
       unit: z.string().nullable(),
       inherited: z.boolean(),
     })),
+    media: z.array(MediaLinkBrief).max(10),
     rollup: Rollup.nullable(),
   }),
 } as const;
 
+/** How one `locations` text resolved: exact zone/place/label, fuzzy match, or none with suggestions. */
+export const LocationMatch = z.object({
+  text: z.string(),
+  matched: z.enum(['zone', 'state', 'city', 'neighborhood', 'none']),
+  names: z.array(z.string()),
+  suggestions: z.array(z.string()).max(3),
+});
+export type LocationMatch = z.infer<typeof LocationMatch>;
+
 export const propertySearch = {
   name: 'property.search',
-  description: 'Call to find active inventory to show a buyer. Returns at most ten labeled property cards; a container can match offer filters through its active children and private addresses are hidden.',
+  description: 'Call to find active inventory to show a buyer. `locations` resolves zone names, aliases, place names or labels with OR and reports what matched; private addresses stay hidden.',
   input: z.object({
     operation: OperationType.optional(),
     rental_period: z.enum(RENTAL_PERIODS).optional(),
@@ -204,12 +231,16 @@ export const propertySearch = {
     price_max: z.number().min(0).optional(),
     currency: z.string().length(3).transform((currency) => currency.toUpperCase()).optional(),
     project_id: z.uuid().optional(),
+    locations: z.array(z.string().trim().min(1).max(120)).min(1).max(5).optional(),
     limit: z.int().min(1).max(10).default(5),
   }).refine(
     (value) => value.price_min === undefined || value.price_max === undefined || value.price_min <= value.price_max,
     { message: 'price_min must be <= price_max', path: ['price_min'] },
   ),
-  output: z.object({ items: z.array(PropertyCard) }),
+  output: z.object({
+    items: z.array(PropertyCard),
+    locations: z.array(LocationMatch).optional(),
+  }),
 } as const;
 
 export const propertyList = {

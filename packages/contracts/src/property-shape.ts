@@ -179,15 +179,19 @@ export const CanonicalSpecInput = z.object({
 export type CanonicalSpecInput = z.output<typeof CanonicalSpecInput>;
 
 /**
- * Coordinates are the canonical location: place names (country, state, municipality,
- * neighborhood, postal code) derive from them through the places database at read.
- * The address is one free text (tower, floor and interior go inside it) and is
- * private by default: a private address never reaches the assistant. A null
- * address clears the stored one; an omitted key keeps it.
+ * Coordinates are the search key and never reach the assistant. The host sends
+ * the place names (state, city, neighborhood); they are one group that inherits
+ * together from the parent when the property has none. The address is one free
+ * text (tower, floor and interior go inside it) and is private by default: a
+ * private address never reaches the assistant. A null value clears the stored
+ * one; an omitted key keeps it.
  */
 export const PropertyLocation = z.object({
   latitude: z.number().min(-90).max(90).nullable().optional(),
   longitude: z.number().min(-180).max(180).nullable().optional(),
+  state: z.string().trim().min(1).max(120).nullable().optional(),
+  city: z.string().trim().min(1).max(120).nullable().optional(),
+  neighborhood: z.string().trim().min(1).max(120).nullable().optional(),
   address: z.string().trim().min(1).max(500).nullable().optional(),
   address_private: z.boolean().optional(),
 }).superRefine((location, ctx) => {

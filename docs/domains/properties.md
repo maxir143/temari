@@ -4,7 +4,7 @@ Terms are defined in [glossary](../glossary.md).
 
 ## Terms
 
-- Property, development, project, use, subtype, spec, amenity, spec catalog, delivery, financials, property operation, charge, location, place, property card, property brief.
+- Property, development, project, zone, use, subtype, spec, amenity, spec catalog, delivery, financials, property operation, charge, location, place, property card, property brief.
 
 ## Purpose
 
@@ -26,8 +26,22 @@ Give every other module one narrow way to store and find inventory. Domain rules
 - **A property is active or inactive; a new property starts inactive** — nothing reaches a lead before the broker or the feed says so.
 - **An inactive property never reaches search, rollups or the assistant; only the panel list and panel detail show it** — a sold, reserved or paused listing must never be offered.
 - **Description is one free text in any language** — the assistant reads any language, so no per-locale copies drift.
+- **A property's media is an ordered list of up to 50 media links, unique by url; upsert omits to keep, sends the full list to replace and `[]` to clear, follows the detail freshness clock and records `media` in the updated event's `fields`** — list order is priority, and an out-of-order detail replay must not rewrite it.
+- **Property media never inherits from the parent** — a building photo shown as the unit's photo misleads the lead.
+- **`property.get` returns every media link with its metadata, `property.brief` the first 10 without metadata and a search card only `media_count`; `property.list` is unchanged** — one module owns what a lead may hear, and a link's metadata never reaches the assistant.
 - **Coordinates are the search key for distance and boundary search and never reach the assistant** — buyers ask by place and proximity; a point can reveal what a private address hides.
-- **A property stores no place names; country, state, municipality, neighborhood and postal code derive from its coordinates through the places database** — one source of geography, no stale labels.
+- **Place names are state, city and neighborhood stored on the property from the host** — the host already knows the names and the places database was never built.
+- **The three place names are one group, separate from coordinates and address: a property with none reads all three from its nearest ancestor that has any, and one with at least one never mixes in its ancestor's others** — a unit with its own address and no names keeps its address and takes the building's names.
+- **Place names are public even when the address is private; the search card and the brief return them while street, number and coordinates stay hidden** — a coarse location is safe and a lead needs it.
+- **A zone is an account-owned location alias or group of places: a name, aliases and 1–100 members `{ state?, city?, neighborhood? }` where every given key must match** — the host knows the words buyers use for its neighborhoods and the places database was never built.
+- **One member is an alias and many are a group; zones do not nest, and supplied aliases and members replace the old lists while an omitted field keeps it** — a zone is one resolution step, not a tree, and a full replacement keeps writes predictable.
+- **Zone names and aliases are unique per account after folding, across all zones, and writes are serialized per account** — two spellings of the same zone would split search results, and a concurrent write must not claim one name twice.
+- **A neighborhood label is "Neighborhood, City" and a city label is "City, State", dropping the parent when it is null** — the label disambiguates a place repeated across cities and can be sent back as text.
+- **`property.search` takes up to five location texts joined with OR and resolves each one in order: zone name or alias, exact place name at the most specific level, exact display label, unique pg_trgm similarity ≥ 0.6; otherwise `none` with up to three suggestions ≥ 0.3** — the assistant sends the lead's words, never ids, and an unmatched text is reported instead of silently dropping the filter.
+- **A text with `none` adds no properties and an all-none search returns no items** — an unresolved filter must never widen the result to the whole inventory.
+- **Place and zone comparisons fold text on both sides with one SQL helper: trim, lowercase, fold accents and collapse spaces** — "Polanco", "polancó" and "POLANCO" resolve as one name.
+- **`zone.list` is ordered by name and counts active properties per zone over effective places in one query** — an empty zone stays visible to the broker and inherited unit places count once.
+- **Location search resolves names, aliases and labels only: no geometry, radius or map search** — add PostGIS when a host needs distance.
 - **An address is one free text; tower, floor and interior number are part of it** — the user sets how precise it is by how much they type; Temari hosts no structured address data.
 - **An address is private by default; a private address never reaches the assistant** — a street and number shared by mistake cannot be taken back.
 - **An omitted private flag on an update keeps the stored flag** — an unrelated import must not publish a panel-managed privacy choice.
@@ -85,14 +99,14 @@ Give every other module one narrow way to store and find inventory. Domain rules
 
 ### Problem: location must serve place and proximity queries without hosting private addresses
 
-- **Choice:** coordinates as search key, place names from our own places database (boundaries are a self-maintained product dataset), one free-text address with a private flag, geocoding by an external provider behind an adapter.
-- **Keep aligned:** never store a provider's polygons or labels as our places; a new place field goes to the places database, not the property; never add precision, floor or tower columns.
+- **Choice:** coordinates as the proximity search key, state, city and neighborhood place names stored on the property from the host, account-owned zones and place search over effective places, one free-text address with a private flag, geocoding by an external provider behind an adapter.
+- **Keep aligned:** never store a provider's polygons or labels; never add a postal code, precision, floor or tower column; a new place field outside state, city and neighborhood goes through a contract decision, not a silent column.
 
 ### Problem: add-ons must not widen the common interface
 
-- **Choice:** media, legal/public documents and owner/builder/architect parties are separate future commands, not required fields of the upsert input.
+- **Choice:** property media is one ordered `media` jsonb column of media links (max 50, unique urls, full replace on upsert, detail freshness, no inheritance); legal/public documents and owner/builder/architect parties stay separate future commands, not fields of the upsert input.
 - **Keep aligned:** leads, deals, assistant and panel store a property id and use queries; they never import inventory tables or helpers.
 
 ## Where to look
 
-- [write surface](../../packages/contracts/src/commands/property.ts), [read surface](../../packages/contracts/src/queries/property.ts), [project write surface](../../packages/contracts/src/commands/project.ts), [project read surface](../../packages/contracts/src/queries/project.ts), [catalogs](../../packages/contracts/src/property-shape.ts), [vocabulary](vocabulary.md), [hidden rules](../../packages/core/src/inventory/property.ts).
+- [write surface](../../packages/contracts/src/commands/property.ts), [read surface](../../packages/contracts/src/queries/property.ts), [project write surface](../../packages/contracts/src/commands/project.ts), [project read surface](../../packages/contracts/src/queries/project.ts), [zone write surface](../../packages/contracts/src/commands/zone.ts), [zone read surface](../../packages/contracts/src/queries/zone.ts), [catalogs](../../packages/contracts/src/property-shape.ts), [vocabulary](vocabulary.md), [hidden rules](../../packages/core/src/inventory/property.ts), [zone rules](../../packages/core/src/inventory/zone.ts), [text folding](../../packages/core/src/db/fold.ts).

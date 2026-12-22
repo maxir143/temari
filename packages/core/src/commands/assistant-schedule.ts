@@ -32,6 +32,7 @@ export const assistantScheduleHandler: Handler = async (tx, input, ctx) => {
         ...(parsed.silence_from === undefined ? {} : { silence_from: parsed.silence_from }),
         ...(parsed.after_message_id === undefined ? {} : { after_message_id: parsed.after_message_id }),
         ...(parsed.first_contact === undefined ? {} : { first_contact: parsed.first_contact }),
+        ...(parsed.starts_at === undefined ? {} : { starts_at: parsed.starts_at }),
       },
       availableAt: new Date(parsed.at),
     }],

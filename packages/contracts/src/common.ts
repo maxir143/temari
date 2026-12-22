@@ -112,6 +112,6 @@ export function withRefPair<T extends z.ZodType<{ ref_source?: string; ref_id?: 
 }
 
 export const MetadataEntity = z.enum([
-  'lead', 'property', 'project', 'activity', 'message', 'account',
+  'lead', 'property', 'project', 'zone', 'activity', 'message', 'account',
 ]);
 export type MetadataEntity = z.infer<typeof MetadataEntity>;

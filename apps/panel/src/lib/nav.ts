@@ -23,6 +23,7 @@ export const navDomains: NavDomain[] = [
     children: [
       { to: '/inventario', label: 'Propiedades' },
       { to: '/inventario/proyectos', label: 'Proyectos' },
+      { to: '/inventario/zonas', label: 'Zonas' },
     ],
   },
   { to: '/importaciones', label: 'Importaciones', icon: Upload },

@@ -1,6 +1,7 @@
 import { knowledgeList, knowledgeSearch } from '@temari/contracts';
 import { and, desc, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { foldSql } from '../db/fold.ts';
 import { knowledgeNotes } from '../db/schema.ts';
 import { encodeCursor, requireCursor } from './cursor.ts';
 import type { QueryHandler } from './pipeline.ts';
@@ -54,10 +55,8 @@ export const knowledgeSearchHandler: QueryHandler = async (tx, input, ctx) => {
   const words = tokens.join(' | ');
   // shortcut: no FTS index, per-account tables are small; add GIN or embeddings when misses or latency show up.
   const document = sql`to_tsvector('spanish',
-    translate(lower(${knowledgeNotes.title}), 'áéíóúüñ', 'aeiouun') || ' ' ||
-    translate(lower(${knowledgeNotes.body}), 'áéíóúüñ', 'aeiouun'))`;
-  const query = sql`to_tsquery('spanish',
-    translate(lower(${words}), 'áéíóúüñ', 'aeiouun'))`;
+    ${foldSql(knowledgeNotes.title)} || ' ' || ${foldSql(knowledgeNotes.body)})`;
+  const query = sql`to_tsquery('spanish', ${foldSql(words)})`;
 
   const filters = [
     eq(knowledgeNotes.accountId, ctx.accountId),

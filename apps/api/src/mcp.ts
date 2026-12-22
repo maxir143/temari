@@ -140,7 +140,7 @@ const DOMAIN_RESOURCES = {
     uri: 'temari://schedule',
     title: 'Schedule',
     description: 'Availability and appointments',
-    body: 'One calendar per account: availability.set defines the weekday hours and account.visit_capacity_set sets how many scheduled appointments may overlap (visit_capacity, default 1). appointment.book books a slot and appointment.cancel frees it; availability.list shows the calendar.',
+    body: 'One calendar per account: availability.set defines the weekday hours and account.visit_capacity_set sets how many scheduled appointments may overlap (visit_capacity, default 1). appointment.book books a visit for a lead or, with force (api_key or operator), busy time or a visit outside availability; optional property_id or property_ref_source + property_ref_id default to the lead anchor. appointment.update reschedules or edits a scheduled visit by id or ref, with the same checks when its time or length changes; force stays api_key/operator only, and reminders follow the new time. appointment.cancel by id or ref frees a slot, appointment.list filters by range, status, lead, property or ref, and availability.list shows the calendar.',
   },
   'webhooks-guide': {
     uri: 'temari://webhooks',

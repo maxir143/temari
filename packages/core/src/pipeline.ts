@@ -5,6 +5,7 @@ import {
   type Actor,
   type CommandName,
   type EventType,
+  type MessageCategory,
 } from '@temari/contracts';
 import { and, eq, sql } from 'drizzle-orm';
 import type { Db } from './db/client.ts';
@@ -24,6 +25,8 @@ export type CommandContext = {
   correlationId: string;
   idempotencyKey?: string;
   scopes?: Scope[];
+  /** Internal only: our code, never the model or a public input, sets a message category. */
+  automation?: { category: MessageCategory; activityId?: string };
 };
 
 export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
@@ -188,6 +191,25 @@ function isUniqueViolation(error: unknown): boolean {
     ? (cause as { code?: unknown }).code
     : undefined;
   return code === '23505' || causeCode === '23505';
+}
+
+/** True when a command committed under this account and key within the replay window. */
+export async function hasIdempotencyKey(
+  db: Db,
+  accountId: string,
+  key: string,
+): Promise<boolean> {
+  return withAccount(db, accountId, async (tx) => {
+    const [row] = await tx
+      .select({ createdAt: idempotencyKeys.createdAt })
+      .from(idempotencyKeys)
+      .where(and(
+        eq(idempotencyKeys.accountId, accountId),
+        eq(idempotencyKeys.key, key),
+      ))
+      .limit(1);
+    return row !== undefined && row.createdAt.getTime() > Date.now() - IDEMPOTENCY_TTL_MS;
+  });
 }
 
 export async function executeCommand(

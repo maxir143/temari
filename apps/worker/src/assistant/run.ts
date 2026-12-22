@@ -1,8 +1,8 @@
 import {
   conversationTag,
-  DEFAULT_ASSISTANT_KNOBS,
   knowledgeSearch,
   leadDiscard,
+  MediaLink,
   leadHandoff,
   leadOptOut,
   localeForCountry,
@@ -12,7 +12,6 @@ import {
   propertySearch,
   qualificationFields,
   renderTemplate,
-  SCHEDULING_PRESETS,
   vocabularySearch,
   type CommandName,
   type MessageChannel,
@@ -24,10 +23,9 @@ import {
   countRecentAssistantReplies,
   executeCommand,
   executeQuery,
-  findOpenSlots,
+  findNewestMessageWithMedia,
   loadAssistantContext,
   loadAssistantTurn,
-  loadConversationConfig,
   nextSendableAt,
   type CommandContext,
   type Db,
@@ -36,7 +34,6 @@ import {
 import { propagateAttributes } from '@langfuse/tracing';
 import { RetryableError } from '@temari/adapters';
 import {
-  APICallError,
   generateText,
   hasToolCall,
   isStepCount,
@@ -47,30 +44,23 @@ import {
 } from 'ai';
 import { z } from 'zod';
 import { durableFacts } from './memory.ts';
+import { buildHistoryMessages, loadRunConfig, recordTokenUsage, unavailableStatus } from './shared.ts';
+import { type Slot } from './scheduling.ts';
 import {
-  formatRange,
-  formatSlot,
-  localDay,
-  nextDay,
-  pickOffers,
-  snapRequest,
-  tzOffsetMs,
-  type MergedRange,
-  type Slot,
-} from './scheduling.ts';
+  bookedConfirmation,
+  cancelledConfirmation,
+  createVisitHelpers,
+  findSlotsInput,
+  rescheduledConfirmation,
+} from './visits.ts';
 import { unbackedClaims } from './claims.ts';
 import { REPLY_PROMPT } from './prompts.ts';
 import {
   listMessages,
   listMessagesInput,
-  loggedMessagePrefix,
-  renderMessageText,
   searchMessages,
   searchMessagesInput,
 } from './thread.ts';
-
-/** Same shape as core `OpenSlot`; the type itself stays private to core. */
-type OpenSlot = { startsAt: Date; endsAt: Date };
 
 type VocabEntry = { key: string; label: string };
 
@@ -92,6 +82,8 @@ export type AssistantRunJob = {
   purpose: 'first_contact' | 'reply' | 'follow_up' | 'rebook';
   afterMessageId?: string;
   visitStartsAt?: Date;
+  /** The appointment a rebook run is about; carried onto its reply. */
+  activityId?: string;
   correlationId: string;
 };
 
@@ -104,37 +96,6 @@ export type AssistantRunResult = {
 type CommandResult =
   | { ok: true; output: unknown }
   | { ok: false; error: string };
-
-/** Status of a model failure that will not resolve itself; null means retry. */
-function unavailableStatus(error: unknown): string | null {
-  if (!(error instanceof APICallError)) return null;
-  const status = error.statusCode === undefined ? 'unknown' : String(error.statusCode);
-  if (error.isRetryable === false) return status;
-  if (error.statusCode === 401 || error.statusCode === 403) return status;
-  if (error.statusCode === 429 && /insufficient_quota/i.test(error.responseBody ?? '')) {
-    return status;
-  }
-  return null;
-}
-
-/** Instant of a local wall-clock "YYYY-MM-DDTHH:mm" in `timeZone`; the second
- * pass absorbs DST between the guess and the real offset. */
-function localInstant(local: string, timeZone: string): Date {
-  const asUtc = Date.parse(`${local}:00Z`);
-  return new Date(asUtc - tzOffsetMs(asUtc - tzOffsetMs(asUtc, timeZone), timeZone));
-}
-
-/** Pinned knobs per run; a lead with no session yet runs the built-in defaults. */
-async function loadRunConfig(db: Db, accountId: string, leadId: string) {
-  try {
-    return await loadConversationConfig(db, accountId, leadId);
-  } catch (error) {
-    if (error instanceof Error && error.message === 'conversation not found') {
-      return { configId: null, version: null, knobs: DEFAULT_ASSISTANT_KNOBS, contextFrom: null };
-    }
-    throw error;
-  }
-}
 
 export async function runAssistant(
   deps: AssistantRunDeps,
@@ -222,60 +183,15 @@ export async function runAssistant(
         throw error;
       }) as object | null;
 
-    const noticeStart = () =>
-      new Date(Date.now() + SCHEDULING_PRESETS[config.knobs.scheduling].notice_minutes * 60_000);
-
-    /** Range offers need every slot of the window; one/three only the first few. */
-    const rangeOffers = () =>
-      config.knobs.offers === 'five' || config.knobs.offers === 'full_day';
-
-    /** Tool payload in the offers mode's shape: discrete slots for `one`/`three`,
-      * merged ranges for `five`/`full_day`. Labels in the account's locale and
-      * timezone. */
-    function offersPayload(slots: OpenSlot[], day?: string): {
-      slots?: Array<{ label: string; starts_at: string }>;
-      ranges?: Array<{ label: string; day: string }>;
-    } {
-      const mode = config.knobs.offers;
-      const offers = pickOffers(slots, mode, timeZone, day ? { day } : {});
-      if (mode === 'one' || mode === 'three') {
-        return {
-          slots: (offers as Slot[]).map((slot) => ({
-            label: formatSlot(slot, renderLocale, timeZone),
-            starts_at: slot.startsAt.toISOString(),
-          })),
-        };
-      }
-      return {
-        ranges: (offers as MergedRange[]).map((range) => ({
-          label: formatRange(range, renderLocale, timeZone),
-          day: range.day,
-        })),
-      };
-    }
-
-    /** Start of a local day as an instant in the account timezone. */
-    function dayStartOf(day: string): Date {
-      return localInstant(`${day}T00:00`, timeZone);
-    }
-
-    /**
-     * One/three offers need distinct start times, so widen the search until every
-     * offer exists or the search runs out of rows.
-     */
-    async function offerSlots(
-      search: { from: Date; days: number; until?: Date; durationMinutes: number },
-      day: string | undefined,
-      wanted: number,
-    ): Promise<OpenSlot[]> {
-      for (let limit = 10; ; limit = Math.min(limit * 5, 500)) {
-        const slots = await findOpenSlots(deps.db, job.accountId, { ...search, limit });
-        const times = new Set(slots
-          .filter((slot) => day === undefined || localDay(slot.startsAt.getTime(), timeZone) === day)
-          .map((slot) => slot.startsAt.getTime()));
-        if (times.size >= wanted || slots.length < limit || limit === 500) return slots;
-      }
-    }
+    const visits = createVisitHelpers({
+      db: deps.db,
+      accountId: job.accountId,
+      leadId: job.leadId,
+      readCtx,
+      timeZone,
+      locale: renderLocale,
+      knobs: config.knobs,
+    });
 
     /**
      * Compaction runs after every turn and reads the state persisted at the end of it,
@@ -346,9 +262,15 @@ export async function runAssistant(
     let handedOff = false;
     let optedOut = false;
     let booked = false;
+    let rescheduled = false;
+    let cancelled = false;
     let sent = false;
+    const sharedLinks: MediaLink[] = [];
     let discardReason: string | null = null;
     let bookedSlot: Slot | null = null;
+    let bookedPropertyName: string | null = null;
+    let rescheduledSlot: Slot | null = null;
+    let cancelledSlot: Slot | null = null;
     let fatal: unknown = null;
 
     /** Executes a deferred discard once; the flag clears so a second branch cannot repeat it. */
@@ -364,7 +286,7 @@ export async function runAssistant(
     }
 
     async function runCommand(
-      name: 'lead.qualify' | 'appointment.book' | 'lead.handoff' | 'lead.opt_out' | 'conversation.tag',
+      name: 'lead.qualify' | 'appointment.book' | 'appointment.update' | 'appointment.cancel' | 'lead.handoff' | 'lead.opt_out' | 'conversation.tag',
       input: unknown,
     ): Promise<CommandResult> {
       // A discard ends the turn; no later write in the same step may land on the old stage.
@@ -378,7 +300,7 @@ export async function runAssistant(
     }
 
     async function runQuery(
-      name: 'property.search' | 'property.brief' | 'vocabulary.search' | 'knowledge.search',
+      name: 'property.search' | 'property.brief' | 'vocabulary.search' | 'knowledge.search' | 'lead.get',
       input: unknown,
     ): Promise<CommandResult> {
       try {
@@ -415,50 +337,23 @@ export async function runAssistant(
       find_slots: tool({
         description:
           'Devuelve horarios libres para ofrecer una visita, en el modo de ofertas configurado.',
-        inputSchema: z.object({
-          days: z.int().min(1).max(14).optional(),
-          day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
-        }),
-        execute: guarded(async ({ days, day }) => {
-          // A day-scoped search must reach that day: core applies the row limit
-          // before the day filter, so earlier days would otherwise starve it. The
-          // window ends at the next local midnight, so a 25-hour DST day keeps its
-          // last hour.
-          const from = day
-            ? new Date(Math.max(dayStartOf(day).getTime(), noticeStart().getTime()))
-            : noticeStart();
-          const until = day ? dayStartOf(nextDay(day)) : null;
-          const slots = rangeOffers()
-            ? await findOpenSlots(deps.db, job.accountId, {
-                from, days: days ?? 7, durationMinutes: 60, limit: 500,
-                ...(until ? { until } : {}),
-              })
-            : await offerSlots(
-                {
-                  from, days: day ? 2 : days ?? 7, durationMinutes: 60,
-                  ...(until ? { until } : {}),
-                },
-                day,
-                config.knobs.offers === 'one' ? 1 : 3,
-              );
-          return { ok: true, ...offersPayload(slots, day) };
-        }),
+        inputSchema: findSlotsInput,
+        execute: guarded(async (input) => ({ ok: true, ...await visits.findSlots(input) })),
       }),
       property_search: tool({
         description:
-          'Busca inmuebles disponibles del corredor. Los resultados traen etiquetas (labels) del vocabulario del corredor.',
+          'Busca inmuebles disponibles del corredor. Pon en locations la zona, ciudad o colonia que mencionó el lead, una por elemento, con las palabras del lead. Los resultados traen etiquetas (labels), el lugar (estado, ciudad, colonia) que puedes compartir aunque la dirección sea privada, y locations con lo que se resolvió.',
         inputSchema: propertySearch.input,
         execute: guarded(async (input) => {
           // Core builds the labels; the worker forwards the output unchanged.
           const result = await runQuery('property.search', input);
           if (!result.ok) return result;
-          const items = (result.output as { items: unknown[] }).items;
-          return { ok: true, items };
+          return { ok: true, ...result.output as { items: unknown[]; locations?: unknown[] } };
         }),
       }),
       property_get: tool({
         description:
-          'Devuelve el detalle de un inmueble disponible por id, con etiquetas del vocabulario del corredor.',
+          'Devuelve el detalle de un inmueble disponible por id, con etiquetas del vocabulario del corredor y el lugar (estado, ciudad, colonia), que puedes compartir aunque la dirección sea privada.',
         inputSchema: propertyBrief.input,
         execute: guarded(async ({ property_id }) => {
           // Core builds the labeled brief with privacy and active-only applied.
@@ -494,50 +389,76 @@ export async function runAssistant(
       // time is snapped onto real availability (docs/domains/assistant.md).
       book_appointment: tool({
         description:
-          'Reserva la visita a la hora que pide el lead; el código la ajusta a un hueco libre real.',
+          'Reserva la visita a la hora que pide el lead; el código la ajusta a un hueco libre real. Si la visita es por un inmueble que mostraste, pasa su property_id; omitirlo usa la propiedad anclada del lead.',
         inputSchema: z.object({
           requested_at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/),
+          property_id: z.uuid().optional(),
         }),
-        execute: guarded(async ({ requested_at }) => {
-          const requested = localInstant(requested_at, timeZone);
-          const day = requested_at.slice(0, 10);
-          const dayStart = dayStartOf(day);
-          // Probes reach −15 and +60 min, so the snap window opens an hour earlier.
-          const snapFrom = new Date(Math.max(
-            requested.getTime() - 3_600_000,
-            noticeStart().getTime(),
-          ));
-          const slots = await findOpenSlots(deps.db, job.accountId, {
-            from: snapFrom,
-            days: 1,
-            durationMinutes: 60,
-            limit: 500,
-          });
-          const snapped = snapRequest(requested, slots, 60);
-          if (!snapped) {
-            // Nothing fits: the day's offers (or the next day's) give the model
-            // real alternatives to offer again.
-            const daySlots = await findOpenSlots(deps.db, job.accountId, {
-              from: new Date(Math.max(dayStart.getTime(), noticeStart().getTime())),
-              days: 3,
-              durationMinutes: 60,
-              limit: 500,
-            });
-            let options = offersPayload(daySlots, day);
-            const empty = config.knobs.offers === 'one' || config.knobs.offers === 'three'
-              ? (options.slots ?? []).length === 0
-              : (options.ranges ?? []).length === 0;
-            if (empty) options = offersPayload(daySlots, nextDay(day));
-            return { ok: false, error: 'not_available', options };
+        execute: guarded(async ({ requested_at, property_id }) => {
+          let propertyName: string | null = null;
+          if (property_id !== undefined) {
+            const property = await runQuery('property.brief', { property_id });
+            if (!property.ok) return { ok: false, error: 'unknown_property' };
+            propertyName = (property.output as { name: string }).name;
           }
+          const snapped = await visits.snapVisit(requested_at, 60);
+          if (!snapped.ok) return snapped;
           const result = await runCommand('appointment.book', {
             lead_id: job.leadId,
             starts_at: snapped.startsAt.toISOString(),
             duration_minutes: 60,
+            ...(property_id === undefined ? {} : { property_id }),
           });
           if (result.ok) {
             booked = true;
-            bookedSlot = { ...snapped, endsAt: new Date(snapped.startsAt.getTime() + 3_600_000) };
+            bookedSlot = { startsAt: snapped.startsAt, endsAt: snapped.endsAt };
+            bookedPropertyName = property_id === undefined
+              ? (anchoredPropertyBrief as { name?: string } | null)?.name ?? null
+              : propertyName;
+          }
+          return result;
+        }),
+      }),
+      reschedule_appointment: tool({
+        description:
+          'Cambia una visita próxima del lead a otro horario; el código lo ajusta a un hueco libre real.',
+        inputSchema: z.object({
+          activity_id: z.uuid(),
+          requested_at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/),
+        }),
+        execute: guarded(async ({ activity_id, requested_at }) => {
+          const visit = await visits.ownUpcomingVisit(activity_id);
+          if (!visit) return { ok: false, error: 'unknown_appointment' };
+          const durationMinutes = Math.round(
+            (visit.endsAt.getTime() - visit.startsAt.getTime()) / 60_000,
+          );
+          const snapped = await visits.snapVisit(requested_at, durationMinutes, activity_id);
+          if (!snapped.ok) return snapped;
+          const result = await runCommand('appointment.update', {
+            activity_id,
+            starts_at: snapped.startsAt.toISOString(),
+          });
+          if (result.ok) {
+            rescheduled = true;
+            const output = result.output as { starts_at: string; ends_at: string };
+            rescheduledSlot = {
+              startsAt: new Date(output.starts_at),
+              endsAt: new Date(output.ends_at),
+            };
+          }
+          return result;
+        }),
+      }),
+      cancel_appointment: tool({
+        description: 'Cancela una visita próxima del lead.',
+        inputSchema: z.object({ activity_id: z.uuid() }),
+        execute: guarded(async ({ activity_id }) => {
+          const visit = await visits.ownUpcomingVisit(activity_id);
+          if (!visit) return { ok: false, error: 'unknown_appointment' };
+          const result = await runCommand('appointment.cancel', { activity_id });
+          if (result.ok) {
+            cancelled = true;
+            cancelledSlot = visit;
           }
           return result;
         }),
@@ -605,6 +526,68 @@ export async function runAssistant(
           }
         }),
       }),
+      share_media: tool({
+        description:
+          'Adjunta a tu respuesta fotos, videos, páginas o archivos de un inmueble activo. Usa solo URLs que vengan en property_get o en el brief del inmueble; nunca escribas la URL en el texto.',
+        inputSchema: z.object({
+          property_id: z.uuid(),
+          urls: z.array(MediaLink.shape.url).min(1).max(5),
+        }),
+        execute: guarded(async ({ property_id, urls }) => {
+          const result = await runQuery('property.brief', { property_id });
+          if (!result.ok) return { ok: false, error: 'unknown_media' };
+          const brief = result.output as {
+            media?: Array<{ type: MediaLink['type']; url: string; text?: string }>;
+          };
+          const available = new Map((brief.media ?? []).map((link) => [link.url, link]));
+          if (urls.some((url) => !available.has(url))) {
+            return { ok: false, error: 'unknown_media' };
+          }
+          const added = new Map<string, MediaLink>();
+          for (const url of urls) {
+            if (sharedLinks.some((link) => link.url === url) || added.has(url)) continue;
+            const link = available.get(url)!;
+            added.set(url, {
+              type: link.type,
+              url: link.url,
+              ...(link.text === undefined ? {} : { text: link.text }),
+            });
+          }
+          if (sharedLinks.length + added.size > 10) {
+            return { ok: false, error: 'media_limit' };
+          }
+          sharedLinks.push(...added.values());
+          return { ok: true };
+        }),
+      }),
+      describe_media: tool({
+        description:
+          'Guarda qué es un enlace que el lead recibió o mandó. No puedes abrir enlaces ni ver imágenes: escribe solo lo que el lead dijo del enlace, nunca una suposición.',
+        inputSchema: z.object({
+          url: MediaLink.shape.url,
+          text: z.string().trim().min(1).max(4000),
+        }),
+        execute: guarded(async ({ url, text }) => {
+          const located = await findNewestMessageWithMedia(
+            deps.db, job.accountId, job.leadId, url,
+          );
+          if (!located) return { ok: false, error: 'not_found' };
+          try {
+            const result = await executeCommand(deps.db, 'message.media_describe', {
+              message_id: located.id, url, text,
+            }, assistantCtx, deps.handlers) as { message_id: string };
+            return { ok: true, message_id: result.message_id };
+          } catch (error) {
+            if (error instanceof CommandError) {
+              return {
+                ok: false,
+                error: error.message === 'already_described' ? 'already_described' : error.code,
+              };
+            }
+            throw error;
+          }
+        }),
+      }),
       list_messages: tool({
         description:
           'Lista los mensajes más recientes de esta conversación, del más nuevo al más viejo.',
@@ -630,7 +613,13 @@ export async function runAssistant(
     };
     // Code guard, not only a prompt rule: a non-booking goal cannot call the booking
     // tools, so the funnel's end state is real even if the model tries.
-    const { find_slots: _slots, book_appointment: _book, ...nonBookingTools } = allTools;
+    const {
+      find_slots: _slots,
+      book_appointment: _book,
+      reschedule_appointment: _reschedule,
+      cancel_appointment: _cancel,
+      ...nonBookingTools
+    } = allTools;
     const goalTools = config.knobs.goal === 'book_visit' ? allTools : nonBookingTools;
     // A listing-scoped conversation cannot offer inventory it cannot search.
     const { property_search: _search, ...listingScopeTools } = goalTools;
@@ -641,24 +630,7 @@ export async function runAssistant(
 
     // The cutover is a view for the model only: dedupe and the reply budget above read
     // the full stored thread, never contextFrom.
-    const visibleHistory = context.messages
-      .filter((message) => !config.contextFrom || message.createdAt >= config.contextFrom)
-      .filter((message) => message.direction === 'inbound' || message.status !== 'failed');
-    const history: ModelMessage[] = visibleHistory.length === 0
-      ? [{
-          role: 'user',
-          // Stored thread, not the filtered window: a window of only failed
-          // outbounds still counts as a conversation in progress.
-          content: context.storedMessageCount === 0
-            ? '(nuevo lead, primer contacto)'
-            : '(la conversación continúa; usa la memoria)',
-        }]
-      : visibleHistory.map((message) => ({
-          role: message.direction === 'inbound' ? 'user' as const : 'assistant' as const,
-          content: `${message.logged
-            ? loggedMessagePrefix({ createdAt: message.createdAt, channel: message.channel }, renderLocale, timeZone)
-            : ''}${renderMessageText(message.body, message.attachments, 2000)}`,
-        }));
+    const history = buildHistoryMessages(context, config.contextFrom, renderLocale, timeZone);
     const agentName = context.lead.agentName ?? config.knobs.agent_name ?? null;
     const presentationTemplate = config.knobs.presentation
       ?? (agentName === null
@@ -690,22 +662,14 @@ export async function runAssistant(
           greeted: context.greeted,
           startedBy: context.startedBy,
           calls: context.calls,
+          visits: context.visits,
         }),
       },
       ...history,
     ];
 
-    const recordTokens = async (usage: { inputTokens?: number; outputTokens?: number }) => {
-      if (usage.inputTokens === undefined && usage.outputTokens === undefined) return;
-      try {
-        await executeCommand(deps.db, 'token_usage.record', {
-          input_tokens: usage.inputTokens ?? 0,
-          output_tokens: usage.outputTokens ?? 0,
-        }, systemCtx, deps.handlers);
-      } catch {
-        console.log(JSON.stringify({ event: 'token_usage.record_failed' }));
-      }
-    };
+    const recordTokens = (usage: { inputTokens?: number; outputTokens?: number }) =>
+      recordTokenUsage(deps.db, systemCtx, deps.handlers, usage);
 
     let completion;
     try {
@@ -776,7 +740,17 @@ export async function runAssistant(
     // An unbacked claim never reaches the lead: the reply is dropped and a human takes over,
     // because a lead told "agendé tu visita" without a booking waits for nothing.
     const modelReply = completion.text.trim();
-    const unbacked = optOutPending ? [] : unbackedClaims(modelReply, { booked, handedOff, optedOut, sent });
+    // Accepted media links ride on this reply; the "sent" claim is checked before storage, but text and links are one message, so a withheld reply shows the lead neither.
+    const unbacked = optOutPending
+      ? []
+      : unbackedClaims(modelReply, {
+          booked,
+          handedOff,
+          optedOut,
+          sent: sent || sharedLinks.length > 0,
+          rescheduled,
+          cancelled,
+        });
     if (unbacked.length > 0) {
       // A pending discard is the model's own decision and lands before the handoff.
       await discardPending();
@@ -792,12 +766,21 @@ export async function runAssistant(
 
     // Confirmations of real actions are written by code from the tool result, never by the model.
     const confirmations = [
-      booked && bookedSlot ? `Visita agendada: ${formatSlot(bookedSlot, renderLocale, timeZone)}.` : null,
+      booked && bookedSlot
+        ? bookedConfirmation(bookedSlot, bookedPropertyName, renderLocale, timeZone)
+        : null,
+      rescheduled && rescheduledSlot
+        ? rescheduledConfirmation(rescheduledSlot, renderLocale, timeZone)
+        : null,
+      cancelled && cancelledSlot
+        ? cancelledConfirmation(cancelledSlot, renderLocale, timeZone)
+        : null,
       handedOff ? 'Un agente te escribirá por aquí.' : null,
     ].filter((line): line is string => line !== null);
     // The reply lands through message.reply: every channel queues, then the host or transport delivers.
     const reply = [modelReply, ...confirmations].filter(function (line) { return line !== ''; }).join('\n\n');
-    const replied = reply !== '' && !optOutPending;
+    const hasSharedLinks = sharedLinks.length > 0;
+    const replied = (reply !== '' || hasSharedLinks) && !optOutPending;
     let messageId: string | undefined;
     if (replied) {
       try {
@@ -820,6 +803,8 @@ export async function runAssistant(
         if (
           job.purpose !== 'reply'
           && !booked
+          && !rescheduled
+          && !cancelled
           && !handedOff
           && nextSendableAt(new Date(), timeZone).getTime() > Date.now()
         ) {
@@ -827,9 +812,16 @@ export async function runAssistant(
         }
         const stored = await executeCommand(deps.db, 'message.reply', {
           lead_id: job.leadId,
-          body: reply,
+          ...(reply === '' ? {} : { body: reply }),
+          ...(hasSharedLinks ? { attachments: sharedLinks } : {}),
           ...(newestInbound ? { reply_to_message_id: newestInbound.id } : {}),
-        }, assistantCtx, deps.handlers) as { message_id?: string; withheld?: true };
+        }, {
+          ...assistantCtx,
+          automation: {
+            category: job.purpose,
+            ...(job.activityId === undefined ? {} : { activityId: job.activityId }),
+          },
+        }, deps.handlers) as { message_id?: string; withheld?: true };
         if (stored.withheld) {
           await discardPending();
           return { status: 'skipped', reason: 'window closed' };
@@ -875,9 +867,9 @@ export async function runAssistant(
       return { status: 'handed_off' };
     }
 
-    // An empty reply also ends automated handling: the handoff runs before compaction so
-    // a compaction throw cannot skip it.
-    if (reply === '') {
+    // An empty reply without shared media also ends automated handling: the handoff
+    // runs before compaction so a compaction throw cannot skip it.
+    if (reply === '' && !hasSharedLinks) {
       await executeCommand(deps.db, 'lead.handoff', {
         lead_id: job.leadId,
         reason: 'assistant produced no text',

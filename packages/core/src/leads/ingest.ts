@@ -236,7 +236,6 @@ export async function ingestLead(
       anchorPropertyId,
       replyUntil: input.reply_until === undefined ? null : new Date(input.reply_until),
       context: input.context ?? null,
-      consent: input.consent ?? {},
       metadata,
       refSource: ref?.source ?? null,
       refId: ref?.id ?? null,

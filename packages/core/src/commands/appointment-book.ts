@@ -1,7 +1,13 @@
 import { appointmentBook } from '@temari/contracts';
-import { and, eq, gt, isNull, lt, or, sql } from 'drizzle-orm';
-import { localTime } from '../assistant/slots.ts';
-import { accounts, activities, agentAvailability, leads } from '../db/schema.ts';
+import { and, eq } from 'drizzle-orm';
+import { accounts, activities, leads } from '../db/schema.ts';
+import {
+  accountPropertyIdById,
+  accountPropertyIdByRef,
+  assertAssistantStateAllows,
+  assertBookingSchedule,
+  assertLeadStageOpen,
+} from './appointment-shared.ts';
 import { moveLeadStage, type Stage } from '../leads/stage.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
@@ -11,10 +17,18 @@ import type { Handler } from '../pipeline.ts';
 export const appointmentBookHandler: Handler = async (tx, input, ctx) => {
   const parsed = appointmentBook.input.parse(input);
   if (!ctx.accountId) throw new CommandError('forbidden');
+  if (
+    parsed.force === true
+    && ctx.actor.type !== 'api_key'
+    && ctx.actor.type !== 'operator'
+  ) throw new CommandError('forbidden');
   const accountId = ctx.accountId;
 
   const startsAt = new Date(parsed.starts_at);
   const endsAt = new Date(startsAt.getTime() + parsed.duration_minutes * 60_000);
+  if (endsAt.getTime() <= startsAt.getTime()) {
+    throw new CommandError('invalid_input', 'end must be after start');
+  }
   const now = new Date();
 
   // Serializes bookings for this account: every booking waits on the same account row.
@@ -23,7 +37,7 @@ export const appointmentBookHandler: Handler = async (tx, input, ctx) => {
     .from(accounts)
     .where(eq(accounts.id, accountId))
     .limit(1)
-    .for('update');
+    .for('no key update');
   if (!account) throw new CommandError('not_found', 'account not found');
 
   if (parsed.ref_source !== undefined && parsed.ref_id !== undefined) {
@@ -35,8 +49,7 @@ export const appointmentBookHandler: Handler = async (tx, input, ctx) => {
         eq(activities.refSource, parsed.ref_source),
         eq(activities.refId, parsed.ref_id),
       ))
-      .limit(1)
-      .for('update');
+      .limit(1);
     if (existing) {
       return {
         output: {
@@ -49,79 +62,63 @@ export const appointmentBookHandler: Handler = async (tx, input, ctx) => {
     }
   }
 
-  if (startsAt.getTime() < now.getTime() + 60 * 60_000) {
-    throw new CommandError('invalid_input', 'too soon');
+  let lead: {
+    id: string;
+    stage: string;
+    assistantState: string;
+    anchorPropertyId: string | null;
+  } | null = null;
+  if (parsed.lead_id !== undefined) {
+    // Lock the lead so a handoff cannot slip between the actor check and the booking.
+    const [row] = await tx
+      .select({
+        id: leads.id,
+        stage: leads.stage,
+        assistantState: leads.assistantState,
+        anchorPropertyId: leads.anchorPropertyId,
+      })
+      .from(leads)
+      .where(and(eq(leads.id, parsed.lead_id), eq(leads.accountId, accountId)))
+      .limit(1)
+      .for('update');
+    if (!row) throw new CommandError('invalid_input', 'lead not found');
+    assertLeadStageOpen(row);
+    if (ctx.actor.type === 'assistant') assertAssistantStateAllows(row, false);
+    lead = row;
+  } else if (parsed.force !== true) {
+    throw new CommandError('invalid_input', 'lead required');
   }
 
-  // Lock the lead so a handoff cannot slip between the actor check and the booking.
-  const [lead] = await tx
-    .select({ id: leads.id, stage: leads.stage, assistantState: leads.assistantState })
-    .from(leads)
-    .where(and(eq(leads.id, parsed.lead_id), eq(leads.accountId, accountId)))
-    .limit(1)
-    .for('update');
-  if (!lead) throw new CommandError('invalid_input', 'lead not found');
-  if (lead.stage === 'trash') {
-    throw new CommandError('invalid_input', 'lead is trashed');
-  }
-  if (lead.stage === 'discarded') {
-    throw new CommandError('invalid_input', 'lead is discarded');
-  }
-  if (ctx.actor.type === 'assistant' && lead.assistantState !== 'active') {
-    throw new CommandError('forbidden', 'assistant_paused');
+  let propertyId: string | null = null;
+  if (parsed.property_ref_source !== undefined && parsed.property_ref_id !== undefined) {
+    propertyId = await accountPropertyIdByRef(
+      tx, accountId, parsed.property_ref_source, parsed.property_ref_id,
+    );
+  } else if (parsed.property_id !== undefined) {
+    if (parsed.property_id !== null) {
+      propertyId = await accountPropertyIdById(tx, accountId, parsed.property_id);
+    }
+  } else if (lead !== null && lead.anchorPropertyId !== null) {
+    propertyId = lead.anchorPropertyId;
   }
 
-  const [booked] = await tx
-    .select({ id: activities.id })
-    .from(activities)
-    .where(and(
-      eq(activities.accountId, accountId),
-      eq(activities.leadId, lead.id),
-      eq(activities.kind, 'appointment'),
-      eq(activities.status, 'scheduled'),
-      gt(activities.startsAt, now),
-    ))
-    .limit(1);
-  if (booked) throw new CommandError('invalid_input', 'lead already has an appointment');
-
-  const slots = await tx
-    .select()
-    .from(agentAvailability)
-    .where(eq(agentAvailability.accountId, accountId));
-  const insideSlot = slots.some((slot) => {
-    const start = localTime(startsAt, slot.timezone);
-    const end = localTime(endsAt, slot.timezone);
-    // A slot ending at 1440 is a local midnight: the end belongs to the next day.
-    const endsAtMidnight = slot.endMinute === 1440
-      && end.weekday === (slot.weekday + 1) % 7
-      && end.minute === 0;
-    return start.weekday === slot.weekday
-      && start.minute >= slot.startMinute
-      && (end.weekday === slot.weekday
-        ? end.minute <= slot.endMinute
-        : endsAtMidnight);
-  });
-  if (!insideSlot) throw new CommandError('invalid_input', 'outside availability');
-
-  const [overlapping] = await tx
-    .select({ count: sql<number>`count(*)::int` })
-    .from(activities)
-    .where(and(
-      eq(activities.accountId, accountId),
-      eq(activities.kind, 'appointment'),
-      eq(activities.status, 'scheduled'),
-      lt(activities.startsAt, endsAt),
-      or(isNull(activities.endsAt), gt(activities.endsAt, startsAt)),
-    ));
-  if ((overlapping?.count ?? 0) >= account.visitCapacity) {
-    throw new CommandError('invalid_input', 'slot taken');
+  if (parsed.force !== true) {
+    await assertBookingSchedule(tx, {
+      accountId,
+      visitCapacity: account.visitCapacity,
+      startsAt,
+      endsAt,
+      leadId: lead?.id ?? null,
+      now,
+    });
   }
 
   const activityId = newId();
   await tx.insert(activities).values({
     id: activityId,
     accountId,
-    leadId: lead.id,
+    leadId: lead?.id ?? null,
+    propertyId,
     kind: 'appointment',
     status: 'scheduled',
     startsAt,
@@ -134,13 +131,13 @@ export const appointmentBookHandler: Handler = async (tx, input, ctx) => {
     createdAt: now,
     updatedAt: now,
   });
-  const stageEvents = await moveLeadStage(tx, {
+  const stageEvents = lead ? await moveLeadStage(tx, {
     accountId,
     leadId: lead.id,
     from: lead.stage as Stage,
     to: 'appointment',
     now,
-  });
+  }) : [];
 
   return {
     output: {
@@ -155,7 +152,8 @@ export const appointmentBookHandler: Handler = async (tx, input, ctx) => {
         subject: `activity/${activityId}`,
         data: {
           activity_id: activityId,
-          lead_id: lead.id,
+          lead_id: lead?.id ?? null,
+          property_id: propertyId,
           starts_at: startsAt.toISOString(),
           ends_at: endsAt.toISOString(),
           ref_source: parsed.ref_source ?? null,

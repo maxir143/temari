@@ -2,10 +2,12 @@ import { useMutation } from '@tanstack/react-query';
 import { CalendarDays, Check, Copy } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ApiError, command } from '../../lib/api';
+import { formatDateTime } from '../../lib/dates';
 import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
 import { AssistantBadge, StageBadge } from './badges';
 import { AssistantControls } from './AssistantControls';
+import { EditVisitDialog } from './BookVisitDialog';
 import { LeadStageActions } from './LeadStageActions';
 import { ConfirmDialog } from '../../components/confirm-dialog';
 import { useVocabulary } from '../inventory/useVocabulary';
@@ -135,12 +137,31 @@ export function LeadHeader({ lead }: { lead: Lead }) {
             </div>
           )}
         </div>
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className={`flex flex-wrap justify-end gap-2 ${lead.assistant_state === 'handoff' ? 'items-start' : 'items-center'}`}>
           <AssistantControls lead={lead} />
-          <span aria-hidden="true" className="h-5 w-px bg-hairline" />
+          <span aria-hidden="true" className="h-5 w-px self-center bg-hairline" />
           <LeadStageActions lead={lead} hasUpcoming={Boolean(upcoming)} />
         </div>
       </div>
+
+      {lead.handoff_note && (
+        <div className="space-y-1 border border-hairline bg-card p-3">
+          <p className="font-mono text-[11px] uppercase tracking-[0.06em] text-muted-foreground">
+            Nota del asistente ·{' '}
+            <time dateTime={lead.handoff_note.at} className="tabular-nums">
+              {formatDateTime(lead.handoff_note.at)}
+            </time>
+          </p>
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label="Texto de la nota del asistente"
+            className="max-h-[7.5rem] max-w-prose overflow-y-auto whitespace-pre-wrap break-words text-sm"
+          >
+            {lead.handoff_note.text}
+          </div>
+        </div>
+      )}
 
       {lead.contacts.length > 0 ? (
         <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
@@ -183,12 +204,16 @@ export function LeadHeader({ lead }: { lead: Lead }) {
                 <CalendarDays className="size-4 text-muted-foreground" aria-hidden="true" />
                 <span>
                   Cita: {appointmentTime(upcoming.starts_at)}
+                  {upcoming.property_name ? ` · Propiedad: ${upcoming.property_name}` : ''}
                   {upcoming.note ? ` · ${upcoming.note}` : ''}
                 </span>
               </span>
-              <Button variant="outline" size="sm" onClick={() => setCancelOpen(true)}>
-                Cancelar cita
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                <EditVisitDialog leadId={lead.id} appointment={upcoming} />
+                <Button variant="outline" size="sm" onClick={() => setCancelOpen(true)}>
+                  Cancelar cita
+                </Button>
+              </div>
             </div>
           )}
           {past.map((item) => {
@@ -202,6 +227,7 @@ export function LeadHeader({ lead }: { lead: Lead }) {
                   <CalendarDays className="size-4 text-muted-foreground" aria-hidden="true" />
                   <span>
                     Cita: {appointmentTime(item.starts_at)}
+                    {item.property_name ? ` · Propiedad: ${item.property_name}` : ''}
                     {item.note ? ` · ${item.note}` : ''}
                   </span>
                 </span>
