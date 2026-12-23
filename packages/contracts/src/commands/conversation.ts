@@ -21,7 +21,7 @@ export const conversationRemember = {
  */
 export const conversationEnsure = {
   name: 'conversation.ensure',
-  description: 'Call to get the internal conversation of a lead. It creates and pins one when absent; later calls return the same id.',
+  description: 'Call to get a lead\'s conversation. It creates and pins one when absent; later calls return the same id.',
   input: z.object({ lead_id: z.uuid() }),
   output: z.object({ conversation_id: z.uuid() }),
 } as const;

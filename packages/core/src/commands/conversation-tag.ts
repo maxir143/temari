@@ -24,7 +24,7 @@ export const conversationTagHandler: Handler = async (tx, input, ctx) => {
   const session = await loadOrCreateSession(tx, {
     accountId,
     leadId: lead.id,
-    channel: 'internal',
+    channel: 'chat',
   });
   if (session.tags.includes(parsed.tag)) {
     return { output: { tags: session.tags }, events: [] };

@@ -26,7 +26,7 @@ async function seedMessage(
   const { leadId } = await seedLead(db, { accountId });
   const conversationId = newId();
   await db.insert(conversations).values({
-    id: conversationId, accountId, leadId, channel: 'internal',
+    id: conversationId, accountId, leadId, channel: 'chat',
   });
   const messageId = newId();
   await db.insert(messages).values({
@@ -34,7 +34,7 @@ async function seedMessage(
     accountId,
     conversationId,
     direction: 'inbound',
-    channel: 'internal',
+    channel: 'chat',
     body: '',
     attachments: [
       {

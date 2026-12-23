@@ -13,7 +13,7 @@ import { channelLabel } from './labels';
 import { useMessageScroll } from './useMessageScroll';
 import type { useLeadMessages } from './useLeadMessages';
 
-const channels: MessageChannel[] = ['whatsapp', 'sms', 'email', 'voice', 'internal'];
+const channels: MessageChannel[] = ['chat', 'email', 'voice'];
 
 export function Timeline({
   result,

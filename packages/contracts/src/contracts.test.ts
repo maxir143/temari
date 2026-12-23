@@ -162,6 +162,23 @@ describe('contracts', () => {
       .toBe(false);
   });
 
+  it('exposes lead.merge and temari.lead.merged.v1', () => {
+    const leadId = '018f0000-0000-7000-8000-00000000000a';
+    const mergedLeadId = '018f0000-0000-7000-8000-00000000000b';
+    expect(commands['lead.merge'].input.safeParse({ lead_id: leadId, merged_lead_id: mergedLeadId }).success).toBe(true);
+    expect(commands['lead.merge'].output.safeParse({ lead_id: leadId }).success).toBe(true);
+    expect(events['temari.lead.merged.v1'].data.safeParse({
+      lead_id: leadId,
+      merged_lead_id: mergedLeadId,
+      ref_source: null,
+      ref_id: null,
+    }).success).toBe(true);
+    expect(events['temari.lead.merged.v1'].data.safeParse({
+      lead_id: leadId,
+      merged_lead_id: mergedLeadId,
+    }).success).toBe(false);
+  });
+
   it('accepts only lower-case playbook slugs up to 40 characters', () => {
     expect(PlaybookName.safeParse('default').success).toBe(true);
     expect(PlaybookName.safeParse('property_visit_2').success).toBe(true);

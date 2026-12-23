@@ -149,16 +149,14 @@ function toneFragment(locale: 'es-MX' | 'es-ES', tone: AssistantKnobs['tone']): 
 }
 
 const CHANNEL_PROMPT: Record<MessageChannel, string> = {
-  whatsapp: 'Estás hablando por WhatsApp: escribe mensajes cortos, una o dos frases, sin firmas ni texto de relleno; usa como mucho *negritas* de WhatsApp, nunca encabezados ni tablas.',
-  sms: 'Estás hablando por SMS: escribe mensajes muy cortos en texto plano, sin formato, sin emojis ni firmas.',
+  chat: 'Estás hablando por chat: escribe mensajes cortos, una o dos frases, en texto plano, sin formato, sin firmas ni texto de relleno.',
   email: 'Estás hablando por correo electrónico: escribe en párrafos breves con saludo y despedida, en texto plano sin markdown, y no escribas el asunto en el cuerpo.',
   voice: 'Estás hablando por voz: tu texto se leerá en voz alta; usa frases cortas y naturales, sin listas, sin enlaces, sin emojis ni símbolos, y escribe números, precios y horas con palabras.',
-  internal: 'Estás hablando por chat: escribe mensajes cortos, una o dos frases, sin firmas ni texto de relleno.',
 };
 
 /** One versioned prompt for every reply on the owned conversation. */
 export const REPLY_PROMPT = {
-  version: 'reply.v19',
+  version: 'reply.v20',
   system(input: ReplyPromptInput): string {
     const knobs = input.knobs ?? DEFAULT_ASSISTANT_KNOBS;
     const hostContext = input.hostContext?.trim();
@@ -209,7 +207,7 @@ export const REPLY_PROMPT = {
       '',
       `Objetivo: calificar ${fieldList(knobs.required_fields)}.`,
       'Haz una sola pregunta por mensaje; espera la respuesta antes de hacer otra.',
-      CHANNEL_PROMPT[input.channel ?? 'internal'],
+      CHANNEL_PROMPT[input.channel ?? 'chat'],
       'Responde en el idioma del lead, aunque estas instrucciones estén en español.',
       ...(input.purpose === 'follow_up'
         ? [

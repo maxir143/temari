@@ -67,7 +67,7 @@ export type ThreadActor = {
 
 /** How the model tells a host-logged message apart from one Temari sent or received. */
 export function loggedMessagePrefix(
-  message: { createdAt: Date | string; channel: string },
+  message: { createdAt: Date | string; channel: string; service?: string | null },
   locale: string,
   timeZone: string,
 ): string {
@@ -77,7 +77,7 @@ export function loggedMessagePrefix(
     year: 'numeric',
     timeZone,
   }).format(new Date(message.createdAt));
-  return `[registrado por el corredor, ${date}, ${message.channel}] `;
+  return `[registrado por el corredor, ${date}, ${message.service ?? message.channel}] `;
 }
 
 type Page = z.infer<typeof leadMessages.output>;
@@ -111,7 +111,7 @@ async function read(actor: ThreadActor, input: Record<string, unknown>): Promise
         ...(link.text === undefined ? {} : { text: link.text }),
       })),
       body: `${message.logged && locale && timeZone
-        ? loggedMessagePrefix({ createdAt: message.created_at, channel: message.channel }, locale, timeZone)
+        ? loggedMessagePrefix({ createdAt: message.created_at, channel: message.channel, service: message.service }, locale, timeZone)
         : ''}${renderMessageText(message.body, message.attachments, BODY_CHARS)}`,
     })),
     next_cursor: page.next_cursor,

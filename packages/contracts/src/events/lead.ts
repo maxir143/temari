@@ -130,3 +130,15 @@ export const leadStageChangedV1 = {
     reason: z.string().min(1).max(500).optional(),
   }),
 } as const;
+
+export const leadMergedV1 = {
+  type: 'temari.lead.merged.v1',
+  label: 'Lead fusionado',
+  group: 'Leads',
+  data: z.object({
+    lead_id: z.uuid(),
+    merged_lead_id: z.uuid(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
+  }),
+} as const;

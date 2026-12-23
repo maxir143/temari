@@ -23,7 +23,7 @@ export const metadataTables: Record<
   message: messages,
 };
 
-function assertSize(metadata: Record<string, unknown>): void {
+export function assertMetadataSize(metadata: Record<string, unknown>): void {
   if (new TextEncoder().encode(JSON.stringify(metadata)).length > LIMITS.metadataBytes) {
     throw new CommandError('invalid_input', 'metadata exceeds 16 KB');
   }
@@ -39,7 +39,7 @@ export function mergeMetadata(
     if (value === null) delete merged[key];
     else merged[key] = value;
   }
-  assertSize(merged);
+  assertMetadataSize(merged);
   return merged;
 }
 

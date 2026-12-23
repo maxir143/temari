@@ -1,4 +1,9 @@
-import { messageReply, type MessageCategory, type MessageChannel } from '@temari/contracts';
+import {
+  messageReply,
+  type MessageCategory,
+  type MessageChannel,
+  type MessageService,
+} from '@temari/contracts';
 import { and, desc, eq } from 'drizzle-orm';
 import { loadOrCreateSession } from '../conversations/conversation.ts';
 import { readChannelRoute } from '../conversations/route.ts';
@@ -31,11 +36,13 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
   const session = await loadOrCreateSession(tx, {
     accountId,
     leadId: lead.id,
-    channel: parsed.channel ?? 'internal',
+    channel: parsed.channel ?? 'chat',
+    service: parsed.service ?? null,
   });
-  // The reply leaves on the channel the lead last wrote on: one session per lead.
+  // The reply leaves on the channel and service pair the lead last wrote on: one
+  // session per lead. An explicit pair that differs from it is refused.
   const [lastInbound] = await tx
-    .select({ channel: messages.channel })
+    .select({ channel: messages.channel, service: messages.service })
     .from(messages)
     .where(and(
       eq(messages.accountId, accountId),
@@ -45,12 +52,22 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
     ))
     .orderBy(desc(messages.createdAt), desc(messages.id))
     .limit(1);
+  if (parsed.channel !== undefined && lastInbound && parsed.channel !== lastInbound.channel) {
+    throw new CommandError('invalid_input', 'channel does not match the lead channel');
+  }
+  if (parsed.service !== undefined && lastInbound && parsed.service !== lastInbound.service) {
+    throw new CommandError('invalid_input', 'service does not match the lead service');
+  }
   const channel = parsed.channel
     ?? (lastInbound?.channel as MessageChannel | undefined)
     ?? (session.channel as MessageChannel);
-  if (parsed.channel && lastInbound && parsed.channel !== lastInbound.channel) {
-    throw new CommandError('invalid_input', 'channel does not match the lead channel');
-  }
+  const service = parsed.service !== undefined
+    ? parsed.service
+    : (lastInbound
+      ? lastInbound.service
+      : channel === session.channel
+        ? session.service
+        : null) as MessageService | null;
   const cap = session.meta.max_body_chars;
   const body = parsed.body ?? '';
   if (cap !== undefined && body.length > cap) {
@@ -69,6 +86,7 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
         body,
         attachments: parsed.attachments ?? [],
         channel,
+        service,
         category,
         activityId,
       })],
@@ -76,21 +94,21 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
   }
 
   // The route is captured here, in the same transaction as the queued write: a later
-  // inbound on another channel must not change where this reply goes. A legacy string
-  // route stores only the thread ref, so the address still falls back to the session.
-  const storedRoute = readChannelRoute(session.meta, channel);
+  // inbound on another pair must not change where this reply goes.
+  const storedRoute = readChannelRoute(session.meta, channel, service);
   return queueOutbound(tx, {
     accountId,
     leadId: lead.id,
     conversationId: session.id,
     channel,
+    service,
     body,
     attachments: parsed.attachments ?? [],
     meta: parsed.reply_to_message_id
       ? { reply_to_message_id: parsed.reply_to_message_id }
       : {},
     actor: ctx.actor,
-    address: storedRoute?.address ?? session.leadAddress ?? null,
+    address: storedRoute?.address ?? null,
     transportRef: storedRoute?.transport_ref ?? null,
     category,
     activityId,

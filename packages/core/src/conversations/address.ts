@@ -6,10 +6,10 @@ import { normalizeEmail, normalizePhone } from '../leads/normalize.ts';
 
 export type ContactKind = 'phone' | 'email';
 
-/** Which contact a channel's address is. `internal` has no transport address. */
+/** Which contact a channel's address is. Chat keeps its address exactly as sent. */
 export function channelContactKind(channel: MessageChannel): ContactKind | null {
   if (channel === 'email') return 'email';
-  if (channel === 'whatsapp' || channel === 'sms' || channel === 'voice') return 'phone';
+  if (channel === 'voice') return 'phone';
   return null;
 }
 

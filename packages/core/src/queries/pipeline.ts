@@ -3,6 +3,7 @@ import type { Db } from '../db/client.ts';
 import { withAccount, type Tx } from '../db/scope.ts';
 import { CommandError } from '../errors.ts';
 import { QUERY_ACCESS } from '../identity.ts';
+import { resolveLeadInput } from '../leads/merge.ts';
 import type { CommandContext } from '../pipeline.ts';
 import { defaultQueryHandlers } from './index.ts';
 
@@ -42,8 +43,12 @@ export async function executeQuery(
     throw new CommandError('unknown_command', `No handler for query: ${String(name)}`);
   }
 
-  const result = await withAccount(db, ctx.accountId, (tx) =>
-    handler(tx, parsedInput.data, { ...ctx, accountId: ctx.accountId! }));
+  const result = await withAccount(db, ctx.accountId, async (tx) =>
+    handler(
+      tx,
+      await resolveLeadInput(tx, ctx.accountId, parsedInput.data),
+      { ...ctx, accountId: ctx.accountId! },
+    ));
 
   return (queries[name].output as { parse(value: unknown): unknown }).parse(result);
 }

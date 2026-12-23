@@ -40,7 +40,7 @@ import { apikeyIssue, apikeyRevoke } from './commands/apikey.ts';
 import { connectionCreate, connectionDisable } from './commands/connection.ts';
 import { inboundLoad, inboundReplay, inboundTransform } from './commands/inbound.ts';
 import { leadOptIn, leadOptOut, leadOptOutResolve } from './commands/lead-opt-out.ts';
-import { leadDiscard, leadIngest, leadReopen, leadTrash } from './commands/lead.ts';
+import { leadDiscard, leadIngest, leadMerge, leadReopen, leadTrash } from './commands/lead.ts';
 import { webhookCreate, webhookDelete, webhookFanout } from './commands/webhook.ts';
 import { mcpServerList } from './queries/mcp-server.ts';
 import { metadataGet } from './queries/metadata.ts';
@@ -81,6 +81,7 @@ import {
   leadAssistantResumedV1,
   leadHandedOffV1,
   leadIngestedV1,
+  leadMergedV1,
   leadOptedInV1,
   leadOptedOutV1,
   leadOptOutRequestedV1,
@@ -144,6 +145,7 @@ export const commands = {
   [leadTrash.name]: leadTrash,
   [leadDiscard.name]: leadDiscard,
   [leadReopen.name]: leadReopen,
+  [leadMerge.name]: leadMerge,
   [leadOptOut.name]: leadOptOut,
   [leadOptIn.name]: leadOptIn,
   [leadOptOutResolve.name]: leadOptOutResolve,
@@ -234,6 +236,7 @@ export const events = {
   [leadHandedOffV1.type]: leadHandedOffV1,
   [leadAssistantResumedV1.type]: leadAssistantResumedV1,
   [leadStageChangedV1.type]: leadStageChangedV1,
+  [leadMergedV1.type]: leadMergedV1,
   [messageReceivedV1.type]: messageReceivedV1,
   [messageDeliveryRequestedV1.type]: messageDeliveryRequestedV1,
   [messageSentV1.type]: messageSentV1,

@@ -35,6 +35,16 @@ One [Lead](../glossary.md) per [Account](../glossary.md), found by any of its ph
 - **Invalid contacts are skipped; the call is rejected only when none remain** — a Lead without a reachable contact cannot move the first-contact metric.
 - **`lead.ingest` accepts an optional `first_contact` boolean override and carries it on `temari.lead.ingested.v1`; `true` forces first contact, `false` blocks it, absent follows the account's [First contact](../glossary.md) setting (default `off`)** — the host can decide per lead without changing the account default, and CSV leads still never trigger a first contact.
 - **Lead search uses trigram GIN indexes on name and contact value** — `ILIKE '%q%'` cannot use a btree.
+- **`lead.merge { lead_id, merged_lead_id }` accepts `api_key` and `operator` only with scope `leads:write` and keeps `lead_id` as the survivor** — the host picks which row and id survive, and the assistant never merges people.
+- **Refused with a stable reason: the same lead, both leads holding a future scheduled visit, either lead having a live assistant run (retryable by the caller), or merged metadata over the 16 KB limit with no key dropped silently** — two visits or an in-flight run would be lost or duplicated, and oversized metadata must be refused before any write.
+- **Survivor values win and blanks fill for name, context, agent name, playbook, anchor property, own ref, each qualification field and each metadata key** — merging must not overwrite what the host already recorded on the survivor while keeping the merged lead's details.
+- **Contacts, inquiries, external refs, activities, inbound records, messages and memories move to the survivor; one primary contact of each kind stays and inquiry conflict lists rewrite the merged id** — nothing the merged lead held is lost and every contact kind keeps a single primary.
+- **One session stays: survivor routes win per pair, missing pairs fill, tags join, and a pending opt-out request on either side stays** — the conversation remains one thread without losing a reachable route, a tag or a pending baja intent.
+- **Assistant state takes the most restrictive of `opted_out`, `paused`, `handoff`, `active`; `reply_until` keeps the later date, null only when both are null; stage moves to the furthest through the guarded stage function only when both leads are `new | contacted | appointment`, otherwise the survivor keeps its stage** — consent and suppression must not weaken, and the funnel move uses the one guarded stage path so `stage_changed` is emitted.
+- **`lead.merge` deletes the merged rows and maps the old id to the survivor in `lead_merges`; a chain is flattened and repeating the same merge succeeds with no event** — late messages, updates and triggers keep working on the old id.
+- **`lead.merge` locks both leads in id order, then their sessions, never the account row; a command that loses a merge race replays once and lands on the survivor** — the lead locks serialize merge against other lead writers, and the replay keeps a late write from being lost to the deleted row.
+- **One resolver maps an old lead id through `lead_merges` for every command, query and worker trigger carrying a top-level `lead_id`** — one rule keeps all entry points on the survivor, including queued events and visit reminders.
+- **A follow-up chain of the merged lead goes stale under the existing newest-message check when the survivor's thread moved on, so only one chain sends** — the merged thread must not send on top of the survivor's own chain.
 - **Qualification is internal typed data (`leads.qualification`) with catalog keys (operation, kind, subtype, use, minimum bedrooms and bathrooms) next to the lead's own words, written only by `lead.qualify`** — matching needs keys; the lead's words stay for humans. Zone stays text until place search exists.
 
 ## Lead stage
@@ -43,6 +53,7 @@ One [Lead](../glossary.md) per [Account](../glossary.md), found by any of its ph
 - **The only moves are new→contacted, new|contacted→appointment, new|contacted|appointment→trash, new|contacted|appointment→discarded, trash→new and discarded→new** — anything else is refused; a same-stage write emits nothing.
 - **new→contacted comes from the first reply that reached the lead** — every reply queues; only `message.delivery` recording `sent` or `delivered` moves it, because a queued or failed reply proves nothing. No separate command owns that move.
 - **lead.trash requires a non-empty reason of at most 500 characters and accepts `api_key` and `operator` actors only** — a trash is a human decision, not an assistant one.
+- **`lead.trash` is the way to take a lead out; it deletes nothing, all its data stays and `lead.reopen` brings it back** — data retention belongs to whoever deploys Temari.
 - **lead.discard requires a non-empty reason of at most 500 characters and accepts `assistant`, `api_key` and `operator` actors** — an AI discard is a signal that the offered property is not a match; a person may discard too, and the reason records why.
 - **discarded and trash are separate stages: an AI discard is a signal, a trash is a human decision** — hosts can act on a discard without conflating it with a human removing the lead, and a trashed lead is never silently produced by the assistant.
 - **`message.receive` refuses a `trash` lead and accepts a `discarded` one, storing the inbound and emitting `temari.message.received.v1`; the assistant stays silent on a discarded lead because runs skip discarded leads** — an AI discard is a signal and the lead may come back, so the host reads the message and decides to reopen; a trash is a human decision.
@@ -78,3 +89,9 @@ One [Lead](../glossary.md) per [Account](../glossary.md), found by any of its ph
 - **Problem:** a second inquiry must be observable without overwriting what the first one recorded.
 - **Choice:** append a `lead_inquiries` row and emit `temari.lead.reinquired.v1`; a new Lead emits `temari.lead.ingested.v1` instead.
 - **Keep aligned:** [events](../../packages/contracts/src/events/lead.ts), [ingest handler](../../packages/core/src/leads/ingest.ts), [schema](../../packages/core/src/db/schema.ts).
+
+### Lead merge
+
+- **Problem:** a host that merges two leads leaves two people and two threads in Temari.
+- **Choice:** `lead.merge` folds `merged_lead_id` into `lead_id`, moves every child row into the survivor session, deletes the merged lead and keeps `lead_merges` ids-only; one resolver rewrites top-level lead ids in commands, queries and worker triggers.
+- **Keep aligned:** [lead command](../../packages/contracts/src/commands/lead.ts), [merged event](../../packages/contracts/src/events/lead.ts), [merge handler](../../packages/core/src/commands/lead-merge.ts), [resolver](../../packages/core/src/leads/merge.ts), [schema](../../packages/core/src/db/schema.ts).

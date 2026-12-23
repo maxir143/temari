@@ -18,7 +18,7 @@ async function seed(): Promise<Seed> {
   ]);
   await db.insert(schema.leads).values({ id: leadId, accountId: ACCOUNT, stage: 'contacted' });
   await db.insert(schema.conversations).values({
-    id: conversationId, accountId: ACCOUNT, leadId, channel: 'internal',
+    id: conversationId, accountId: ACCOUNT, leadId, channel: 'chat',
   });
   return { db, leadId, conversationId };
 }
@@ -26,7 +26,7 @@ async function seed(): Promise<Seed> {
 async function addMessage(
   seeded: Seed,
   message: {
-    channel: string; body: string; createdAt: Date;
+    channel: string; service?: string | null; body: string; createdAt: Date;
     attachments?: Array<{
       type: 'image' | 'audio' | 'video' | 'web_page' | 'file';
       url: string;
@@ -42,6 +42,7 @@ async function addMessage(
     conversationId: seeded.conversationId,
     direction: message.direction ?? 'inbound',
     channel: message.channel,
+    service: message.service ?? null,
     body: message.body,
     ...(message.attachments ? { attachments: message.attachments } : {}),
     status: message.status ?? 'received',
@@ -68,11 +69,11 @@ function bodies(page: { messages: Array<{ body: string }> }): string[] {
 describe('assistant message tools', () => {
   it('lists the newest messages of the lead, capped by limit and channel', async () => {
     const seeded = await seed();
-    await addMessage(seeded, { channel: 'whatsapp', body: 'uno por whatsapp', createdAt: new Date('2026-01-01T10:00:00Z') });
-    await addMessage(seeded, { channel: 'whatsapp', body: 'dos por whatsapp', createdAt: new Date('2026-01-01T11:00:00Z') });
+    await addMessage(seeded, { channel: 'chat', service: 'whatsapp', body: 'uno por whatsapp', createdAt: new Date('2026-01-01T10:00:00Z') });
+    await addMessage(seeded, { channel: 'chat', service: 'whatsapp', body: 'dos por whatsapp', createdAt: new Date('2026-01-01T11:00:00Z') });
     await addMessage(seeded, { channel: 'email', body: 'tres por correo', createdAt: new Date('2026-01-01T12:00:00Z') });
 
-    expect(bodies(await listMessages(actor(seeded), { channel: 'whatsapp' })))
+    expect(bodies(await listMessages(actor(seeded), { channel: 'chat' })))
       .toEqual(['dos por whatsapp', 'uno por whatsapp']);
     expect(bodies(await listMessages(actor(seeded), { limit: 1 })))
       .toEqual(['tres por correo']);
@@ -80,19 +81,19 @@ describe('assistant message tools', () => {
 
   it('searches the thread by term, capped by limit and channel', async () => {
     const seeded = await seed();
-    await addMessage(seeded, { channel: 'whatsapp', body: 'busco en Polanco', createdAt: new Date('2026-01-01T10:00:00Z') });
-    await addMessage(seeded, { channel: 'whatsapp', body: 'Polanco otra vez', createdAt: new Date('2026-01-01T11:00:00Z') });
+    await addMessage(seeded, { channel: 'chat', service: 'whatsapp', body: 'busco en Polanco', createdAt: new Date('2026-01-01T10:00:00Z') });
+    await addMessage(seeded, { channel: 'chat', service: 'whatsapp', body: 'Polanco otra vez', createdAt: new Date('2026-01-01T11:00:00Z') });
     await addMessage(seeded, { channel: 'email', body: 'Polanco por correo', createdAt: new Date('2026-01-01T12:00:00Z') });
-    await addMessage(seeded, { channel: 'whatsapp', body: 'busco en Roma', createdAt: new Date('2026-01-01T13:00:00Z') });
+    await addMessage(seeded, { channel: 'chat', service: 'whatsapp', body: 'busco en Roma', createdAt: new Date('2026-01-01T13:00:00Z') });
 
-    expect(bodies(await searchMessages(actor(seeded), { term: 'polanco', channel: 'whatsapp', limit: 1 })))
+    expect(bodies(await searchMessages(actor(seeded), { term: 'polanco', channel: 'chat', limit: 1 })))
       .toEqual(['Polanco otra vez']);
   });
 
   it('cannot read past the cutover mark', async () => {
     const seeded = await seed();
-    await addMessage(seeded, { channel: 'internal', body: 'viejo Polanco', createdAt: new Date('2026-01-01T10:00:00Z') });
-    await addMessage(seeded, { channel: 'internal', body: 'nuevo Polanco', createdAt: new Date('2026-01-01T11:00:00Z') });
+    await addMessage(seeded, { channel: 'chat', body: 'viejo Polanco', createdAt: new Date('2026-01-01T10:00:00Z') });
+    await addMessage(seeded, { channel: 'chat', body: 'nuevo Polanco', createdAt: new Date('2026-01-01T11:00:00Z') });
     const cut = { ...actor(seeded), since: '2026-01-01T10:30:00Z' };
 
     expect(bodies(await listMessages(cut, {}))).toEqual(['nuevo Polanco']);
@@ -102,7 +103,7 @@ describe('assistant message tools', () => {
   it('appends media markers to bodies in list and search output', async () => {
     const seeded = await seed();
     await addMessage(seeded, {
-      channel: 'whatsapp',
+      channel: 'chat', service: 'whatsapp',
       body: 'Mira la foto',
       attachments: [{
         type: 'image',
@@ -121,7 +122,7 @@ describe('assistant message tools', () => {
   it('renders web pages and no-text media markers from type, text and url', async () => {
     const seeded = await seed();
     await addMessage(seeded, {
-      channel: 'whatsapp',
+      channel: 'chat', service: 'whatsapp',
       body: '',
       attachments: [
         { type: 'image', url: 'https://files.example.com/a.jpg' },
@@ -149,7 +150,7 @@ describe('assistant message tools', () => {
   it('never returns media metadata in list or search output', async () => {
     const seeded = await seed();
     await addMessage(seeded, {
-      channel: 'whatsapp',
+      channel: 'chat', service: 'whatsapp',
       body: 'Fachada',
       attachments: [{
         type: 'image',
@@ -191,11 +192,23 @@ describe('assistant message tools', () => {
       .toMatch(/^\[registrado por el corredor, .+, email\] Ficha enviada por el corredor$/);
     expect((await searchMessages(actor(seeded), { term: 'Ficha' })).messages[0]?.body)
       .toContain('[registrado por el corredor, ');
+
+    await addMessage(seeded, {
+      channel: 'chat',
+      service: 'whatsapp',
+      body: 'Contrato firmado por el corredor',
+      createdAt: new Date('2026-01-01T11:00:00Z'),
+      direction: 'outbound',
+      status: 'sent',
+      logged: true,
+    });
+    expect((await listMessages(actor(seeded), {})).messages[0]?.body)
+      .toMatch(/^\[registrado por el corredor, .+, whatsapp\] Contrato firmado por el corredor$/);
   });
 
   it('fails closed for another account', async () => {
     const seeded = await seed();
-    await addMessage(seeded, { channel: 'whatsapp', body: 'secreto', createdAt: new Date('2026-01-01T10:00:00Z') });
+    await addMessage(seeded, { channel: 'chat', service: 'whatsapp', body: 'secreto', createdAt: new Date('2026-01-01T10:00:00Z') });
 
     expect(bodies(await listMessages(actor(seeded, OTHER_ACCOUNT), {}))).toEqual([]);
     expect(bodies(await searchMessages(actor(seeded, OTHER_ACCOUNT), { term: 'secreto' })))

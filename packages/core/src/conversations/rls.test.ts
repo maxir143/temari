@@ -14,7 +14,7 @@ describe('conversation row level security', () => {
       id: conversationId,
       accountId: accountA,
       leadId,
-      channel: 'whatsapp',
+      channel: 'chat', service: 'whatsapp',
       leadAddress: phone,
     });
     await db.insert(messages).values({
@@ -44,7 +44,7 @@ describe('conversation row level security', () => {
       id: newId(),
       accountId: accountA,
       leadId,
-      channel: 'whatsapp',
+      channel: 'chat', service: 'whatsapp',
       leadAddress: phone,
     }).returning());
 
@@ -56,7 +56,7 @@ describe('conversation row level security', () => {
       id: newId(),
       accountId: accountA,
       leadId,
-      channel: 'whatsapp',
+      channel: 'chat', service: 'whatsapp',
       leadAddress: phone,
     }))).rejects.toThrow();
     await expect(withAccount(db, accountB, (tx) => tx.insert(messages).values({

@@ -110,7 +110,7 @@ async function seedListLead(
       id: conversationId,
       accountId: options.accountId ?? accountA,
       leadId,
-      channel: 'whatsapp',
+      channel: 'chat', service: 'whatsapp',
       leadAddress: person.phone,
       optOutRequestedAt: options.optOut ? updatedAt : null,
     });
@@ -515,7 +515,7 @@ describe('query pipeline and lead queries', () => {
         id: newId(),
         accountId: accountA,
         leadId: optedOutLeadId,
-        channel: 'whatsapp',
+        channel: 'chat', service: 'whatsapp',
         leadAddress: people[0]!.phone,
         optOutRequestedAt: new Date('2026-12-04T12:00:00.000Z'),
       },
@@ -523,14 +523,14 @@ describe('query pipeline and lead queries', () => {
         id: newId(),
         accountId: accountA,
         leadId: cleanLeadId,
-        channel: 'sms',
+        channel: 'chat', service: 'sms',
         leadAddress: people[1]!.phone,
       },
       {
         id: newId(),
         accountId: accountB,
         leadId: bLeadId,
-        channel: 'whatsapp',
+        channel: 'chat', service: 'whatsapp',
         leadAddress: people[2]!.phone,
         optOutRequestedAt: new Date('2026-12-04T12:00:00.000Z'),
       },
@@ -539,7 +539,7 @@ describe('query pipeline and lead queries', () => {
         id: newId(),
         accountId: accountB,
         leadId: cleanLeadId,
-        channel: 'sms',
+        channel: 'chat', service: 'sms',
         leadAddress: people[3]!.phone,
         optOutRequestedAt: new Date('2026-12-04T12:00:00.000Z'),
       },
@@ -633,6 +633,7 @@ describe('query pipeline and lead queries', () => {
     expect(conversationsSeen).toEqual([{
       id: conversationId,
       channel: 'email',
+      service: null,
       address: people[7]!.email,
       last_inbound_at: '2026-12-04T10:00:00.000Z',
     }]);
@@ -724,7 +725,7 @@ describe('query pipeline and lead queries', () => {
       id: foreignConversationId,
       accountId: accountB,
       leadId: aLeadId,
-      channel: 'sms',
+      channel: 'chat', service: 'sms',
       leadAddress: people[3]!.phone,
     });
     await db.insert(messages).values({

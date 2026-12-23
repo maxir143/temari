@@ -14,7 +14,8 @@ Structure (relations, state machines) lives in model.md.
 ## CRM
 
 - **Lead** — a person in the lead funnel of one account. Leads are deduplicated per account by normalized phone (E.164) and email.
-- **Lead stage** — `new → contacted → appointment`, plus `trash` and `discarded`. Both terminal stages require a reason and can be reopened to `new`; trash is a human decision, while discarded is also the assistant's signal that the offered property is not a match. Moves only through one guarded transition table; see model.md.
+- **Merge** — `lead.merge { lead_id, merged_lead_id }` folds the merged lead into the survivor (`lead_id`), moving its children and mapping the old id in `lead_merges`; repeating the same merge succeeds with no event. See [model.md](model.md).
+- **Lead stage** — `new → contacted → appointment`, plus `trash` and `discarded`. Both terminal stages require a reason and can be reopened to `new`; trash is a human decision, while discarded is also the assistant's signal that the offered property is not a match. Moves only through one guarded transition table; see model.md. Trash keeps all the lead's data, and `lead.reopen` brings it back.
 - **Discarded** — lead stage for a lead that is not a match for the offered property; moves there from `new | contacted | appointment` through `lead.discard` (assistant, user or api_key) with a required reason, stops automated sends and booking like `trash`, and returns to `new` only by `lead.reopen`.
 - **Panel words** — stages `new | contacted | appointment | trash | discarded` are Nuevo, Contactado, Cita, Descartado, Descartado por el asistente; assistant states `active | paused | handoff | opted_out` are Asistente activo, En pausa, Con humano, Dio de baja.
 - **Deal** — a commercial opportunity that links a lead to a property. Created when a lead moves past appointment. (planned, phase 1)
@@ -52,16 +53,17 @@ Structure (relations, state machines) lives in model.md.
 
 ## Messaging
 
-- **Channel** — `internal | whatsapp | sms | email | voice`. `internal` is owned; the rest are host transports Temari only tags and never runs.
+- **Channel** — how the assistant writes: `chat | email | voice`. `chat` without a service is the conversation Temari owns; the rest are host-carried.
+- **Service** — the host's own name for the app that carries a message (trimmed slug `^[a-z0-9][a-z0-9_-]{0,39}$`), optional on input and nullable in outputs and events. Temari stores and returns it and never branches on its value; every channel + service pair except `chat` without a service needs an address or stored route.
 - **Session** — the single [Conversation](#) a lead has. Transport differences (body cap, async delivery, provider thread) live in its `meta`, never in agent logic.
 - **Lead contact** — a phone or email on a lead, unique per account and normalized value, with one primary of each kind.
 - **Lead inquiry** — one inbound arrival appended to a lead, carrying source, `ref_source`, `ref_id`, `metadata`, the optional inbound record and any conflict lead ids.
 - **Conflict lead** — another lead whose contacts matched the same inquiry; the phone match wins and the conflict is recorded on the inquiry.
 - **Opt-out intent** — an open baja request on a lead, closed only by `lead.opt_out` or `lead.opt_out_resolve`.
-- **Conversation** — the session between one lead and the account: one row per lead, channel plus transport metadata.
+- **Conversation** — the session between one lead and the account: one row per lead, channel, service plus transport metadata.
 - **Message** — one inbound or outbound item in a conversation. It carries the host's [Ref](#ref) for dedup.
 - **Message category** — why our code sent an outbound message: `first_contact | reply | follow_up | visit_reminder | rebook | handoff | email`, or null for a human send, an inbound or a logged message; set from the run purpose, never by the model or the caller, and carried on message events and `lead.messages` so the host picks its template.
-- **Logged message** — a past message the host already sent or received outside this API, recorded with `message.log` as assistant context only (`logged = true`): no event, reply, stage move, route or send-window change, and the model reads it marked `[registrado por el corredor, fecha, canal]`.
+- **Logged message** — a past message the host already sent or received outside this API, recorded with `message.log` as assistant context only (`logged = true`): no event, reply, stage move, route or send-window change, and the model reads it marked `[registrado por el corredor, fecha, service ?? channel]`.
 - **Media link** — a link to media the host owns, `{ type: image|video|audio|web_page|file, url (https, ≤2000), text? (≤4000), metadata? (≤2 KB) }`, up to 10 per message and 50 per property. Temari stores the link only and never fetches or hosts the file, and the assistant sees type, text and url as text markers after the body (`[imagen: …]`, `[video: …]`, `[audio: …]`, `[página web: …]`, `[archivo: …]`, or `[<type> sin descripción: <url>]`), never metadata.
 - **Logged call** — a past phone call the host already had with a lead, recorded with `call.log` as an activity (`kind = call`, `status = done`) with direction, optional duration, who made it and a note: assistant context only, no event, stage move or assistant-state change.
 - **Session memory** — short text fragments of durable facts (budget, zone, timing, stage moves) appended to a conversation after a turn by [compaction](domains/memory.md) and fed back to the assistant.
@@ -116,7 +118,7 @@ Structure (relations, state machines) lives in model.md.
 - **Token usage** — per-account daily (UTC) total of model input and output tokens; no prompt or reply text is stored.
 - **Usage summary** — account-scoped view of token usage over at most 90 days by UTC day, with period totals.
 - **Idempotency key** — a retry key scoped to an account and command; webhook fan-out uses `webhook.fanout:<event id>`.
-- **Adapter** — CSV mapping at the edge. No transport or vendor connector ships; the host owns every channel. Deleting an adapter must not need a data migration.
+- **Adapter** — CSV mapping at the edge. No transport or vendor connector ships; the host owns every channel and service. Deleting an adapter must not need a data migration.
 
 ## Vocabulary
 

@@ -56,6 +56,7 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'lead.trash': 'leads:write',
   'lead.discard': 'leads:write',
   'lead.reopen': 'leads:write',
+  'lead.merge': 'leads:write',
   'lead.opt_out': 'leads:write',
   'lead.opt_in': 'leads:write',
   'lead.opt_out_resolve': 'leads:write',

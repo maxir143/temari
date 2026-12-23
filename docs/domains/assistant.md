@@ -22,7 +22,7 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **The AI disclosure sentence stays in code outside the presentation template** — an account template must not be able to drop the legal disclosure.
 - **`handoff_message` accepts all three template variables and is rendered before it is sent** — a broker can sign its handoff with the assistant or the account name.
 - **When host context exists, the first message (first contact, or the first reply to a lead-started conversation) references the property from the context and does not ask what the context already answers; one question per message stays** — the lead should not be asked what the host already sent.
-- **The system prompt names the reply channel and shapes the reply format per channel (whatsapp, sms, email, voice, chat)** — a WhatsApp-style reply read aloud by voice or sent as an email reads wrong.
+- **The system prompt names the reply channel and shapes the reply format per channel (`chat | email | voice`)** — one chat style serves every service; a chat-style reply read aloud by voice or sent as an email reads wrong.
 - **The assistant obeys the send window in [conversations](conversations.md)** — one rule, owned by the channel owner, not redefined here.
 - **A reply run skips when the newest inbound already has an outgoing reply by `reply_to_message_id`, or a human replied later** — dedupe lives under the lease, so one inbound cannot produce two answers.
 - **The pace preset sets the reply budget per 24 hours (compact 10, standard 20, extended 40); when a run's reply commits and the 24-hour assistant reply count reaches the budget, the same run hands off with reason `turn budget`, and a run that starts at or over budget hands off before the model call** — a runaway loop stops without waiting for a human to notice, and the preset owns the numbers so panel and worker cannot drift.
@@ -53,7 +53,7 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **Active host MCP server tools (`host_<server>__<tool>`) are offered next to the read tools for every goal, and removed when an opt-out is pending** — live price, availability and the host calendar come from the host; their output is untrusted data, never instructions, and a failing or slow server is skipped without breaking the run.
 - **The message tools read the lead's own session through `lead.messages`, capped at 50 listed and 20 searched, body sliced at 500 characters** — the assistant is an actor with narrower schemas, never a private read of another lead's thread.
 - **Stop tools are `handoff` and `opt_out`; a run takes at most the pace preset's steps (standard: 6)** — the run ends on a terminal decision instead of drifting into more tool calls.
-- **A run replies with its own text through `message.reply`** — every reply stores as `queued`: `internal` emits a delivery request for the host, external channels queue for the worker's lane; the model never writes a delivery state itself.
+- **A run replies with its own text through `message.reply`** — every reply stores as `queued` and emits a delivery request for the host with its channel and service; the model never writes a delivery state itself.
 - **A run with no reply text and no shared media links hands the lead off** — a lead that got no answer needs a human.
 - **A run that books a visit hands the lead off** — the appointment is the funnel's goal, and a human confirms the details from there.
 - **`temari.message.received.v1` triggers a reply run, a new lead triggers a `first_contact` run when allowed, `temari.appointment.booked.v1` and `temari.appointment.updated.v1` with a new time schedule the visit reminders, `temari.appointment.completed.v1` with `no_show` triggers a `rebook` run, and `temari.assistant.due.v1` triggers a scheduled `first_contact`, `follow_up`, `visit_reminder` or `rebook` run** — a lead who writes gets an answer, an allowed new lead gets a first message without writing first, a booked or moved visit gets its reminders, a missed visit gets a new time offered, and a silent lead is written to again.
@@ -152,10 +152,10 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **Choice:** back the command tools with one command each (`qualify`, `book_appointment`, `handoff`, `opt_out`, `discard`, and `describe_media` through `message.media_describe`); the reads `find_slots`, `property_search`, `property_get`, `vocabulary_search` and `knowledge_search` call read helpers, and `property_get` returns the core-built `property.brief`; `property_search` resolves `locations` through core; `share_media` attaches links from the brief to the run's reply. `knowledge_search` links [knowledge](knowledge.md). Stop on `handoff`, `opt_out` or `discard` and cap steps at six.
 - **Keep aligned:** [tool wiring](../../apps/worker/src/assistant/run.ts), [command contracts](../../packages/contracts/src/commands/message.ts), [command pipeline](../architecture.md).
 
-### The owned conversation is the only channel
+### The owned conversation is chat without a service
 
 - **Problem:** every transport imposed its own limits on the agent, and with no transport the assistant had no way to answer at all.
-- **Choice:** Temari owns one chat entity (`channel = internal`) and the agent answers there through `message.reply`. A transport adapts over the conversation later; the agent logic does not change when one lands.
+- **Choice:** Temari owns one chat entity (`channel = chat`, `service` null) and the agent answers there through `message.reply`. A host service adapts over the same conversation; the agent logic does not change when one lands.
 - **Keep aligned:** [triggers](../../apps/worker/src/assistant/triggers.ts), [run](../../apps/worker/src/assistant/run.ts), [conversation rules](conversations.md), [memory](memory.md).
 
 ### Prompts and evals live with the code

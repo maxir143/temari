@@ -33,7 +33,7 @@ describe('conversation tags', () => {
     expect(row?.tags).toEqual(['complaint']);
   });
 
-  it('creates the session on the internal channel without setting a routing route', async () => {
+  it('creates the session on the chat channel without setting a routing route', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
 
@@ -42,7 +42,7 @@ describe('conversation tags', () => {
     }, context(accountA, assistantActor));
 
     const [row] = await db.select().from(conversations).where(eq(conversations.leadId, leadId));
-    expect(row?.channel).toBe('internal');
+    expect(row?.channel).toBe('chat');
     expect(row?.meta).toEqual({});
   });
 

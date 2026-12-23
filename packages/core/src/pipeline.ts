@@ -16,6 +16,7 @@ import { authorize, type Scope } from './identity.ts';
 import { newId } from './ids.ts';
 import { withAccount, withSystem, type Tx } from './db/scope.ts';
 import { defaultHandlers } from './commands/index.ts';
+import { resolveLeadId, resolveLeadInput } from './leads/merge.ts';
 
 export type { Tx } from './db/scope.ts';
 
@@ -89,12 +90,18 @@ export function outboxRow(event: EmittedEvent, actor: Actor, correlationId: stri
   };
 }
 
+type AttemptTrace = {
+  rawLeadId?: string;
+  resolvedLeadId?: string;
+};
+
 async function executeOnce(
   db: Db,
   name: CommandName,
   rawInput: unknown,
   ctx: CommandContext,
   handlers: Partial<Record<CommandName, Handler>> = defaultHandlers,
+  trace?: AttemptTrace,
 ): Promise<unknown> {
   if (!Object.hasOwn(commands, name)) {
     throw new CommandError('unknown_command', `Unknown command: ${String(name)}`);
@@ -155,7 +162,18 @@ async function executeOnce(
       }
     }
 
-    const result = await handler(tx, parsedInput.data, ctx);
+    const input = await resolveLeadInput(tx, ctx.accountId, parsedInput.data);
+    if (trace && parsedInput.data !== null && typeof parsedInput.data === 'object' && !Array.isArray(parsedInput.data)) {
+      const rawLeadId = (parsedInput.data as Record<string, unknown>).lead_id;
+      const resolvedLeadId = input !== null && typeof input === 'object' && !Array.isArray(input)
+        ? (input as Record<string, unknown>).lead_id
+        : undefined;
+      if (typeof rawLeadId === 'string' && typeof resolvedLeadId === 'string') {
+        trace.rawLeadId = rawLeadId;
+        trace.resolvedLeadId = resolvedLeadId;
+      }
+    }
+    const result = await handler(tx, input, ctx);
     if (result.fail) return new CommitThenFail(result.fail);
 
     const envelopes = result.events.map((event) => outboxRow(event, ctx.actor, ctx.correlationId));
@@ -183,14 +201,22 @@ async function executeOnce(
   return result;
 }
 
-function isUniqueViolation(error: unknown): boolean {
+function hasPgCode(error: unknown, expected: string): boolean {
   if (!error || typeof error !== 'object') return false;
   const code = (error as { code?: unknown }).code;
   const cause = (error as { cause?: unknown }).cause;
   const causeCode = cause && typeof cause === 'object'
     ? (cause as { code?: unknown }).code
     : undefined;
-  return code === '23505' || causeCode === '23505';
+  return code === expected || causeCode === expected;
+}
+
+function isUniqueViolation(error: unknown): boolean {
+  return hasPgCode(error, '23505');
+}
+
+function isForeignKeyViolation(error: unknown): boolean {
+  return hasPgCode(error, '23503');
 }
 
 /** True when a command committed under this account and key within the replay window. */
@@ -220,11 +246,27 @@ export async function executeCommand(
   handlers: Partial<Record<CommandName, Handler>> = defaultHandlers,
 ): Promise<unknown> {
   for (let attempt = 0; ; attempt++) {
+    const trace: AttemptTrace = {};
     try {
-      return await executeOnce(db, name, rawInput, ctx, handlers);
+      return await executeOnce(db, name, rawInput, ctx, handlers, trace);
     } catch (error) {
+      if (attempt > 0) throw error;
       // A unique race is transient: replaying lets the command see the row the concurrent writer committed.
-      if (attempt === 0 && isUniqueViolation(error)) continue;
+      if (isUniqueViolation(error)) continue;
+      // A concurrent merge deleted the lead this attempt read: the child write hit its FK.
+      if (isForeignKeyViolation(error)) continue;
+      // Or the lead row was gone by the time the handler read it: replay lands on the survivor.
+      if (
+        ctx.accountId !== null
+        && trace.rawLeadId !== undefined
+        && trace.resolvedLeadId !== undefined
+      ) {
+        const accountId = ctx.accountId;
+        const rawLeadId = trace.rawLeadId;
+        const currentLeadId = await withAccount(db, accountId, (tx) =>
+          resolveLeadId(tx, accountId, rawLeadId));
+        if (currentLeadId !== trace.resolvedLeadId) continue;
+      }
       throw error;
     }
   }

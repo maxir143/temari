@@ -1,33 +1,35 @@
 import { z } from 'zod';
 import { MetadataPatch, RefId, RefSource, withRefPair } from '../common.ts';
-import { MediaLink, MediaLinks, MessageChannel } from '../message.ts';
+import { MediaLink, MediaLinks, MessageChannel, MessageService } from '../message.ts';
 
 // A transport may cap the body harder; the session's ConversationMeta owns that cap.
 const body = z.string().trim().min(1).max(4000);
 
-/** Inbound on the owned conversation. A host resolves the lead before calling it. */
+/** Inbound on the lead's session. A host resolves the lead before calling it. */
 export const messageReceive = {
   name: 'message.receive',
-  description: "Call when a lead's message reaches the host. Stores it on the lead's session and ignores a retry with the same ref; opt-out words record a pending baja intent, not an opt-out.",
+  description: "Call when a lead's message reaches the host. Stores it on the lead's session with its channel and service and ignores a retry with the same ref; opt-out words record a pending baja intent, not an opt-out.",
   input: withRefPair(z.object({
     lead_id: z.uuid(),
     body: body.optional(),
     attachments: MediaLinks.optional(),
-    channel: MessageChannel.default('internal'),
+    channel: MessageChannel.default('chat'),
+    /** The host's app that carries the message; absent is Temari's own chat. */
+    service: MessageService.optional(),
     /** Host id; a retried delivery with the same ref stores nothing twice. */
     ref_source: RefSource.optional(),
     ref_id: RefId.optional(),
     /** The address the host replies to; the session keeps the first one it saw. */
     lead_address: z.string().trim().min(1).max(320).optional(),
-    /** Provider thread id, stored per channel on the session. */
+    /** Provider thread id, stored per channel and service pair on the session. */
     transport_ref: z.string().trim().min(1).max(300).optional(),
     /** Host send window; absent leaves the stored value unchanged. */
     reply_until: z.iso.datetime({ offset: true }).optional(),
     metadata: MetadataPatch.optional(),
   })).superRefine((input, ctx) => {
-    // The owned channel has no transport: a thread ref only fits an external channel.
-    if (input.channel === 'internal' && input.transport_ref !== undefined) {
-      ctx.addIssue({ code: 'custom', path: ['transport_ref'], message: 'the owned channel carries no transport_ref' });
+    // Temari's owned chat has no transport: a thread ref only fits a service.
+    if (input.channel === 'chat' && input.service === undefined && input.transport_ref !== undefined) {
+      ctx.addIssue({ code: 'custom', path: ['transport_ref'], message: 'chat without a service carries no transport_ref' });
     }
   }).refine(
     (input) => input.body !== undefined || (input.attachments?.length ?? 0) > 0,
@@ -44,6 +46,7 @@ export const messageLog = {
     lead_id: z.uuid(),
     direction: z.enum(['inbound', 'outbound']),
     channel: MessageChannel,
+    service: MessageService.optional(),
     body: body.optional(),
     attachments: MediaLinks.optional(),
     occurred_at: z.iso.datetime({ offset: true }),
@@ -65,7 +68,7 @@ export const messageLog = {
 /** Outbound reply on the lead's session. Every channel queues it; the host delivers it. */
 export const messageReply = {
   name: 'message.reply',
-  description: "Call to send an outbound reply to a lead. It is queued on the lead's last inbound channel and nothing is sent here; automated replies are withheld when the send window has closed.",
+  description: "Call to send an outbound reply to a lead. It is queued on the lead's last inbound channel and service pair and nothing is sent here; automated replies are withheld when the send window has closed.",
   input: z.object({
     lead_id: z.uuid(),
     body: body.optional(),
@@ -73,6 +76,8 @@ export const messageReply = {
     reply_to_message_id: z.uuid().optional(),
     /** Defaults to the lead's last inbound message channel. */
     channel: MessageChannel.optional(),
+    /** Defaults to the lead's last inbound message service. */
+    service: MessageService.optional(),
   }).refine(
     (input) => input.body !== undefined || (input.attachments?.length ?? 0) > 0,
     { message: 'body or at least one media link is required', path: ['body'] },
@@ -88,7 +93,7 @@ export const messageReply = {
 /** Sends an email to the lead's known address from any session channel. */
 export const messageSendEmail = {
   name: 'message.send_email',
-  description: "Call to send an email to the lead's known email address, even when the conversation runs on another channel. It is queued for the host to deliver; automated sends are withheld when the send window has closed.",
+  description: "Call to send an email to the lead's email address using the most recently used email route, even on another channel or service. It is queued for the host to deliver; automated sends are withheld when the send window has closed.",
   input: z.object({
     lead_id: z.uuid(),
     subject: z.string().trim().min(1).max(200),

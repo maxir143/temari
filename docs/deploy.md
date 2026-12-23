@@ -78,6 +78,7 @@ MCP never exposes key lifecycle commands, so key secrets never enter the model s
 - `NODE_ENV=production` is the image default — keep it, so production guards stay on.
 - `WEBHOOK_ALLOW_PRIVATE` must stay empty — the API and worker refuse to start in production when it is `1`, and setting it would allow private and http webhook targets.
 - Never drop `SECRETS_KEY_PREVIOUS` before the re-encrypt succeeds — secrets still under the old key become unreadable.
+- Temari keeps lead data until the operator deletes it; retention, backups, logs and trace stores are the operator's duty.
 
 ### Rotate `SECRETS_KEY`
 

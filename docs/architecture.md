@@ -16,9 +16,9 @@ Terms are defined in `docs/glossary.md`. This doc sets out the system shape and 
 assistant ┘  (the assistant is just another actor)
 ```
 
-Any host plugs in through the API, MCP and signed webhooks; no host gets special code. V1 ships no transports: the host owns every channel. Temari stores the conversation and, for every reply on every channel, emits `temari.message.delivery_requested.v1` for the host to deliver; it takes receipts through `message.delivery`, which emits `temari.message.sent.v1` / `temari.message.failed.v1`. The conversation is Temari's own entity, one session per lead, and the assistant answers on it; a later SaaS layer adds vendor connectors as adapters over it and adds no agent logic. Lead and property intake is the CSV import and the public API commands. Outbound webhooks are Temari's own HMAC delivery, not a vendor channel.
+Any host plugs in through the API, MCP and signed webhooks; no host gets special code. V1 ships no transports: the host owns every channel and service. Temari stores the conversation and, for every reply on every channel + service pair, emits `temari.message.delivery_requested.v1` for the host to deliver; it takes receipts through `message.delivery`, which emits `temari.message.sent.v1` / `temari.message.failed.v1`. The conversation is Temari's own entity, one session per lead, and the assistant answers on it; a later SaaS layer adds vendor connectors as adapters over it and adds no agent logic. Lead and property intake is the CSV import and the public API commands. Outbound webhooks are Temari's own HMAC delivery, not a vendor channel.
 
-Inbound a host calls `message.receive` with its channel, ref, `lead_address` and `transport_ref`. Outbound every reply is stored `queued` and emits `temari.message.delivery_requested.v1` on every channel; the host sends it and calls `message.delivery`. Nothing counts as sent and no lead moves to `contacted` until `message.delivery` records `sent` or `delivered`.
+Inbound a host calls `message.receive` with its channel, optional `service`, ref, `lead_address` and `transport_ref`. Outbound every reply is stored `queued` and emits `temari.message.delivery_requested.v1` with its channel and service; the host sends it and calls `message.delivery`. Nothing counts as sent and no lead moves to `contacted` until `message.delivery` records `sent` or `delivered`.
 
 - **Apps:** `api` (HTTP and MCP), `worker` (outbox drainer, signed webhook delivery and assistant triggers; scheduled steps are delayed outbox events), `panel` (optional private dev helper SPA), `landing` (static site).
 - **Packages:** `core` (domain modules and commands), `contracts` (zod schemas for commands, queries and events; the only code panel and backend share), `adapters/*`.
@@ -36,7 +36,7 @@ Inbound a host calls `message.receive` with its channel, ref, `lead_address` and
 | activities | `appointment.book`, `appointment.cancel`, `availability.set`; `activity.schedule`, `activity.log`, `activity.complete` (planned) | reminders, calendar sync, notifications |
 | inventory | `property.upsert`, `property.get`, `property.list`, `property.brief`, `property.search`, `project.upsert`, `project.get`, `project.list`, `zone.upsert`, `zone.delete`, `zone.list` | ref dedupe, parent and project rules, financials, catalog-checked specs, inheritance, labeled agent payloads with privacy applied, media/document/party side effects |
 | vocabulary | `vocabulary.set`, `vocabulary.reset`, `vocabulary.get` | base dictionaries, account overrides, lookup |
-| conversations | `message.receive`, `message.reply`, `message.delivery`, `conversation.remember` | one session per lead, channel per message, opt-out gate, delivery state machine, session memory |
+| conversations | `message.receive`, `message.reply`, `message.delivery`, `conversation.remember` | one session per lead, channel and service per message, opt-out gate, delivery state machine, session memory |
 | assistant | `assistant.run(lead)`, `assistant.ask(prompt, scope)` (planned) | prompts, model routing, tools, guardrails, evals |
 | ingestion | `source.connect`, CSV upload and public API commands | raw storage, hash dedup, mapping, replay |
 | delivery | (no commands; consumes the outbox) | retries, backoff, lane breaker, webhook HMAC signing |
@@ -123,7 +123,7 @@ Each decision states the problem, the choice and what must stay aligned.
   - Problem: brokers and cron-to-HTTP added failure modes. axia needed zombie, orphan and rescue jobs.
   - Choice: a transactional outbox drained with `SKIP LOCKED`. This is proven in nolab-marketplace; no second drainer service.
   - Keep aligned: a side effect is never run inside a request.
-- **D3. Neutral core, vendor adapters.** In v1 adapters hold CSV mappings only; no transports ship and the host owns every channel. A later SaaS layer adds vendor connectors as adapters; `adapters/` holds them, `core` sees neutral shapes only.
+- **D3. Neutral core, vendor adapters.** In v1 adapters hold CSV mappings only; no transports ship and the host owns every channel and service. A later SaaS layer adds vendor connectors as adapters; `adapters/` holds them, `core` sees neutral shapes only.
   - Problem: Zoho, EasyBroker and Meta vocabulary leaked into the core in both nolab repos.
   - Choice: adapters translate at the edge.
   - Keep aligned: deleting an adapter directory compiles and needs no migration.

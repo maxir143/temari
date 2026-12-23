@@ -28,7 +28,7 @@ export const conversationListenSetHandler: Handler = async (tx, input, ctx) => {
   const session = await loadOrCreateSession(tx, {
     accountId,
     leadId: lead.id,
-    channel: 'internal',
+    channel: 'chat',
   });
   await tx.update(conversations)
     .set({ listening: parsed.listening, updatedAt: new Date() })

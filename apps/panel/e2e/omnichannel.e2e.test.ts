@@ -2,8 +2,8 @@
  * Recorridos del hito omnichannel (report-only): walks 8, 9 y 10 de
  * `plan/PLAN.md` § "Prove — omnichannel milestone walks".
  *
- * Walk 8 es UI pura (canal interno, regresión). Walk 9 es el camino del host:
- * `lead.ingest` y luego `message.receive` por API con canal whatsapp, ref,
+ * Walk 8 es UI pura (chat propio, regresión). Walk 9 es el camino del host:
+ * `lead.ingest` y luego `message.receive` por API con channel chat y service whatsapp, ref,
  * `lead_address` y `transport_ref`; el worker real del compose corre el asistente
  * → `message.reply` (queued) → `temari.message.delivery_requested.v1` con la
  * ruta capturada; el host reporta `message.delivery` y la fila pasa a sent. Walk
@@ -210,7 +210,7 @@ async function receiveWhatsapp(
   const { status, body } = await api(view, '/v1/commands/message.receive', {
     lead_id: input.leadId,
     body: input.body,
-    channel: 'whatsapp',
+    channel: 'chat', service: 'whatsapp',
     ref_source: 'host_whatsapp',
     ref_id: `host-msg-${crypto.randomUUID()}`,
     lead_address: input.address,
@@ -278,18 +278,18 @@ async function messageCounts(
   leadId: string,
 ): Promise<{ total: number; whatsapp: number; internal: number }> {
   const rows = await dbScalar(
-    `select m.channel || '=' || count(*) from messages m
+    `select m.channel || ':' || coalesce(m.service, '') || '=' || count(*) from messages m
      join conversations c on c.id = m.conversation_id
-     where c.lead_id = '${leadId}' group by m.channel order by m.channel`,
+     where c.lead_id = '${leadId}' group by m.channel, m.service order by m.channel, m.service`,
   );
   const map = new Map(rows.split('\n').filter(Boolean).map((row) => {
-    const [channel, count] = row.split('=');
-    return [channel as string, Number(count)] as const;
+    const [pair, count] = row.split('=');
+    return [pair as string, Number(count)] as const;
   }));
   return {
     total: [...map.values()].reduce((sum, count) => sum + count, 0),
-    whatsapp: map.get('whatsapp') ?? 0,
-    internal: map.get('internal') ?? 0,
+    whatsapp: map.get('chat:whatsapp') ?? 0,
+    internal: map.get('chat:') ?? 0,
   };
 }
 
@@ -309,7 +309,7 @@ afterAll(() => {
   view.close();
 });
 
-test('walk 8 · canal interno: el lead escribe y el asistente responde en el chat de prueba', async () => {
+test('walk 8 · chat propio: el lead escribe y el asistente responde en el chat de prueba', async () => {
   const walk = notes('walk8');
 
   const leadId = await step(view, 'walk8-seed', () =>
@@ -374,15 +374,15 @@ test('walk 8 · canal interno: el lead escribe y el asistente responde en el cha
   });
   check(walk, 'DB: la respuesta es un mensaje outbound del asistente', db.row.ok,
     `count=${db.row.value}`);
-  check(walk, 'DB: la respuesta queda channel=internal status=queued', db.state === 'internal:queued', db.state);
-  check(walk, 'DB: la conversación es internal', db.session === 'internal', db.session);
+  check(walk, 'DB: la respuesta queda channel=chat status=queued', db.state === 'chat:queued', db.state);
+  check(walk, 'DB: la conversación es chat', db.session === 'chat', db.session);
   check(walk, 'DB: exactamente un temari.message.delivery_requested.v1 para la respuesta',
     db.events === '1', `count=${db.events}`);
 
   console.log(`walk8 summary: ${walk.failed === 0 ? 'all PASS' : `${walk.failed} FAIL`}`);
 }, WALK_TIMEOUT);
 
-test('walk 9 · whatsapp: entrante del host → un solo hilo → respuesta → entrega', async () => {
+test('walk 9 · chat/whatsapp: entrante del host → un solo hilo → respuesta → entrega', async () => {
   const walk = notes('walk9');
 
   const lead = await step(view, 'walk9-seed', async () => {
@@ -403,19 +403,19 @@ test('walk 9 · whatsapp: entrante del host → un solo hilo → respuesta → e
     const count = await waitForDb(
       `select count(*) from messages m join conversations c on c.id = m.conversation_id
        where c.lead_id = '${lead.leadId}' and m.direction = 'inbound'
-         and m.channel = 'whatsapp' and m.body = '${escaped(lead.body)}'`,
+         and m.channel = 'chat' and m.service = 'whatsapp' and m.body = '${escaped(lead.body)}'`,
       '1',
     );
     const session = await dbScalar(
-      `select count(*) || '|' || coalesce(string_agg(channel || '|' || coalesce(lead_address, ''), ','), '')
+      `select count(*) || '|' || coalesce(string_agg(channel || '|' || coalesce(service, '') || '|' || coalesce(lead_address, ''), ','), '')
        from conversations where lead_id = '${lead.leadId}'`,
     );
     return { count, session };
   });
-  check(walk, 'DB: message.receive guardó el entrante como mensaje whatsapp inbound',
+  check(walk, 'DB: message.receive guardó el entrante como mensaje chat/whatsapp inbound',
     stored.count.ok, `count=${stored.count.value}`);
-  check(walk, 'DB: una sola conversación whatsapp con la dirección del lead',
-    stored.session === `1|whatsapp|${lead.address}`, stored.session);
+  check(walk, 'DB: una sola conversación chat/whatsapp con la dirección del lead',
+    stored.session === `1|chat|whatsapp|${lead.address}`, stored.session);
 
   const rendered = await step(view, 'walk9-thread-inbound', async () => {
     const seen = await waitForBody(view, conversation, lead.body);
@@ -435,13 +435,13 @@ test('walk 9 · whatsapp: entrante del host → un solo hilo → respuesta → e
     const queued = await waitForDb(
       `select count(*) from messages m join conversations c on c.id = m.conversation_id
        where c.lead_id = '${lead.leadId}' and m.direction = 'outbound'
-         and m.sent_by->>'type' = 'assistant' and m.channel = 'whatsapp'
+         and m.sent_by->>'type' = 'assistant' and m.channel = 'chat' and m.service = 'whatsapp'
          and m.status = 'queued'`,
       '1',
       45_000,
     );
     const state = await dbScalar(
-      `select coalesce(string_agg(m.channel || ':' || m.status, ','), '')
+      `select coalesce(string_agg(m.channel || ':' || coalesce(m.service, '') || ':' || m.status, ','), '')
        from messages m join conversations c on c.id = m.conversation_id
        where c.lead_id = '${lead.leadId}' and m.direction = 'outbound'
          and m.sent_by->>'type' = 'assistant'`,
@@ -464,8 +464,8 @@ test('walk 9 · whatsapp: entrante del host → un solo hilo → respuesta → e
     );
     return { queued, state, linked, replyId };
   });
-  check(walk, 'DB: la respuesta del asistente queda channel=whatsapp status=queued',
-    reply.queued.ok && reply.state === 'whatsapp:queued', `state=${reply.state}`);
+  check(walk, 'DB: la respuesta del asistente queda chat/whatsapp status=queued',
+    reply.queued.ok && reply.state === 'chat:whatsapp:queued', `state=${reply.state}`);
   check(walk, 'DB: la respuesta lleva reply_to_message_id del entrante',
     reply.linked === '1', `count=${reply.linked}`);
 
@@ -557,7 +557,7 @@ test('walk 10 · hilo: filtro por canal y búsqueda en el cuerpo', async () => {
     });
     const whatsapp = await waitForDb(
       `select count(*) from messages m join conversations c on c.id = m.conversation_id
-       where c.lead_id = '${leadId}' and m.channel = 'whatsapp' and m.body = '${escaped(body)}'`,
+       where c.lead_id = '${leadId}' and m.channel = 'chat' and m.service = 'whatsapp' and m.body = '${escaped(body)}'`,
       '1',
     );
     const internalBody = 'Mensaje interno del agente para la prueba de dos canales';
@@ -581,7 +581,7 @@ test('walk 10 · hilo: filtro por canal y búsqueda en el cuerpo', async () => {
     }
     return current;
   });
-  check(walk, 'DB: el lead tiene mensajes en dos canales (internal + whatsapp)',
+  check(walk, 'DB: el lead tiene mensajes en dos servicios (chat + whatsapp)',
     counts.internal > 0 && counts.whatsapp > 0, JSON.stringify(counts));
 
   const conversation = await openLeadThread(view, seeded.leadId, 'walk10');
@@ -598,22 +598,22 @@ test('walk 10 · hilo: filtro por canal y búsqueda en el cuerpo', async () => {
   });
   check(walk, 'UI: el hilo muestra el mensaje interno', thread.seen.ok);
   check(walk, 'UI: el hilo muestra el mensaje de whatsapp', thread.whatsappSeen.ok);
-  check(walk, 'UI: el filtro de canal rotula ambos canales',
-    thread.options.includes('WhatsApp') && thread.options.includes('Conversación interna'),
+  check(walk, 'UI: el filtro de canal rotula los canales Chat, Correo y Voz',
+    thread.options.includes('Chat') && thread.options.includes('Correo') && thread.options.includes('Voz'),
     `options=${JSON.stringify(thread.options)}`);
 
   const filtered = await step(view, 'walk10-channel-query', async () => {
     const response = await api(view, '/v1/queries/lead.messages', {
       lead_id: seeded.leadId,
-      channel: 'whatsapp',
+      channel: 'chat', service: 'whatsapp',
       limit: 100,
     });
-    const messages = (response.body as { messages?: { channel: string }[] }).messages ?? [];
+    const messages = (response.body as { messages?: { channel: string; service: string | null }[] }).messages ?? [];
     return { status: response.status, messages };
   });
-  check(walk, 'API: lead.messages con channel=whatsapp devuelve solo ese canal',
+  check(walk, 'API: lead.messages con channel=chat y service=whatsapp devuelve solo ese par',
     filtered.status === 200 && filtered.messages.length > 0
-      && filtered.messages.every((message) => message.channel === 'whatsapp'),
+      && filtered.messages.every((message) => message.channel === 'chat' && message.service === 'whatsapp'),
     `status=${filtered.status} count=${filtered.messages.length}`);
 
   const searched = await step(view, 'walk10-search-query', async () => {
@@ -622,12 +622,12 @@ test('walk 10 · hilo: filtro por canal y búsqueda en el cuerpo', async () => {
       search: 'disponible',
       limit: 100,
     });
-    const messages = (response.body as { messages?: { channel: string; body: string }[] }).messages ?? [];
+    const messages = (response.body as { messages?: { channel: string; service: string | null; body: string }[] }).messages ?? [];
     return { status: response.status, messages };
   });
   check(walk, 'API: search=disponible devuelve exactamente el mensaje de whatsapp',
     searched.status === 200 && searched.messages.length === 1
-      && searched.messages[0]?.channel === 'whatsapp'
+      && searched.messages[0]?.channel === 'chat' && searched.messages[0]?.service === 'whatsapp'
       && (searched.messages[0]?.body.includes('disponible') ?? false),
     `status=${searched.status} count=${searched.messages.length} bodies=${JSON.stringify(searched.messages.map((message) => message.body))}`);
 
@@ -649,22 +649,22 @@ test('walk 10 · hilo: filtro por canal y búsqueda en el cuerpo', async () => {
     const cleared = await waitForBubbles(view, conversation, (texts) => texts.length > 1);
     await saveScreenshot(view, 'walk10-ui-clear');
     await click(view, 'combobox', 'Canal');
-    await click(view, 'option', 'WhatsApp');
-    const onlyWhatsapp = await waitForBubbles(view, conversation, (texts) =>
+    await click(view, 'option', 'Chat');
+    const chatChannel = await waitForBubbles(view, conversation, (texts) =>
       texts.length > 0 && texts.some((text) => text.includes(body))
-        && texts.every((text) => !text.includes(seeded.internalBody)));
+        && texts.some((text) => text.includes(seeded.internalBody)));
     await saveScreenshot(view, 'walk10-ui-channel');
-    return { cleared, onlyWhatsapp };
+    return { cleared, chatChannel };
   });
   check(walk, 'UI: limpiar la búsqueda devuelve el hilo completo',
     uiChannel.cleared.ok, `bubbles=${uiChannel.cleared.texts.length}`);
-  check(walk, 'UI: el filtro de canal WhatsApp deja solo burbujas de whatsapp',
-    uiChannel.onlyWhatsapp.ok,
-    `bubbles=${uiChannel.onlyWhatsapp.texts.length} ${JSON.stringify(uiChannel.onlyWhatsapp.texts.map((text) => text.slice(0, 60)))}`);
-  check(walk, 'UI: el filtro de canal oculta el mensaje interno',
-    uiChannel.onlyWhatsapp.ok
-      && !uiChannel.onlyWhatsapp.texts.some((text) => text.includes(seeded.internalBody)),
-    `bubbles=${uiChannel.onlyWhatsapp.texts.length}`);
+  check(walk, 'UI: el filtro de canal Chat deja las burbujas de chat',
+    uiChannel.chatChannel.ok,
+    `bubbles=${uiChannel.chatChannel.texts.length} ${JSON.stringify(uiChannel.chatChannel.texts.map((text) => text.slice(0, 60)))}`);
+  check(walk, 'UI: las burbujas de chat muestran el servicio cuando lo hay',
+    uiChannel.chatChannel.texts.some((text) => text.includes(body))
+      && uiChannel.chatChannel.texts.some((text) => text.toLowerCase().includes('whatsapp')),
+    `bubbles=${uiChannel.chatChannel.texts.length}`);
 
   await step(view, 'walk10-a11y', () => checkAccessible(view, walk, 'walk10 hilo'));
   console.log(`walk10 summary: ${walk.failed === 0 ? 'all PASS' : `${walk.failed} FAIL`}`);

@@ -196,6 +196,7 @@ CREATE TABLE "conversations" (
 	"account_id" uuid NOT NULL,
 	"lead_id" uuid NOT NULL,
 	"channel" text NOT NULL,
+	"service" text,
 	"lead_address" text,
 	"assistant_config_id" uuid,
 	"context_from" timestamp with time zone,
@@ -209,7 +210,7 @@ CREATE TABLE "conversations" (
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "conversations_account_lead_key" UNIQUE("account_id","lead_id"),
-	CONSTRAINT "conversations_channel_check" CHECK ("conversations"."channel" in ('internal', 'whatsapp', 'sms', 'email', 'voice')),
+	CONSTRAINT "conversations_channel_check" CHECK ("conversations"."channel" in ('chat', 'email', 'voice')),
 	CONSTRAINT "conversations_tags_check" CHECK ("conversations"."tags" <@ array['complaint','legal']::text[]),
 	CONSTRAINT "conversations_handoff_note_check" CHECK (("conversations"."handoff_note" is null) = ("conversations"."handoff_note_at" is null)),
 	CONSTRAINT "conversations_handoff_note_length_check" CHECK ("conversations"."handoff_note" is null or char_length("conversations"."handoff_note") between 1 and 1000)
@@ -358,6 +359,15 @@ CREATE TABLE "lead_inquiries" (
 );
 --> statement-breakpoint
 ALTER TABLE "lead_inquiries" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "lead_merges" (
+	"account_id" uuid NOT NULL,
+	"merged_lead_id" uuid NOT NULL,
+	"lead_id" uuid NOT NULL,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "lead_merges_account_id_merged_lead_id_pk" PRIMARY KEY("account_id","merged_lead_id")
+);
+--> statement-breakpoint
+ALTER TABLE "lead_merges" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "leads" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"account_id" uuid NOT NULL,
@@ -406,7 +416,8 @@ CREATE TABLE "messages" (
 	"account_id" uuid NOT NULL,
 	"conversation_id" uuid NOT NULL,
 	"direction" text NOT NULL,
-	"channel" text DEFAULT 'internal' NOT NULL,
+	"channel" text DEFAULT 'chat' NOT NULL,
+	"service" text,
 	"body" text NOT NULL,
 	"attachments" jsonb DEFAULT '[]'::jsonb NOT NULL,
 	"logged" boolean DEFAULT false NOT NULL,
@@ -423,7 +434,7 @@ CREATE TABLE "messages" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "messages_account_ref_key" UNIQUE("account_id","ref_source","ref_id"),
 	CONSTRAINT "messages_direction_check" CHECK ("messages"."direction" in ('inbound', 'outbound')),
-	CONSTRAINT "messages_channel_check" CHECK ("messages"."channel" in ('internal', 'whatsapp', 'sms', 'email', 'voice')),
+	CONSTRAINT "messages_channel_check" CHECK ("messages"."channel" in ('chat', 'email', 'voice')),
 	CONSTRAINT "messages_status_check" CHECK ("messages"."status" in ('queued', 'sent', 'delivered', 'read', 'failed', 'received')),
 	CONSTRAINT "messages_category_check" CHECK ("messages"."category" is null or "messages"."category" in ('first_contact', 'reply', 'follow_up', 'visit_reminder', 'rebook', 'handoff', 'email')),
 	CONSTRAINT "messages_ref_pair_check" CHECK (("messages"."ref_source" is null) = ("messages"."ref_id" is null))
@@ -671,6 +682,8 @@ ALTER TABLE "lead_external_refs" ADD CONSTRAINT "lead_external_refs_account_id_a
 ALTER TABLE "lead_external_refs" ADD CONSTRAINT "lead_external_refs_lead_id_leads_id_fk" FOREIGN KEY ("lead_id") REFERENCES "public"."leads"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "lead_inquiries" ADD CONSTRAINT "lead_inquiries_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "lead_inquiries" ADD CONSTRAINT "lead_inquiries_lead_id_leads_id_fk" FOREIGN KEY ("lead_id") REFERENCES "public"."leads"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "lead_merges" ADD CONSTRAINT "lead_merges_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "lead_merges" ADD CONSTRAINT "lead_merges_lead_id_leads_id_fk" FOREIGN KEY ("lead_id") REFERENCES "public"."leads"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "leads" ADD CONSTRAINT "leads_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "leads" ADD CONSTRAINT "leads_anchor_property_id_properties_id_fk" FOREIGN KEY ("anchor_property_id") REFERENCES "public"."properties"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "mcp_servers" ADD CONSTRAINT "mcp_servers_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -730,6 +743,7 @@ CREATE POLICY "tenant_isolation" ON "knowledge_notes" AS PERMISSIVE FOR ALL TO "
 CREATE POLICY "tenant_isolation" ON "lead_contacts" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "lead_external_refs" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "lead_inquiries" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "lead_merges" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "leads" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "mcp_servers" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "messages" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint

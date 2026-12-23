@@ -318,6 +318,21 @@ export const leads = pgTable('leads', {
   index('leads_name_trgm_idx').using('gin', sql`${t.name} gin_trgm_ops`),
 ]);
 
+/** Old lead id to the survivor id; ids only, so the mapping outlives the merged lead row. */
+export const leadMerges = pgTable('lead_merges', {
+  accountId: uuid('account_id')
+    .notNull()
+    .references(() => accounts.id),
+  mergedLeadId: uuid('merged_lead_id').notNull(),
+  leadId: uuid('lead_id')
+    .notNull()
+    .references(() => leads.id),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  tenantIsolation(),
+  primaryKey({ columns: [t.accountId, t.mergedLeadId] }),
+]);
+
 export const activities = pgTable('activities', {
   id: uuid('id').primaryKey(),
   accountId: uuid('account_id')
@@ -516,6 +531,8 @@ export const conversations = pgTable(
       .notNull()
       .references(() => leads.id),
     channel: text('channel').notNull(),
+    /** Host app that carries the session; null for Temari's own chat. */
+    service: text('service'),
     // Transport-side address. The owned channel has none: one session per lead.
     leadAddress: text('lead_address'),
     // The pinned assistant config version; null runs built-in defaults.
@@ -536,7 +553,7 @@ export const conversations = pgTable(
   tenantIsolation(),
     check(
       'conversations_channel_check',
-      sql`${t.channel} in ('internal', 'whatsapp', 'sms', 'email', 'voice')`,
+      sql`${t.channel} in ('chat', 'email', 'voice')`,
     ),
     check(
       'conversations_tags_check',
@@ -588,7 +605,9 @@ export const messages = pgTable(
       .references(() => conversations.id),
     direction: text('direction').notNull(),
     /** Authoritative channel of this message; the conversation keeps the first seen. */
-    channel: text('channel').notNull().default('internal'),
+    channel: text('channel').notNull().default('chat'),
+    /** Host app that carried it; null for Temari's own chat. */
+    service: text('service'),
     body: text('body').notNull(),
     /** Links to host-owned media; Temari stores them and never fetches them. */
     attachments: jsonb('attachments').$type<MediaLink[]>().notNull().default([]),
@@ -612,7 +631,7 @@ export const messages = pgTable(
     check('messages_direction_check', sql`${t.direction} in ('inbound', 'outbound')`),
     check(
       'messages_channel_check',
-      sql`${t.channel} in ('internal', 'whatsapp', 'sms', 'email', 'voice')`,
+      sql`${t.channel} in ('chat', 'email', 'voice')`,
     ),
     check(
       'messages_status_check',

@@ -76,3 +76,13 @@ export const leadReopen = {
   input: z.object({ lead_id: z.uuid() }),
   output: z.object({ lead_id: z.uuid() }),
 } as const;
+
+export const leadMerge = {
+  name: 'lead.merge',
+  description: 'Call when a host discovers two leads are the same person. Folds merged_lead_id into lead_id, which survives, moves every contact, message, visit and ref, and keeps the old id resolvable to it. This cannot be undone.',
+  input: z.object({
+    lead_id: z.uuid(),
+    merged_lead_id: z.uuid(),
+  }),
+  output: z.object({ lead_id: z.uuid() }),
+} as const;

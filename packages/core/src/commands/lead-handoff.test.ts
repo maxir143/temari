@@ -161,7 +161,8 @@ describe('lead.handoff', () => {
       reply_until: replyUntil,
       body: 'Texto bloqueado por ventana.',
       attachments: [],
-      channel: 'internal',
+      channel: 'chat',
+      service: null,
       category: 'handoff',
       activity_id: null,
     });

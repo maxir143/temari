@@ -1,29 +1,35 @@
-import type { ChannelRoute, ConversationMeta, MessageChannel } from '@temari/contracts';
+import {
+  channelRouteKey,
+  type ChannelRoute,
+  type ConversationMeta,
+  type MessageChannel,
+  type MessageService,
+} from '@temari/contracts';
+
+/** Chat without a service is Temari's own conversation: it needs no address or transport_ref. */
+export function isOwnedPair(channel: MessageChannel, service?: MessageService | null): boolean {
+  return channel === 'chat' && (service === null || service === undefined);
+}
 
 /**
- * The route one channel reaches this lead on. A route is captured when the inbound
- * arrives and stored per channel: one session per lead must not send a mixed-channel
- * reply on the other channel's address.
+ * The route one channel + service pair reaches this lead on. A route is captured
+ * when the inbound arrives and stored per pair: one session per lead must not send
+ * a mixed-channel reply on the other pair's address.
  */
 export function readChannelRoute(
   meta: ConversationMeta,
   channel: MessageChannel,
+  service?: MessageService | null,
 ): ChannelRoute | null {
-  if (channel === 'internal') return null;
-  const stored = meta.transport?.[channel];
-  if (!stored) return null;
-  // Old shape: the stored value was the bare provider thread ref.
-  return typeof stored === 'string'
-    ? { address: null, transport_ref: stored }
-    : stored;
+  return meta.transport?.[channelRouteKey(channel, service)] ?? null;
 }
 
-/** Writes one channel's route, leaving the other channels' routes untouched. */
+/** Writes one pair's route, leaving the other pairs' routes untouched. */
 export function withChannelRoute(
   meta: ConversationMeta,
   channel: MessageChannel,
+  service: MessageService | null | undefined,
   route: ChannelRoute,
 ): ConversationMeta {
-  if (channel === 'internal') return meta;
-  return { ...meta, transport: { ...meta.transport, [channel]: route } };
+  return { ...meta, transport: { ...meta.transport, [channelRouteKey(channel, service)]: route } };
 }

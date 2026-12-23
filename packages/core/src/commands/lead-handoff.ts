@@ -42,7 +42,7 @@ export const leadHandoffHandler: Handler = async (tx, input, ctx) => {
     const repeated = await loadOrCreateSession(tx, {
       accountId: ctx.accountId,
       leadId: lead.id,
-      channel: 'internal',
+      channel: 'chat',
     });
     await tx.update(conversations)
       .set({ handoffNote: note, handoffNoteAt: now, updatedAt: now })
@@ -69,7 +69,7 @@ export const leadHandoffHandler: Handler = async (tx, input, ctx) => {
   const session = await loadOrCreateSession(tx, {
     accountId: ctx.accountId,
     leadId: lead.id,
-    channel: 'internal',
+    channel: 'chat',
   });
   const events: EmittedEvent[] = [];
   // Pinned knobs decide the optional fixed handoff text and listening after

@@ -226,7 +226,7 @@ describe('loadAssistantContext', () => {
       id: session,
       accountId: accountA,
       leadId,
-      channel: 'whatsapp',
+      channel: 'chat', service: 'whatsapp',
       leadAddress: phone,
       lastInboundAt: new Date(base),
       optOutRequestedAt: new Date(base),
@@ -248,7 +248,7 @@ describe('loadAssistantContext', () => {
       id: otherConversation,
       accountId: accountA,
       leadId: other.leadId,
-      channel: 'sms',
+      channel: 'chat', service: 'sms',
       leadAddress: '+525500000001',
     });
     await db.insert(messages).values({
@@ -302,7 +302,7 @@ describe('loadAssistantContext', () => {
       id: conversationId,
       accountId: accountB,
       leadId: other.leadId,
-      channel: 'sms',
+      channel: 'chat', service: 'sms',
       leadAddress: '+525500000002',
     });
     await db.insert(messages).values({

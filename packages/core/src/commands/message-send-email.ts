@@ -1,9 +1,9 @@
-import { messageSendEmail } from '@temari/contracts';
+import { messageSendEmail, type ChannelRoute, type MessageService } from '@temari/contracts';
 import { and, asc, desc, eq } from 'drizzle-orm';
 import { loadOrCreateSession } from '../conversations/conversation.ts';
 import { readChannelRoute } from '../conversations/route.ts';
 import { closedWindowEvent, lockSendGate, queueOutbound } from '../conversations/send.ts';
-import { leadContacts } from '../db/schema.ts';
+import { leadContacts, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { Handler } from '../pipeline.ts';
 
@@ -25,9 +25,35 @@ export const messageSendEmailHandler: Handler = async (tx, input, ctx) => {
   const session = await loadOrCreateSession(tx, {
     accountId,
     leadId: lead.id,
-    channel: 'internal',
+    channel: 'chat',
   });
-  const route = readChannelRoute(session.meta, 'email');
+  // The newest email message whose route is stored picks the service to use; an
+  // email without a service falls back to the pair with a null service.
+  const recentEmail = await tx
+    .select({ service: messages.service })
+    .from(messages)
+    .where(and(
+      eq(messages.accountId, accountId),
+      eq(messages.conversationId, session.id),
+      eq(messages.channel, 'email'),
+      eq(messages.logged, false),
+    ))
+    .orderBy(desc(messages.createdAt), desc(messages.id))
+    .limit(50);
+  let route: ChannelRoute | null = null;
+  let service: MessageService | null = null;
+  for (const row of recentEmail) {
+    const candidate = readChannelRoute(session.meta, 'email', row.service);
+    if (candidate) {
+      route = candidate;
+      service = row.service as MessageService | null;
+      break;
+    }
+  }
+  if (route === null) {
+    const candidate = readChannelRoute(session.meta, 'email', null);
+    if (candidate) route = candidate;
+  }
   let address = route?.address ?? null;
   if (!address) {
     const [contact] = await tx
@@ -55,6 +81,7 @@ export const messageSendEmailHandler: Handler = async (tx, input, ctx) => {
         body: parsed.body,
         attachments: [],
         channel: 'email',
+        service,
         category,
         activityId: null,
       })],
@@ -66,6 +93,7 @@ export const messageSendEmailHandler: Handler = async (tx, input, ctx) => {
     leadId: lead.id,
     conversationId: session.id,
     channel: 'email',
+    service,
     body: parsed.body,
     meta: { subject: parsed.subject },
     actor: ctx.actor,
