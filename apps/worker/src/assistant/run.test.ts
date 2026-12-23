@@ -153,6 +153,7 @@ type HistoryRow = {
   sentBy: NonNullable<typeof schema.messages.$inferInsert['sentBy']>;
   createdAt: Date;
   channel?: NonNullable<typeof schema.messages.$inferInsert['channel']>;
+  service?: NonNullable<typeof schema.messages.$inferInsert['service']>;
   id?: string;
   meta?: typeof schema.messages.$inferInsert['meta'];
   attachments?: typeof schema.messages.$inferInsert['attachments'];
@@ -179,6 +180,7 @@ async function addHistory(seedData: Seed, rows: HistoryRow[]): Promise<string[]>
       conversationId,
       direction: row.direction,
       ...(row.channel ? { channel: row.channel } : {}),
+      ...(row.service ? { service: row.service } : {}),
       body: row.body,
       status: row.status,
       sentBy: row.sentBy,
@@ -566,7 +568,7 @@ describe('runAssistant', () => {
   it('tags the conversation when the model calls tag_conversation', async () => {
     await addHistory(seedData, [{
       direction: 'inbound',
-      channel: 'whatsapp',
+      channel: 'chat', service: 'whatsapp',
       body: 'Quiero revisar el contrato antes de firmar.',
       status: 'received',
       sentBy: { type: 'system', id: 'lead' },
@@ -596,7 +598,7 @@ describe('runAssistant', () => {
   it('sends an email through send_email and still replies on the session channel', async () => {
     await addHistory(seedData, [{
       direction: 'inbound',
-      channel: 'whatsapp',
+      channel: 'chat', service: 'whatsapp',
       body: '¿Me lo mandas por correo?',
       status: 'received',
       sentBy: { type: 'system', id: 'lead' },
@@ -633,7 +635,7 @@ describe('runAssistant', () => {
       meta: { subject: 'Ficha del departamento' },
     });
     expect(emailMessage?.meta.reply_to_message_id).toBeUndefined();
-    const sessionReply = outbound.find((message) => message.channel === 'whatsapp');
+    const sessionReply = outbound.find((message) => message.channel === 'chat' && message.service === 'whatsapp');
     expect(sessionReply).toMatchObject({
       status: 'queued',
       body: 'Listo, te lo envié a tu correo.',
@@ -650,7 +652,7 @@ describe('runAssistant', () => {
   it('does not hand off when send_email succeeded before a sent claim', async () => {
     await addHistory(seedData, [{
       direction: 'inbound',
-      channel: 'whatsapp',
+      channel: 'chat', service: 'whatsapp',
       body: '¿Me mandas la ficha por correo?',
       status: 'received',
       sentBy: { type: 'system', id: 'lead' },
@@ -677,7 +679,7 @@ describe('runAssistant', () => {
     const outbound = (await seedData.db.select().from(schema.messages))
       .filter((message) => message.direction === 'outbound');
     expect(outbound).toHaveLength(2);
-    expect(outbound.find((message) => message.channel === 'whatsapp')).toMatchObject({
+    expect(outbound.find((message) => message.channel === 'chat' && message.service === 'whatsapp')).toMatchObject({
       body: 'Listo, ya te envié la ficha a tu correo.',
     });
   });
@@ -2041,7 +2043,7 @@ describe('runAssistant', () => {
     await addHistory(seedData, [
       {
         direction: 'inbound',
-        channel: 'whatsapp',
+        channel: 'chat', service: 'whatsapp',
         body: 'Hola, vi el departamento',
         status: 'received',
         sentBy: { type: 'system', id: 'lead' },
@@ -2062,7 +2064,7 @@ describe('runAssistant', () => {
 
     expect(await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData)))
       .toMatchObject({ status: 'replied' });
-    expect(system).toContain('Estás hablando por WhatsApp');
+    expect(system).toContain('Estás hablando por chat: escribe mensajes cortos, una o dos frases, en texto plano, sin formato, sin firmas ni texto de relleno.');
   });
 
   describe('media tools', () => {
@@ -2073,7 +2075,7 @@ describe('runAssistant', () => {
     function withInbound(seedData: Seed, body = '¿Me compartes fotos?') {
       return addHistory(seedData, [{
         direction: 'inbound',
-        channel: 'internal',
+        channel: 'chat',
         body,
         status: 'received',
         sentBy: { type: 'system', id: 'lead' },
@@ -2304,14 +2306,14 @@ describe('runAssistant', () => {
         id: otherLeadId, accountId: ACCOUNT, stage: 'contacted', assistantState: 'active',
       });
       await seedData.db.insert(schema.conversations).values({
-        id: otherConversationId, accountId: ACCOUNT, leadId: otherLeadId, channel: 'internal',
+        id: otherConversationId, accountId: ACCOUNT, leadId: otherLeadId, channel: 'chat',
       });
       await seedData.db.insert(schema.messages).values({
         id: otherMessageId,
         accountId: ACCOUNT,
         conversationId: otherConversationId,
         direction: 'inbound',
-        channel: 'internal',
+        channel: 'chat',
         body: '',
         attachments: [{ type: 'image', url: IMAGE_URL, text: 'Texto de otro lead' }],
         status: 'received',
@@ -2346,14 +2348,14 @@ describe('runAssistant', () => {
         id: otherLeadId, accountId: ACCOUNT, stage: 'contacted', assistantState: 'active',
       });
       await seedData.db.insert(schema.conversations).values({
-        id: otherConversationId, accountId: ACCOUNT, leadId: otherLeadId, channel: 'internal',
+        id: otherConversationId, accountId: ACCOUNT, leadId: otherLeadId, channel: 'chat',
       });
       await seedData.db.insert(schema.messages).values({
         id: otherMessageId,
         accountId: ACCOUNT,
         conversationId: otherConversationId,
         direction: 'inbound',
-        channel: 'internal',
+        channel: 'chat',
         body: '',
         attachments: [{ type: 'image', url: IMAGE_URL, text: 'Texto de otro lead' }],
         status: 'received',
@@ -2491,7 +2493,7 @@ describe('runAssistant', () => {
       };
     }
 
-    /** The reply.v19 system text, frozen. */
+    /** The reply.v20 system text, frozen. */
     function replyV18(now: string): string {
       return [
         'Eres el asistente virtual de Ponce Angulo Hermanos de México; usa MXN y un tono cálido.',
@@ -2501,7 +2503,7 @@ describe('runAssistant', () => {
         '',
         'Objetivo: calificar presupuesto, zona, momento de la compra o renta y tipo de inmueble.',
         'Haz una sola pregunta por mensaje; espera la respuesta antes de hacer otra.',
-        'Estás hablando por chat: escribe mensajes cortos, una o dos frases, sin firmas ni texto de relleno.',
+        'Estás hablando por chat: escribe mensajes cortos, una o dos frases, en texto plano, sin formato, sin firmas ni texto de relleno.',
         'Responde en el idioma del lead, aunque estas instrucciones estén en español.',
         '',
         'En el primer mensaje de la conversación preséntate como "asistente virtual de Ponce Angulo Hermanos" y di, en palabras sencillas, que eres una inteligencia artificial.',
@@ -2671,7 +2673,7 @@ describe('runAssistant', () => {
       expect(outbound.map((message) => message.body)).toContain('Te atiende Test broker');
     });
 
-    it('reply.v19 shapes the format for the reply channel', () => {
+    it('reply.v20 shapes the format for the reply channel', () => {
       const fixed = new Date('2026-06-15T23:30:00Z');
       const input = {
         now: fixed,
@@ -2689,10 +2691,10 @@ describe('runAssistant', () => {
       expect(REPLY_PROMPT.system({ ...input, channel: 'email' }))
         .toContain('Estás hablando por correo electrónico: escribe en párrafos breves con saludo y despedida, en texto plano sin markdown, y no escribas el asunto en el cuerpo.');
       expect(REPLY_PROMPT.system(input))
-        .toContain('Estás hablando por chat: escribe mensajes cortos, una o dos frases, sin firmas ni texto de relleno.');
+        .toContain('Estás hablando por chat: escribe mensajes cortos, una o dos frases, en texto plano, sin formato, sin firmas ni texto de relleno.');
     });
 
-    it('reply.v19 adds complaint and legal handling lines by knob', () => {
+    it('reply.v20 adds complaint and legal handling lines by knob', () => {
       const fixed = new Date('2026-06-15T23:30:00Z');
       const input = {
         now: fixed,
@@ -2729,7 +2731,7 @@ describe('runAssistant', () => {
       expect(complaintHandoff).toContain('Llama a handoff de inmediato si el lead amenaza con acciones legales o pide acceder, corregir, cancelar u oponerse al uso de sus datos personales.');
     });
 
-    it('reply.v19 without a purpose reproduces the frozen system text', () => {
+    it('reply.v20 without a purpose reproduces the frozen system text', () => {
       const fixed = new Date('2026-06-15T23:30:00Z');
       const now = new Intl.DateTimeFormat('es-MX', {
         dateStyle: 'full',
@@ -2752,10 +2754,10 @@ describe('runAssistant', () => {
       expect(REPLY_PROMPT.system({ ...input, purpose: 'reply' })).toBe(replyV18(now));
       expect(REPLY_PROMPT.system({ ...input, purpose: 'first_contact' })).toBe(replyV18(now));
       expect(REPLY_PROMPT.system(input)).not.toMatch(/Reglamento|art\. 50|\bUE\b/i);
-      expect(REPLY_PROMPT.version).toBe('reply.v19');
+      expect(REPLY_PROMPT.version).toBe('reply.v20');
     });
 
-    it('reply.v19 appends the follow-up block only for the follow_up purpose', () => {
+    it('reply.v20 appends the follow-up block only for the follow_up purpose', () => {
       const fixed = new Date('2026-06-15T23:30:00Z');
       const now = new Intl.DateTimeFormat('es-MX', {
         dateStyle: 'full',
@@ -2789,7 +2791,7 @@ describe('runAssistant', () => {
       expect(replyV18(now)).not.toContain('Este turno es un seguimiento');
     });
 
-    it('reply.v19 appends the rebook block only for the rebook purpose', () => {
+    it('reply.v20 appends the rebook block only for the rebook purpose', () => {
       const fixed = new Date('2026-06-15T23:30:00Z');
       const visit = new Date('2026-06-14T17:00:00Z');
       const format = (date: Date) => new Intl.DateTimeFormat('es-MX', {

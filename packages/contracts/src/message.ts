@@ -2,12 +2,20 @@ import { z } from 'zod';
 import { Metadata } from './common.ts';
 
 /**
- * `internal` is the conversation entity Temari owns: the only channel that ships.
- * A transport (email, SMS, WhatsApp, phone) adapts over it later, so it is a value
- * here — never a branch in the agent.
+ * How the assistant writes. `chat` without a service is the conversation Temari
+ * owns; email, voice and any chat service are carried by the host.
  */
-export const MessageChannel = z.enum(['internal', 'whatsapp', 'sms', 'email', 'voice']);
+export const MessageChannel = z.enum(['chat', 'email', 'voice']);
 export type MessageChannel = z.infer<typeof MessageChannel>;
+
+/** The host's own name for the app that carries a message; Temari only stores it. */
+export const MessageService = z.string().trim().regex(/^[a-z0-9][a-z0-9_-]{0,39}$/);
+export type MessageService = z.infer<typeof MessageService>;
+
+/** The pair key under which a session stores one channel's route. */
+export function channelRouteKey(channel: MessageChannel, service?: string | null): string {
+  return `${channel}:${service ?? ''}`;
+}
 
 export const MessageStatus = z.enum([
   'queued', 'sent', 'delivered', 'read', 'failed', 'received',
@@ -72,7 +80,7 @@ export const MessageMeta = z.strictObject({
 export type MessageMeta = z.infer<typeof MessageMeta>;
 
 /**
- * Where a channel reaches this lead: the normalized address it answers to and the
+ * Where a channel + service reaches this lead: the address it answers to and the
  * provider thread a reply must stay in. Captured when the inbound arrives, so a
  * later reply cannot borrow another channel's route.
  */
@@ -81,10 +89,6 @@ export const ChannelRoute = z.strictObject({
   transport_ref: z.string().max(300).nullable(),
 });
 export type ChannelRoute = z.infer<typeof ChannelRoute>;
-
-/** A stored route: the old shape was the bare provider thread ref. */
-export const ChannelRouteStored = z.union([z.string().max(300), ChannelRoute]);
-export type ChannelRouteStored = z.infer<typeof ChannelRouteStored>;
 
 /**
  * What a transport imposes on one session: body cap, delivery latency, and the
@@ -95,13 +99,8 @@ export const ConversationMeta = z.strictObject({
   /** True when a reply is not a round trip (mail, SMS): a turn must not wait on it. */
   async_delivery: z.boolean().optional(),
   transport_ref: z.string().max(300).optional(),
-  /** One inbound route per channel, so one session can carry several transports. */
-  transport: z.strictObject({
-    whatsapp: ChannelRouteStored.optional(),
-    sms: ChannelRouteStored.optional(),
-    email: ChannelRouteStored.optional(),
-    voice: ChannelRouteStored.optional(),
-  }).optional(),
+  /** One inbound route per channel + service pair, keyed with `channelRouteKey`. */
+  transport: z.record(z.string(), ChannelRoute).optional(),
 });
 export type ConversationMeta = z.infer<typeof ConversationMeta>;
 

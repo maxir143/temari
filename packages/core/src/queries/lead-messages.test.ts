@@ -20,14 +20,14 @@ async function seed(): Promise<Seed> {
   ]);
   await db.insert(leads).values({ id: leadId, accountId: ACCOUNT, stage: 'new' });
   await db.insert(conversations).values({
-    id: conversationId, accountId: ACCOUNT, leadId, channel: 'internal',
+    id: conversationId, accountId: ACCOUNT, leadId, channel: 'chat',
   });
   return { db, leadId, conversationId };
 }
 
 async function addMessage(
   seeded: Seed,
-  message: { channel: string; body: string; createdAt: Date },
+  message: { channel: string; service?: string | null; body: string; createdAt: Date },
 ): Promise<string> {
   const id = newId();
   await seeded.db.insert(messages).values({
@@ -36,6 +36,7 @@ async function addMessage(
     conversationId: seeded.conversationId,
     direction: 'inbound',
     channel: message.channel,
+    service: message.service ?? null,
     body: message.body,
     status: 'received',
     sentBy: { type: 'system', id: 'test' },
@@ -65,12 +66,12 @@ function bodies(output: unknown): string[] {
 describe('lead.messages', () => {
   it('returns only the messages of the requested channel', async () => {
     const seeded = await seed();
-    await addMessage(seeded, { channel: 'internal', body: 'te escribo por la app', createdAt: new Date('2026-01-01T10:00:00Z') });
-    await addMessage(seeded, { channel: 'whatsapp', body: 'te escribo por whatsapp', createdAt: new Date('2026-01-01T11:00:00Z') });
+    await addMessage(seeded, { channel: 'chat', body: 'te escribo por la app', createdAt: new Date('2026-01-01T10:00:00Z') });
+    await addMessage(seeded, { channel: 'chat', service: 'whatsapp', body: 'te escribo por whatsapp', createdAt: new Date('2026-01-01T11:00:00Z') });
 
     const output = await executeQuery(seeded.db, 'lead.messages', {
       lead_id: seeded.leadId,
-      channel: 'whatsapp',
+      channel: 'chat', service: 'whatsapp',
     }, ctx());
 
     expect(bodies(output)).toEqual(['te escribo por whatsapp']);
@@ -78,8 +79,8 @@ describe('lead.messages', () => {
 
   it('matches a body substring, case-insensitively', async () => {
     const seeded = await seed();
-    await addMessage(seeded, { channel: 'internal', body: 'busco en Polanco', createdAt: new Date('2026-01-01T10:00:00Z') });
-    await addMessage(seeded, { channel: 'internal', body: 'busco en Roma', createdAt: new Date('2026-01-01T11:00:00Z') });
+    await addMessage(seeded, { channel: 'chat', body: 'busco en Polanco', createdAt: new Date('2026-01-01T10:00:00Z') });
+    await addMessage(seeded, { channel: 'chat', body: 'busco en Roma', createdAt: new Date('2026-01-01T11:00:00Z') });
 
     const output = await executeQuery(seeded.db, 'lead.messages', {
       lead_id: seeded.leadId,
@@ -91,13 +92,13 @@ describe('lead.messages', () => {
 
   it('narrows by channel and search together', async () => {
     const seeded = await seed();
-    await addMessage(seeded, { channel: 'whatsapp', body: 'busco en Polanco', createdAt: new Date('2026-01-01T10:00:00Z') });
+    await addMessage(seeded, { channel: 'chat', service: 'whatsapp', body: 'busco en Polanco', createdAt: new Date('2026-01-01T10:00:00Z') });
     await addMessage(seeded, { channel: 'email', body: 'busco en Polanco', createdAt: new Date('2026-01-01T11:00:00Z') });
-    await addMessage(seeded, { channel: 'whatsapp', body: 'busco en Roma', createdAt: new Date('2026-01-01T12:00:00Z') });
+    await addMessage(seeded, { channel: 'chat', service: 'whatsapp', body: 'busco en Roma', createdAt: new Date('2026-01-01T12:00:00Z') });
 
     const output = await executeQuery(seeded.db, 'lead.messages', {
       lead_id: seeded.leadId,
-      channel: 'whatsapp',
+      channel: 'chat', service: 'whatsapp',
       search: 'Polanco',
     }, ctx());
 
@@ -109,7 +110,7 @@ describe('lead.messages', () => {
     await addMessage(seeded, { channel: 'email', body: 'uno', createdAt: new Date('2026-01-01T10:00:00Z') });
     await addMessage(seeded, { channel: 'email', body: 'dos', createdAt: new Date('2026-01-01T11:00:00Z') });
     await addMessage(seeded, { channel: 'email', body: 'tres', createdAt: new Date('2026-01-01T12:00:00Z') });
-    await addMessage(seeded, { channel: 'internal', body: 'ignorado', createdAt: new Date('2026-01-01T13:00:00Z') });
+    await addMessage(seeded, { channel: 'chat', body: 'ignorado', createdAt: new Date('2026-01-01T13:00:00Z') });
 
     const first = await executeQuery(seeded.db, 'lead.messages', {
       lead_id: seeded.leadId,
@@ -131,8 +132,8 @@ describe('lead.messages', () => {
 
   it('returns only messages created at or after since', async () => {
     const seeded = await seed();
-    await addMessage(seeded, { channel: 'internal', body: 'viejo', createdAt: new Date('2026-01-01T10:00:00Z') });
-    await addMessage(seeded, { channel: 'internal', body: 'nuevo', createdAt: new Date('2026-01-01T11:00:00Z') });
+    await addMessage(seeded, { channel: 'chat', body: 'viejo', createdAt: new Date('2026-01-01T10:00:00Z') });
+    await addMessage(seeded, { channel: 'chat', body: 'nuevo', createdAt: new Date('2026-01-01T11:00:00Z') });
 
     const output = await executeQuery(seeded.db, 'lead.messages', {
       lead_id: seeded.leadId,
@@ -153,7 +154,7 @@ describe('lead.messages', () => {
         accountId: ACCOUNT,
         conversationId: seeded.conversationId,
         direction: 'inbound',
-        channel: 'internal',
+        channel: 'chat',
         body,
         status: 'received',
         sentBy: { type: 'system', id: 'test' },
@@ -179,7 +180,7 @@ describe('lead.messages', () => {
     await executeCommand(seeded.db, 'message.receive', {
       lead_id: seeded.leadId,
       body: 'Mensaje del lead',
-      channel: 'internal',
+      channel: 'chat',
     }, hostCtx);
     await executeCommand(seeded.db, 'message.reply', {
       lead_id: seeded.leadId,
@@ -216,7 +217,7 @@ describe('lead.messages', () => {
     await executeCommand(seeded.db, 'message.receive', {
       lead_id: seeded.leadId,
       body: 'Hola desde el marketplace',
-      channel: 'internal',
+      channel: 'chat',
       ref_source: 'marketplace',
       ref_id: 'm-1',
       metadata: { origin: 'web' },
@@ -228,7 +229,7 @@ describe('lead.messages', () => {
     await executeCommand(seeded.db, 'message.receive', {
       lead_id: seeded.leadId,
       body: 'Mensaje sin ref',
-      channel: 'internal',
+      channel: 'chat',
     }, hostCtx);
 
     const output = await executeQuery(seeded.db, 'lead.messages', {
@@ -276,7 +277,7 @@ describe('lead.messages', () => {
     }];
     await executeCommand(seeded.db, 'message.receive', {
       lead_id: seeded.leadId,
-      channel: 'internal',
+      channel: 'chat',
       attachments,
     }, hostCtx);
 

@@ -213,6 +213,24 @@ export async function ingestLead(
 
   const phoneMatch = matches.find((match) => match.kind === 'phone');
   const emailMatch = matches.find((match) => match.kind === 'email');
+  const matchedLeadId = externalRef?.leadId ?? phoneMatch?.leadId ?? emailMatch?.leadId ?? null;
+  // Lock the matched lead before any child write: a merge deleting it in between
+  // makes the child FK fail and the command replay onto the survivor.
+  const [stored] = matchedLeadId === null
+    ? []
+    : await tx
+      .select({
+        name: leads.name,
+        metadata: leads.metadata,
+        refSource: leads.refSource,
+        refId: leads.refId,
+        playbook: leads.playbook,
+        agentName: leads.agentName,
+      })
+      .from(leads)
+      .where(and(eq(leads.id, matchedLeadId), eq(leads.accountId, accountId)))
+      .limit(1)
+      .for('update');
   const inquiryId = newId();
   const inquiry = {
     id: inquiryId,
@@ -224,7 +242,7 @@ export async function ingestLead(
     metadata: cleanMetadata(input.metadata),
   };
 
-  if (!externalRef && !phoneMatch && !emailMatch) {
+  if (matchedLeadId === null) {
     const leadId = newId();
     const metadata = mergeMetadata({}, input.metadata ?? {});
     await tx.insert(leads).values({
@@ -280,22 +298,10 @@ export async function ingestLead(
     };
   }
 
-  const leadId = externalRef?.leadId ?? phoneMatch?.leadId ?? emailMatch!.leadId;
+  const leadId = matchedLeadId;
   const conflictLeadIds = [...new Set(
     matches.map((match) => match.leadId).filter((id) => id !== leadId),
   )];
-  const [stored] = await tx
-    .select({
-      name: leads.name,
-      metadata: leads.metadata,
-      refSource: leads.refSource,
-      refId: leads.refId,
-      playbook: leads.playbook,
-      agentName: leads.agentName,
-    })
-    .from(leads)
-    .where(eq(leads.id, leadId))
-    .limit(1);
   const lead: StoredLead = stored ?? {
     name: null, metadata: {}, refSource: null, refId: null, playbook: null, agentName: null,
   };

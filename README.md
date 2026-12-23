@@ -132,7 +132,8 @@ The bodies below are minimal. `lead_id` in `message.receive` and `message_id` in
 ```json
 {
   "lead_id": "0197e3a1-2b3c-7d4e-8f5a-6b7c8d9e0f11",
-  "channel": "whatsapp",
+  "channel": "chat",
+  "service": "whatsapp",
   "body": "Hola, ¿sigue disponible el departamento de Polanco?",
   "ref_source": "host",
   "ref_id": "msg-5501",
@@ -152,8 +153,8 @@ The bodies below are minimal. `lead_id` in `message.receive` and `message_id` in
 
 Events the host receives:
 
-- `temari.message.delivery_requested.v1` — the host sends `body` and `attachments` on `channel` to `address` and `transport_ref`, picks its template from `category`, and reports with `message.delivery` (which emits `temari.message.sent.v1` or `temari.message.failed.v1`).
-- `temari.message.withheld.v1` — the send window closed, so nothing was stored; the host may deliver `body` and `attachments` itself on `channel` using `category`, or ignore it.
+- `temari.message.delivery_requested.v1` — the host sends `body` and `attachments` on `channel` and `service` (nullable) to `address` and `transport_ref`, picks its template from `category`, and reports with `message.delivery` (which emits `temari.message.sent.v1` or `temari.message.failed.v1`).
+- `temari.message.withheld.v1` — the send window closed, so nothing was stored; the host may deliver `body` and `attachments` itself on `channel` and `service` using `category`, or ignore it.
 - `temari.lead.handed_off.v1` — a human now owns the lead; nullable `note` explains the handoff, and `repeat: true` marks a second assistant handoff with a note or a listening alert on a lead already in handoff with no new handoff message sent.
 - `temari.appointment.booked.v1` — a visit or busy time was recorded; the host mirrors it in its calendar (`lead_id` and `property_id` are nullable; busy time has a null `lead_id` and may carry a property).
 - `temari.appointment.updated.v1` — a visit or busy time changed; the host updates its calendar from `starts_at`, `ends_at` and `previous_starts_at` (`lead_id` and `property_id` nullable).

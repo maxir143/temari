@@ -44,7 +44,7 @@ describe('loadOrCreateSession', () => {
       id: '018f0000-0000-7000-8000-0000000000c1',
       accountId: accountA,
       leadId: '018f0000-0000-7000-8000-0000000000c2',
-      channel: 'whatsapp',
+      channel: 'chat', service: 'whatsapp',
       leadAddress: null,
       meta: {},
       optOutRequestedAt: null,
@@ -69,7 +69,7 @@ describe('loadOrCreateSession', () => {
       executeCommand(
         db,
         'message.receive',
-        { lead_id: leadId, body: 'Hola', channel: 'whatsapp', lead_address: '+525512345678' },
+        { lead_id: leadId, body: 'Hola', channel: 'chat', service: 'whatsapp', lead_address: '+525512345678' },
         context(accountA, userActor),
       ),
       executeCommand(
@@ -81,12 +81,13 @@ describe('loadOrCreateSession', () => {
     ]);
 
     const [session] = await db.select().from(conversations).where(eq(conversations.leadId, leadId));
-    expect(Object.keys(session!.meta.transport ?? {}).sort()).toEqual(['email', 'whatsapp']);
+    expect(Object.keys(session!.meta.transport ?? {}).sort()).toEqual(['chat:whatsapp', 'email:']);
     const stored = await db
-      .select({ channel: messages.channel })
+      .select({ channel: messages.channel, service: messages.service })
       .from(messages)
       .where(eq(messages.conversationId, session!.id))
       .orderBy(desc(messages.channel));
-    expect(stored.map((row) => row.channel).sort()).toEqual(['email', 'whatsapp']);
+    expect(stored.map((row) => `${row.channel}:${row.service ?? ''}`).sort())
+      .toEqual(['chat:whatsapp', 'email:']);
   });
 });

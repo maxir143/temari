@@ -46,7 +46,7 @@ describe('message.log', () => {
     const sessions = await db.select().from(conversations)
       .where(eq(conversations.id, logged.conversation_id));
     expect(sessions).toHaveLength(1);
-    expect(sessions[0]?.channel).toBe('internal');
+    expect(sessions[0]?.channel).toBe('chat');
     expect(sessions[0]?.lastInboundAt).toBeNull();
     expect(await db.select().from(outbox)).toEqual([]);
   });
@@ -57,14 +57,14 @@ describe('message.log', () => {
     const lastInbound = new Date('2026-06-14T12:00:00.000Z');
     const sessionId = '018f0000-0000-7000-8000-0000000000c1';
     await db.insert(conversations).values({
-      id: sessionId, accountId: accountA, leadId, channel: 'internal', lastInboundAt: lastInbound,
+      id: sessionId, accountId: accountA, leadId, channel: 'chat', lastInboundAt: lastInbound,
     });
     await db.update(leads).set({ stage: 'contacted' }).where(eq(leads.id, leadId));
 
     await executeCommand(db, 'message.log', {
       lead_id: leadId,
       direction: 'inbound',
-      channel: 'whatsapp',
+      channel: 'chat', service: 'whatsapp',
       body: 'Ya te escribí por WhatsApp',
       occurred_at: '2026-06-15T18:00:00.000Z',
     }, context(accountA, userActor));
@@ -74,11 +74,11 @@ describe('message.log', () => {
     const [session] = await db.select().from(conversations)
       .where(eq(conversations.id, sessionId));
     expect(session?.lastInboundAt).toEqual(lastInbound);
-    expect(session?.channel).toBe('internal');
+    expect(session?.channel).toBe('chat');
     expect(session?.leadAddress).toBeNull();
     const [stored] = await db.select().from(messages);
     expect(stored).toMatchObject({
-      direction: 'inbound', channel: 'whatsapp', status: 'received', logged: true,
+      direction: 'inbound', channel: 'chat', service: 'whatsapp', status: 'received', logged: true,
     });
     expect(await db.select().from(outbox)).toEqual([]);
   });
@@ -95,7 +95,7 @@ describe('message.log', () => {
     const logged = await executeCommand(db, 'message.log', {
       lead_id: leadId,
       direction: 'outbound',
-      channel: 'whatsapp',
+      channel: 'chat', service: 'whatsapp',
       occurred_at: OCCURRED_AT,
       attachments,
     }, context(accountA, userActor)) as { message_id: string };
@@ -141,7 +141,7 @@ describe('message.log', () => {
     await expect(executeCommand(db, 'message.log', {
       lead_id: leadId,
       direction: 'outbound',
-      channel: 'internal',
+      channel: 'chat',
       body: 'Hola',
       occurred_at: OCCURRED_AT,
     }, context(accountA, assistantActor))).rejects.toMatchObject({ code: 'forbidden' });

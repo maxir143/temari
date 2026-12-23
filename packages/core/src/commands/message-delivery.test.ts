@@ -54,7 +54,8 @@ function stubLockTx() {
     [{
       id: messageId,
       status: 'queued',
-      channel: 'internal',
+      channel: 'chat',
+      service: null,
       direction: 'outbound',
       conversationId: '018f0000-0000-7000-8000-0000000000c9',
       meta: {},
@@ -95,7 +96,7 @@ describe('message.reply on a channel session', () => {
       {
         lead_id: leadId,
         body: 'Hola',
-        channel: 'whatsapp',
+        channel: 'chat', service: 'whatsapp',
         lead_address: phone,
         transport_ref: 'wa_thread_1',
       },
@@ -110,7 +111,7 @@ describe('message.reply on a channel session', () => {
     ) as { message_id: string };
 
     expect(await stored(db, reply.message_id)).toMatchObject({
-      channel: 'whatsapp',
+      channel: 'chat', service: 'whatsapp',
       status: 'queued',
     });
     expect(await eventTypes(db)).not.toContain('temari.message.sent.v1');
@@ -120,7 +121,7 @@ describe('message.reply on a channel session', () => {
     expect(requested[0]?.lane).toBeNull();
     expect(requested[0]?.envelope.data).toMatchObject({
       message_id: reply.message_id,
-      channel: 'whatsapp',
+      channel: 'chat', service: 'whatsapp',
       body: 'Te escribo por WhatsApp',
       address: phone,
       transport_ref: 'wa_thread_1',
@@ -133,7 +134,7 @@ describe('message.reply on a channel session', () => {
     await executeCommand(
       db,
       'message.receive',
-      { lead_id: leadId, body: 'Hola', channel: 'internal' },
+      { lead_id: leadId, body: 'Hola', channel: 'chat' },
       context(accountA, userActor),
     );
 
@@ -144,7 +145,7 @@ describe('message.reply on a channel session', () => {
       context(accountA, userActor),
     ) as { message_id: string; conversation_id: string };
 
-    expect(await stored(db, reply.message_id)).toMatchObject({ channel: 'internal', status: 'queued' });
+    expect(await stored(db, reply.message_id)).toMatchObject({ channel: 'chat', status: 'queued' });
     expect(await leadStage(db, leadId)).toBe('new');
     expect(await eventTypes(db)).not.toContain('temari.message.sent.v1');
     const requested = await db.select().from(outbox)
@@ -155,7 +156,8 @@ describe('message.reply on a channel session', () => {
       lead_id: leadId,
       conversation_id: reply.conversation_id,
       message_id: reply.message_id,
-      channel: 'internal',
+      channel: 'chat',
+      service: null,
       body: 'Nota interna',
       ref_source: null,
       ref_id: null,
@@ -173,7 +175,7 @@ describe('message.reply on a channel session', () => {
     await executeCommand(
       db,
       'message.receive',
-      { lead_id: leadId, body: 'Hola', channel: 'internal' },
+      { lead_id: leadId, body: 'Hola', channel: 'chat' },
       context(accountA, userActor),
     );
 
@@ -312,7 +314,7 @@ describe('message.reply on a channel session', () => {
       {
         lead_id: leadId,
         body: 'Hola',
-        channel: 'internal',
+        channel: 'chat',
         ref_source: 'marketplace',
         ref_id: 'm-1',
       },
@@ -336,7 +338,7 @@ describe('message.reply on a channel session', () => {
     expect(requested).toHaveLength(1);
     expect(requested[0]?.envelope.data).toMatchObject({
       message_id: reply.message_id,
-      channel: 'internal',
+      channel: 'chat',
       body: 'Te atiendo por aquí',
       ref_source: null,
       ref_id: null,
@@ -355,7 +357,7 @@ describe('message.reply on a channel session', () => {
       {
         lead_id: leadId,
         body: 'Hola',
-        channel: 'whatsapp',
+        channel: 'chat', service: 'whatsapp',
         lead_address: phone,
         transport_ref: 'wa_thread_1',
       },
@@ -393,7 +395,8 @@ describe('message.reply on a channel session', () => {
       transport_ref: 'mail_thread_1',
     });
   });
-  it('keeps the address of a legacy string route', async () => {
+
+  it('routes each reply to the pair of the last inbound with its own address', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
     await executeCommand(
@@ -401,35 +404,277 @@ describe('message.reply on a channel session', () => {
       'message.receive',
       {
         lead_id: leadId,
-        body: 'Hola',
-        channel: 'whatsapp',
+        body: 'Hola por whatsapp',
+        channel: 'chat',
+        service: 'whatsapp',
+        lead_address: phone,
+      },
+      context(accountA, userActor),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Hola por instagram',
+        channel: 'chat',
+        service: 'instagram',
+        lead_address: '@ana_ig',
+      },
+      context(accountA, userActor),
+    );
+
+    const instagramReply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Te respondo por instagram' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+    const instagramRequested = (await db.select().from(outbox))
+      .find((row) => row.type === 'temari.message.delivery_requested.v1'
+        && (row.envelope.data as { message_id: string }).message_id === instagramReply.message_id);
+    expect(instagramRequested?.envelope.data).toMatchObject({
+      channel: 'chat',
+      service: 'instagram',
+      address: '@ana_ig',
+    });
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Otra vez por whatsapp',
+        channel: 'chat',
+        service: 'whatsapp',
+        lead_address: phone,
+      },
+      context(accountA, userActor),
+    );
+    const whatsappReply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Te respondo por whatsapp' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+    const whatsappRequested = (await db.select().from(outbox))
+      .find((row) => row.type === 'temari.message.delivery_requested.v1'
+        && (row.envelope.data as { message_id: string }).message_id === whatsappReply.message_id);
+    expect(whatsappRequested?.envelope.data).toMatchObject({
+      channel: 'chat',
+      service: 'whatsapp',
+      address: phone,
+    });
+  });
+
+  it('does not borrow another pair address for chat without a service', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Hola por whatsapp',
+        channel: 'chat',
+        service: 'whatsapp',
         lead_address: phone,
         transport_ref: 'wa_thread_1',
       },
       context(accountA, userActor),
     );
-    // Fixture: a session stored before routes were objects holds the bare thread ref.
-    const [session] = await db.select().from(conversations).where(eq(conversations.leadId, leadId));
-    await db.update(conversations)
-      .set({ meta: { ...session!.meta, transport: { whatsapp: 'wa_thread_1' } } })
-      .where(eq(conversations.id, session!.id));
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola por chat', channel: 'chat' },
+      context(accountA, userActor),
+    );
 
     const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Te contesto por chat' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+    const requested = (await db.select().from(outbox))
+      .find((row) => row.type === 'temari.message.delivery_requested.v1'
+        && (row.envelope.data as { message_id: string }).message_id === reply.message_id);
+    expect(requested?.envelope.data).toMatchObject({
+      channel: 'chat',
+      service: null,
+      address: null,
+      transport_ref: null,
+    });
+  });
+
+  it('stores a chat address without a service and returns it on the reply', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const received = await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola por chat', channel: 'chat', lead_address: 'chat-ana-1' },
+      context(accountA, userActor),
+    ) as { conversation_id: string };
+    const [session] = await db
+      .select()
+      .from(conversations)
+      .where(eq(conversations.id, received.conversation_id));
+    expect(session?.meta.transport?.['chat:']).toEqual({
+      address: 'chat-ana-1',
+      transport_ref: null,
+    });
+
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Te contesto por chat' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+    const requested = (await db.select().from(outbox))
+      .find((row) => row.type === 'temari.message.delivery_requested.v1'
+        && (row.envelope.data as { message_id: string }).message_id === reply.message_id);
+    expect(requested?.envelope.data).toMatchObject({
+      channel: 'chat',
+      service: null,
+      address: 'chat-ana-1',
+      transport_ref: null,
+    });
+  });
+
+  it('does not take the session service when an explicit channel differs with no inbound yet', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Correo inicial', channel: 'email', service: 'mailgun' },
+      context(accountA, userActor),
+    );
+
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Ahora por chat', channel: 'chat' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+
+    expect(await stored(db, reply.message_id)).toMatchObject({
+      channel: 'chat',
+      service: null,
+    });
+    const requested = (await db.select().from(outbox))
+      .find((row) => row.type === 'temari.message.delivery_requested.v1'
+        && (row.envelope.data as { message_id: string }).message_id === reply.message_id);
+    expect(requested?.envelope.data).toMatchObject({
+      channel: 'chat',
+      service: null,
+      address: null,
+      transport_ref: null,
+    });
+  });
+
+  it('carries an unknown but valid service through receive, reply and delivery', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Hola desde el widget',
+        channel: 'chat',
+        service: 'web-widget',
+        lead_address: 'widget-session-9',
+        transport_ref: 'widget-thread-1',
+      },
+      context(accountA, userActor),
+    );
+
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Te contesto por el widget' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+    const requested = (await db.select().from(outbox))
+      .find((row) => row.type === 'temari.message.delivery_requested.v1'
+        && (row.envelope.data as { message_id: string }).message_id === reply.message_id);
+    expect(requested?.envelope.data).toMatchObject({
+      channel: 'chat',
+      service: 'web-widget',
+      address: 'widget-session-9',
+      transport_ref: 'widget-thread-1',
+    });
+
+    await delivery(db, { message_id: reply.message_id, status: 'sent' });
+    const sent = (await db.select().from(outbox))
+      .find((row) => row.type === 'temari.message.sent.v1'
+        && (row.envelope.data as { message_id: string }).message_id === reply.message_id);
+    expect(sent?.envelope.data).toMatchObject({
+      channel: 'chat',
+      service: 'web-widget',
+      status: 'sent',
+    });
+  });
+
+  it('returns a chat address exactly as sent, whether it looks like a phone or an id', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const rawPhone = '+52 55 1234 5678';
+
+    await executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Hola por whatsapp',
+        channel: 'chat',
+        service: 'whatsapp',
+        lead_address: rawPhone,
+      },
+      context(accountA, userActor),
+    );
+    const phoneReply = await executeCommand(
       db,
       'message.reply',
       { lead_id: leadId, body: 'Te contesto' },
       context(accountA, userActor),
     ) as { message_id: string };
+    const phoneRequested = (await db.select().from(outbox))
+      .find((row) => row.type === 'temari.message.delivery_requested.v1'
+        && (row.envelope.data as { message_id: string }).message_id === phoneReply.message_id);
+    expect(phoneRequested?.envelope.data).toMatchObject({ address: rawPhone });
 
-    const requested = (await db.select().from(outbox))
-      .find((row) => row.type === 'temari.message.delivery_requested.v1');
-    expect(requested?.lane).toBeNull();
-    expect(requested?.envelope.data).toMatchObject({
-      message_id: reply.message_id,
-      address: phone,
-      transport_ref: 'wa_thread_1',
-    });
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const rawId = 'IG-User_123';
+    await executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Hola por instagram',
+        channel: 'chat',
+        service: 'instagram',
+        lead_address: rawId,
+      },
+      context(accountA, userActor),
+    );
+    const idReply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Te contesto también' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+    const idRequested = (await db.select().from(outbox))
+      .find((row) => row.type === 'temari.message.delivery_requested.v1'
+        && (row.envelope.data as { message_id: string }).message_id === idReply.message_id);
+    expect(idRequested?.envelope.data).toMatchObject({ address: rawId });
   });
+
 });
 
 describe('message.reply voice', () => {
@@ -503,7 +748,8 @@ describe('message.reply send window', () => {
       reply_until: replyUntil,
       body: 'Te atiendo por aquí',
       attachments: [],
-      channel: 'internal',
+      channel: 'chat',
+      service: null,
       category: 'reply',
       activity_id: null,
       ref_source: null,
@@ -553,7 +799,8 @@ describe('message.reply send window', () => {
         url: 'https://files.example.com/fachada.jpg',
         text: 'Fachada',
       }],
-      channel: 'internal',
+      channel: 'chat',
+      service: null,
       category: 'reply',
       activity_id: null,
       ref_source: null,
@@ -661,7 +908,7 @@ describe('message.delivery', () => {
     await executeCommand(
       db,
       'message.receive',
-      { lead_id: leadId, body: 'Hola', channel: 'whatsapp', lead_address: phone },
+      { lead_id: leadId, body: 'Hola', channel: 'chat', service: 'whatsapp', lead_address: phone },
       context(accountA, userActor),
     );
     const reply = await executeCommand(
@@ -772,7 +1019,7 @@ describe('message.delivery', () => {
     await executeCommand(
       db,
       'message.receive',
-      { lead_id: leadId, body: 'Hola', channel: 'internal' },
+      { lead_id: leadId, body: 'Hola', channel: 'chat' },
       context(accountA, userActor),
     );
     const reply = await executeCommand(
@@ -822,7 +1069,7 @@ describe('message.delivery after an opt-out committed', () => {
     await executeCommand(
       db,
       'message.receive',
-      { lead_id: leadId, body: 'Hola', channel: 'whatsapp', lead_address: phone },
+      { lead_id: leadId, body: 'Hola', channel: 'chat', service: 'whatsapp', lead_address: phone },
       context(accountA, userActor),
     );
     const reply = await executeCommand(
@@ -866,7 +1113,7 @@ describe('message.delivery by a host api key', () => {
     await executeCommand(
       db,
       'message.receive',
-      { lead_id: leadId, body: 'Hola', channel: 'whatsapp', lead_address: phone },
+      { lead_id: leadId, body: 'Hola', channel: 'chat', service: 'whatsapp', lead_address: phone },
       context(accountA, userActor),
     );
     const reply = await executeCommand(
@@ -884,7 +1131,7 @@ describe('message.delivery by a host api key', () => {
     await executeCommand(
       db,
       'message.receive',
-      { lead_id: leadId, body: 'Hola', channel: 'internal' },
+      { lead_id: leadId, body: 'Hola', channel: 'chat' },
       context(accountA, userActor),
     );
     const [session] = await db.select().from(conversations).where(eq(conversations.leadId, leadId));
@@ -894,7 +1141,7 @@ describe('message.delivery by a host api key', () => {
       accountId: accountA,
       conversationId: session!.id,
       direction: 'outbound',
-      channel: 'internal',
+      channel: 'chat',
       body: 'Respuesta',
       status: 'sent',
       refSource: 'marketplace',
@@ -913,7 +1160,7 @@ describe('message.delivery by a host api key', () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]?.envelope.data).toMatchObject({
       message_id: messageId,
-      channel: 'internal',
+      channel: 'chat',
       status: 'delivered',
       ref_source: 'marketplace',
       ref_id: 'm-1',
@@ -942,7 +1189,7 @@ describe('message.delivery by a host api key', () => {
     await executeCommand(
       db,
       'message.receive',
-      { lead_id: leadId, body: 'Hola', channel: 'internal' },
+      { lead_id: leadId, body: 'Hola', channel: 'chat' },
       context(accountA, userActor),
     );
     const reply = await executeCommand(
@@ -983,7 +1230,7 @@ describe('message.delivery by a host api key', () => {
     await executeCommand(
       db,
       'message.receive',
-      { lead_id: leadId, body: 'Hola', channel: 'internal' },
+      { lead_id: leadId, body: 'Hola', channel: 'chat' },
       context(accountA, userActor),
     );
     const reply = await executeCommand(
@@ -1008,7 +1255,7 @@ describe('message.delivery by a host api key', () => {
     expect(failed).toHaveLength(1);
     expect(failed[0]?.envelope.data).toMatchObject({
       message_id: reply.message_id,
-      channel: 'internal',
+      channel: 'chat',
       error: 'host rejected',
     });
   });
@@ -1019,7 +1266,7 @@ describe('message.delivery by a host api key', () => {
     await executeCommand(
       db,
       'message.receive',
-      { lead_id: leadId, body: 'Hola', channel: 'internal' },
+      { lead_id: leadId, body: 'Hola', channel: 'chat' },
       context(accountA, userActor),
     );
     const reply = await executeCommand(

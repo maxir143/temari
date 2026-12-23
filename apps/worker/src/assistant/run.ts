@@ -174,7 +174,7 @@ export async function runAssistant(
     const timeZone = me.account.timezone;
     const replyChannel = (turn.newestInbound?.channel
       ?? context.conversations[0]?.channel
-      ?? 'internal') as MessageChannel;
+      ?? 'chat') as MessageChannel;
     const anchoredPropertyBrief = context.lead.anchorPropertyId === null
       ? null
       : await executeQuery(deps.db, 'property.brief', {
@@ -778,7 +778,7 @@ export async function runAssistant(
         : null,
       handedOff ? 'Un agente te escribirá por aquí.' : null,
     ].filter((line): line is string => line !== null);
-    // The reply lands through message.reply: every channel queues, then the host or transport delivers.
+    // The reply lands through message.reply: every channel and service queues, then the host delivers.
     const reply = [modelReply, ...confirmations].filter(function (line) { return line !== ''; }).join('\n\n');
     const hasSharedLinks = sharedLinks.length > 0;
     const replied = (reply !== '' || hasSharedLinks) && !optOutPending;

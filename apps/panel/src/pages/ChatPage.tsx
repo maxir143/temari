@@ -233,7 +233,7 @@ export function ChatPage() {
           />
           <div className="flex items-center justify-between gap-2">
             <p className="flex items-center gap-1.5 font-mono text-[11px] uppercase tracking-[0.06em] text-muted-foreground">
-              <MessageCircle className="size-3" aria-hidden="true" /> Conversación interna
+              <MessageCircle className="size-3" aria-hidden="true" /> Chat
               <span className="before:content-['·'] before:px-1.5">Enter envía · Shift+Enter nueva línea</span>
             </p>
             <Button

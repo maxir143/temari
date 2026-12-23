@@ -16,7 +16,8 @@ export const leadOptOutHandler: Handler = async (tx, input, ctx) => {
     .select({ id: leads.id, refSource: leads.refSource, refId: leads.refId })
     .from(leads)
     .where(and(eq(leads.id, parsed.lead_id), eq(leads.accountId, ctx.accountId)))
-    .limit(1);
+    .limit(1)
+    .for('update');
   if (!lead) throw new CommandError('invalid_input', 'lead not found');
 
   const now = new Date();

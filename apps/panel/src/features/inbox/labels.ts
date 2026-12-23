@@ -89,10 +89,9 @@ export function appointmentTime(iso: string): string {
   return formatDateTime(iso);
 }
 
-export function channelLabel(channel: string): string | null {
-  if (channel === 'internal') return 'Conversación interna';
-  if (channel === 'whatsapp') return 'WhatsApp';
-  if (channel === 'sms') return 'SMS';
+export function channelLabel(channel: string, service?: string | null): string | null {
+  if (service) return service;
+  if (channel === 'chat') return 'Chat';
   if (channel === 'email') return 'Correo';
   if (channel === 'voice') return 'Voz';
   return null;

@@ -337,7 +337,7 @@ describe('createSubscribers', () => {
           lead_id: leadId,
           conversation_id: newId(),
           message_id: newId(),
-          channel: 'whatsapp',
+          channel: 'chat', service: 'whatsapp',
           body: 'Hola, te ayudo',
           ref_source: null,
           ref_id: null,

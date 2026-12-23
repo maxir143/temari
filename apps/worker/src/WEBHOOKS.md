@@ -68,10 +68,11 @@ logs. Rotate by creating a new subscription and deleting the old one.
   Any other repeat emits nothing.
 - Message events carry a nullable `category` (`first_contact | reply | follow_up |
   visit_reminder | rebook | handoff | email`, null for a human send, inbound or logged
-  message). `delivery_requested` and `withheld` also carry `activity_id` (set for a
-  visit reminder or rebook) and `withheld` carries the channel it would have used. A
-  host picks its template from `category` and may drop reminder categories it does
-  not send.
+  message). `delivery_requested`, `withheld`, `sent` and `failed` carry `channel` and
+  nullable `service`; `delivery_requested` and `withheld` also carry `activity_id` (set
+  for a visit reminder or rebook) and `withheld` carries the channel and service it
+  would have used. A host picks its template from `category` and may drop reminder
+  categories it does not send.
 - The worker signs and posts each delivery independently. A failing endpoint
   does not delay the other subscriptions; the outbox retries with capped
   exponential backoff (about 9 hours, up to about 11 hours with jitter) on

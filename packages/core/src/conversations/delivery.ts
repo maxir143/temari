@@ -4,8 +4,8 @@ import { conversations, messages } from '../db/schema.ts';
 import { withAccount, type Tx } from '../db/scope.ts';
 
 export type OutboundDelivery = {
-  message: { id: string; channel: string; body: string; status: string };
-  conversation: { id: string; channel: string };
+  message: { id: string; channel: string; service: string | null; body: string; status: string };
+  conversation: { id: string; channel: string; service: string | null };
 };
 
 /** What a sender needs from storage to deliver one stored message: the body and the route. */
@@ -28,10 +28,12 @@ async function loadWithinTenant(
     .select({
       messageId: messages.id,
       channel: messages.channel,
+      service: messages.service,
       body: messages.body,
       status: messages.status,
       conversationId: conversations.id,
       conversationChannel: conversations.channel,
+      conversationService: conversations.service,
     })
     .from(messages)
     .innerJoin(conversations, and(
@@ -46,9 +48,14 @@ async function loadWithinTenant(
     message: {
       id: row.messageId,
       channel: row.channel,
+      service: row.service,
       body: row.body,
       status: row.status,
     },
-    conversation: { id: row.conversationId, channel: row.conversationChannel },
+    conversation: {
+      id: row.conversationId,
+      channel: row.conversationChannel,
+      service: row.conversationService,
+    },
   };
 }

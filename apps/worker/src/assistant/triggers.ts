@@ -24,6 +24,7 @@ import {
   withScheduledAppointment,
   loadConversationConfig,
   nextSendableAt,
+  resolveLeadIdForAccount,
   type AssistantContext,
   type CommandContext,
   type Db,
@@ -279,9 +280,10 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     if (lead_id === null) return;
     const accountId = accountFromSource(envelope.source);
     if (!accountId) throw new Error('assistant event has no account');
+    const resolvedLeadId = await resolveLeadIdForAccount(db, accountId, lead_id);
     await scheduleVisitReminders(accountId, envelope, {
       activityId: activity_id,
-      leadId: lead_id,
+      leadId: resolvedLeadId,
       startsAt: starts_at,
     });
   }
@@ -294,9 +296,10 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     if (new Date(starts_at).getTime() === new Date(previous_starts_at).getTime()) return;
     const accountId = accountFromSource(envelope.source);
     if (!accountId) throw new Error('assistant event has no account');
+    const resolvedLeadId = await resolveLeadIdForAccount(db, accountId, lead_id);
     await scheduleVisitReminders(accountId, envelope, {
       activityId: activity_id,
-      leadId: lead_id,
+      leadId: resolvedLeadId,
       startsAt: starts_at,
     });
   }
@@ -335,14 +338,16 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     if (outcome !== 'no_show') return;
     const accountId = accountFromSource(envelope.source);
     if (!accountId) throw new Error('assistant event has no account');
-    await runRebook(accountId, envelope, lead_id, activity_id, 0);
+    const resolvedLeadId = await resolveLeadIdForAccount(db, accountId, lead_id);
+    await runRebook(accountId, envelope, resolvedLeadId, activity_id, 0);
   }
 
   /** A lead wrote in: answer on the owned conversation. */
   async function answer(envelope: EventEnvelope): Promise<void> {
-    const { lead_id } = messageReceivedV1.data.parse(envelope.data);
+    const event = messageReceivedV1.data.parse(envelope.data);
     const accountId = accountFromSource(envelope.source);
     if (!accountId) throw new Error('assistant event has no account');
+    const lead_id = await resolveLeadIdForAccount(db, accountId, event.lead_id);
 
     const run = await resolveRun(accountId, lead_id);
     if (run.kind !== 'ok') return;
@@ -359,9 +364,11 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
 
   /** A lead wrote while handed off and listening: watch and act without replying. */
   async function listen(envelope: EventEnvelope): Promise<void> {
-    const { lead_id, message_id } = messageReceivedV1.data.parse(envelope.data);
+    const event = messageReceivedV1.data.parse(envelope.data);
     const accountId = accountFromSource(envelope.source);
     if (!accountId) throw new Error('assistant event has no account');
+    const lead_id = await resolveLeadIdForAccount(db, accountId, event.lead_id);
+    const message_id = event.message_id;
 
     const context = await loadAssistantContext(db, accountId, lead_id);
     if (!context) return;
@@ -385,10 +392,11 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
 
   /** A new lead arrived: make first contact; csv imports must not message old leads. */
   async function firstContact(envelope: EventEnvelope): Promise<void> {
-    const { lead_id, source, first_contact } = leadIngestedV1.data.parse(envelope.data);
+    const { lead_id: eventLeadId, source, first_contact } = leadIngestedV1.data.parse(envelope.data);
     if (source === 'csv') return;
     const accountId = accountFromSource(envelope.source);
     if (!accountId) throw new Error('assistant event has no account');
+    const lead_id = await resolveLeadIdForAccount(db, accountId, eventLeadId);
 
     const run = await resolveRun(accountId, lead_id, firstContactGuard(lead_id, first_contact));
     if (run.kind !== 'ok') return;
@@ -417,9 +425,10 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
 
   /** A scheduled assistant step is due. */
   async function due(envelope: EventEnvelope): Promise<void> {
-    const { lead_id, purpose, step, activity_id, silence_from, after_message_id, first_contact, starts_at } = assistantDueV1.data.parse(envelope.data);
+    const { lead_id: eventLeadId, purpose, step, activity_id, silence_from, after_message_id, first_contact, starts_at } = assistantDueV1.data.parse(envelope.data);
     const accountId = accountFromSource(envelope.source);
     if (!accountId) throw new Error('assistant event has no account');
+    const lead_id = await resolveLeadIdForAccount(db, accountId, eventLeadId);
 
     const current = now();
     const silenceFrom = new Date(silence_from ?? current.toISOString());

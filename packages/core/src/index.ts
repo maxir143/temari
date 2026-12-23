@@ -9,6 +9,7 @@ export {
 export { createDefaultHandlers, type DefaultHandlersConfig } from './commands/index.ts';
 export { executeQuery } from './queries/pipeline.ts';
 export { CommandError } from './errors.ts';
+export { resolveLeadId, resolveLeadIdForAccount } from './leads/merge.ts';
 export { newId } from './ids.ts';
 export { decodeSecretsKeys, decryptSecret } from './secrets.ts';
 

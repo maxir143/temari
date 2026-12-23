@@ -44,6 +44,7 @@ export async function loadOrCreateSession(
     accountId: string;
     leadId: string;
     channel?: MessageChannel;
+    service?: string | null;
     meta?: ConversationMeta;
   },
 ): Promise<Conversation> {
@@ -61,7 +62,8 @@ export async function loadOrCreateSession(
       id: newId(),
       accountId: input.accountId,
       leadId: input.leadId,
-      channel: input.channel ?? 'internal',
+      channel: input.channel ?? 'chat',
+      service: input.service ?? null,
       leadAddress: null,
       meta: input.meta ?? {},
     })

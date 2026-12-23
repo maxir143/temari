@@ -12,7 +12,7 @@ end to end without a vendor account or a transport.
 
 - **It writes with `message.receive` and reads with `lead.messages`** — the same public commands the API exposes; there is no panel-only backdoor and no test flag.
 - **The operator acts as the lead** — the body is the lead's message on the owned conversation, so the assistant answers through its normal trigger.
-- **No simulated connection and no reserved identity** — the session is the owned `internal` channel, so nothing depends on a fake provider row or a special domain.
+- **No simulated connection and no reserved identity** — the session is the owned `chat` channel without a service, so nothing depends on a fake provider row or a special domain.
 - **The page runs in the private dev panel with account scoping** — the panel has no auth and is never public; the chosen account email scopes every call through `X-Account`.
 - **The panel may also reply as itself** — `message.reply` from an operator actor is a human answer on the same session, and the run's dedupe skips the reply the human already gave.
 - **It polls, it does not push** — the thread refetches every few seconds; a realtime transport is transport work, not a panel feature.

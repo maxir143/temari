@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Actor } from '../actor.ts';
 import { Metadata } from '../common.ts';
-import { MediaLinks, MessageCategory, MessageChannel } from '../message.ts';
+import { MediaLinks, MessageCategory, MessageChannel, MessageService } from '../message.ts';
 
 export const leadMessages = {
   name: 'lead.messages',
@@ -9,6 +9,7 @@ export const leadMessages = {
   input: z.object({
     lead_id: z.uuid(),
     channel: MessageChannel.optional(),
+    service: MessageService.optional(),
     // Substring match on the body; the gin trgm index serves it.
     search: z.string().trim().min(1).max(200).optional(),
     cursor: z.string().max(1000).optional(),
@@ -21,6 +22,7 @@ export const leadMessages = {
     conversations: z.array(z.object({
       id: z.uuid(),
       channel: z.string(),
+      service: z.string().nullable(),
       address: z.string().nullable(),
       last_inbound_at: z.iso.datetime().nullable(),
     })),
@@ -31,6 +33,7 @@ export const leadMessages = {
       body: z.string(),
       status: z.string(),
       channel: z.string(),
+      service: z.string().nullable(),
       attachments: MediaLinks,
       logged: z.boolean(),
       category: MessageCategory.nullable(),

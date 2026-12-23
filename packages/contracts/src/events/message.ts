@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MediaLinks, MessageCategory, MessageChannel } from '../message.ts';
+import { MediaLinks, MessageCategory, MessageChannel, MessageService } from '../message.ts';
 
 export const messageReceivedV1 = {
   type: 'temari.message.received.v1',
@@ -25,10 +25,11 @@ export const messageDeliveryRequestedV1 = {
     conversation_id: z.uuid(),
     message_id: z.uuid(),
     channel: MessageChannel,
+    service: MessageService.nullable(),
     body: z.string(),
     ref_source: z.string().nullable(),
     ref_id: z.string().nullable(),
-    /** The route captured for this channel; null when there is none. */
+    /** The route captured for this channel and service pair; null when there is none. */
     address: z.string().max(320).nullable(),
     transport_ref: z.string().max(300).nullable(),
     /** Email subject when the message has one. */
@@ -49,6 +50,7 @@ export const messageSentV1 = {
     conversation_id: z.uuid(),
     message_id: z.uuid(),
     channel: MessageChannel,
+    service: MessageService.nullable(),
     status: z.enum(['sent', 'delivered']),
     ref_source: z.string().nullable(),
     ref_id: z.string().nullable(),
@@ -67,6 +69,7 @@ export const messageWithheldV1 = {
     body: z.string(),
     attachments: MediaLinks,
     channel: MessageChannel,
+    service: MessageService.nullable(),
     category: MessageCategory.nullable(),
     /** Set for a visit reminder or rebook; null otherwise. */
     activity_id: z.uuid().nullable(),
@@ -84,6 +87,7 @@ export const messageFailedV1 = {
     conversation_id: z.uuid(),
     message_id: z.uuid(),
     channel: MessageChannel,
+    service: MessageService.nullable(),
     ref_source: z.string().nullable(),
     ref_id: z.string().nullable(),
     category: MessageCategory.nullable(),

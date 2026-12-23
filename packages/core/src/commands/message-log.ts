@@ -43,7 +43,7 @@ export const messageLogHandler: Handler = async (tx, input, ctx) => {
   const session = await loadOrCreateSession(tx, {
     accountId,
     leadId: lead.id,
-    channel: 'internal',
+    channel: 'chat',
   });
   const occurredAt = new Date(parsed.occurred_at);
   const messageId = newId();
@@ -53,6 +53,7 @@ export const messageLogHandler: Handler = async (tx, input, ctx) => {
     conversationId: session.id,
     direction: parsed.direction,
     channel: parsed.channel,
+    service: parsed.service ?? null,
     body: parsed.body ?? '',
     attachments: parsed.attachments ?? [],
     status: parsed.direction === 'outbound' ? 'sent' : 'received',

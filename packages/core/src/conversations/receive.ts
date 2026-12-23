@@ -7,7 +7,7 @@ import { newId } from '../ids.ts';
 import type { CommandContext, EmittedEvent, Tx } from '../pipeline.ts';
 import { channelContactKind, normalizeContactAddress } from './address.ts';
 import { loadOrCreateSession } from './conversation.ts';
-import { readChannelRoute, withChannelRoute } from './route.ts';
+import { isOwnedPair, readChannelRoute, withChannelRoute } from './route.ts';
 
 type Input = ReturnType<typeof messageReceive.input.parse>;
 type Result = {
@@ -24,19 +24,19 @@ const ACTOR_TYPES = ['api_key', 'operator', 'system'];
  */
 const OPT_OUT_INTENT = /\b(baja|bajas|no me escriban|no molestar|no contactar|stop|unsubscribe)\b/iu;
 
-/** The route's address is the normalized one, so a sender gets what the contact match used. */
+/** Email and voice normalize like contacts; chat keeps its address exactly as sent. */
 async function normalizeAddress(
   tx: Tx,
   input: { accountId: string; channel: MessageChannel; address: string },
-): Promise<string | null> {
+): Promise<string> {
   const kind = channelContactKind(input.channel);
-  if (!kind) return null;
+  if (!kind) return input.address;
   const [account] = await tx
     .select({ country: accounts.country })
     .from(accounts)
     .where(eq(accounts.id, input.accountId))
     .limit(1);
-  if (!account) return null;
+  if (!account) return input.address;
   return normalizeContactAddress(kind, input.address, account.country) ?? input.address;
 }
 
@@ -59,21 +59,25 @@ export async function receiveMessage(
     })
     .from(leads)
     .where(and(eq(leads.id, parsed.lead_id), eq(leads.accountId, accountId)))
-    .limit(1);
+    .limit(1)
+    .for('update');
   if (!lead) throw new CommandError('invalid_input', 'lead not found');
   if (lead.stage === 'trash') {
     throw new CommandError('invalid_input', 'lead is trashed');
   }
 
+  const service = parsed.service ?? null;
+  const owned = isOwnedPair(parsed.channel, service);
   const session = await loadOrCreateSession(tx, {
     accountId,
     leadId: lead.id,
     channel: parsed.channel,
+    service,
   });
   // A reply falls back to the session's address, which may belong to a different
-  // channel: an external inbound with no route of its own would make it borrow one.
-  if (parsed.channel !== 'internal' && !parsed.lead_address) {
-    const current = readChannelRoute(session.meta, parsed.channel);
+  // pair: an external inbound with no route of its own would make it borrow one.
+  if (!owned && !parsed.lead_address) {
+    const current = readChannelRoute(session.meta, parsed.channel, service);
     if (!current?.address) {
       throw new CommandError('invalid_input', 'external inbound needs an address');
     }
@@ -120,6 +124,7 @@ export async function receiveMessage(
     conversationId: session.id,
     direction: 'inbound',
     channel: parsed.channel,
+    service,
     body,
     attachments,
     status: 'received',
@@ -135,16 +140,16 @@ export async function receiveMessage(
   const patch: Partial<typeof conversations.$inferInsert> = { lastInboundAt: now, updatedAt: now };
   if (requestedOut) patch.optOutRequestedAt = now;
   if (!session.leadAddress && parsed.lead_address) patch.leadAddress = parsed.lead_address;
-  if (parsed.channel !== 'internal') {
-    const current = readChannelRoute(session.meta, parsed.channel);
-    const address = parsed.lead_address
-      ? await normalizeAddress(tx, { accountId, channel: parsed.channel, address: parsed.lead_address })
-      : null;
+  const current = readChannelRoute(session.meta, parsed.channel, service);
+  const address = parsed.lead_address
+    ? await normalizeAddress(tx, { accountId, channel: parsed.channel, address: parsed.lead_address })
+    : null;
+  if (address !== null || current !== null) {
     const route: ChannelRoute = {
       address: address ?? current?.address ?? null,
       transport_ref: parsed.transport_ref ?? current?.transport_ref ?? null,
     };
-    patch.meta = withChannelRoute(session.meta, parsed.channel, route);
+    patch.meta = withChannelRoute(session.meta, parsed.channel, service, route);
   }
   await tx.update(conversations)
     .set(patch)

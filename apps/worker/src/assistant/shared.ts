@@ -74,7 +74,7 @@ export function buildHistoryMessages(
     : visibleHistory.map((message) => ({
         role: message.direction === 'inbound' ? 'user' as const : 'assistant' as const,
         content: `${message.logged
-          ? loggedMessagePrefix({ createdAt: message.createdAt, channel: message.channel }, locale, timeZone)
+          ? loggedMessagePrefix({ createdAt: message.createdAt, channel: message.channel, service: message.service }, locale, timeZone)
           : ''}${renderMessageText(message.body, message.attachments, 2000)}`,
       }));
 }

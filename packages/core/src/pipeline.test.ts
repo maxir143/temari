@@ -1,8 +1,16 @@
 import { commands, EventEnvelope, type CommandName, type Scope } from '@temari/contracts';
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
+import {
+  accountA,
+  context as leadContext,
+  freshDb,
+  seedLead,
+  userActor,
+} from './conversations/test-support.ts';
+import { leadMergeHandler } from './commands/lead-merge.ts';
 import type { Db } from './db/client.ts';
-import { accounts, idempotencyKeys, outbox } from './db/schema.ts';
+import { accounts, idempotencyKeys, leadMerges, leads, outbox } from './db/schema.ts';
 import { CommandError } from './errors.ts';
 import { COMMAND_ACCESS } from './identity.ts';
 import { newId } from './ids.ts';
@@ -528,5 +536,113 @@ describe('executeCommand', () => {
         message: 'one-time secret cannot be replayed',
       });
     });
+  });
+});
+
+describe('executeCommand merge race replay', () => {
+  const replayCommand: CommandName = 'conversation.listen_set';
+
+  it('replays once and lands on the survivor when the lead id now resolves to another lead', async () => {
+    const db = await freshDb();
+    const merged = await seedLead(db, { leadPhone: '+525512345901', leadEmail: null });
+    const survivor = await seedLead(db, { leadPhone: '+525512345902', leadEmail: null });
+    const seen: string[] = [];
+    const handlers = {
+      [replayCommand]: async (tx: Tx, input: { lead_id: string }, commandCtx: CommandContext) => {
+        seen.push(input.lead_id);
+        if (seen.length === 1) {
+          await leadMergeHandler(tx, {
+            lead_id: survivor.leadId,
+            merged_lead_id: merged.leadId,
+          }, commandCtx);
+          return {
+            output: { listening: true },
+            events: [],
+            fail: new CommandError('invalid_input', 'lead not found'),
+          };
+        }
+        return { output: { listening: true }, events: [] };
+      },
+    } satisfies Partial<Record<CommandName, Handler>>;
+
+    await expect(executeCommand(
+      db,
+      replayCommand,
+      { lead_id: merged.leadId, listening: true },
+      leadContext(accountA, userActor),
+      handlers,
+    )).resolves.toEqual({ listening: true });
+
+    expect(seen).toEqual([merged.leadId, survivor.leadId]);
+    expect(await db.select().from(leads)).toHaveLength(1);
+    expect(await db.select().from(leadMerges)).toEqual([
+      expect.objectContaining({ accountId: accountA, mergedLeadId: merged.leadId, leadId: survivor.leadId }),
+    ]);
+  });
+
+  it('replays once on a foreign-key violation and succeeds', async () => {
+    const db = await freshDb();
+    const lead = await seedLead(db, { leadPhone: '+525512345903', leadEmail: null });
+    let calls = 0;
+    const handlers = {
+      [replayCommand]: async () => {
+        calls += 1;
+        if (calls === 1) {
+          throw Object.assign(new Error('fk'), { cause: { code: '23503' } });
+        }
+        return { output: { listening: true }, events: [] };
+      },
+    } satisfies Partial<Record<CommandName, Handler>>;
+
+    await expect(executeCommand(
+      db,
+      replayCommand,
+      { lead_id: lead.leadId, listening: true },
+      leadContext(accountA, userActor),
+      handlers,
+    )).resolves.toEqual({ listening: true });
+    expect(calls).toBe(2);
+  });
+
+  it('does not replay an unrelated lead not found', async () => {
+    const db = await freshDb();
+    const lead = await seedLead(db, { leadPhone: '+525512345904', leadEmail: null });
+    let calls = 0;
+    const handlers = {
+      [replayCommand]: async () => {
+        calls += 1;
+        throw new CommandError('invalid_input', 'lead not found');
+      },
+    } satisfies Partial<Record<CommandName, Handler>>;
+
+    await expect(executeCommand(
+      db,
+      replayCommand,
+      { lead_id: lead.leadId, listening: true },
+      leadContext(accountA, userActor),
+      handlers,
+    )).rejects.toMatchObject({ code: 'invalid_input', message: 'lead not found' });
+    expect(calls).toBe(1);
+  });
+
+  it('replays a foreign-key violation once only', async () => {
+    const db = await freshDb();
+    const lead = await seedLead(db, { leadPhone: '+525512345905', leadEmail: null });
+    let calls = 0;
+    const handlers = {
+      [replayCommand]: async () => {
+        calls += 1;
+        throw Object.assign(new Error('fk'), { code: '23503' });
+      },
+    } satisfies Partial<Record<CommandName, Handler>>;
+
+    await expect(executeCommand(
+      db,
+      replayCommand,
+      { lead_id: lead.leadId, listening: true },
+      leadContext(accountA, userActor),
+      handlers,
+    )).rejects.toMatchObject({ code: '23503', message: 'fk' });
+    expect(calls).toBe(2);
   });
 });

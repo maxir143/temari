@@ -27,7 +27,7 @@ async function seedPending(db: Awaited<ReturnType<typeof freshDb>>, assistantSta
     id: newId(),
     accountId: accountA,
     leadId,
-    channel: 'whatsapp',
+    channel: 'chat', service: 'whatsapp',
     leadAddress: phone,
     optOutRequestedAt: new Date('2026-12-03T18:00:00.000Z'),
   });
@@ -83,7 +83,7 @@ describe('lead.opt_out', () => {
       id: otherConversationId,
       accountId: accountA,
       leadId: other.leadId,
-      channel: 'whatsapp',
+      channel: 'chat', service: 'whatsapp',
       leadAddress: '+525512345679',
     });
 

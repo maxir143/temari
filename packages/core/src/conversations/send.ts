@@ -1,4 +1,11 @@
-import type { Actor, MediaLink, MessageCategory, MessageChannel, MessageMeta } from '@temari/contracts';
+import type {
+  Actor,
+  MediaLink,
+  MessageCategory,
+  MessageChannel,
+  MessageMeta,
+  MessageService,
+} from '@temari/contracts';
 import { and, eq } from 'drizzle-orm';
 import { leads, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
@@ -51,6 +58,7 @@ export function closedWindowEvent(input: {
   body: string;
   attachments: MediaLink[];
   channel: MessageChannel;
+  service: MessageService | null;
   category: MessageCategory | null;
   activityId: string | null;
 }): EmittedEvent {
@@ -65,6 +73,7 @@ export function closedWindowEvent(input: {
       body: input.body,
       attachments: input.attachments,
       channel: input.channel,
+      service: input.service,
       category: input.category,
       activity_id: input.activityId,
       ref_source: null,
@@ -81,6 +90,7 @@ export async function queueOutbound(
     leadId: string;
     conversationId: string;
     channel: MessageChannel;
+    service: MessageService | null;
     body: string;
     attachments?: MediaLink[];
     meta: MessageMeta;
@@ -100,6 +110,7 @@ export async function queueOutbound(
     conversationId: input.conversationId,
     direction: 'outbound',
     channel: input.channel,
+    service: input.service,
     body: input.body,
     attachments,
     status: 'queued',
@@ -120,6 +131,7 @@ export async function queueOutbound(
         conversation_id: input.conversationId,
         message_id: messageId,
         channel: input.channel,
+        service: input.service,
         body: input.body,
         ref_source: null,
         ref_id: null,

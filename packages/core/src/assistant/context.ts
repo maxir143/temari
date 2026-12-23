@@ -21,6 +21,7 @@ export type AssistantMessage = {
   conversationId: string;
   direction: string;
   channel: string;
+  service: string | null;
   body: string;
   attachments: MediaLink[];
   status: string;
@@ -549,6 +550,7 @@ async function readContext(
         conversationId: messages.conversationId,
         direction: messages.direction,
         channel: messages.channel,
+        service: messages.service,
         body: messages.body,
         attachments: messages.attachments,
         status: messages.status,

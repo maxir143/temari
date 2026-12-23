@@ -23,6 +23,7 @@ export const leadMessagesHandler: QueryHandler = async (tx, input, ctx) => {
     .select({
       id: conversations.id,
       channel: conversations.channel,
+      service: conversations.service,
       address: conversations.leadAddress,
       lastInboundAt: conversations.lastInboundAt,
     })
@@ -38,6 +39,7 @@ export const leadMessagesHandler: QueryHandler = async (tx, input, ctx) => {
     inArray(messages.conversationId, leadConversations),
   ];
   if (parsed.channel) filters.push(eq(messages.channel, parsed.channel));
+  if (parsed.service) filters.push(eq(messages.service, parsed.service));
   // Compared as the original string: Date has ms precision, the column has µs.
   if (parsed.since) filters.push(sql`${messages.createdAt} >= ${parsed.since}::timestamptz`);
   if (parsed.search) {
@@ -57,6 +59,7 @@ export const leadMessagesHandler: QueryHandler = async (tx, input, ctx) => {
       conversationId: messages.conversationId,
       direction: messages.direction,
       channel: messages.channel,
+      service: messages.service,
       body: messages.body,
       attachments: messages.attachments,
       status: messages.status,
@@ -82,6 +85,7 @@ export const leadMessagesHandler: QueryHandler = async (tx, input, ctx) => {
     conversations: conversationRows.map((conversation) => ({
       id: conversation.id,
       channel: conversation.channel,
+      service: conversation.service,
       address: conversation.address,
       last_inbound_at: conversation.lastInboundAt?.toISOString() ?? null,
     })),
@@ -90,6 +94,7 @@ export const leadMessagesHandler: QueryHandler = async (tx, input, ctx) => {
       conversation_id: message.conversationId,
       direction: message.direction,
       channel: message.channel,
+      service: message.service,
       body: message.body,
       attachments: message.attachments,
       status: message.status,

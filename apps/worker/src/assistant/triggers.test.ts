@@ -209,7 +209,7 @@ async function seed(
   });
   const conversationId = newId();
   await db.insert(schema.conversations).values({
-    id: conversationId, accountId: ACCOUNT, leadId, channel: 'internal',
+    id: conversationId, accountId: ACCOUNT, leadId, channel: 'chat',
     lastInboundAt: new Date(),
   });
   const messageId = newId();
@@ -336,7 +336,7 @@ describe('assistant triggers', () => {
       const conversations = await db.select().from(schema.conversations);
       const stored = await db.select().from(schema.messages);
       expect(conversations).toHaveLength(1);
-      expect(conversations[0]).toMatchObject({ leadId, channel: 'internal' });
+      expect(conversations[0]).toMatchObject({ leadId, channel: 'chat' });
       expect(stored).toHaveLength(1);
       expect(stored[0]).toMatchObject({
         body: 'Hola, ¿en qué zona buscas?',
@@ -1330,7 +1330,7 @@ describe('visit reminders', () => {
       lead_id: seeded.leadId,
       reason: 'window_closed',
       attachments: [],
-      channel: 'internal',
+      channel: 'chat',
       category: 'visit_reminder',
       activity_id: activityId,
     });

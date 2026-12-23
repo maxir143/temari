@@ -15,13 +15,13 @@ import { leadContacts, messages, outbox } from '../db/schema.ts';
 import { executeCommand } from '../pipeline.ts';
 
 describe('message.send_email', () => {
-  it('queues an email on a whatsapp session and asks the host to deliver it', async () => {
+  it('queues an email on a chat session with a whatsapp service and asks the host to deliver it', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
     await executeCommand(
       db,
       'message.receive',
-      { lead_id: leadId, body: 'Hola', channel: 'whatsapp', lead_address: phone },
+      { lead_id: leadId, body: 'Hola', channel: 'chat', service: 'whatsapp', lead_address: phone },
       context(accountA, userActor),
     );
 
@@ -110,6 +110,56 @@ describe('message.send_email', () => {
     });
   });
 
+  it('uses the most recently used email route when two email services exist', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Hola por zoho',
+        channel: 'email',
+        service: 'zoho',
+        lead_address: 'uno@example.com',
+        transport_ref: 'zoho-thread-1',
+      },
+      context(accountA, userActor),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Hola por gmail',
+        channel: 'email',
+        service: 'gmail',
+        lead_address: 'dos@example.com',
+        transport_ref: 'gmail-thread-1',
+      },
+      context(accountA, userActor),
+    );
+
+    const sent = await executeCommand(
+      db,
+      'message.send_email',
+      { lead_id: leadId, subject: 'Ficha', body: 'Contenido' },
+      context(accountA, assistantActor),
+    ) as { message_id: string };
+
+    const requested = (await db.select().from(outbox))
+      .filter((row) => row.type === 'temari.message.delivery_requested.v1');
+    expect(requested).toHaveLength(1);
+    expect(requested[0]?.envelope.data).toMatchObject({
+      message_id: sent.message_id,
+      channel: 'email',
+      service: 'gmail',
+      address: 'dos@example.com',
+      transport_ref: 'gmail-thread-1',
+    });
+  });
+
   it('refuses a lead with no email address with invalid_input no_email', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db, { leadEmail: null });
@@ -141,7 +191,7 @@ describe('message.send_email', () => {
     const received = await executeCommand(
       db,
       'message.receive',
-      { lead_id: leadId, body: 'Hola', channel: 'whatsapp', lead_address: phone, reply_until: replyUntil },
+      { lead_id: leadId, body: 'Hola', channel: 'chat', service: 'whatsapp', lead_address: phone, reply_until: replyUntil },
       context(accountA, userActor),
     ) as { conversation_id: string };
 

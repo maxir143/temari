@@ -101,7 +101,7 @@ describe('listening state', () => {
       id: conversationId,
       accountId: accountA,
       leadId,
-      channel: 'internal',
+      channel: 'chat',
       listening: true,
     });
     expect(await executeQuery(db, 'lead.get', { lead_id: leadId }, context(accountA, apiKeyActor)))
@@ -176,7 +176,7 @@ describe('handoff note and repeat', () => {
       id: newId(),
       accountId: accountA,
       leadId,
-      channel: 'internal',
+      channel: 'chat',
       handoffNote: 'Nota vieja',
       handoffNoteAt: new Date(),
     });

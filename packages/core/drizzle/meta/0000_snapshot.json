@@ -1,5 +1,5 @@
 {
-  "id": "a2532e0c-bdd7-404b-afc9-dfed2fef6865",
+  "id": "f14cd108-bb64-4f9b-9c32-0d3cc5226990",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1388,6 +1388,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "service": {
+          "name": "service",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
         "lead_address": {
           "name": "lead_address",
           "type": "text",
@@ -1556,7 +1562,7 @@
       "checkConstraints": {
         "conversations_channel_check": {
           "name": "conversations_channel_check",
-          "value": "\"conversations\".\"channel\" in ('internal', 'whatsapp', 'sms', 'email', 'voice')"
+          "value": "\"conversations\".\"channel\" in ('chat', 'email', 'voice')"
         },
         "conversations_tags_check": {
           "name": "conversations_tags_check",
@@ -2769,6 +2775,90 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
+    "public.lead_merges": {
+      "name": "lead_merges",
+      "schema": "",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "merged_lead_id": {
+          "name": "merged_lead_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lead_id": {
+          "name": "lead_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "lead_merges_account_id_accounts_id_fk": {
+          "name": "lead_merges_account_id_accounts_id_fk",
+          "tableFrom": "lead_merges",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lead_merges_lead_id_leads_id_fk": {
+          "name": "lead_merges_lead_id_leads_id_fk",
+          "tableFrom": "lead_merges",
+          "tableTo": "leads",
+          "columnsFrom": [
+            "lead_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "lead_merges_account_id_merged_lead_id_pk": {
+          "name": "lead_merges_account_id_merged_lead_id_pk",
+          "columns": [
+            "account_id",
+            "merged_lead_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "tenant_isolation": {
+          "name": "tenant_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "temari_app"
+          ],
+          "using": "account_id = nullif(current_setting('app.account_id', true), '')::uuid",
+          "withCheck": "account_id = nullif(current_setting('app.account_id', true), '')::uuid"
+        }
+      },
+      "checkConstraints": {},
+      "isRLSEnabled": false
+    },
     "public.leads": {
       "name": "leads",
       "schema": "",
@@ -3148,7 +3238,13 @@
           "type": "text",
           "primaryKey": false,
           "notNull": true,
-          "default": "'internal'"
+          "default": "'chat'"
+        },
+        "service": {
+          "name": "service",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         },
         "body": {
           "name": "body",
@@ -3338,7 +3434,7 @@
         },
         "messages_channel_check": {
           "name": "messages_channel_check",
-          "value": "\"messages\".\"channel\" in ('internal', 'whatsapp', 'sms', 'email', 'voice')"
+          "value": "\"messages\".\"channel\" in ('chat', 'email', 'voice')"
         },
         "messages_status_check": {
           "name": "messages_status_check",

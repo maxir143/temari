@@ -21,7 +21,7 @@ export const conversationEnsureHandler: Handler = async (tx, input, ctx) => {
   const session = await loadOrCreateSession(tx, {
     accountId,
     leadId: lead.id,
-    channel: 'internal',
+    channel: 'chat',
   });
   return { output: { conversation_id: session.id }, events: [] };
 };

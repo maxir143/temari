@@ -1,6 +1,7 @@
 import { Badge } from '../../components/ui/badge';
 import { AssistantAvatar, type AvatarMood } from './AssistantAvatar';
 import {
+  channelLabel,
   leadMessageLabel,
   mediaTypeLabels,
   messageCategoryLabels,
@@ -27,6 +28,7 @@ export function MessageBubble({
 }) {
   const outbound = message.direction === 'outbound';
   const who = outbound ? whoLabel(message.actor_type) : leadMessageLabel(leadName);
+  const channel = channelLabel(message.channel, message.service);
   const status = statusLabel(message);
 
   return (
@@ -45,6 +47,7 @@ export function MessageBubble({
             <AssistantAvatar mood={messageMood(message)} className="size-4" />
           )}
           {who && <span>{who}</span>}
+          {channel && <span>{channel}</span>}
           <time dateTime={message.created_at}>{messageTime(message.created_at)}</time>
           {message.category && message.category !== 'reply' && (
             <Badge variant="outline">{messageCategoryLabels[message.category]}</Badge>

@@ -15,7 +15,7 @@ import { executeCommand } from '../pipeline.ts';
 
 async function channelsOf(db: Db, conversationId: string) {
   const rows = await db
-    .select({ channel: messages.channel })
+    .select({ channel: messages.channel, service: messages.service })
     .from(messages)
     .where(eq(messages.conversationId, conversationId));
   const [session] = await db
@@ -24,7 +24,7 @@ async function channelsOf(db: Db, conversationId: string) {
     .where(eq(conversations.id, conversationId));
   // Created in the same millisecond is possible: compare the set, not the order.
   return {
-    messageChannels: rows.map((row) => row.channel).sort(),
+    messageChannels: rows.map((row) => `${row.channel}:${row.service ?? ''}`).sort(),
     conversationChannel: session?.channel,
   };
 }
@@ -38,7 +38,7 @@ describe('message.receive lead stage', () => {
     const received = await executeCommand(
       db,
       'message.receive',
-      { lead_id: leadId, body: 'Sigo interesado en otra opción', channel: 'internal' },
+      { lead_id: leadId, body: 'Sigo interesado en otra opción', channel: 'chat' },
       context(accountA, userActor),
     ) as { message_id: string; conversation_id: string };
 
@@ -70,7 +70,7 @@ describe('message.receive lead stage', () => {
     await expect(executeCommand(
       db,
       'message.receive',
-      { lead_id: leadId, body: 'Hola', channel: 'internal' },
+      { lead_id: leadId, body: 'Hola', channel: 'chat' },
       context(accountA, userActor),
     )).rejects.toMatchObject({ code: 'invalid_input', message: 'lead is trashed' });
     expect(await db.select().from(messages)).toEqual([]);
@@ -85,14 +85,14 @@ describe('message.receive channel', () => {
     const { leadId } = await seedLead(db);
 
     const first = await executeCommand(
-      db, 'message.receive', { lead_id: leadId, body: 'Hola', channel: 'internal' },
+      db, 'message.receive', { lead_id: leadId, body: 'Hola', channel: 'chat' },
       context(accountA, userActor),
     ) as { conversation_id: string };
     const second = await executeCommand(
       db, 'message.receive', {
         lead_id: leadId,
         body: 'Hola por WhatsApp',
-        channel: 'whatsapp',
+        channel: 'chat', service: 'whatsapp',
         lead_address: '+525512345678',
       },
       context(accountA, userActor),
@@ -100,8 +100,8 @@ describe('message.receive channel', () => {
 
     expect(second.conversation_id).toBe(first.conversation_id);
     expect(await channelsOf(db, first.conversation_id)).toEqual({
-      messageChannels: ['internal', 'whatsapp'],
-      conversationChannel: 'internal',
+      messageChannels: ['chat:', 'chat:whatsapp'],
+      conversationChannel: 'chat',
     });
   });
 });
@@ -129,7 +129,7 @@ describe('message.receive voice', () => {
       .select()
       .from(conversations)
       .where(eq(conversations.id, received.conversation_id));
-    expect(session?.meta.transport?.voice).toEqual({
+    expect(session?.meta.transport?.['voice:']).toEqual({
       address: '+525512345678',
       transport_ref: null,
     });
@@ -147,7 +147,7 @@ describe('message.receive route', () => {
       {
         lead_id: leadId,
         body: 'Hola',
-        channel: 'whatsapp',
+        channel: 'chat', service: 'whatsapp',
         lead_address: '+52 55 1234 5678',
         transport_ref: 'wa_thread_1',
       },
@@ -159,8 +159,8 @@ describe('message.receive route', () => {
       .from(conversations)
       .where(eq(conversations.id, received.conversation_id));
     expect(session?.meta.transport).toEqual({
-      whatsapp: {
-        address: '+525512345678',
+      'chat:whatsapp': {
+        address: '+52 55 1234 5678',
         transport_ref: 'wa_thread_1',
       },
     });
@@ -175,8 +175,8 @@ describe('message.receive route', () => {
       .find((row) => row.type === 'temari.message.delivery_requested.v1');
     expect(requested?.envelope.data).toMatchObject({
       message_id: reply.message_id,
-      channel: 'whatsapp',
-      address: '+525512345678',
+      channel: 'chat', service: 'whatsapp',
+      address: '+52 55 1234 5678',
       transport_ref: 'wa_thread_1',
     });
   });
@@ -189,7 +189,7 @@ describe('message.receive ref dedup', () => {
     const input = {
       lead_id: leadId,
       body: 'Hola',
-      channel: 'internal' as const,
+      channel: 'chat' as const,
       ref_source: 'host-app',
       ref_id: 'm-1',
     };
@@ -223,7 +223,7 @@ describe('message.receive ref dedup', () => {
   it('stores a refless inbound twice', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
-    const input = { lead_id: leadId, body: 'Hola', channel: 'internal' as const };
+    const input = { lead_id: leadId, body: 'Hola', channel: 'chat' as const };
 
     const first = await executeCommand(
       db, 'message.receive', input, context(accountA, userActor),
@@ -247,7 +247,7 @@ describe('message.receive ref dedup', () => {
     const { leadId: otherLeadId } = await seedLead(db, { accountId: accountB });
     const input = {
       body: 'Hola',
-      channel: 'internal' as const,
+      channel: 'chat' as const,
       ref_source: 'host-app',
       ref_id: 'm-1',
     };
@@ -294,14 +294,45 @@ describe('message.receive transport_ref guard', () => {
 });
 
 describe('message.receive external route guard', () => {
-  it('rejects a whatsapp inbound with neither an address nor a stored route', async () => {
+  it('rejects an invalid service slug as invalid_input', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await expect(executeCommand(
+      db,
+      'message.receive',
+      {
+        lead_id: leadId,
+        body: 'Hola',
+        channel: 'chat',
+        service: 'Bad Service!',
+        lead_address: '+525512345678',
+      },
+      context(accountA, userActor),
+    )).rejects.toMatchObject({ code: 'invalid_input' });
+    expect(await db.select().from(messages)).toEqual([]);
+  });
+
+  it('accepts chat without a service and no address', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const received = await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola por aquí' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+    const [stored] = await db.select().from(messages).where(eq(messages.id, received.message_id));
+    expect(stored).toMatchObject({ channel: 'chat', service: null, direction: 'inbound' });
+  });
+
+  it('rejects a chat inbound with a service and neither an address nor a stored route', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
 
     await expect(executeCommand(
       db,
       'message.receive',
-      { lead_id: leadId, body: 'Hola', channel: 'whatsapp' },
+      { lead_id: leadId, body: 'Hola', channel: 'chat', service: 'whatsapp' },
       context(accountA, userActor),
     )).rejects.toMatchObject({
       code: 'invalid_input',
@@ -318,7 +349,7 @@ describe('message.receive external route guard', () => {
     await executeCommand(
       db,
       'message.receive',
-      { lead_id: leadId, body: 'Hola', channel: 'whatsapp', lead_address: '+525512345678' },
+      { lead_id: leadId, body: 'Hola', channel: 'chat', service: 'whatsapp', lead_address: '+525512345678' },
       context(accountA, userActor),
     );
 
@@ -340,7 +371,7 @@ describe('message.receive external route guard', () => {
     await executeCommand(
       db,
       'message.receive',
-      { lead_id: leadId, body: 'Hola', channel: 'whatsapp', lead_address: '+525512345678' },
+      { lead_id: leadId, body: 'Hola', channel: 'chat', service: 'whatsapp', lead_address: '+525512345678' },
       context(accountA, userActor),
     );
 
@@ -356,8 +387,8 @@ describe('message.receive external route guard', () => {
       .from(conversations)
       .where(eq(conversations.id, received.conversation_id));
     expect(session?.meta.transport).toEqual({
-      whatsapp: { address: '+525512345678', transport_ref: null },
-      email: { address: 'ana@example.com', transport_ref: null },
+      'chat:whatsapp': { address: '+525512345678', transport_ref: null },
+      'email:': { address: 'ana@example.com', transport_ref: null },
     });
   });
 
@@ -383,7 +414,7 @@ describe('message.receive external route guard', () => {
       .select()
       .from(conversations)
       .where(eq(conversations.id, first.conversation_id));
-    expect(session?.meta.transport?.email)
+    expect(session?.meta.transport?.['email:'])
       .toEqual({ address: 'ana@example.com', transport_ref: null });
   });
 });
@@ -401,7 +432,7 @@ describe('message.receive attachments', () => {
     const received = await executeCommand(
       db,
       'message.receive',
-      { lead_id: leadId, channel: 'internal', attachments },
+      { lead_id: leadId, channel: 'chat', attachments },
       context(accountA, userActor),
     ) as { message_id: string; conversation_id: string };
 
@@ -430,7 +461,7 @@ describe('message.receive metadata', () => {
       {
         lead_id: leadId,
         body: 'Hola desde el marketplace',
-        channel: 'internal',
+        channel: 'chat',
         metadata: { origin: 'marketplace', stale: null },
       },
       context(accountA, userActor),
@@ -450,7 +481,7 @@ describe('message.receive opt-out refs', () => {
     await executeCommand(
       db,
       'message.receive',
-      { lead_id: leadId, body: 'baja', channel: 'internal' },
+      { lead_id: leadId, body: 'baja', channel: 'chat' },
       context(accountA, userActor),
     );
 
