@@ -18,7 +18,7 @@ import { assertMetadataSize } from '../metadata.ts';
 import { moveLeadStage, type Stage } from '../leads/stage.ts';
 import type { EmittedEvent, Handler, Tx } from '../pipeline.ts';
 
-const ACTOR_TYPES = ['api_key', 'operator'];
+const ACTOR_TYPES = ['api_key', 'operator'] as const;
 
 type LeadRow = typeof leads.$inferSelect;
 type ContactRow = typeof leadContacts.$inferSelect;
@@ -207,7 +207,7 @@ async function mergeSessions(
 export const leadMergeHandler: Handler = async (tx, input, ctx) => {
   const parsed = leadMerge.input.parse(input);
   if (!ctx.accountId) throw new CommandError('forbidden');
-  if (!ACTOR_TYPES.includes(ctx.actor.type)) throw new CommandError('forbidden');
+  if (!(ACTOR_TYPES as readonly string[]).includes(ctx.actor.type)) throw new CommandError('forbidden');
   const accountId = ctx.accountId;
   const now = new Date();
 
