@@ -5,7 +5,7 @@ type VocabEntry = { key: string; label: string };
 /**
  * In-session compaction, Claude-Code style: durable facts as short fragments that are
  * appended to the session after a turn and fed back to the context builder. Deterministic
- * on purpose — no extra model call, so a turn stays one request.
+ * on purpose — compaction makes no model call.
  * shortcut: deterministic extraction, add a model summarizer when a session outgrows these fields.
  */
 export function durableFacts(context: AssistantContext, vocabulary: VocabEntry[] = []): string[] {

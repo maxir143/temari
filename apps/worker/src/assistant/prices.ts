@@ -335,6 +335,27 @@ function freeTextValues(text: string): number[] {
     .map((amount) => amount.value);
 }
 
+function standaloneValues(text: string): number[] {
+  return readAmounts(text)
+    .filter((amount) =>
+      !amount.excluded
+      && !amount.idLike
+      && !amount.idContext
+      && !amount.isYear
+      && !amount.unitAfter
+      && !amount.percentAfter)
+    .map((amount) => amount.value);
+}
+
+/** True when a lead text writes the amount as a standalone number, or in thousands or millions. */
+export function leadWroteAmount(texts: readonly string[], amount: number): boolean {
+  if (!Number.isFinite(amount)) return false;
+  const targets = [amount, amount / 1_000, amount / 1_000_000];
+  return texts.some((text) =>
+    standaloneValues(text).some((written) =>
+      targets.some((target) => Math.abs(written - target) <= Math.abs(target) * 1e-9 + 1e-9)));
+}
+
 function onlyNumber(value: string): number | null {
   const trimmed = value.trim();
   if (!trimmed) return null;
@@ -393,6 +414,7 @@ export type PriceSources = {
   addTemariRead(value: unknown): void;
   addHostTool(value: unknown): void;
   addFreeText(value: unknown): void;
+  addQualifiedBudget(value: number, inboundTexts: readonly string[]): void;
   unbacked(text: string): MoneyAmount[];
 };
 
@@ -507,6 +529,9 @@ export function createPriceSources(): PriceSources {
     },
     addFreeText(value: unknown): void {
       collectFreeText(value);
+    },
+    addQualifiedBudget(value: number, inboundTexts: readonly string[]): void {
+      if (leadWroteAmount(inboundTexts, value)) addNumber(value);
     },
     unbacked(text: string): MoneyAmount[] {
       const amounts = moneyAmounts(text);

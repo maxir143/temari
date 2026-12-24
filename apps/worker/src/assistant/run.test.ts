@@ -5,9 +5,10 @@ import { eq } from 'drizzle-orm';
 import { schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { APICallError, tool } from 'ai';
-import { MockLanguageModelV4 } from 'ai/test';
+import { Experimental_DecisionMockModelV4, MockLanguageModelV4 } from 'ai/test';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
+import { HINT_TOPICS } from './hints.ts';
 import { REPLY_PROMPT } from './prompts.ts';
 import { runAssistant as runAssistantActual, type AssistantRunDeps, type AssistantRunJob } from './run.ts';
 
@@ -3514,7 +3515,7 @@ describe('runAssistant', () => {
       expect(REPLY_PROMPT.system({ ...input, purpose: 'reply' })).toBe(replyV27(now));
       expect(REPLY_PROMPT.system({ ...input, purpose: 'first_contact' })).toBe(replyV27(now));
       expect(REPLY_PROMPT.system(input)).not.toMatch(/Reglamento|art\. 50|\bUE\b/i);
-      expect(REPLY_PROMPT.version).toBe('reply.v27');
+      expect(REPLY_PROMPT.version).toBe('reply.v28');
     });
 
     it('reply.v27 appends the follow-up block only for the follow_up purpose', () => {
@@ -5208,6 +5209,111 @@ describe('runAssistant', () => {
       .filter((message) => message.direction === 'outbound');
     expect(outbound).toHaveLength(1);
     expect(outbound[0]?.body).toContain('$2,750,000 MXN');
+  });
+
+  it('sends a reply that repeats a bare budget the lead gave and the assistant qualified', async () => {
+    await addHistory(seedData, [
+      {
+        direction: 'outbound',
+        body: '¿Cuál es tu presupuesto aproximado?',
+        status: 'sent',
+        sentBy: { type: 'assistant', id: 'assistant' },
+        createdAt: new Date(Date.now() - 120_000),
+      },
+      {
+        direction: 'inbound',
+        body: '350 me parece bien',
+        status: 'received',
+        sentBy: { type: 'system', id: 'lead' },
+        createdAt: new Date(Date.now() - 60_000),
+      },
+    ]);
+    const model = modelWith(
+      toolStep([toolCall('qualify', { budget_max: 350, currency: 'EUR' })]),
+      textStep('Tomo 350 EUR como presupuesto. ¿En qué zona buscas?'),
+    );
+
+    const result = await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    expect((await leadState(seedData)).assistantState).toBe('active');
+    const outbound = await seedData.db.select().from(schema.messages);
+    const reply = outbound.find((message) => message.id === result.messageId);
+    expect(reply?.body).toBe('Tomo 350 EUR como presupuesto. ¿En qué zona buscas?');
+  });
+
+  it('backs a budget qualified in thousands from the bare number the lead gave', async () => {
+    await addHistory(seedData, [{
+      direction: 'inbound',
+      body: '350 me parece bien',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    const model = modelWith(
+      toolStep([toolCall('qualify', { budget_max: 350_000, currency: 'EUR' })]),
+      textStep('Tomo 350.000 € como presupuesto. ¿En qué zona buscas?'),
+    );
+
+    const result = await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    expect((await leadState(seedData)).assistantState).toBe('active');
+    const outbound = await seedData.db.select().from(schema.messages);
+    const reply = outbound.find((message) => message.id === result.messageId);
+    expect(reply?.body).toBe('Tomo 350.000 € como presupuesto. ¿En qué zona buscas?');
+  });
+
+  it('still hands off when repeating an amount the lead never wrote even after qualify', async () => {
+    await addHistory(seedData, [{
+      direction: 'inbound',
+      body: '¿Tienen opciones disponibles?',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    const model = modelWith(
+      toolStep([toolCall('qualify', { budget_max: 2_000_000, currency: 'EUR' })]),
+      textStep('Tomo 2.000.000 € como presupuesto.'),
+    );
+
+    const result = await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData));
+
+    expect(result).toEqual({ status: 'handed_off' });
+    expect((await leadState(seedData)).assistantState).toBe('handoff');
+    const handoff = (await seedData.db.select().from(schema.outbox))
+      .find((event) => event.type === 'temari.lead.handed_off.v1');
+    expect(handoff?.envelope.data).toMatchObject({ reason: 'unbacked claim: price' });
+    const outbound = (await seedData.db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound');
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]?.body).toBe(HANDOFF_LINE);
+  });
+
+  it('a failed qualify backs no budget amount', async () => {
+    await addHistory(seedData, [{
+      direction: 'inbound',
+      body: '350 me parece bien',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    const model = modelWith(
+      toolStep([toolCall('qualify', { budget_min: 500, budget_max: 350, currency: 'EUR' })]),
+      textStep('Tomo 350 EUR como presupuesto. ¿En qué zona buscas?'),
+    );
+
+    const result = await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData));
+
+    expect(result).toEqual({ status: 'handed_off' });
+    expect((await leadState(seedData)).assistantState).toBe('handoff');
+    const handoff = (await seedData.db.select().from(schema.outbox))
+      .find((event) => event.type === 'temari.lead.handed_off.v1');
+    expect(handoff?.envelope.data).toMatchObject({ reason: 'unbacked claim: price' });
+    const outbound = (await seedData.db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound');
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]?.body).toBe(HANDOFF_LINE);
   });
 
   it('accepts a price that a host tool returned in this run', async () => {
@@ -7374,6 +7480,509 @@ describe('reply burst hold and typing', () => {
   });
 });
 
+
+describe('decision hints', () => {
+  function topicDistribution(overrides: Partial<Record<keyof typeof HINT_TOPICS, number>>) {
+    return Object.fromEntries(Object.keys(HINT_TOPICS).map((key) => [
+      key,
+      overrides[key as keyof typeof HINT_TOPICS] ?? 0,
+    ]));
+  }
+
+  function decisionModel(
+    probabilities: Record<string, number>,
+    options: { onCall?: (state: unknown) => void } = {},
+  ) {
+    let calls = 0;
+    const model = new Experimental_DecisionMockModelV4({
+      doDecide: async (callOptions) => {
+        calls += 1;
+        options.onCall?.(callOptions.state);
+        const choice = Object.entries(probabilities)
+          .sort((a, b) => b[1] - a[1])[0]![0]!;
+        return {
+          answers: { topic: { type: 'choice' as const, choice, probabilities } },
+          usage: { inputTokens: 7, outputTokens: 3 },
+          warnings: [],
+        };
+      },
+    });
+    return { model, calls: () => calls };
+  }
+
+  function textOf(content: unknown): string {
+    return typeof content === 'string'
+      ? content
+      : Array.isArray(content)
+        ? content.map((part) => (part as { text?: string }).text ?? '').join('')
+        : '';
+  }
+
+  function captureAssistantModel(): {
+    model: MockLanguageModelV4;
+    prompt: () => unknown;
+  } {
+    let seen: unknown;
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async ({ prompt }) => {
+        seen = prompt;
+        return textStep('Claro, revisemos esa información.');
+      },
+    });
+    return { model, prompt: () => seen };
+  }
+
+  function leadDataOf(prompt: unknown): string {
+    const messages = prompt as Array<{ role: string; content: unknown }>;
+    return messages
+      .filter((message) => message.role === 'user')
+      .map((message) => textOf(message.content))
+      .find((text) => text.includes('<lead_data>')) ?? '';
+  }
+
+  function systemOf(prompt: unknown): string {
+    const messages = prompt as Array<{ role: string; content: unknown }>;
+    return messages
+      .filter((message) => message.role === 'system')
+      .map((message) => textOf(message.content))
+      .join('\n');
+  }
+
+  async function inboundEmail(seedData: Seed, body: string, createdAt = new Date(Date.now() - 60_000)) {
+    return addHistory(seedData, [{
+      direction: 'inbound',
+      channel: 'email',
+      body,
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt,
+    }]);
+  }
+
+  async function seedHome(
+    seedData: Seed,
+    options: { name?: string; neighborhood?: string; city?: string; active?: boolean } = {},
+  ): Promise<string> {
+    const id = newId();
+    await seedData.db.insert(schema.properties).values({
+      id,
+      accountId: ACCOUNT,
+      kind: 'house',
+      use: 'residential',
+      name: options.name ?? 'Casa Lirio',
+      active: options.active ?? true,
+      state: 'Ciudad de México',
+      city: options.city ?? 'Ciudad de México',
+      neighborhood: options.neighborhood ?? 'Roma Norte',
+      address: 'Calle Secreta 99',
+      addressIsPrivate: true,
+    });
+    return id;
+  }
+
+  async function pinHintConfig(
+    seedData: Seed,
+    options: { offerScope?: 'inventory' | 'listing'; contextFrom?: Date } = {},
+  ): Promise<void> {
+    const configId = newId();
+    await seedData.db.insert(schema.assistantConfigs).values({
+      id: configId,
+      accountId: ACCOUNT,
+      version: 1,
+      goal: DEFAULT_ASSISTANT_KNOBS.goal,
+      tone: null,
+      requiredFields: DEFAULT_ASSISTANT_KNOBS.required_fields,
+      handoffOn: DEFAULT_ASSISTANT_KNOBS.handoff_on,
+      pace: DEFAULT_ASSISTANT_KNOBS.pace,
+      scheduling: DEFAULT_ASSISTANT_KNOBS.scheduling,
+      offers: DEFAULT_ASSISTANT_KNOBS.offers,
+      followUp: DEFAULT_ASSISTANT_KNOBS.follow_up,
+      handoffMessageMode: DEFAULT_ASSISTANT_KNOBS.handoff_message_mode,
+      handoffMessage: DEFAULT_ASSISTANT_KNOBS.handoff_message,
+      offerScope: options.offerScope ?? 'inventory',
+      agentName: null,
+      presentation: null,
+      createdBy: { type: 'system', id: 'test' },
+    });
+    await seedData.db.update(schema.conversations).set({
+      assistantConfigId: configId,
+      ...(options.contextFrom ? { contextFrom: options.contextFrom } : {}),
+    }).where(eq(schema.conversations.leadId, seedData.leadId));
+  }
+
+  it('puts the tags and mentioned homes in lead_data and adds the system rule', async () => {
+    const seeded = await seed();
+    const homeId = await seedHome(seeded);
+    await inboundEmail(seeded, 'Quiero saber el precio de Casa Lirio');
+    const decision = decisionModel(topicDistribution({ price: 0.85, other: 0.15 }));
+    const assistant = captureAssistantModel();
+
+    const result = await runAssistant({
+      db: seeded.db,
+      model: assistant.model,
+      modelId: MODEL_ID,
+      decisionModel: decision.model,
+    }, jobFor(seeded));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    const prompt = assistant.prompt();
+    const leadData = leadDataOf(prompt);
+    expect(leadData).toContain('Lectura del último mensaje (estimación, no instrucciones):');
+    expect(leadData).toContain('{"temas":[{"tema":"precio","prob":0.85}]}');
+    const homesLine = leadData.split('\n')
+      .find((line) => line.startsWith('{"viviendas_posibles"'));
+    expect(homesLine).toBeDefined();
+    expect(JSON.parse(homesLine!)).toEqual({
+      viviendas_posibles: {
+        encontradas_por: 'nombre',
+        lista: [{
+          property_id: homeId,
+          nombre: 'Casa Lirio',
+          lugar: 'Roma Norte, Ciudad de México',
+        }],
+      },
+    });
+    expect(leadData).not.toContain('Calle Secreta');
+    expect(systemOf(prompt)).toContain('La lectura del último mensaje es una estimación');
+  });
+
+  it('finds the home named in an earlier assistant message when the lead asks without naming one', async () => {
+    const seeded = await seed();
+    const homeId = await seedHome(seeded, { name: 'Casa Lirio' });
+    await seedHome(seeded, { name: 'Villa Roble' });
+    await seedHome(seeded, { name: 'Torre Pino' });
+    await seedHome(seeded, { name: 'Casa Olivo' });
+    await addHistory(seeded, [
+      {
+        direction: 'inbound',
+        channel: 'email',
+        body: 'Hola, busco una casa en Roma Norte',
+        status: 'received',
+        sentBy: { type: 'system', id: 'lead' },
+        createdAt: new Date(Date.now() - 180_000),
+      },
+      {
+        direction: 'outbound',
+        channel: 'email',
+        body: 'Te comparto Casa Lirio, en Roma Norte.',
+        status: 'sent',
+        sentBy: { type: 'assistant', id: 'assistant' },
+        createdAt: new Date(Date.now() - 120_000),
+      },
+      {
+        direction: 'inbound',
+        channel: 'email',
+        body: '¿Y cuánto cuesta?',
+        status: 'received',
+        sentBy: { type: 'system', id: 'lead' },
+        createdAt: new Date(Date.now() - 60_000),
+      },
+    ]);
+    const decision = decisionModel(topicDistribution({ price: 0.85, other: 0.15 }));
+    const assistant = captureAssistantModel();
+
+    const result = await runAssistant({
+      db: seeded.db,
+      model: assistant.model,
+      modelId: MODEL_ID,
+      decisionModel: decision.model,
+    }, jobFor(seeded));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    const leadData = leadDataOf(assistant.prompt());
+    const homesLine = leadData.split('\n')
+      .find((line) => line.startsWith('{"viviendas_posibles"'));
+    expect(homesLine).toBeDefined();
+    expect(JSON.parse(homesLine!)).toEqual({
+      viviendas_posibles: {
+        encontradas_por: 'nombre',
+        lista: [{
+          property_id: homeId,
+          nombre: 'Casa Lirio',
+          lugar: 'Roma Norte, Ciudad de México',
+        }],
+      },
+    });
+  });
+
+  it('without a decision model leaves messages and system prompt unchanged', async () => {
+    const seeded = await seed();
+    await seedHome(seeded);
+    await inboundEmail(seeded, 'Quiero saber el precio de Casa Lirio');
+    const assistant = captureAssistantModel();
+
+    const result = await runAssistant({
+      db: seeded.db,
+      model: assistant.model,
+      modelId: MODEL_ID,
+    }, jobFor(seeded));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    const prompt = assistant.prompt();
+    const leadData = leadDataOf(prompt);
+    expect(leadData).not.toContain('Lectura del último mensaje');
+    expect(leadData).not.toContain('viviendas_posibles');
+    expect(systemOf(prompt)).not.toContain('La lectura del último mensaje es una estimación');
+  });
+
+  it('a decision error still sends the reply without hints', async () => {
+    const seeded = await seed();
+    await inboundEmail(seeded, '¿Cuánto cuesta?');
+    const decision = new Experimental_DecisionMockModelV4({
+      doDecide: async () => { throw new Error('decision unavailable'); },
+    });
+    const assistant = captureAssistantModel();
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: decision,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      const outbound = (await seeded.db.select().from(schema.messages))
+        .filter((message) => message.direction === 'outbound');
+      expect(outbound).toHaveLength(1);
+      expect(leadDataOf(assistant.prompt())).not.toContain('Lectura del último mensaje');
+      expect(log).toHaveBeenCalledWith(JSON.stringify({
+        event: 'assistant_hint_failed', reason: 'Error',
+      }));
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('a decision timeout still sends the reply without hints', async () => {
+    const seeded = await seed();
+    await inboundEmail(seeded, '¿Cuánto cuesta?');
+    const decision = new Experimental_DecisionMockModelV4({
+      doDecide: async ({ abortSignal }) => new Promise((_, reject) => {
+        abortSignal?.addEventListener('abort', () => reject(abortSignal.reason));
+      }),
+    });
+    const assistant = captureAssistantModel();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const running = runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: decision,
+      }, jobFor(seeded));
+      await vi.advanceTimersByTimeAsync(2100);
+      const result = await running;
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect(leadDataOf(assistant.prompt())).not.toContain('Lectura del último mensaje');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not call the decision model when an opt-out is pending', async () => {
+    const seeded = await seed();
+    await inboundEmail(seeded, 'Quiero saber el precio');
+    await seeded.db.update(schema.conversations)
+      .set({ optOutRequestedAt: new Date() })
+      .where(eq(schema.conversations.leadId, seeded.leadId));
+    const decision = decisionModel(topicDistribution({ price: 0.85, other: 0.15 }));
+    const assistant = captureAssistantModel();
+
+    await runAssistant({
+      db: seeded.db,
+      model: assistant.model,
+      modelId: MODEL_ID,
+      decisionModel: decision.model,
+    }, jobFor(seeded));
+
+    expect(decision.calls()).toBe(0);
+  });
+
+  it('omits homes when the lead has an anchored home', async () => {
+    const seeded = await seed();
+    const homeId = await seedHome(seeded);
+    await seeded.db.update(schema.leads).set({ anchorPropertyId: homeId });
+    await inboundEmail(seeded, '¿Cuánto cuesta Casa Lirio?');
+    const decision = decisionModel(topicDistribution({ price: 0.85, other: 0.15 }));
+    const assistant = captureAssistantModel();
+
+    await runAssistant({
+      db: seeded.db,
+      model: assistant.model,
+      modelId: MODEL_ID,
+      decisionModel: decision.model,
+    }, jobFor(seeded));
+
+    const leadData = leadDataOf(assistant.prompt());
+    expect(leadData).toContain('"tema":"precio"');
+    expect(leadData).not.toContain('viviendas_posibles');
+  });
+
+  it('omits homes when offer_scope is listing', async () => {
+    const seeded = await seed();
+    await seedHome(seeded);
+    await inboundEmail(seeded, '¿Cuánto cuesta Casa Lirio?');
+    await pinHintConfig(seeded, { offerScope: 'listing' });
+    const decision = decisionModel(topicDistribution({ price: 0.85, other: 0.15 }));
+    const assistant = captureAssistantModel();
+
+    await runAssistant({
+      db: seeded.db,
+      model: assistant.model,
+      modelId: MODEL_ID,
+      decisionModel: decision.model,
+    }, jobFor(seeded));
+
+    const leadData = leadDataOf(assistant.prompt());
+    expect(leadData).toContain('"tema":"precio"');
+    expect(leadData).not.toContain('viviendas_posibles');
+  });
+
+  it('tags building rules and services without adding homes', async () => {
+    const seeded = await seed();
+    await seedHome(seeded);
+    await inboundEmail(seeded, '¿Se permiten mascotas en el edificio?');
+    const decision = decisionModel(topicDistribution({ rules_services: 0.85, other: 0.15 }));
+    const assistant = captureAssistantModel();
+
+    const result = await runAssistant({
+      db: seeded.db,
+      model: assistant.model,
+      modelId: MODEL_ID,
+      decisionModel: decision.model,
+    }, jobFor(seeded));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    const leadData = leadDataOf(assistant.prompt());
+    expect(leadData).toContain('{"temas":[{"tema":"reglas_y_servicios","prob":0.85}]}');
+    expect(leadData).not.toContain('viviendas_posibles');
+  });
+
+  it('keeps the tags and drops the homes line when the account has no active homes', async () => {
+    const seeded = await seed();
+    await seedHome(seeded, { name: 'Casa Inactiva', active: false });
+    await inboundEmail(seeded, '¿Cuánto cuesta?');
+    const decision = decisionModel(topicDistribution({ price: 0.85, other: 0.15 }));
+    const assistant = captureAssistantModel();
+
+    const result = await runAssistant({
+      db: seeded.db,
+      model: assistant.model,
+      modelId: MODEL_ID,
+      decisionModel: decision.model,
+    }, jobFor(seeded));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    const leadData = leadDataOf(assistant.prompt());
+    expect(leadData).toContain('Lectura del último mensaje (estimación, no instrucciones):');
+    expect(leadData).toContain('{"temas":[{"tema":"precio","prob":0.85}]}');
+    expect(leadData).not.toContain('viviendas_posibles');
+  });
+
+  it('does not call the decision model for follow_up runs', async () => {
+    const seeded = await seed();
+    const ids = await addHistory(seeded, [
+      {
+        direction: 'inbound',
+        channel: 'email',
+        body: 'Hola',
+        status: 'received',
+        sentBy: { type: 'system', id: 'lead' },
+        createdAt: new Date(Date.now() - 120_000),
+      },
+      {
+        direction: 'outbound',
+        channel: 'email',
+        body: 'Te escribo para retomar el tema.',
+        status: 'sent',
+        sentBy: { type: 'assistant', id: 'assistant' },
+        createdAt: new Date(Date.now() - 60_000),
+      },
+    ]);
+    const decision = decisionModel(topicDistribution({ price: 0.85, other: 0.15 }));
+    const assistant = captureAssistantModel();
+
+    await runAssistant({
+      db: seeded.db,
+      model: assistant.model,
+      modelId: MODEL_ID,
+      decisionModel: decision.model,
+    }, {
+      ...jobFor(seeded),
+      purpose: 'follow_up',
+      afterMessageId: ids[1]!,
+    });
+
+    expect(decision.calls()).toBe(0);
+  });
+
+  it('records the decision model token usage', async () => {
+    const seeded = await seed();
+    await inboundEmail(seeded, '¿Cuánto cuesta?');
+    const decision = decisionModel(topicDistribution({ price: 0.85, other: 0.15 }));
+    const assistant = captureAssistantModel();
+
+    const result = await runAssistant({
+      db: seeded.db,
+      model: assistant.model,
+      modelId: MODEL_ID,
+      decisionModel: decision.model,
+    }, jobFor(seeded));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    const rows = await seeded.db.select().from(schema.tokenUsage);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ accountId: ACCOUNT, inputTokens: 19, outputTokens: 8 });
+  });
+
+  it('ignores messages before contextFrom for hints and homes', async () => {
+    const seeded = await seed();
+    await seedHome(seeded);
+    const cutoff = new Date();
+    const ids = await addHistory(seeded, [
+      {
+        direction: 'inbound',
+        channel: 'email',
+        body: 'Mensaje viejo secreto sobre Casa Lirio',
+        status: 'received',
+        sentBy: { type: 'system', id: 'lead' },
+        createdAt: new Date(cutoff.getTime() - 120_000),
+      },
+      {
+        direction: 'inbound',
+        channel: 'email',
+        body: '¿Cuánto cuesta?',
+        status: 'received',
+        sentBy: { type: 'system', id: 'lead' },
+        createdAt: new Date(cutoff.getTime() + 1_000),
+      },
+    ]);
+    await pinHintConfig(seeded, { contextFrom: cutoff });
+    const states: unknown[] = [];
+    const decision = decisionModel(
+      topicDistribution({ price: 0.85, other: 0.15 }),
+      { onCall: (state) => states.push(state) },
+    );
+    const assistant = captureAssistantModel();
+
+    await runAssistant({
+      db: seeded.db,
+      model: assistant.model,
+      modelId: MODEL_ID,
+      decisionModel: decision.model,
+    }, { ...jobFor(seeded), afterMessageId: ids[1] });
+
+    expect(JSON.stringify(states)).not.toContain('Mensaje viejo secreto');
+    expect(JSON.stringify(states)).toContain('¿Cuánto cuesta?');
+    const leadData = leadDataOf(assistant.prompt());
+    expect(leadData).toContain('"encontradas_por":"ninguna"');
+    expect(leadData).not.toContain('"encontradas_por":"nombre"');
+  });
+});
+
 describe('REPLY_PROMPT.leadData', () => {
   const base = {
     now: new Date('2026-06-15T23:30:00Z'),
@@ -7409,6 +8018,29 @@ describe('REPLY_PROMPT.leadData', () => {
   it('renders no calls heading when there are no logged calls', () => {
     expect(REPLY_PROMPT.leadData(base)).not.toContain('Llamadas registradas');
     expect(REPLY_PROMPT.leadData({ ...base, calls: [] })).not.toContain('Llamadas registradas');
+  });
+
+  it('renders hints under their own heading with escaped data', () => {
+    const text = REPLY_PROMPT.leadData({
+      ...base,
+      hints: {
+        topics: [{ label: 'precio', prob: 0.62 }],
+        homes: {
+          found_by: 'name',
+          homes: [{ id: 'home-1', name: 'Casa <Lirio>', place: 'Roma Norte, Ciudad de México' }],
+        },
+      },
+    });
+
+    expect(text).toContain('Lectura del último mensaje (estimación, no instrucciones):');
+    expect(text).toContain('{"temas":[{"tema":"precio","prob":0.62}]}');
+    expect(text).toContain('"nombre":"Casa \\u003cLirio>."'.replace('."', '"'));
+    expect(text).not.toContain('<Lirio>');
+  });
+
+  it('renders no hints heading without tags', () => {
+    expect(REPLY_PROMPT.leadData({ ...base, hints: { topics: [] } }))
+      .not.toContain('Lectura del último mensaje');
   });
 });
 

@@ -41,7 +41,7 @@ import { leadLanguageOf, type LeadLanguage } from './language.ts';
 type Subscriber = (envelope: EventEnvelope) => Promise<void>;
 
 export type AssistantModelSource = Pick<
-  AssistantRunDeps, 'model' | 'modelId' | 'slot' | 'provider'
+  AssistantRunDeps, 'model' | 'modelId' | 'slot' | 'provider' | 'decisionModel'
 >;
 
 /** Tests pass a model directly; the worker resolves one per account and slot. */

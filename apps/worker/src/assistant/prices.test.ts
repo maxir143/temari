@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moneyAmounts, unbackedPrices } from './prices.ts';
+import { leadWroteAmount, moneyAmounts, unbackedPrices } from './prices.ts';
 
 function values(text: string): number[] {
   return moneyAmounts(text).map((amount) => amount.value);
@@ -66,6 +66,23 @@ describe('unbacked prices (docs/domains/assistant.md)', () => {
 
   it('ignores non-money numbers in the text', () => {
     expect(unbackedPrices('180 m², 3 recámaras, 10:00 y 3.5%.', [])).toEqual([]);
+  });
+});
+
+describe('lead-written budget amounts (ITER-4)', () => {
+  it('matches a standalone number and its thousands or millions shorthand', () => {
+    expect(leadWroteAmount(['350 me parece bien'], 350)).toBe(true);
+    expect(leadWroteAmount(['350 me parece bien'], 350_000)).toBe(true);
+    expect(leadWroteAmount(['350 me parece bien'], 350_000_000)).toBe(true);
+    expect(leadWroteAmount(['350.000 €'], 350_000)).toBe(true);
+    expect(leadWroteAmount(['350.000 €'], 350)).toBe(false);
+    expect(leadWroteAmount(['2.5 millones'], 2_500_000)).toBe(true);
+  });
+
+  it('does not match a number the lead did not write or a non-standalone number', () => {
+    expect(leadWroteAmount(['¿Tienen opciones disponibles?'], 2_000_000)).toBe(false);
+    expect(leadWroteAmount(['folio 350'], 350)).toBe(false);
+    expect(leadWroteAmount(['180 m²'], 180)).toBe(false);
   });
 });
 

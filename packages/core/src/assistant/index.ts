@@ -23,3 +23,9 @@ export {
   loadConversationConfig,
   type ConversationConfig,
 } from './conversation-config.ts';
+
+export {
+  findMentionedHomes,
+  type MentionedHome,
+  type MentionedHomes,
+} from './hints.ts';

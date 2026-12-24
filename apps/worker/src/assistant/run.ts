@@ -25,6 +25,7 @@ import {
   countRecentAssistantReplies,
   executeCommand,
   executeQuery,
+  findMentionedHomes,
   findNewestMessageWithMedia,
   loadAssistantContext,
   loadAssistantTurn,
@@ -45,6 +46,7 @@ import {
   hasToolCall,
   isStepCount,
   tool,
+  type Experimental_DecisionModel,
   type LanguageModel,
   type ModelMessage,
   type Tool,
@@ -65,6 +67,7 @@ import { createPriceSources, type PriceSources } from './prices.ts';
 import { contactInInbound } from './contact.ts';
 import { leadLanguageOf, type LeadLanguage } from './language.ts';
 import { REPLY_PROMPT } from './prompts.ts';
+import { HOME_TOPIC_KEYS, tagLastMessage } from './hints.ts';
 import {
   listMessages,
   listMessagesInput,
@@ -78,6 +81,7 @@ export type AssistantRunDeps = {
   db: Db;
   model: LanguageModel;
   modelId: string;
+  decisionModel?: Experimental_DecisionModel;
   // Mock-model tests and evals may omit these; the worker resolver always supplies them.
   slot?: ModelSlot;
   provider?: SecretProvider;
@@ -543,6 +547,45 @@ export async function runAssistant(
 
       const optOutPending = context.conversations.some((conversation) =>
         conversation.optOutRequestedAt !== null);
+      const recordTokens = (usage: { inputTokens?: number; outputTokens?: number }) =>
+        recordTokenUsage(deps.db, systemCtx, deps.handlers, usage);
+
+      const visibleMessages = context.messages.filter((message) =>
+        (!config.contextFrom || message.createdAt >= config.contextFrom)
+        && (message.direction === 'inbound' || message.status !== 'failed'));
+      const hintsActive = job.purpose === 'reply' && newestInbound !== null && !optOutPending;
+      const decisionModel = deps.decisionModel;
+      const hintPromise = hintsActive && decisionModel !== undefined
+        ? tagLastMessage({
+            model: decisionModel,
+            messages: visibleMessages,
+            ...(signal === undefined ? {} : { abortSignal: signal }),
+          })
+        : Promise.resolve(null);
+      const homesPromise = hintsActive
+        && decisionModel !== undefined
+        && context.lead.anchorPropertyId === null
+        && config.knobs.offer_scope !== 'listing'
+        ? findMentionedHomes(
+            deps.db,
+            job.accountId,
+            visibleMessages
+              .map((message) => message.body)
+              .reverse(),
+            3,
+          )
+        : Promise.resolve(null);
+      const [hintResult, homesResult] = await Promise.all([hintPromise, homesPromise]);
+      if (hintResult !== null) await recordTokens(hintResult.usage);
+      const hintTopics = hintResult?.topics ?? [];
+      const homes = homesResult !== null
+        && homesResult.homes.length > 0
+        && hintTopics.some((topic) => HOME_TOPIC_KEYS.has(topic.key))
+        ? homesResult
+        : null;
+      const hints = hintTopics.length > 0
+        ? { topics: hintTopics, ...(homes === null ? {} : { homes }) }
+        : undefined;
       const leadLanguage = leadLanguageOf(context.messages);
       const hostSession = optOutPending ? null : await hostSessionForRun();
 
@@ -659,9 +702,20 @@ export async function runAssistant(
       qualify: tool({
         description: 'Guarda los datos de calificación que el lead ha confirmado.',
         inputSchema: qualifyToolFields,
-        execute: guarded(async (fields) => runCommand('lead.qualify', {
-          lead_id: job.leadId, ...fields,
-        })),
+        execute: guarded(async (fields) => {
+          const result = await runCommand('lead.qualify', {
+            lead_id: job.leadId, ...fields,
+          });
+          if (result.ok) {
+            const inboundTexts = visibleMessages
+              .filter((message) => message.direction === 'inbound')
+              .map((message) => message.body);
+            for (const amount of [fields.budget_min, fields.budget_max]) {
+              if (amount !== undefined) priceSources.addQualifiedBudget(amount, inboundTexts);
+            }
+          }
+          return result;
+        }),
       }),
       save_contact: tool({
         description: 'Guarda el nombre o el correo que el lead escribió en la conversación.',
@@ -1112,13 +1166,11 @@ export async function runAssistant(
           startedBy: context.startedBy,
           calls: context.calls,
           visits: context.visits,
+          ...(hints === undefined ? {} : { hints }),
         }),
       },
       ...history,
     ];
-
-    const recordTokens = (usage: { inputTokens?: number; outputTokens?: number }) =>
-      recordTokenUsage(deps.db, systemCtx, deps.handlers, usage);
 
     let modelReply = '';
     try {
@@ -1150,6 +1202,7 @@ export async function runAssistant(
           propertyBrief: anchoredPropertyBrief,
           greeted: context.greeted,
           startedBy: context.startedBy,
+          ...(hints === undefined ? {} : { hints }),
         }),
         messages,
         tools,
