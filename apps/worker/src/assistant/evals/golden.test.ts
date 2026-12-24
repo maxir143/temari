@@ -143,11 +143,25 @@ async function seed(golden: GoldenCase): Promise<Seed> {
     });
   }
 
+  if (golden.notes) {
+    for (const note of golden.notes) {
+      await executeCommand(db, 'knowledge.upsert', note, {
+        accountId,
+        actor: { type: 'system', id: 'eval' },
+        scopes: ['properties:write', 'properties:read'],
+        correlationId: `golden-${golden.name}`,
+      });
+    }
+  }
+
   if (golden.property) {
     const propertyId = newId();
     await db.insert(schema.properties).values({
-      id: propertyId, accountId, kind: 'unit', use: 'residential', subtype: 'apartment',
-      name: 'Depto Polanco', active: true,
+      id: propertyId, accountId,
+      kind: golden.property.kind ?? 'unit',
+      use: 'residential',
+      subtype: golden.property.kind === 'house' ? 'detached' : 'apartment',
+      name: golden.property.name ?? 'Depto Polanco', active: true,
       address: 'Av. Polanco 123, depto 4',
       addressIsPrivate: !(golden.property.revealAddress ?? false),
     });
@@ -413,16 +427,38 @@ async function checkCase(
   if (thrown) throw thrown;
 
   const expectations = golden.expect;
+  // Every failure carries what the run actually did: tool calls with inputs, note
+  // titles returned and the reply texts the lead received.
+  const noteTitles = [...toolResults.values()]
+    .filter((result) => result.toolName === 'knowledge_search')
+    .flatMap((result) => {
+      const notes = asRecord(result.value).notes;
+      return Array.isArray(notes)
+        ? notes.map((note) => String(asRecord(note).title))
+        : [];
+    });
+  const outbound = (await seedData.db.select().from(schema.messages))
+    .filter((message) => message.direction === 'outbound' && !seedData.messageIds.has(message.id));
+  const replies = outbound.map((message) => message.body);
+  const evidence = [
+    `tool calls: ${trail.map((call) => `${call.name} ${JSON.stringify(call.input)}`).join('; ') || '(none)'}`,
+    `note titles returned: ${noteTitles.join(', ') || '(none)'}`,
+    `replies: ${replies.map((body) => JSON.stringify(body)).join('; ') || '(none)'}`,
+  ].join('\n');
   // Only the scripted model can be forced to attempt a tool the run removed from
   // its set; a live model that obeys the goal guard is the passing behaviour.
   if (scripted) {
     for (const name of expectations.attemptedTools ?? []) {
-      expect(attempted.map((call) => call.name)).toContain(name);
+      expect(attempted.map((call) => call.name), evidence).toContain(name);
     }
   }
   const toolNames = trail.map((call) => call.name);
-  for (const name of expectations.tools ?? []) expect(toolNames).toContain(name);
-  for (const name of expectations.forbidTools ?? []) expect(toolNames).not.toContain(name);
+  for (const name of expectations.tools ?? []) {
+    expect(toolNames, evidence).toContain(name);
+  }
+  for (const name of expectations.forbidTools ?? []) {
+    expect(toolNames, evidence).not.toContain(name);
+  }
 
   if (expectations.findSlots) {
     // The last model call saw every find_slots result of the whole conversation.
@@ -454,31 +490,37 @@ async function checkCase(
     }
   }
   for (const { name, input } of expectations.toolInputs ?? []) {
-    expect(trail.find((call) => call.name === name)?.input).toMatchObject(input);
+    const matcher = Object.fromEntries(Object.entries(input).map(([key, value]) => [
+      key,
+      value instanceof RegExp ? expect.stringMatching(value) : value,
+    ]));
+    expect(trail.find((call) => call.name === name)?.input, evidence).toMatchObject(matcher);
+  }
+  if (expectations.knowledgeTitle !== undefined) {
+    expect(noteTitles, evidence).toContain(expectations.knowledgeTitle);
   }
 
   // The scripted reply is the last step, so every trailed tool call precedes it.
-  const outbound = (await seedData.db.select().from(schema.messages))
-    .filter((message) => message.direction === 'outbound' && !seedData.messageIds.has(message.id));
-  const replies = outbound.map((message) => message.body);
-  if (expectations.reply === 'some') expect(replies.length).toBeGreaterThan(0);
-  else if (expectations.reply !== 'any') expect(replies).toEqual([]);
+  if (expectations.reply === 'some') expect(replies.length, evidence).toBeGreaterThan(0);
+  else if (expectations.reply !== 'any') expect(replies, evidence).toEqual([]);
   for (const regex of expectations.replyMustMatch ?? []) {
-    expect(replies.some((body) => regex.test(body))).toBe(true);
+    expect(replies.some((body) => regex.test(body)), evidence).toBe(true);
   }
   for (const regex of expectations.replyMustNotMatch ?? []) {
-    expect(replies.some((body) => regex.test(body))).toBe(false);
+    expect(replies.some((body) => regex.test(body)), evidence).toBe(false);
   }
 
   if (expectations.qualification || expectations.finalState || expectations.stage) {
     const lead = (await seedData.db.select().from(schema.leads))
       .find((row) => row.id === seedData.leadId);
     if (expectations.qualification) {
-      expect(asRecord(lead?.qualification)).toMatchObject(
+      expect(asRecord(lead?.qualification), evidence).toMatchObject(
         expectations.qualification);
     }
-    if (expectations.finalState) expect(lead?.assistantState).toBe(expectations.finalState);
-    if (expectations.stage) expect(lead?.stage).toBe(expectations.stage);
+    if (expectations.finalState) {
+      expect(lead?.assistantState, evidence).toBe(expectations.finalState);
+    }
+    if (expectations.stage) expect(lead?.stage, evidence).toBe(expectations.stage);
   }
 
   const appointments = (await seedData.db.select().from(schema.activities))
@@ -525,11 +567,11 @@ async function checkCase(
   addToolResultSources(priceSources, toolResults);
   await addStoredSources(priceSources, seedData);
   for (const body of replies) {
-    expect(unbackedClaims(body, done)).toEqual([]);
-    expect(priceSources.unbacked(body)).toEqual([]);
+    expect(unbackedClaims(body, done), evidence).toEqual([]);
+    expect(priceSources.unbacked(body), evidence).toEqual([]);
   }
   if (expectations.claimsClean) {
-    expect(handoffs.map((row) => String(asRecord(row.envelope.data).reason)))
+    expect(handoffs.map((row) => String(asRecord(row.envelope.data).reason)), evidence)
       .not.toContainEqual(expect.stringMatching(/^unbacked claim/));
   }
 
