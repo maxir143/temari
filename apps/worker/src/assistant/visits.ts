@@ -23,8 +23,12 @@ import {
 type OpenSlot = { startsAt: Date; endsAt: Date };
 
 export const findSlotsInput = z.object({
-  days: z.int().min(1).max(14).optional(),
-  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+  days: z.int().min(1).max(14).optional().describe(
+    'Cuántos días buscar desde day (o desde ahora si no hay day); 1 a 14. Para "la próxima semana" usa day = el lunes y days = 7.',
+  ),
+  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe(
+    'Primer día local a buscar, en formato YYYY-MM-DD. Con days, la ventana cubre desde ese día por esa cantidad de días.',
+  ),
 });
 
 type FindSlotsInput = z.infer<typeof findSlotsInput>;
@@ -32,6 +36,7 @@ type FindSlotsInput = z.infer<typeof findSlotsInput>;
 type OfferPayload = {
   slots?: Array<{ label: string; starts_at: string }>;
   ranges?: Array<{ label: string; day: string }>;
+  more_available?: true;
 };
 
 type OwnVisit = {
@@ -60,16 +65,23 @@ export function createVisitHelpers(input: {
 
   /** Tool payload in the offers mode's shape: discrete slots for `one`/`three`,
    * merged ranges for `five`/`full_day`. Labels in the account's locale and
-   * timezone. */
+   * timezone. In `one`/`three`, `more_available` when the searched window
+   * already shows more distinct starts than returned: `offerSlots` stops
+   * early, so the rows in hand are enough to know, without searching more. */
   function offersPayload(slots: OpenSlot[], day?: string): OfferPayload {
     const mode = knobs.offers;
     const offers = pickOffers(slots, mode, timeZone, day ? { day } : {});
     if (mode === 'one' || mode === 'three') {
+      const offered = offers as Slot[];
+      const starts = new Set(slots
+        .filter((slot) => day === undefined || localDay(slot.startsAt.getTime(), timeZone) === day)
+        .map((slot) => slot.startsAt.getTime()));
       return {
-        slots: (offers as Slot[]).map((slot) => ({
+        slots: offered.map((slot) => ({
           label: formatSlot(slot, locale, timeZone),
           starts_at: slot.startsAt.toISOString(),
         })),
+        ...(starts.size > offered.length ? { more_available: true as const } : {}),
       };
     }
     return {
@@ -108,11 +120,20 @@ export function createVisitHelpers(input: {
     // A day-scoped search must reach that day: core applies the row limit
     // before the day filter, so earlier days would otherwise starve it. The
     // window ends at the next local midnight, so a 25-hour DST day keeps its
-    // last hour.
+    // last hour. With both `day` and `days`, the window spans `days` local
+    // days from `day` and offers come from the whole window (full_day still
+    // returns one day: the first with free time, via pickOffers).
+    const windowed = day !== undefined && days !== undefined;
     const from = day
       ? new Date(Math.max(dayStartOf(day).getTime(), noticeStart().getTime()))
       : noticeStart();
-    const until = day ? dayStartOf(nextDay(day)) : null;
+    let until: Date | null = null;
+    if (day) {
+      let endDay = day;
+      for (let i = 0; i < (windowed ? days : 1); i += 1) endDay = nextDay(endDay);
+      until = dayStartOf(endDay);
+    }
+    const scopedDay = windowed ? undefined : day;
     const slots = rangeOffers()
       ? await findOpenSlots(db, accountId, {
           from, days: days ?? 7, durationMinutes: 60, limit: 500,
@@ -120,13 +141,13 @@ export function createVisitHelpers(input: {
         })
       : await offerSlots(
           {
-            from, days: day ? 2 : days ?? 7, durationMinutes: 60,
+            from, days: windowed ? days : day ? 2 : days ?? 7, durationMinutes: 60,
             ...(until ? { until } : {}),
           },
-          day,
+          scopedDay,
           knobs.offers === 'one' ? 1 : 3,
         );
-    return offersPayload(slots, day);
+    return offersPayload(slots, scopedDay);
   }
 
   /**

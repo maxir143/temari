@@ -2185,6 +2185,31 @@ describe('runAssistant', () => {
     expect(await booking.db.select().from(schema.activities)).toEqual([]);
   });
 
+  it('returns not_available options with more_available when the day has more starts than offered', async () => {
+    const booking = await seed({ agent: true });
+    // 17:00–22:00 UTC = 11:00–16:00 local: cinco inicios libres. 15:30 pide 1h
+    // que terminaría 16:30, fuera de la franja: ningún probe cabe.
+    await booking.db.update(schema.agentAvailability).set({ startMinute: 1020, endMinute: 1320 });
+    let options: unknown;
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async ({ prompt }) => {
+        const seen = toolResultFromPrompt(prompt, 'book_appointment');
+        if (!seen) {
+          return toolStep([toolCall('book_appointment', { requested_at: '2030-01-07T15:30' })]);
+        }
+        options = seen;
+        return textStep('Ese horario no lo tengo; te ofrezco otras opciones.');
+      },
+    });
+
+    await runAssistant({ db: booking.db, model, modelId: MODEL_ID }, jobFor(booking));
+
+    const opts = (options as { options?: { slots?: unknown[]; more_available?: boolean } }).options;
+    expect(opts?.slots).toHaveLength(3);
+    expect(opts?.more_available).toBe(true);
+  });
+
   it('snaps −15 minutes when the visit ends exactly at the range end', async () => {
     const booking = await seed({ agent: true });
     // 17:15–20:15 UTC = 11:15–14:15 local: 13:30 + 1h no cabe, el probe −15
@@ -2326,6 +2351,35 @@ describe('runAssistant', () => {
     });
   });
 
+  it('property_search retries a name-only search when a filter hides the home', async () => {
+    const id = await seedProperty(seedData);
+    await seedData.db.update(schema.propertyOperations)
+      .set({ type: 'sale', rentalPeriod: null }).where(eq(schema.propertyOperations.propertyId, id));
+    const output = await toolOutput(seedData, {
+      name: 'property_search', input: { name: 'Depto Polanco', operation: 'rental', limit: 5 },
+    });
+    expect(output).toMatchObject({ name_match: 'exact', filters_ignored: true });
+    expect(output?.items).toEqual([expect.objectContaining({ name: 'Depto Polanco' })]);
+  });
+
+  it('property_search returns none without filters_ignored when the name does not exist', async () => {
+    await seedProperty(seedData);
+    const output = await toolOutput(seedData, {
+      name: 'property_search', input: { name: 'Casa Fantasma', operation: 'rental' },
+    });
+    expect(output).toMatchObject({ name_match: 'none', items: [] });
+    expect(output).not.toHaveProperty('filters_ignored');
+  });
+
+  it('property_search keeps a matching filter without filters_ignored', async () => {
+    await seedProperty(seedData);
+    const output = await toolOutput(seedData, {
+      name: 'property_search', input: { name: 'Depto Polanco', operation: 'rental' },
+    });
+    expect(output).toMatchObject({ name_match: 'exact' });
+    expect(output).not.toHaveProperty('filters_ignored');
+  });
+
   it('property_search tool returns locations with the resolved place', async () => {
     await seedProperty(seedData, { private: true });
     const output = await toolOutput(seedData, {
@@ -2340,6 +2394,40 @@ describe('runAssistant', () => {
     expect(output?.items).toEqual([
       expect.objectContaining({ name: 'Depto Polanco', address: null }),
     ]);
+  });
+
+  it('vocabulary_search ignores a domain the model invents', async () => {
+    const output = await toolOutput(seedData, {
+      name: 'vocabulary_search', input: { text: 'depa', domain: 'property' },
+    });
+
+    expect(output).toMatchObject({
+      ok: true,
+      matches: [{ key: 'subtype.unit.apartment', label: 'departamento' }],
+    });
+  });
+
+  it('vocabulary_search falls back to single words when the phrase matches nothing', async () => {
+    const output = await toolOutput(seedData, {
+      name: 'vocabulary_search', input: { text: 'depa departamento' },
+    });
+
+    expect(output).toMatchObject({
+      ok: true,
+      matches: [{ key: 'subtype.unit.apartment', label: 'departamento' }],
+    });
+  });
+
+  it('vocabulary_search returns only the whole match when the whole text matches', async () => {
+    const output = await toolOutput(seedData, {
+      name: 'vocabulary_search', input: { text: 'local comercial' },
+    });
+
+    // "comercial" alone would also match use.commercial; the whole phrase wins.
+    expect(output).toMatchObject({
+      ok: true,
+      matches: [{ key: 'subtype.unit.retail', label: 'local comercial' }],
+    });
   });
 
   it('searches the account knowledge notes with knowledge_search', async () => {
@@ -2446,6 +2534,35 @@ describe('runAssistant', () => {
     expect((await leadState(seedData)).qualification).toMatchObject({
       kind: 'unit', subtype: 'apartment',
     });
+  });
+
+  it('qualify reduces dotted vocabulary keys to their last segment before validation', async () => {
+    const model = modelWith(
+      toolStep([toolCall('qualify', {
+        operation: 'operation.rental',
+        kind: 'kind.unit',
+        subtype: 'subtype.unit.apartment',
+        use: 'use.residential',
+      })]),
+      toolStep([toolCall('handoff', { reason: 'listo' })]),
+    );
+
+    expect(await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData)))
+      .toEqual({ status: 'handed_off' });
+    expect((await leadState(seedData)).qualification).toMatchObject({
+      operation: 'rental', kind: 'unit', subtype: 'apartment', use: 'residential',
+    });
+  });
+
+  it('qualify accepts a kind.subtype value for subtype', async () => {
+    const model = modelWith(
+      toolStep([toolCall('qualify', { subtype: 'unit.apartment' })]),
+      toolStep([toolCall('handoff', { reason: 'listo' })]),
+    );
+
+    expect(await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData)))
+      .toEqual({ status: 'handed_off' });
+    expect((await leadState(seedData)).qualification).toMatchObject({ subtype: 'apartment' });
   });
 
   it('compacts durable facts after every turn without duplicating them', async () => {
@@ -3042,8 +3159,8 @@ describe('runAssistant', () => {
       };
     }
 
-    /** The reply.v26 system text, frozen. */
-    function replyV26(now: string): string {
+    /** The reply.v27 system text, frozen. */
+    function replyV27(now: string): string {
       return [
         'Eres el asistente virtual de Ponce Angulo Hermanos de México; usa MXN y un tono cálido.',
         `Fecha y hora actuales: ${now}.`,
@@ -3066,6 +3183,9 @@ describe('runAssistant', () => {
         '(por ejemplo, precio por m2 ni enganche).',
         'Si falta un dato que no está en el contexto ni en una herramienta, di que un agente',
         'lo confirmará y sigue calificando; no llames a handoff por eso.',
+        'Si el lead pide la dirección y el resultado trae address, compártela tal cual;',
+        'si address es null, di que un agente la confirmará.',
+        'Nunca digas que la dirección existe pero es privada.',
         'Usa las etiquetas (labels) de los resultados de las herramientas para nombrar las',
         'cosas. Cuando las palabras del lead no correspondan a una clave del vocabulario,',
         'llama a vocabulary_search antes de qualify; califica con las claves (operation,',
@@ -3073,12 +3193,19 @@ describe('runAssistant', () => {
         'property_type y zone.',
         'Cuando el lead mencione un lugar (zona, ciudad o colonia), busca con property_search en locations enviando el lugar tal como lo dijo el lead; si da la sección, inclúyela (por ejemplo "Polanco V Sección").',
         'Si locations devuelve matched none, ese nombre de lugar no tiene inmuebles registrados; no prueba que no haya nada en la zona: nunca digas "no hay nada ahí" ni "no tenemos nada en <lugar>".',
+        'Si locations devuelve matched none y no llegan inmuebles, busca una vez más con ese texto en name antes de decir que no lo encuentras; si así aparece una vivienda, preséntala por su nombre, nunca como prueba de que está en ese lugar.',
         'Di que no encuentras ese nombre, ofrécele las sugerencias si las hay y pregúntale si es alguna de ellas; si no hay sugerencias, pídele la ciudad, alcaldía, colonia o barrio.',
         'No muestres inmuebles de una sugerencia como si estuvieran en el lugar que pidió el lead.',
         'Si names trae varias ciudades, pregúntale cuál; varias colonias de una misma ciudad son parte de lo que pidió el lead: no preguntes, muestra los inmuebles.',
         'Cuando el lead mencione una casa o departamento por su nombre, busca con property_search en name usando el nombre completo tal como lo escribió el lead, incluidas palabras como Casa o Torre.',
         'Si name_match es similar, no digas que es la vivienda que busca: dile que no encontraste ese nombre, menciona el nombre de la vivienda encontrada y pregúntale si se refiere a ella; no pidas otros datos ni cambies de tema.',
         'Si name_match es none, dile que no la encuentras y sigue ayudando.',
+        'Si el lead pregunta por un inmueble (precio, oferta, tamaño, característica, dirección o visita) y no dice cuál, y ni la conversación ni lead_data lo identifican, llama a property_search sin filtros inventados antes de preguntar.',
+        'Si devuelve un solo inmueble, llama a property_get, nómbralo en la respuesta y responde sobre él; si falta el dato, di que un agente lo confirmará.',
+        'Si devuelve varios, nombra hasta tres con el dato que preguntó cuando el resultado lo traiga y pregúntale cuál.',
+        'Si no devuelve ninguno, di que un agente lo confirmará y sigue calificando.',
+        'Si pide una visita sin decir cuál inmueble, llama también a find_slots en el mismo turno y ofrécele horarios.',
+        'Si pregunta por el precio más bajo o el presupuesto disponible, respóndelo desde property_search; nunca digas que depende.',
         'Ante cualquier pregunta que no sea un dato concreto de un inmueble (reglas del edificio, servicios, zona,',
         'costos, procesos, créditos, financiamiento, mantenimiento), llama primero a knowledge_search y espera su resultado',
         'antes de responder, de preguntar de vuelta, de decir que no sabes o de llamar a handoff; responde solo con lo que devuelva y no llames a handoff si una nota la responde.',
@@ -3095,6 +3222,10 @@ describe('runAssistant', () => {
         '',
         'Cuando estén calificados los cuatro datos o el lead pida una visita, llama a find_slots.',
         'Ofrece como máximo 3 horarios en tu mensaje.',
+        'Los horarios de find_slots son solo ejemplos de horas libres cuando more_available es true:',
+        'nunca digas que una hora no está disponible porque no aparece en la lista;',
+        'si el lead nombra una hora exacta, llama a book_appointment con requested_at;',
+        'solo su respuesta not_available significa que la hora está ocupada.',
         'Cuando el lead diga una hora, llama a book_appointment con requested_at; si',
         'responde not_available, ofrece las opciones devueltas y pregunta de nuevo.',
         'No ofrezcas horarios antes de 2 horas a partir de ahora.',
@@ -3109,6 +3240,10 @@ describe('runAssistant', () => {
         'Escribe siempre el texto de tu respuesta: es lo que el lead recibe.',
         'Nunca digas que agendaste, pasaste el caso a un agente, enviaste algo o diste de baja sin haber llamado a la herramienta: el sistema añade la confirmación.',
         '',
+        'Antes de llamar a handoff, guarda con qualify cualquier dato de calificación que el lead haya dado',
+        'y aún no esté guardado, incluido el tipo de inmueble que nombró (por ejemplo "departamento" o',
+        '"casa"); si no hay ninguno pendiente, una entrega urgente (amenaza legal, datos personales o pide',
+        'una persona) es inmediata.',
         'Si pide hablar con una persona, pide consejo financiero personalizado sobre su dinero, o la',
         'visita ya quedó agendada, llama a handoff: un agente humano confirma los detalles.',
         'Si el lead se queja del servicio, llama a tag_conversation con complaint; si pregunta algo legal (contratos, derechos, responsabilidades legales), llama a tag_conversation con legal.',
@@ -3236,7 +3371,7 @@ describe('runAssistant', () => {
       });
     });
 
-    it('reply.v26 shapes the format for the reply channel', () => {
+    it('reply.v27 shapes the format for the reply channel', () => {
       const fixed = new Date('2026-06-15T23:30:00Z');
       const input = {
         now: fixed,
@@ -3257,7 +3392,7 @@ describe('runAssistant', () => {
         .toContain('Estás hablando por chat: escribe mensajes cortos, una o dos frases, en texto plano, sin formato, sin firmas ni texto de relleno.');
     });
 
-    it('reply.v26 adds complaint and legal handling lines by knob', () => {
+    it('reply.v27 adds complaint and legal handling lines by knob', () => {
       const fixed = new Date('2026-06-15T23:30:00Z');
       const input = {
         now: fixed,
@@ -3294,7 +3429,69 @@ describe('runAssistant', () => {
       expect(complaintHandoff).toContain('Llama a handoff de inmediato si el lead amenaza con acciones legales o pide acceder, corregir, cancelar u oponerse al uso de sus datos personales.');
     });
 
-    it('reply.v26 without a purpose reproduces the frozen system text', () => {
+    it('reply.v27 tells the model to look in the inventory before asking which home', () => {
+      const fixed = new Date('2026-06-15T23:30:00Z');
+      const input = {
+        now: fixed,
+        accountName: 'Ponce Angulo Hermanos',
+        leadName: 'Ana',
+        presentation: 'asistente virtual de Ponce Angulo Hermanos',
+        agentName: null,
+        qualification: {},
+        locale: 'es-MX' as const,
+        timeZone: 'America/Mexico_City',
+      };
+      const inventory = REPLY_PROMPT.system(input);
+      expect(inventory).toContain('Si el lead pregunta por un inmueble (precio, oferta, tamaño, característica, dirección o visita) y no dice cuál, y ni la conversación ni lead_data lo identifican, llama a property_search sin filtros inventados antes de preguntar.');
+      expect(inventory).toContain('Si devuelve un solo inmueble, llama a property_get, nómbralo en la respuesta y responde sobre él; si falta el dato, di que un agente lo confirmará.');
+      expect(inventory).toContain('Si devuelve varios, nombra hasta tres con el dato que preguntó cuando el resultado lo traiga y pregúntale cuál.');
+      expect(inventory).toContain('Si no devuelve ninguno, di que un agente lo confirmará y sigue calificando.');
+      expect(inventory).toContain('Si pide una visita sin decir cuál inmueble, llama también a find_slots en el mismo turno y ofrécele horarios.');
+      expect(inventory).toContain('Si pregunta por el precio más bajo o el presupuesto disponible, respóndelo desde property_search; nunca digas que depende.');
+      expect(inventory).toContain('Si locations devuelve matched none y no llegan inmuebles, busca una vez más con ese texto en name antes de decir que no lo encuentras; si así aparece una vivienda, preséntala por su nombre, nunca como prueba de que está en ese lugar.');
+
+      const listing = REPLY_PROMPT.system({
+        ...input,
+        knobs: { ...DEFAULT_ASSISTANT_KNOBS, offer_scope: 'listing' },
+      });
+      expect(listing).not.toContain('llama a property_search sin filtros inventados antes de preguntar');
+      expect(listing).not.toContain('Si pide una visita sin decir cuál inmueble');
+
+      const handoffGoal = REPLY_PROMPT.system({
+        ...input,
+        knobs: { ...DEFAULT_ASSISTANT_KNOBS, goal: 'qualify_then_handoff' },
+      });
+      expect(handoffGoal).toContain('llama a property_search sin filtros inventados antes de preguntar');
+      expect(handoffGoal).not.toContain('llama también a find_slots en el mismo turno');
+    });
+
+    it('reply.v27 asks for a visit handoff in both handoff goals and names the home type before handoff', () => {
+      const fixed = new Date('2026-06-15T23:30:00Z');
+      const input = {
+        now: fixed,
+        accountName: 'Ponce Angulo Hermanos',
+        leadName: 'Ana',
+        presentation: 'asistente virtual de Ponce Angulo Hermanos',
+        agentName: null,
+        qualification: {},
+        locale: 'es-MX' as const,
+        timeZone: 'America/Mexico_City',
+      };
+      const visitLine = 'Si el lead pide una visita, llama a handoff con el motivo "visit requested".';
+      expect(REPLY_PROMPT.system(input)).not.toContain(visitLine);
+      for (const goal of ['qualify_only', 'qualify_then_handoff'] as const) {
+        expect(REPLY_PROMPT.system({ ...input, knobs: { ...DEFAULT_ASSISTANT_KNOBS, goal } }))
+          .toContain(visitLine);
+      }
+      expect(REPLY_PROMPT.system(input)).toContain(
+        'incluido el tipo de inmueble que nombró (por ejemplo "departamento" o',
+      );
+      expect(REPLY_PROMPT.system(input)).toContain(
+        '"casa"); si no hay ninguno pendiente, una entrega urgente (amenaza legal, datos personales o pide',
+      );
+    });
+
+    it('reply.v27 without a purpose reproduces the frozen system text', () => {
       const fixed = new Date('2026-06-15T23:30:00Z');
       const now = new Intl.DateTimeFormat('es-MX', {
         dateStyle: 'full',
@@ -3312,15 +3509,15 @@ describe('runAssistant', () => {
         timeZone: 'America/Mexico_City',
       };
 
-      expect(REPLY_PROMPT.system(input)).toBe(replyV26(now));
-      expect(REPLY_PROMPT.system({ ...input, knobs: DEFAULT_ASSISTANT_KNOBS })).toBe(replyV26(now));
-      expect(REPLY_PROMPT.system({ ...input, purpose: 'reply' })).toBe(replyV26(now));
-      expect(REPLY_PROMPT.system({ ...input, purpose: 'first_contact' })).toBe(replyV26(now));
+      expect(REPLY_PROMPT.system(input)).toBe(replyV27(now));
+      expect(REPLY_PROMPT.system({ ...input, knobs: DEFAULT_ASSISTANT_KNOBS })).toBe(replyV27(now));
+      expect(REPLY_PROMPT.system({ ...input, purpose: 'reply' })).toBe(replyV27(now));
+      expect(REPLY_PROMPT.system({ ...input, purpose: 'first_contact' })).toBe(replyV27(now));
       expect(REPLY_PROMPT.system(input)).not.toMatch(/Reglamento|art\. 50|\bUE\b/i);
-      expect(REPLY_PROMPT.version).toBe('reply.v26');
+      expect(REPLY_PROMPT.version).toBe('reply.v27');
     });
 
-    it('reply.v26 appends the follow-up block only for the follow_up purpose', () => {
+    it('reply.v27 appends the follow-up block only for the follow_up purpose', () => {
       const fixed = new Date('2026-06-15T23:30:00Z');
       const now = new Intl.DateTimeFormat('es-MX', {
         dateStyle: 'full',
@@ -3351,10 +3548,10 @@ describe('runAssistant', () => {
       expect(followUp.indexOf(block)).toBeLessThan(
         followUp.indexOf('En el primer mensaje de la conversación preséntate'),
       );
-      expect(replyV26(now)).not.toContain('Este turno es un seguimiento');
+      expect(replyV27(now)).not.toContain('Este turno es un seguimiento');
     });
 
-    it('reply.v26 appends the rebook block only for the rebook purpose', () => {
+    it('reply.v27 appends the rebook block only for the rebook purpose', () => {
       const fixed = new Date('2026-06-15T23:30:00Z');
       const visit = new Date('2026-06-14T17:00:00Z');
       const format = (date: Date) => new Intl.DateTimeFormat('es-MX', {
@@ -3831,6 +4028,68 @@ describe('runAssistant', () => {
       expect(Object.keys(offered[0]!)).toEqual(['label', 'starts_at']);
     });
 
+    it('offers three on a full free day returns 3 slots with more_available', async () => {
+      const three = await seed({ agent: true, timezone: 'UTC' });
+      await three.db.delete(schema.agentAvailability);
+      await three.db.insert(schema.agentAvailability).values({
+        id: newId(), accountId: ACCOUNT, weekday: 1, startMinute: 0, endMinute: 1440, timezone: 'UTC',
+      });
+      await addHistory(three, [inbound('¿Hay visitas el lunes?', new Date(Date.now() - 60_000))]);
+      await pinConfig(three, { offers: 'three' });
+      let output: Record<string, unknown> | undefined;
+      let step = 0;
+      const model = new MockLanguageModelV4({
+        modelId: MODEL_ID,
+        doGenerate: async ({ prompt }) => {
+          step += 1;
+          if (step === 1) return toolStep([toolCall('find_slots', { day: '2030-01-07' })]);
+          output = toolResultFromPrompt(prompt, 'find_slots');
+          return toolStep([toolCall('handoff', { reason: 'listo' })]);
+        },
+      });
+
+      vi.setSystemTime('2030-01-06T12:00:00Z');
+      try {
+        const result = await runAssistant({ db: three.db, model, modelId: MODEL_ID }, jobFor(three));
+        expect(result).toEqual({ status: 'handed_off' });
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(output).toMatchObject({ ok: true, more_available: true });
+      expect((output?.slots as unknown[]).length).toBe(3);
+    });
+
+    it('offers three on a day with exactly 3 free starts has no more_available', async () => {
+      const three = await seed({ agent: true, timezone: 'UTC' });
+      await three.db.delete(schema.agentAvailability);
+      await three.db.insert(schema.agentAvailability).values({
+        id: newId(), accountId: ACCOUNT, weekday: 1, startMinute: 600, endMinute: 780, timezone: 'UTC',
+      });
+      await addHistory(three, [inbound('¿Hay visitas el lunes?', new Date(Date.now() - 60_000))]);
+      await pinConfig(three, { offers: 'three' });
+      let output: Record<string, unknown> | undefined;
+      let step = 0;
+      const model = new MockLanguageModelV4({
+        modelId: MODEL_ID,
+        doGenerate: async ({ prompt }) => {
+          step += 1;
+          if (step === 1) return toolStep([toolCall('find_slots', { day: '2030-01-07' })]);
+          output = toolResultFromPrompt(prompt, 'find_slots');
+          return toolStep([toolCall('handoff', { reason: 'listo' })]);
+        },
+      });
+
+      vi.setSystemTime('2030-01-06T12:00:00Z');
+      try {
+        const result = await runAssistant({ db: three.db, model, modelId: MODEL_ID }, jobFor(three));
+        expect(result).toEqual({ status: 'handed_off' });
+      } finally {
+        vi.useRealTimers();
+      }
+      expect((output?.slots as unknown[]).length).toBe(3);
+      expect(output).not.toHaveProperty('more_available');
+    });
+
     it('offers five returns ranges with labels and days', async () => {
       const five = await seed({ agent: true });
       await addHistory(five, [inbound('¿Hay visitas?', new Date(Date.now() - 60_000))]);
@@ -3880,6 +4139,95 @@ describe('runAssistant', () => {
         expect(result).toEqual({ status: 'handed_off' });
         expect(ranges).toHaveLength(5);
         expect(new Set(ranges.map((range) => range.day)).size).toBe(5);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('offers five with day and days searches the whole week from that Monday', async () => {
+      const five = await seed({ agent: true });
+      await addHistory(five, [inbound('¿Hay visitas la próxima semana?', new Date(Date.now() - 60_000))]);
+      await pinConfig(five, { offers: 'five' });
+      let ranges: OfferedRange[] = [];
+      let step = 0;
+      const model = new MockLanguageModelV4({
+        modelId: MODEL_ID,
+        doGenerate: async ({ prompt }) => {
+          step += 1;
+          if (step === 1) return toolStep([toolCall('find_slots', { day: '2030-01-14', days: 7 })]);
+          ranges = rangesFromPrompt(prompt);
+          return toolStep([toolCall('handoff', { reason: 'listo' })]);
+        },
+      });
+
+      vi.setSystemTime('2030-01-08T20:00:00Z');
+      try {
+        const result = await runAssistant({ db: five.db, model, modelId: MODEL_ID }, jobFor(five));
+        expect(result).toEqual({ status: 'handed_off' });
+        expect(ranges).toHaveLength(5);
+        for (const range of ranges) {
+          expect(range.day >= '2030-01-14').toBe(true);
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('offers three with day and days returns slots from a later day when the first has none', async () => {
+      const three = await seed({ agent: true, timezone: 'UTC' });
+      await three.db.delete(schema.agentAvailability).where(eq(schema.agentAvailability.weekday, 1));
+      await addHistory(three, [inbound('¿Hay visitas esta semana?', new Date(Date.now() - 60_000))]);
+      await pinConfig(three, { offers: 'three' });
+      let offered: OfferedSlot[] = [];
+      let step = 0;
+      const model = new MockLanguageModelV4({
+        modelId: MODEL_ID,
+        doGenerate: async ({ prompt }) => {
+          step += 1;
+          if (step === 1) return toolStep([toolCall('find_slots', { day: '2030-01-07', days: 7 })]);
+          offered = slotsFromPrompt(prompt);
+          return toolStep([toolCall('handoff', { reason: 'listo' })]);
+        },
+      });
+
+      vi.setSystemTime('2030-01-06T12:00:00Z');
+      try {
+        const result = await runAssistant({ db: three.db, model, modelId: MODEL_ID }, jobFor(three));
+        expect(result).toEqual({ status: 'handed_off' });
+        expect(offered).toHaveLength(3);
+        for (const slot of offered) {
+          expect(localRequested(slot.starts_at, 'UTC').slice(0, 10)).not.toBe('2030-01-07');
+        }
+        expect(localRequested(offered[0]!.starts_at, 'UTC').slice(0, 10)).toBe('2030-01-08');
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('find_slots with day alone returns only that day', async () => {
+      const five = await seed({ agent: true });
+      await addHistory(five, [inbound('¿Hay visitas el lunes?', new Date(Date.now() - 60_000))]);
+      await pinConfig(five, { offers: 'five' });
+      let ranges: OfferedRange[] = [];
+      let step = 0;
+      const model = new MockLanguageModelV4({
+        modelId: MODEL_ID,
+        doGenerate: async ({ prompt }) => {
+          step += 1;
+          if (step === 1) return toolStep([toolCall('find_slots', { day: '2030-01-14' })]);
+          ranges = rangesFromPrompt(prompt);
+          return toolStep([toolCall('handoff', { reason: 'listo' })]);
+        },
+      });
+
+      vi.setSystemTime('2030-01-08T20:00:00Z');
+      try {
+        const result = await runAssistant({ db: five.db, model, modelId: MODEL_ID }, jobFor(five));
+        expect(result).toEqual({ status: 'handed_off' });
+        expect(ranges.length).toBeGreaterThan(0);
+        for (const range of ranges) {
+          expect(range.day).toBe('2030-01-14');
+        }
       } finally {
         vi.useRealTimers();
       }

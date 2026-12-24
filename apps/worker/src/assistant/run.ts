@@ -116,6 +116,20 @@ type CommandResult =
   | { ok: true; output: unknown }
   | { ok: false; error: string };
 
+/** vocabulary_search returns full keys ("subtype.unit.apartment"); the qualify tool keeps
+ * only the last segment so the model can pass the key it saw before validation. */
+function lastKeySegment(value: unknown): unknown {
+  return typeof value === 'string' ? value.slice(value.lastIndexOf('.') + 1) : value;
+}
+
+const qualifyToolFields = z.object({
+  ...qualificationFields.shape,
+  operation: z.preprocess(lastKeySegment, qualificationFields.shape.operation),
+  kind: z.preprocess(lastKeySegment, qualificationFields.shape.kind),
+  subtype: z.preprocess(lastKeySegment, qualificationFields.shape.subtype),
+  use: z.preprocess(lastKeySegment, qualificationFields.shape.use),
+});
+
 function fixedHandoffLine(language: LeadLanguage): string {
   return language === 'en'
     ? 'An agent will write to you here.'
@@ -644,7 +658,7 @@ export async function runAssistant(
     const allTools = {
       qualify: tool({
         description: 'Guarda los datos de calificación que el lead ha confirmado.',
-        inputSchema: qualificationFields,
+        inputSchema: qualifyToolFields,
         execute: guarded(async (fields) => runCommand('lead.qualify', {
           lead_id: job.leadId, ...fields,
         })),
@@ -666,26 +680,35 @@ export async function runAssistant(
       }),
       find_slots: tool({
         description:
-          'Devuelve horarios libres para ofrecer una visita, en el modo de ofertas configurado.',
+          'Devuelve horarios libres para ofrecer una visita, en el modo de ofertas configurado. Para una semana o varios días usa day = primer día y days = cuántos (por ejemplo "la próxima semana" = day del lunes, days 7). Cuando more_available es true, los horarios devueltos son solo ejemplos de horas libres: una hora que no aparece en la lista no está ocupada por eso; si el lead nombra una hora exacta, pásala a book_appointment y solo su not_available significa que la hora está ocupada.',
         inputSchema: findSlotsInput,
         execute: guarded(async (input) => ({ ok: true, ...await visits.findSlots(input) })),
       }),
       property_search: tool({
         description:
-          'Busca inmuebles disponibles del corredor. Pon en locations la zona, ciudad o colonia que mencionó el lead, una por elemento, tal como lo dijo el lead; si da la sección, inclúyela (por ejemplo "Polanco V Sección"). Si el lead menciona una casa o departamento por su nombre, pon en name el nombre completo tal como lo escribió el lead, incluidas palabras como Casa o Torre; el resultado trae name_match (exact, similar o none). Si name_match es similar, di que no encontraste ese nombre, nombra la vivienda encontrada y pregúntale si es la que busca, sin presentarla como la vivienda pedida ni pedir otros datos. Los resultados traen etiquetas (labels), el lugar (estado, ciudad, colonia) que puedes compartir aunque la dirección sea privada, y locations con lo que se resolvió.',
+          'Busca inmuebles disponibles del corredor. Pon en locations la zona, ciudad o colonia que mencionó el lead, una por elemento, tal como lo dijo el lead; si da la sección, inclúyela (por ejemplo "Polanco V Sección"). Si el lead menciona una casa o departamento por su nombre, pon en name el nombre completo tal como lo escribió el lead, incluidas palabras como Casa o Torre; el resultado trae name_match (exact, similar o none). Si name_match es similar, di que no encontraste ese nombre, nombra la vivienda encontrada y pregúntale si es la que busca, sin presentarla como la vivienda pedida ni pedir otros datos. Si filters_ignored es true, la vivienda existe pero no cumple los demás filtros enviados: dile al lead lo que realmente es (por ejemplo, es de venta y no está en renta), nunca que no existe. Los resultados traen etiquetas (labels), el lugar (estado, ciudad, colonia) que puedes compartir aunque la dirección sea privada, y locations con lo que se resolvió.',
         inputSchema: propertySearch.input,
         execute: guarded(async (input) => {
           // Core builds the labels; the worker forwards the output unchanged.
           const result = await runQuery('property.search', input);
           if (!result.ok) return result;
-          return {
-            ok: true,
-            ...result.output as {
-              items: unknown[];
-              locations?: unknown[];
-              name_match?: 'exact' | 'similar' | 'none';
-            },
+          const output = result.output as {
+            items: unknown[];
+            locations?: unknown[];
+            name_match?: 'exact' | 'similar' | 'none';
           };
+          const hasOtherFilter = Object.entries(input as Record<string, unknown>).some(
+            ([key, value]) => key !== 'name' && key !== 'limit' && value !== undefined,
+          );
+          if (input.name === undefined || output.name_match !== 'none' || !hasOtherFilter) {
+            return { ok: true, ...output };
+          }
+          // A guessed filter must not turn an existing home into "not found".
+          const retry = await runQuery('property.search', { name: input.name, limit: input.limit });
+          if (!retry.ok) return retry;
+          const retryOutput = retry.output as { name_match?: 'exact' | 'similar' | 'none' };
+          if (retryOutput.name_match !== 'exact') return { ok: true, ...output };
+          return { ok: true, ...retryOutput, filters_ignored: true };
         }),
       }),
       property_get: tool({
@@ -701,12 +724,32 @@ export async function runAssistant(
       }),
       vocabulary_search: tool({
         description:
-          'Mapea una palabra del lead a la clave del vocabulario (por ejemplo "recámaras" a spec.bedrooms).',
-        inputSchema: vocabularySearch.input.omit({ locale: true }),
-        execute: guarded(async ({ text, domain }) => {
-          const result = await runQuery('vocabulary.search', { text, domain, locale: renderLocale });
+          'Mapea una palabra del lead a la clave del vocabulario (por ejemplo "recámaras" a spec.bedrooms). Envía una sola palabra o término tal como lo dijo el lead.',
+        inputSchema: vocabularySearch.input.omit({ locale: true, domain: true }),
+        execute: guarded(async ({ text }) => {
+          const result = await runQuery('vocabulary.search', { text, locale: renderLocale });
           if (!result.ok) return result;
-          return { ok: true, ...result.output as { locale: string; matches: Array<{ key: string; label: string }> } };
+          const output = result.output as {
+            locale: string;
+            matches: Array<{ key: string; label: string }>;
+          };
+          if (output.matches.length > 0) return { ok: true, ...output };
+          // A phrase like "depa departamento" matches nothing whole; retry each
+          // word (up to 6) and merge by key, capped at ten like the query.
+          const merged = new Map<string, { key: string; label: string }>();
+          const words = [...new Set(text.split(/\s+/).filter((word) => word !== ''))].slice(0, 6);
+          for (const word of words) {
+            const one = await runQuery('vocabulary.search', { text: word, locale: renderLocale });
+            if (!one.ok) return one;
+            for (const match of (one.output as { matches: Array<{ key: string; label: string }> }).matches) {
+              if (!merged.has(match.key)) merged.set(match.key, match);
+            }
+          }
+          return {
+            ok: true,
+            locale: output.locale,
+            matches: [...merged.values()].slice(0, 10),
+          };
         }),
       }),
       knowledge_search: tool({
