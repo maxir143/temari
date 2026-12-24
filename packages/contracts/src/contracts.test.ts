@@ -162,6 +162,37 @@ describe('contracts', () => {
       .toBe(false);
   });
 
+  it('requires a name or email on lead.contact_save and exposes its event', () => {
+    const leadId = '018f0000-0000-7000-8000-00000000000a';
+    expect(commands['lead.contact_save'].input.safeParse({ lead_id: leadId }).success).toBe(false);
+    expect(commands['lead.contact_save'].input.safeParse({ lead_id: leadId, name: ' Ana ' }).success).toBe(true);
+    expect(commands['lead.contact_save'].input.safeParse({ lead_id: leadId, name: '   ' }).success).toBe(false);
+    expect(commands['lead.contact_save'].input.safeParse({ lead_id: leadId, name: '' }).success).toBe(false);
+    expect(commands['lead.ingest'].input.safeParse({
+      contacts: [{ kind: 'phone', value: '570310133' }], source: 'api', name: '',
+    }).success).toBe(true);
+    expect(commands['lead.contact_save'].input.safeParse({
+      lead_id: leadId, email: ' Ana@Example.com ',
+    }).success).toBe(true);
+    expect(commands['lead.contact_save'].output.safeParse({
+      lead_id: leadId, name: 'kept', email: 'saved',
+    }).success).toBe(true);
+    expect(events['temari.lead.contact_saved.v1'].data.safeParse({
+      lead_id: leadId,
+      ref_source: null,
+      ref_id: null,
+      name: 'Ana',
+      email: null,
+    }).success).toBe(true);
+    expect(events['temari.lead.contact_saved.v1'].data.safeParse({
+      lead_id: leadId,
+      ref_source: null,
+      ref_id: null,
+      name: null,
+      email: 'ana@example.com',
+    }).success).toBe(true);
+  });
+
   it('exposes lead.merge and temari.lead.merged.v1', () => {
     const leadId = '018f0000-0000-7000-8000-00000000000a';
     const mergedLeadId = '018f0000-0000-7000-8000-00000000000b';
@@ -558,6 +589,16 @@ describe('contracts', () => {
       ref_source: null,
       ref_id: null,
     }).success).toBe(true);
+  });
+
+  it('accepts only stop_assistant and require_stop on account.human_reply_set', () => {
+    for (const setting of ['stop_assistant', 'require_stop']) {
+      expect(commands['account.human_reply_set'].input.safeParse({ setting }).success).toBe(true);
+      expect(commands['account.human_reply_set'].output.safeParse({ setting }).success).toBe(true);
+    }
+    for (const setting of ['stop', 'require', '']) {
+      expect(commands['account.human_reply_set'].input.safeParse({ setting }).success).toBe(false);
+    }
   });
 
   it('accepts only the two lead ref policies on account.lead_ref_policy_set', () => {

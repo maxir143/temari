@@ -23,6 +23,7 @@ Let an account expose tools from its own MCP server (live price, availability, t
 - **A failing, slow or garbage-returning server never breaks an assistant reply** — its tools are missing or the call returns an error, and the run continues.
 - **Host servers expose tools only: no MCP resources or prompts** — tools map to the model's read tools; resources and prompts have no role in a reply run.
 - **Host tools are removed when an opt-out is pending** — an opt-out blocks every assistant action, and host tools are read tools like the rest.
+- **A host tool whose MCP definition sets `annotations.readOnlyHint: true` is read-only and never counts as a run action; every other host tool counts as an action, and the annotation rides the session, never its description** — the host marks its safe reads so a chat burst can restart on a newer lead message, while a tool that may change host state keeps the reply it produced.
 - **Servers emit no events and are hard-deleted** — this is configuration, not a business record with history.
 - **A missing or other-account server id is `not_found`; a duplicate name or the limit is `invalid_input`** — tenant isolation and the account's configuration bounds are enforced in core.
 

@@ -3,6 +3,7 @@ import type { Handler } from '../pipeline.ts';
 import type { SecretKey } from '../secrets.ts';
 import { accountCreateHandler } from './account-create.ts';
 import { accountFirstContactSetHandler } from './account-first-contact-set.ts';
+import { accountHumanReplySetHandler } from './account-human-reply-set.ts';
 import { accountLeadRefPolicySetHandler } from './account-lead-ref-policy-set.ts';
 import { accountVisitCapacitySetHandler } from './account-visit-capacity-set.ts';
 import { apikeyIssueHandler } from './apikey-issue.ts';
@@ -35,6 +36,7 @@ import { laneResumeHandler } from './lane-resume.ts';
 import { leadOptInHandler } from './lead-opt-in.ts';
 import { leadOptOutHandler } from './lead-opt-out.ts';
 import { leadOptOutResolveHandler } from './lead-opt-out-resolve.ts';
+import { leadContactSaveHandler } from './lead-contact-save.ts';
 import { leadIngestHandler } from './lead-ingest.ts';
 import { leadMergeHandler } from './lead-merge.ts';
 import { leadDiscardHandler } from './lead-discard.ts';
@@ -58,6 +60,7 @@ import { messageMediaDescribeHandler } from './message-media-describe.ts';
 import { messageReceiveHandler } from './message-receive.ts';
 import { messageReplyHandler } from './message-reply.ts';
 import { messageSendEmailHandler } from './message-send-email.ts';
+import { messageTypingHandler } from './message-typing.ts';
 import { tokenUsageRecordHandler } from './token-usage-record.ts';
 import { modelSlotClearHandler } from './model-slot-clear.ts';
 import { modelSlotSetHandler } from './model-slot-set.ts';
@@ -92,6 +95,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
   return {
     'account.create': accountCreateHandler,
     'account.first_contact_set': accountFirstContactSetHandler,
+    'account.human_reply_set': accountHumanReplySetHandler,
     'account.lead_ref_policy_set': accountLeadRefPolicySetHandler,
     'account.visit_capacity_set': accountVisitCapacitySetHandler,
     'secret.set': createSecretSetHandler(config),
@@ -125,6 +129,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'appointment.outcome': appointmentOutcomeHandler,
     'appointment.update': appointmentUpdateHandler,
     'lead.ingest': leadIngestHandler,
+    'lead.contact_save': leadContactSaveHandler,
     'lead.merge': leadMergeHandler,
     'csv_mapping.save': csvMappingSaveHandler,
     'csv_mapping.delete': csvMappingDeleteHandler,
@@ -148,6 +153,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'message.media_describe': messageMediaDescribeHandler,
     'message.reply': messageReplyHandler,
     'message.send_email': messageSendEmailHandler,
+    'message.typing': messageTypingHandler,
     'message.delivery': messageDeliveryHandler,
     'conversation.ensure': conversationEnsureHandler,
     'conversation.remember': conversationRememberHandler,

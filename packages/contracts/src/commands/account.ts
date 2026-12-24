@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import {
-  Country, Email, FirstContact, MetadataPatch, RefId, RefSource, withRefPair,
+  Country, Email, FirstContact, HumanReply, MetadataPatch, RefId, RefSource, withRefPair,
 } from '../common.ts';
 
 /** Per-account lead ref policy: `first` keeps the creating ref, `latest` takes the last ingest's. */
@@ -33,6 +33,14 @@ export const accountFirstContactSet = {
   description: 'Call to switch whether new leads get the opening assistant message. `off` is the default, and replies to inbound messages always run regardless of this setting.',
   input: z.object({ setting: FirstContact }),
   output: z.object({ setting: FirstContact }),
+} as const;
+
+/** Owner/admin only through the connections:write scope. */
+export const accountHumanReplySet = {
+  name: 'account.human_reply_set',
+  description: 'Call to choose what a human reply or email does to an active assistant: `stop_assistant` hands the lead over automatically, `require_stop` refuses the send until a human stops it first.',
+  input: z.object({ setting: HumanReply }),
+  output: z.object({ setting: HumanReply }),
 } as const;
 
 /** Owner/admin only through the connections:write scope. */

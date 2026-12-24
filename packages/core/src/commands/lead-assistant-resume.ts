@@ -45,6 +45,7 @@ export const leadAssistantResumeHandler: Handler = async (tx, input, ctx) => {
         lead_id: lead.id,
         ref_source: lead.refSource,
         ref_id: lead.refId,
+        cause: 'resume',
       },
     }],
   };

@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Temari example host</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --border: color-mix(in srgb, currentColor 20%, transparent);
+      --lead: color-mix(in srgb, #2f6fed 15%, transparent);
+      --assistant: color-mix(in srgb, currentColor 8%, transparent);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      line-height: 1.45;
+    }
+    main {
+      max-width: 42rem;
+      margin: 0 auto;
+      padding: 1.5rem 1rem 2rem;
+    }
+    h1 { font-size: 1.35rem; margin: 0 0 0.25rem; }
+    .hint { margin: 0 0 1.25rem; font-size: 0.9rem; opacity: 0.75; }
+    [hidden] { display: none !important; }
+    form { display: grid; gap: 0.75rem; }
+    label { display: grid; gap: 0.3rem; font-size: 0.9rem; }
+    input, textarea, button {
+      font: inherit;
+      padding: 0.5rem 0.65rem;
+      border: 1px solid var(--border);
+      border-radius: 0.4rem;
+      background: transparent;
+      color: inherit;
+    }
+    textarea { resize: vertical; }
+    button {
+      cursor: pointer;
+      font-weight: 600;
+      background: color-mix(in srgb, #2f6fed 18%, transparent);
+    }
+    button:disabled { cursor: not-allowed; opacity: 0.6; }
+    #chat { display: grid; gap: 0.75rem; }
+    #messages {
+      display: grid;
+      gap: 0.5rem;
+      min-height: 4rem;
+      max-height: 60vh;
+      overflow-y: auto;
+      padding: 0.25rem;
+    }
+    .message {
+      padding: 0.5rem 0.7rem;
+      border-radius: 0.5rem;
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+    .message.lead { background: var(--lead); }
+    .message.assistant { background: var(--assistant); }
+    .message .label {
+      display: block;
+      font-size: 0.72rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      opacity: 0.7;
+    }
+    .attachments { display: grid; gap: 0.25rem; margin-top: 0.35rem; font-size: 0.9rem; }
+    .attachment { display: flex; flex-wrap: wrap; gap: 0.35rem; align-items: baseline; }
+    .attachment .attachment-label { font-weight: 600; }
+    .attachment a { overflow-wrap: anywhere; }
+    #send-form { grid-template-columns: 1fr auto; align-items: center; }
+    #error { min-height: 1.4em; margin: 0.85rem 0 0; color: #c0392b; font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>Temari example host</h1>
+    <p class="hint">Local demo only. The server keeps one conversation in memory; restarting clears it.</p>
+
+    <form id="start-form">
+      <label>Name
+        <input id="name" name="name" autocomplete="name" required>
+      </label>
+      <label>Phone
+        <input id="phone" name="phone" type="tel" autocomplete="tel" placeholder="+525512345678" required>
+      </label>
+      <label>First message
+        <textarea id="first-message" name="first-message" rows="3" required></textarea>
+      </label>
+      <button type="submit">Start chat</button>
+    </form>
+
+    <section id="chat" hidden>
+      <div id="messages" aria-live="polite"></div>
+      <form id="send-form">
+        <label for="message-input" hidden>Message</label>
+        <input id="message-input" name="message-input" autocomplete="off" placeholder="Write a message" aria-label="Message">
+        <button type="submit">Send</button>
+      </form>
+    </section>
+
+    <p id="error" role="alert"></p>
+  </main>
+
+  <script>
+    const startForm = document.getElementById('start-form');
+    const chat = document.getElementById('chat');
+    const messagesEl = document.getElementById('messages');
+    const sendForm = document.getElementById('send-form');
+    const messageInput = document.getElementById('message-input');
+    const sendButton = sendForm.querySelector('button');
+    const errorEl = document.getElementById('error');
+
+    let leadId = null;
+
+    function setError(message) {
+      errorEl.textContent = message || '';
+    }
+
+    function safeLinkUrl(value) {
+      if (typeof value !== 'string') return null;
+      try {
+        const url = new URL(value);
+        return url.protocol === 'https:' || url.protocol === 'http:' ? value : null;
+      } catch {
+        return null;
+      }
+    }
+
+    function render(messages) {
+      const rows = messages.map((message) => {
+        const row = document.createElement('div');
+        row.className = `message ${message.role}`;
+
+        const label = document.createElement('span');
+        label.className = 'label';
+        label.textContent = message.role === 'lead' ? 'Lead' : 'Assistant';
+        row.append(label);
+
+        if (message.text) {
+          const text = document.createElement('span');
+          text.className = 'text';
+          text.textContent = message.text;
+          row.append(text);
+        }
+
+        const attachments = Array.isArray(message.attachments) ? message.attachments : [];
+        if (attachments.length > 0) {
+          const list = document.createElement('div');
+          list.className = 'attachments';
+          for (const attachment of attachments) {
+            const item = document.createElement('div');
+            item.className = 'attachment';
+            const name = document.createElement('span');
+            name.className = 'attachment-label';
+            name.textContent = attachment.text || attachment.type || 'attachment';
+            item.append(name);
+
+            const rawUrl = typeof attachment.url === 'string' ? attachment.url : '';
+            if (rawUrl) {
+              const href = safeLinkUrl(rawUrl);
+              if (href) {
+                const link = document.createElement('a');
+                link.href = href;
+                link.textContent = href;
+                link.target = '_blank';
+                link.rel = 'noopener noreferrer';
+                item.append(link);
+              } else {
+                const plain = document.createElement('span');
+                plain.textContent = rawUrl;
+                item.append(plain);
+              }
+            }
+            list.append(item);
+          }
+          row.append(list);
+        }
+
+        return row;
+      });
+      messagesEl.replaceChildren(...rows);
+      messagesEl.scrollTop = messagesEl.scrollHeight;
+    }
+
+    async function request(url, body) {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+      return data;
+    }
+
+    async function refresh() {
+      const response = await fetch('/api/state');
+      if (!response.ok) return;
+      const state = await response.json();
+      if (state.leadId) {
+        leadId = state.leadId;
+        startForm.hidden = true;
+        chat.hidden = false;
+        render(state.messages || []);
+      }
+    }
+
+    startForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      setError('');
+      const name = document.getElementById('name').value.trim();
+      const phone = document.getElementById('phone').value.trim();
+      const message = document.getElementById('first-message').value.trim();
+      if (!name || !phone || !message) {
+        setError('Name, phone and a first message are required.');
+        return;
+      }
+      const button = startForm.querySelector('button');
+      button.disabled = true;
+      try {
+        const data = await request('/api/start', { name, phone, message });
+        leadId = data.leadId;
+        startForm.hidden = true;
+        chat.hidden = false;
+        render(data.messages || []);
+        messageInput.focus();
+      } catch (error) {
+        setError(error.message);
+      } finally {
+        button.disabled = false;
+      }
+    });
+
+    sendForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (!leadId) return;
+      const message = messageInput.value.trim();
+      if (!message) return;
+      setError('');
+      messageInput.value = '';
+      sendButton.disabled = true;
+      try {
+        await request('/api/message', { message });
+        await refresh();
+      } catch (error) {
+        messageInput.value = message;
+        setError(error.message);
+      } finally {
+        sendButton.disabled = false;
+        messageInput.focus();
+      }
+    });
+
+    messageInput.addEventListener('input', () => {
+      if (!leadId) return;
+      const typing = messageInput.value.trim().length > 0;
+      void request('/api/typing', { typing }).catch(() => {});
+    });
+
+    void refresh().catch(() => {});
+    setInterval(() => {
+      void refresh().catch(() => {});
+    }, 1000);
+  </script>
+</body>
+</html>

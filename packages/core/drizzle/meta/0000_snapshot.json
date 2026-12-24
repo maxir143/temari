@@ -1,5 +1,5 @@
 {
-  "id": "f14cd108-bb64-4f9b-9c32-0d3cc5226990",
+  "id": "dfb0bfa9-659b-4ede-8876-6778f39ba6cd",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -285,6 +285,13 @@
           "notNull": true,
           "default": "'off'"
         },
+        "human_reply": {
+          "name": "human_reply",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'stop_assistant'"
+        },
         "lead_ref_policy": {
           "name": "lead_ref_policy",
           "type": "text",
@@ -369,6 +376,10 @@
         "accounts_first_contact_check": {
           "name": "accounts_first_contact_check",
           "value": "\"accounts\".\"first_contact\" in ('auto', 'off')"
+        },
+        "accounts_human_reply_check": {
+          "name": "accounts_human_reply_check",
+          "value": "\"accounts\".\"human_reply\" in ('stop_assistant', 'require_stop')"
         },
         "accounts_lead_ref_policy_check": {
           "name": "accounts_lead_ref_policy_check",
@@ -1434,6 +1445,12 @@
         },
         "opt_out_requested_at": {
           "name": "opt_out_requested_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "typing_until": {
+          "name": "typing_until",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

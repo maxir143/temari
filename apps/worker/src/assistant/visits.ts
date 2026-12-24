@@ -7,6 +7,7 @@ import {
   type Db,
 } from '@temari/core';
 import { z } from 'zod';
+import type { LeadLanguage } from './language.ts';
 import {
   formatRange,
   formatSlot,
@@ -217,27 +218,47 @@ export function createVisitHelpers(input: {
   };
 }
 
+function textLocale(language: LeadLanguage, accountLocale: string): string {
+  return language === 'en' ? 'en-US' : accountLocale;
+}
+
 export function bookedConfirmation(
   slot: Slot,
   propertyName: string | null,
   locale: string,
   timeZone: string,
+  language: LeadLanguage,
 ): string {
-  return `Visita agendada: ${formatSlot(slot, locale, timeZone)}${propertyName === null ? '' : `, ${propertyName}`}.`;
+  const leadLocale = textLocale(language, locale);
+  const suffix = propertyName === null ? '' : `, ${propertyName}`;
+  if (language === 'en') {
+    return `Visit booked: ${formatSlot(slot, leadLocale, timeZone)}${suffix}.`;
+  }
+  return `Visita agendada: ${formatSlot(slot, leadLocale, timeZone)}${suffix}.`;
 }
 
 export function rescheduledConfirmation(
   slot: Slot,
   locale: string,
   timeZone: string,
+  language: LeadLanguage,
 ): string {
-  return `Visita reagendada: ${formatSlot(slot, locale, timeZone)}.`;
+  const leadLocale = textLocale(language, locale);
+  if (language === 'en') {
+    return `Visit rescheduled: ${formatSlot(slot, leadLocale, timeZone)}.`;
+  }
+  return `Visita reagendada: ${formatSlot(slot, leadLocale, timeZone)}.`;
 }
 
 export function cancelledConfirmation(
   slot: Slot,
   locale: string,
   timeZone: string,
+  language: LeadLanguage,
 ): string {
-  return `Visita cancelada: ${formatSlot(slot, locale, timeZone)}.`;
+  const leadLocale = textLocale(language, locale);
+  if (language === 'en') {
+    return `Visit cancelled: ${formatSlot(slot, leadLocale, timeZone)}.`;
+  }
+  return `Visita cancelada: ${formatSlot(slot, leadLocale, timeZone)}.`;
 }

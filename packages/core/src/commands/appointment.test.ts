@@ -1259,12 +1259,15 @@ describe('activities and agent availability', () => {
         ref_source: null,
         ref_id: null,
       });
-      const [resumed] = await db.select().from(outbox)
+      // A host mirroring assistant state sees the resume; the worker ignores cause no_show.
+      const resumed = await db.select().from(outbox)
         .where(eq(outbox.type, 'temari.lead.assistant_resumed.v1'));
-      expect(resumed?.envelope.data).toEqual({
+      expect(resumed).toHaveLength(1);
+      expect(resumed[0]?.envelope.data).toEqual({
         lead_id: handoff.leadId,
         ref_source: 'host',
         ref_id: 'lead-handoff',
+        cause: 'no_show',
       });
     });
 

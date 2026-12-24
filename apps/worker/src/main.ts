@@ -8,7 +8,8 @@ import { createSubscribers } from './subscribers.ts';
 import { initTelemetry } from './telemetry.ts';
 import { createWaker } from './wake.ts';
 
-const DRAIN_LOOPS = 8;
+// A chat hold keeps one loop for up to 30s; keep webhooks and other leads moving.
+const DRAIN_LOOPS = 32;
 
 async function main(): Promise<void> {
   if (process.env.NODE_ENV === 'production' && process.env.WEBHOOK_ALLOW_PRIVATE === '1') {
@@ -63,10 +64,11 @@ async function main(): Promise<void> {
     allowPrivate: webhookAllowPrivate,
   });
 
+  const shutdown = new AbortController();
   const subs = createSubscribers({
     db,
     secretsKey,
-    assistant: { ...assistant, handlers, hostTools },
+    assistant: { ...assistant, handlers, hostTools, signal: shutdown.signal },
     webhook: { allowPrivate: webhookAllowPrivate },
     handlers,
   });
@@ -83,6 +85,7 @@ async function main(): Promise<void> {
   let stopping = false;
   const stop = () => {
     stopping = true;
+    shutdown.abort();
     waker.wake();
   };
   process.on('SIGTERM', stop);

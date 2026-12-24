@@ -136,8 +136,13 @@ export async function receiveMessage(
     updatedAt: now,
   });
 
-  // The session keeps the first address it saw; the route is per channel.
-  const patch: Partial<typeof conversations.$inferInsert> = { lastInboundAt: now, updatedAt: now };
+  // The session keeps the first address it saw; the route is per channel. An inbound
+  // ends any typing hold in the same transaction.
+  const patch: Partial<typeof conversations.$inferInsert> = {
+    lastInboundAt: now,
+    typingUntil: null,
+    updatedAt: now,
+  };
   if (requestedOut) patch.optOutRequestedAt = now;
   if (!session.leadAddress && parsed.lead_address) patch.leadAddress = parsed.lead_address;
   const current = readChannelRoute(session.meta, parsed.channel, service);

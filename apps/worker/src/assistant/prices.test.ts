@@ -1,0 +1,152 @@
+import { describe, expect, it } from 'vitest';
+import { moneyAmounts, unbackedPrices } from './prices.ts';
+
+function values(text: string): number[] {
+  return moneyAmounts(text).map((amount) => amount.value);
+}
+
+describe('money amounts (docs/domains/assistant.md)', () => {
+  it.each([
+    // Spanish and English, MX and ES formats.
+    ['$4,500,000.00 MXN', [4_500_000]],
+    ['4.500.000,00 €', [4_500_000]],
+    ['4.5 millones', [4_500_000]],
+    ['4,5 M€', [4_500_000]],
+    ['25 mil pesos', [25_000]],
+    ['MXN 3,200,000', [3_200_000]],
+    ['USD 450,000', [450_000]],
+    ['450,000 dollars', [450_000]],
+    ['2,500 EUR', [2_500]],
+    ['4.5 million', [4_500_000]],
+    ['25k MXN', [25_000]],
+    // Several amounts in one text keep their order.
+    ['El de 3,200,000 MXN o el de 4.5 millones.', [3_200_000, 4_500_000]],
+    // Not money.
+    ['180 m² de terreno', []],
+    ['3 recámaras y 2 baños', []],
+    ['la visita es el 2030-01-05 a las 10:00', []],
+    ['teléfono +52 55 1234 5678', []],
+    ['un interés del 3.5%', []],
+    ['son 25 mil m2', []],
+    ['3.2 MDP de presupuesto', [3_200_000]],
+  ])('reads money in %s', (text, expected) => {
+    expect(values(text)).toEqual(expected);
+  });
+
+  it('keeps the written precision of each amount', () => {
+    expect(moneyAmounts('$4,500,000.00')[0]?.precision).toBe(0.01);
+    expect(moneyAmounts('$4,500,000')[0]?.precision).toBe(1);
+    expect(moneyAmounts('4.5 millones')[0]?.precision).toBe(100_000);
+    expect(moneyAmounts('25 mil pesos')[0]?.precision).toBe(1_000);
+  });
+});
+
+describe('unbacked prices (docs/domains/assistant.md)', () => {
+  it('backs an amount equal to a source number', () => {
+    expect(unbackedPrices('El precio es $3,200,000 MXN.', ['Depto Reforma, $3,200,000 MXN'])).toEqual([]);
+    expect(unbackedPrices('Son 4.500.000,00 €.', ['Precio: 4,500,000.00 EUR'])).toEqual([]);
+  });
+
+  it('rounds the source number to the precision the text used', () => {
+    expect(unbackedPrices('Cuesta 4.5 millones.', ['4,480,000 MXN'])).toEqual([]);
+    expect(unbackedPrices('Cuesta $4.5 millones.', ['4,480,000 MXN'])).toEqual([]);
+    expect(unbackedPrices('Cuesta $4,500,000.', ['4,480,000 MXN'])).toHaveLength(1);
+  });
+
+  it('accepts a header context written with a scale word', () => {
+    expect(unbackedPrices('El precio es $3,200,000 MXN.', ['Depto Reforma, 2 recámaras, 3.2 MDP'])).toEqual([]);
+    expect(unbackedPrices('El precio es $400,000 EUR.', ['Hasta 400 mil euros.'])).toEqual([]);
+  });
+
+  it('flags an invented or computed amount', () => {
+    const sources = ['Depto Polanco, $3,200,000 MXN, 180 m²'];
+    expect(unbackedPrices('Te queda en $2,500,000 MXN.', sources)).toHaveLength(1);
+    expect(unbackedPrices('Son $17,778 por m².', sources)).toHaveLength(1);
+  });
+
+  it('ignores non-money numbers in the text', () => {
+    expect(unbackedPrices('180 m², 3 recámaras, 10:00 y 3.5%.', [])).toEqual([]);
+  });
+});
+
+describe('unbacked prices edge cases (ITER-3 review)', () => {
+  it('reads the formats named in the plan', () => {
+    expect(values('El precio es desde 3 millones.')).toEqual([3_000_000]);
+    expect(values('Renta de $25,000 al mes.')).toEqual([25_000]);
+    expect(unbackedPrices('El precio es 3.2 MDP.', ['3200000'])).toEqual([]);
+    expect(unbackedPrices('El precio es 4,5 M€.', ['4500000 EUR'])).toEqual([]);
+  });
+
+  it.each([
+    ['El precio es MXN3,200,000.', 3_200_000],
+    ['El precio es USD450,000.', 450_000],
+  ])('reads a currency code attached to the amount in %s', (text, expected) => {
+    expect(values(text)).toEqual([expected]);
+  });
+
+  it.each([
+    ['El precio es 2,500,000\nMXN.', 2_500_000],
+    ['El precio es 2.5\nmillones.', 2_500_000],
+  ])('reads an amount split by a line break in %s', (text, expected) => {
+    expect(values(text)).toEqual([expected]);
+  });
+
+  it.each([
+    'En 2025 $3,200,000 MXN.',
+    'Tel +52 55 1234 5678 $3,200,000 MXN.',
+  ])('does not read a year or phone before a price as money in %s', (text) => {
+    expect(unbackedPrices(text, ['precio 3,200,000 MXN'])).toEqual([]);
+  });
+
+  it.each([
+    ['Va de $2.5 a $3 millones.', 'de $2,500,000 a $3,000,000 MXN'],
+    ['Va de $2,500,000 a $3,000,000 MXN.', 'de 2.5 a 3 millones de pesos'],
+  ])('reads range prices sharing a currency or scale in %s', (text, source) => {
+    expect(unbackedPrices(text, [source])).toEqual([]);
+  });
+
+  it.each([
+    ['El precio es $180 MXN.', '180 m² de terreno'],
+    ['El precio es $2,024 MXN.', 'año 2024'],
+    ['El precio es $123,456 MXN.', 'https://cdn.example.com/fotos/123456.jpg'],
+    ['Son $180 por m².', '180 m² de terreno'],
+  ])('does not back a price with a non-money source number in %s', (text, source) => {
+    expect(unbackedPrices(text, [source])).toHaveLength(1);
+  });
+
+  it('backs a price whose source writes the currency code attached', () => {
+    expect(unbackedPrices('El precio es $3,200,000 MXN.', ['MXN3,200,000']))
+      .toEqual([]);
+  });
+
+  it('does not back $200,000 from a source price of MXN3,200,000', () => {
+    expect(unbackedPrices('El precio es $200,000 MXN.', ['MXN3,200,000']))
+      .toHaveLength(1);
+  });
+});
+
+describe('ids, phones and bare numbers (ITER-3C)', () => {
+  it.each([
+    'llámame al 5512345678',
+    'Te marco al 5512345678',
+    'folio 458712',
+    'tu folio es 458712',
+  ])('finds no money in %s', (text) => {
+    expect(values(text)).toEqual([]);
+  });
+
+  it.each([
+    ['código postal 11560, precio $3,200,000', [3_200_000]],
+    ['C.P. 11560, precio $3,200,000', [3_200_000]],
+    ['CP 11560, precio $3,200,000', [3_200_000]],
+  ])('ignores a postal code before a price in %s', (text, expected) => {
+    expect(values(text)).toEqual(expected);
+  });
+
+  it.each([
+    ['El precio es 4200000', [4_200_000]],
+    ['$5512345678', [5_512_345_678]],
+  ])('still reads money in %s', (text, expected) => {
+    expect(values(text)).toEqual(expected);
+  });
+});

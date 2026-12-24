@@ -49,6 +49,7 @@ export function ColumnMappingRow({
   onChange: (next: FieldDraft) => void;
 }) {
   const id = `csv-target-${field.target.replaceAll('.', '-')}`;
+  const targetLabel = fieldLabel(target, field.target);
   const booleanTarget = CSV_TARGET_FIELDS[target].find((entry) => entry.path === field.target)?.type === 'boolean';
   const available = columns.filter((column) => !field.columns.includes(column));
   const [search, setSearch] = useState('');
@@ -86,7 +87,7 @@ export function ColumnMappingRow({
   return (
     <li className="grid gap-3 border border-hairline p-3 lg:grid-cols-[minmax(0,14rem)_minmax(0,1fr)]">
       <div className="space-y-1">
-        <p className="text-sm font-semibold">{fieldLabel(target, field.target)}</p>
+        <p className="text-sm font-semibold">{targetLabel}</p>
         <p className="font-mono text-[11px] text-muted-foreground break-all">{field.target}</p>
         {isMapped(field) ? (
           <Badge variant="secondary">{MODE_LABELS[field.mode]}</Badge>
@@ -99,7 +100,9 @@ export function ColumnMappingRow({
         <div className="space-y-2">
           <div className="flex flex-wrap items-end gap-3">
             <div className="space-y-1">
-              <Label htmlFor={`${id}-mode`}>Origen del valor</Label>
+              <Label htmlFor={`${id}-mode`}>
+                Origen del valor<span className="sr-only"> para {targetLabel}</span>
+              </Label>
               <Select value={field.mode} onValueChange={(value) => setMode(value as CsvSourceMode)}>
                 <SelectTrigger id={`${id}-mode`} size="sm" className="w-48">
                   <SelectValue />
@@ -114,7 +117,9 @@ export function ColumnMappingRow({
 
             {field.mode === 'concat' && (
               <div className="space-y-1">
-                <Label htmlFor={`${id}-separator`}>Separador</Label>
+                <Label htmlFor={`${id}-separator`}>
+                  Separador<span className="sr-only"> para {targetLabel}</span>
+                </Label>
                 <Select
                   value={field.separator === '' ? 'none' : field.separator}
                   onValueChange={(value) =>
@@ -137,7 +142,9 @@ export function ColumnMappingRow({
 
             {field.mode === 'constant' ? (
               <div className="space-y-1">
-                <Label htmlFor={`${id}-constant`}>Valor fijo</Label>
+                <Label htmlFor={`${id}-constant`}>
+                  Valor fijo<span className="sr-only"> para {targetLabel}</span>
+                </Label>
                 {booleanTarget ? (
                   <div className="flex items-center gap-2">
                     <Switch
@@ -164,7 +171,9 @@ export function ColumnMappingRow({
               </div>
             ) : (
               <div className="space-y-1">
-                <Label htmlFor={`${id}-search`}>Añadir columna</Label>
+                <Label htmlFor={`${id}-search`}>
+                  Añadir columna<span className="sr-only"> para {targetLabel}</span>
+                </Label>
                 <Input
                   id={`${id}-search`}
                   value={search}
@@ -174,7 +183,7 @@ export function ColumnMappingRow({
                   onChange={(event) => setSearch(event.target.value)}
                 />
                 {!addDisabled && (
-                  <ul aria-label="Columnas disponibles" className="max-h-40 w-56 overflow-y-auto border border-hairline">
+                  <ul aria-label={`Columnas disponibles para ${targetLabel}`} className="max-h-40 w-56 overflow-y-auto border border-hairline">
                     {matches.length === 0 ? (
                       <li className="px-2 py-1 text-xs text-muted-foreground">Sin coincidencias</li>
                     ) : (
@@ -182,10 +191,11 @@ export function ColumnMappingRow({
                         <li key={column}>
                           <button
                             type="button"
-                            className="w-full truncate px-2 py-1 text-left font-mono text-xs hover:bg-muted"
+                            className="relative w-full truncate px-2 py-1 text-left font-mono text-xs hover:bg-muted"
                             onClick={() => addColumn(column)}
                           >
                             {columnLabel(column)}
+                            <span className="sr-only"> para {targetLabel}</span>
                           </button>
                         </li>
                       ))
@@ -205,7 +215,7 @@ export function ColumnMappingRow({
               Sin columna: este campo queda sin mapear.
             </p>
           ) : (
-            <ol aria-label={`Columnas de origen de ${fieldLabel(target, field.target)}`} className="flex flex-wrap gap-1.5">
+            <ol aria-label={`Columnas de origen de ${targetLabel}`} className="flex flex-wrap gap-1.5">
               {field.columns.map((column, index) => (
                 <li
                   key={column}
@@ -218,7 +228,7 @@ export function ColumnMappingRow({
                   <Button
                     variant="ghost"
                     size="icon-xs"
-                    aria-label={`Subir ${columnLabel(column)}`}
+                    aria-label={`Subir ${columnLabel(column)} de ${targetLabel}`}
                     disabled={index === 0}
                     onClick={() => move(index, -1)}
                   >
@@ -227,7 +237,7 @@ export function ColumnMappingRow({
                   <Button
                     variant="ghost"
                     size="icon-xs"
-                    aria-label={`Bajar ${columnLabel(column)}`}
+                    aria-label={`Bajar ${columnLabel(column)} de ${targetLabel}`}
                     disabled={index === field.columns.length - 1}
                     onClick={() => move(index, 1)}
                   >
@@ -236,7 +246,7 @@ export function ColumnMappingRow({
                   <Button
                     variant="ghost"
                     size="icon-xs"
-                    aria-label={`Quitar ${columnLabel(column)}`}
+                    aria-label={`Quitar ${columnLabel(column)} de ${targetLabel}`}
                     onClick={() =>
                       onChange({ ...field, columns: field.columns.filter((item) => item !== column) })
                     }
@@ -260,6 +270,7 @@ export function ColumnMappingRow({
 
         <TransformEditor
           idPrefix={id}
+          targetLabel={targetLabel}
           transforms={field.transforms}
           columns={columns}
           onChange={(transforms) => onChange({ ...field, transforms })}

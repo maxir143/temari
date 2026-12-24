@@ -26,6 +26,7 @@ import { propagateAttributes } from '@langfuse/tracing';
 import { generateText, hasToolCall, isStepCount, tool, type LanguageModel } from 'ai';
 import { z } from 'zod';
 import { LISTEN_PROMPT } from './prompts.ts';
+import { leadLanguageOf } from './language.ts';
 import { formatSlot, type Slot } from './scheduling.ts';
 import {
   buildHistoryMessages, loadRunConfig, recordTokenUsage, unavailableStatus,
@@ -220,6 +221,7 @@ export async function runListening(
     const renderLocale = localeForCountry(me.account.country);
     const locale = deps.locale ?? renderLocale;
     const timeZone = me.account.timezone;
+    const language = leadLanguageOf(context.messages);
     const anchoredPropertyBrief = context.lead.anchorPropertyId === null
       ? null
       : await executeQuery(deps.db, 'property.brief', {
@@ -410,7 +412,7 @@ export async function runListening(
                   endsAt: new Date(updated.ends_at),
                 };
                 const told = await sendFixedText(
-                  tx, rescheduledConfirmation(newSlot, locale, timeZone),
+                  tx, rescheduledConfirmation(newSlot, locale, timeZone, language),
                 );
                 await sendAlertInTx(tx, rescheduleNote({
                   oldStartsAt: lockedStartsAt,
@@ -471,7 +473,7 @@ export async function runListening(
                   endsAt: new Date(lockedStartsAt.getTime() + durationMinutes * 60_000),
                 };
                 const told = await sendFixedText(
-                  tx, cancelledConfirmation(oldSlot, locale, timeZone),
+                  tx, cancelledConfirmation(oldSlot, locale, timeZone, language),
                 );
                 await sendAlertInTx(tx, cancelNote({
                   oldStartsAt: lockedStartsAt,

@@ -142,6 +142,15 @@ The bodies below are minimal. `lead_id` in `message.receive` and `message_id` in
 }
 ```
 
+`message.typing` — optional signal that the lead is typing or recording. Some channels cannot report it, so omit it when yours cannot; a signal lasts 10 seconds, so repeat it while the lead writes and send `stopped` when they stop, but never before `message.receive` when the lead sends a message: the new inbound clears the signal itself, and `stopped` first would release a held reply:
+
+```json
+{
+  "lead_id": "0197e3a1-2b3c-7d4e-8f5a-6b7c8d9e0f11",
+  "state": "typing"
+}
+```
+
 `message.delivery` — the host's receipt for an outbound message:
 
 ```json
@@ -150,6 +159,8 @@ The bodies below are minimal. `lead_id` in `message.receive` and `message_id` in
   "status": "sent"
 }
 ```
+
+A human reply (`message.reply` or `message.send_email` by an `api_key` or `operator`) stops the assistant for an active lead by default: the lead moves to `handoff` and `temari.lead.handed_off.v1` goes out with reason `human replied`. The account's `human_reply` setting (`stop_assistant` default, `require_stop`) can instead refuse the send with `assistant_active` until a human stops the assistant first. Call `lead.assistant_resume` to give the lead back to the assistant; an unanswered newest inbound gets one reply. `message.log`, `message.delivery` and `message.receive` never stop it.
 
 Events the host receives:
 
@@ -168,6 +179,7 @@ Host duties:
 - The host owns the media files and serves the HTTPS URLs it sends; Temari stores the link and never fetches it.
 - The host owns its calendar: `appointment.book` accepts `force: true` (api_key and operator only) to record a visit the host already agreed outside availability, capacity, notice, past-time and one-visit-per-lead checks; a booking with no lead is busy time and also needs `force`.
 - Webhook signatures follow Standard Webhooks; see [apps/worker/src/WEBHOOKS.md](apps/worker/src/WEBHOOKS.md).
+- A runnable local example host (Node 24, no dependencies) lives in [examples/host](examples/host/README.md).
 
 ## Docs map
 

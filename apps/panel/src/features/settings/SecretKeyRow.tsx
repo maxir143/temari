@@ -67,7 +67,7 @@ export function SecretKeyRow({
 }: SecretKeyRowProps) {
   return (
     <li
-      className="grid grid-cols-[12rem_minmax(0,1fr)_12.5rem] items-center gap-x-2 gap-y-1 border-b border-hairline py-3 last:border-b-0"
+      className="grid grid-cols-1 items-center gap-x-2 gap-y-1 border-b border-hairline py-3 last:border-b-0 lg:grid-cols-[12rem_minmax(0,1fr)_12.5rem]"
     >
       <span className="truncate text-sm font-semibold" title={secret.label}>
         {secret.label}
@@ -125,7 +125,7 @@ export function SecretKeyRow({
           </>
         )}
       </div>
-      <p className="col-start-2 col-span-2 flex flex-wrap items-center text-xs text-muted-foreground [&>span+span]:before:mx-2 [&>span+span]:before:content-['·']">
+      <p className="col-span-1 col-start-1 flex flex-wrap items-center text-xs text-muted-foreground lg:col-span-2 lg:col-start-2 [&>span+span]:before:mx-2 [&>span+span]:before:content-['·']">
         <span>{secret.provider}</span>
         <span>{`v${secret.version}`}</span>
         <span title={formatDateTime(secret.created_at)}>Creada {formatDate(secret.created_at)}</span>

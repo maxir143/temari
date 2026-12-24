@@ -125,6 +125,32 @@ export async function countRecentInboundMessages(
   });
 }
 
+/** Every stored inbound message body of the lead, whole thread; used by tool guards. */
+export async function loadLeadInboundTexts(
+  db: Db,
+  accountId: string,
+  leadId: string,
+): Promise<string[]> {
+  return withAccount(db, accountId, async (tx) => {
+    const conversationIds = tx
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(and(
+        eq(conversations.accountId, accountId),
+        eq(conversations.leadId, leadId),
+      ));
+    const rows = await tx
+      .select({ body: messages.body })
+      .from(messages)
+      .where(and(
+        eq(messages.accountId, accountId),
+        inArray(messages.conversationId, conversationIds),
+        eq(messages.direction, 'inbound'),
+      ));
+    return rows.map((row) => row.body);
+  });
+}
+
 /** Newest inbound message and whether the thread already answers it. Reads the
  * stored thread, so reply dedupe never depends on the model's message window. */
 async function readReplyDedupe(
@@ -137,6 +163,7 @@ async function readReplyDedupe(
   newestMessageId: string | null;
   assistantAnswerId: string | null;
   newestAssistantOutboundId: string | null;
+  oldestUnansweredInboundAt: Date | null;
 }> {
   const conversationIds = tx
     .select({ id: conversations.id })
@@ -184,6 +211,37 @@ async function readReplyDedupe(
     .orderBy(desc(messages.createdAt), desc(messages.id))
     .limit(1);
   const newestAssistantOutboundId = newestAssistantOutbound?.id ?? null;
+  const [oldestUnanswered] = await tx
+    .select({ createdAt: messages.createdAt })
+    .from(messages)
+    .where(and(
+      eq(messages.accountId, accountId),
+      inArray(messages.conversationId, conversationIds),
+      eq(messages.direction, 'inbound'),
+      eq(messages.logged, false),
+      sql`${messages.createdAt} > coalesce((
+        select max(case
+          when answer.sent_by->>'type' = 'assistant' then target.created_at
+          else answer.created_at
+        end)
+        from messages answer
+        left join messages target
+          on target.id::text = answer.meta->>'reply_to_message_id'
+          and target.account_id = answer.account_id
+        where answer.account_id = ${messages.accountId}
+          and answer.conversation_id = ${messages.conversationId}
+          and answer.direction = 'outbound'
+          and answer.status <> 'failed'
+          and answer.logged = false
+          and (
+            (answer.sent_by->>'type' = 'assistant' and target.id is not null)
+            or answer.sent_by->>'type' in ('api_key', 'operator')
+          )
+      ), '-infinity'::timestamptz)`,
+    ))
+    .orderBy(asc(messages.createdAt), asc(messages.id))
+    .limit(1);
+  const oldestUnansweredInboundAt = oldestUnanswered?.createdAt ?? null;
   if (!newestInbound) {
     return {
       newestInbound: null,
@@ -191,6 +249,7 @@ async function readReplyDedupe(
       newestMessageId,
       assistantAnswerId: null,
       newestAssistantOutboundId,
+      oldestUnansweredInboundAt,
     };
   }
   // A reply that points at the inbound, or a person answering after it.
@@ -215,7 +274,14 @@ async function readReplyDedupe(
   const assistantAnswerId = answer !== undefined && asRecord(answer.sentBy).type === 'assistant'
     ? answer.id
     : null;
-  return { newestInbound, answered: answer !== undefined, newestMessageId, assistantAnswerId, newestAssistantOutboundId };
+  return {
+    newestInbound,
+    answered: answer !== undefined,
+    newestMessageId,
+    assistantAnswerId,
+    newestAssistantOutboundId,
+    oldestUnansweredInboundAt,
+  };
 }
 
 /** Newest stored message of this lead carrying a media link with `url`; any direction or logged. */
@@ -412,6 +478,7 @@ export type AssistantTurn = {
   newestMessageId: string | null;
   assistantAnswerId: string | null;
   newestAssistantOutboundId: string | null;
+  oldestUnansweredInboundAt: Date | null;
 };
 
 export async function loadAssistantTurn(
@@ -426,6 +493,193 @@ export async function loadAssistantTurn(
     const dedupe = await readReplyDedupe(tx, accountId, leadId);
     return { context, ...dedupe };
   }, { isolationLevel: 'repeatable read' });
+}
+
+export type ReplyWatch = {
+  newestInbound: { id: string; createdAt: Date; channel: string } | null;
+  typingUntil: Date | null;
+  lead: { assistantState: string; stage: string; assistantRunId: string | null };
+  /** True when a human or another run already answered the watched inbound. */
+  answered: boolean;
+  /** True when any session of the lead carries a pending opt-out request. */
+  optOutPending: boolean;
+};
+
+/** Whether a human or another run already answered `inboundId`. */
+async function inboundAnswered(
+  tx: Tx,
+  accountId: string,
+  leadId: string,
+  inboundId: string,
+): Promise<boolean> {
+  const conversationIds = tx
+    .select({ id: conversations.id })
+    .from(conversations)
+    .where(and(
+      eq(conversations.accountId, accountId),
+      eq(conversations.leadId, leadId),
+    ));
+  const [target] = await tx
+    .select({ createdAt: messages.createdAt })
+    .from(messages)
+    .where(and(
+      eq(messages.accountId, accountId),
+      inArray(messages.conversationId, conversationIds),
+      eq(messages.id, inboundId),
+      eq(messages.direction, 'inbound'),
+    ))
+    .limit(1);
+  if (!target) return false;
+  const [answer] = await tx
+    .select({ id: messages.id })
+    .from(messages)
+    .where(and(
+      eq(messages.accountId, accountId),
+      inArray(messages.conversationId, conversationIds),
+      eq(messages.direction, 'outbound'),
+      ne(messages.status, 'failed'),
+      eq(messages.logged, false),
+      or(
+        sql`${messages.meta}->>'reply_to_message_id' = ${inboundId}`,
+        and(
+          sql`${messages.sentBy}->>'type' in ('api_key', 'operator')`,
+          gt(messages.createdAt, target.createdAt),
+        ),
+      ),
+    ))
+    .limit(1);
+  return answer !== undefined;
+}
+
+/** The small read a holding run polls: newest inbound, typing signal, lead state and lease. */
+export async function loadReplyWatch(
+  db: Db,
+  accountId: string,
+  leadId: string,
+  inboundId?: string,
+): Promise<ReplyWatch> {
+  return withAccount(db, accountId, async (tx) => {
+    const conversationIds = tx
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(and(
+        eq(conversations.accountId, accountId),
+        eq(conversations.leadId, leadId),
+      ));
+    const [newestInbound] = await tx
+      .select({ id: messages.id, createdAt: messages.createdAt, channel: messages.channel })
+      .from(messages)
+      .where(and(
+        eq(messages.accountId, accountId),
+        inArray(messages.conversationId, conversationIds),
+        eq(messages.direction, 'inbound'),
+        eq(messages.logged, false),
+      ))
+      .orderBy(desc(messages.createdAt), desc(messages.id))
+      .limit(1);
+    const [lead] = await tx
+      .select({
+        assistantState: leads.assistantState,
+        stage: leads.stage,
+        assistantRunId: leads.assistantRunId,
+      })
+      .from(leads)
+      .where(and(eq(leads.id, leadId), eq(leads.accountId, accountId)))
+      .limit(1);
+    const [session] = await tx
+      .select({
+        typingUntil: conversations.typingUntil,
+        optOutRequestedAt: conversations.optOutRequestedAt,
+      })
+      .from(conversations)
+      .where(and(
+        eq(conversations.accountId, accountId),
+        eq(conversations.leadId, leadId),
+      ))
+      .limit(1);
+    const watchedInboundId = inboundId ?? newestInbound?.id;
+    return {
+      newestInbound: newestInbound ?? null,
+      typingUntil: session?.typingUntil ?? null,
+      lead: {
+        assistantState: lead?.assistantState ?? 'missing',
+        stage: lead?.stage ?? 'trash',
+        assistantRunId: lead?.assistantRunId ?? null,
+      },
+      answered: watchedInboundId === undefined
+        ? false
+        : await inboundAnswered(tx, accountId, leadId, watchedInboundId),
+      optOutPending: session?.optOutRequestedAt !== null && session?.optOutRequestedAt !== undefined,
+    };
+  });
+}
+
+/** Plain read of the takeover facts used right before a tool's command call. */
+export async function loadLeadRunState(
+  db: Db,
+  accountId: string,
+  leadId: string,
+): Promise<{ assistantState: string; stage: string; assistantRunId: string | null } | null> {
+  return withAccount(db, accountId, async (tx) => {
+    const [lead] = await tx
+      .select({
+        assistantState: leads.assistantState,
+        stage: leads.stage,
+        assistantRunId: leads.assistantRunId,
+      })
+      .from(leads)
+      .where(and(eq(leads.id, leadId), eq(leads.accountId, accountId)))
+      .limit(1);
+    return lead ?? null;
+  });
+}
+
+/** In-transaction anchor check for `message.reply`: the reply and follow-up checks share it. */
+export async function loadReplyAnchor(
+  tx: Tx,
+  accountId: string,
+  leadId: string,
+  options: { inboundId?: string } = {},
+): Promise<{
+  newestInboundId: string | null;
+  newestMessageId: string | null;
+  answeredInbound: boolean;
+}> {
+  const conversationIds = tx
+    .select({ id: conversations.id })
+    .from(conversations)
+    .where(and(
+      eq(conversations.accountId, accountId),
+      eq(conversations.leadId, leadId),
+    ));
+  const [newestMessage] = await tx
+    .select({ id: messages.id })
+    .from(messages)
+    .where(and(
+      eq(messages.accountId, accountId),
+      inArray(messages.conversationId, conversationIds),
+      eq(messages.logged, false),
+    ))
+    .orderBy(desc(messages.createdAt), desc(messages.id))
+    .limit(1);
+  const [newestInbound] = await tx
+    .select({ id: messages.id })
+    .from(messages)
+    .where(and(
+      eq(messages.accountId, accountId),
+      inArray(messages.conversationId, conversationIds),
+      eq(messages.direction, 'inbound'),
+      eq(messages.logged, false),
+    ))
+    .orderBy(desc(messages.createdAt), desc(messages.id))
+    .limit(1);
+  return {
+    newestInboundId: newestInbound?.id ?? null,
+    newestMessageId: newestMessage?.id ?? null,
+    answeredInbound: options.inboundId === undefined
+      ? false
+      : await inboundAnswered(tx, accountId, leadId, options.inboundId),
+  };
 }
 
 async function readContext(

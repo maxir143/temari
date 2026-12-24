@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { LeadRefPolicy } from '../commands/account.ts';
-import { Country, Email, FirstContact, Metadata, Scope } from '../common.ts';
+import { Country, Email, FirstContact, HumanReply, Metadata, Scope } from '../common.ts';
 
 export const accountMe = {
   name: 'account.me',
@@ -14,6 +14,7 @@ export const accountMe = {
       country: Country,
       timezone: z.string(),
       first_contact: FirstContact,
+      human_reply: HumanReply,
       lead_ref_policy: LeadRefPolicy,
       visit_capacity: z.int(),
       ref_source: z.string().nullable(),

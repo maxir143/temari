@@ -166,6 +166,7 @@ describe('query pipeline and lead queries', () => {
         country: 'MX',
         timezone: 'America/Mexico_City',
         first_contact: 'off',
+        human_reply: 'stop_assistant',
         lead_ref_policy: 'first',
         visit_capacity: 1,
         ref_source: null,

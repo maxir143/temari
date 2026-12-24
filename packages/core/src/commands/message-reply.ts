@@ -5,14 +5,64 @@ import {
   type MessageService,
 } from '@temari/contracts';
 import { and, desc, eq } from 'drizzle-orm';
-import { loadOrCreateSession } from '../conversations/conversation.ts';
+import { latestOptOutRequestedAt, loadOrCreateSession } from '../conversations/conversation.ts';
 import { readChannelRoute } from '../conversations/route.ts';
 import { closedWindowEvent, lockSendGate, queueOutbound } from '../conversations/send.ts';
-import { messages } from '../db/schema.ts';
+import { leads, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
-import type { Handler } from '../pipeline.ts';
+import type { CommandContext, Handler, Tx } from '../pipeline.ts';
+import { loadReplyAnchor } from '../assistant/context.ts';
+import { applyHumanSendPolicy } from './human-send-policy.ts';
 
 const ACTOR_TYPES = ['api_key', 'operator', 'assistant'];
+
+/** Shared lease and active-lead anchor check, run under the lead row lock. */
+export function checkLeadAnchor(
+  lead: { assistantRunId: string | null; stage: string; assistantState: string },
+  anchor: NonNullable<CommandContext['anchor']>,
+): void {
+  if (anchor.runId !== undefined && lead.assistantRunId !== anchor.runId) {
+    throw new CommandError('conflict', 'lease_lost');
+  }
+  if (
+    lead.stage === 'trash'
+    || lead.stage === 'discarded'
+    || lead.assistantState === 'opted_out'
+    || (anchor.requireActive === true && lead.assistantState !== 'active')
+  ) {
+    throw new CommandError('conflict', 'lead_not_active');
+  }
+}
+
+/** Full reply-anchor check, run once under the lead lock before the first write. */
+export async function checkReplyAnchor(
+  tx: Tx,
+  accountId: string,
+  lead: { id: string; assistantRunId: string | null; stage: string; assistantState: string },
+  anchor: NonNullable<CommandContext['anchor']>,
+): Promise<void> {
+  checkLeadAnchor(lead, anchor);
+  if (await latestOptOutRequestedAt(tx, { accountId, leadId: lead.id })) {
+    throw new CommandError('conflict', 'opt_out_pending');
+  }
+  const replyAnchor = await loadReplyAnchor(tx, accountId, lead.id, {
+    ...(anchor.unansweredInboundId === undefined
+      ? {}
+      : { inboundId: anchor.unansweredInboundId }),
+  });
+  if (anchor.inboundId !== undefined && replyAnchor.newestInboundId !== anchor.inboundId) {
+    throw new CommandError('conflict', 'reply_anchor_changed');
+  }
+  if (
+    anchor.newestMessageId !== undefined
+    && replyAnchor.newestMessageId !== anchor.newestMessageId
+  ) {
+    throw new CommandError('conflict', 'message_anchor_changed');
+  }
+  if (anchor.unansweredInboundId !== undefined && replyAnchor.answeredInbound) {
+    throw new CommandError('conflict', 'reply_answered');
+  }
+}
 
 export const messageReplyHandler: Handler = async (tx, input, ctx) => {
   const parsed = messageReply.input.parse(input);
@@ -26,6 +76,28 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
     ? (automation?.category ?? 'reply')
     : null;
   const activityId = automation?.activityId ?? null;
+
+  // The anchor recheck runs under the same lead lock as the store and before the
+  // send gate, so its stable reasons replace gate errors that would retry for nothing.
+  const [lockedLead] = await tx
+    .select({
+      id: leads.id,
+      stage: leads.stage,
+      assistantState: leads.assistantState,
+      assistantRunId: leads.assistantRunId,
+    })
+    .from(leads)
+    .where(and(eq(leads.id, parsed.lead_id), eq(leads.accountId, accountId)))
+    .limit(1)
+    .for('update');
+  if (!lockedLead) throw new CommandError('invalid_input', 'lead not found');
+
+  // Internal guard, in the same transaction and under the lead lock as the store:
+  // an inbound that commits before this send changes the anchor, one after waits
+  // on the lead lock and sees the stored reply as answered.
+  if (ctx.anchor !== undefined) {
+    await checkReplyAnchor(tx, accountId, lockedLead, ctx.anchor);
+  }
 
   const { lead, automated } = await lockSendGate(tx, {
     accountId,
@@ -93,10 +165,20 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
     };
   }
 
+  // A human send to an active lead stops the assistant or is refused first; every
+  // validation above already passed, so a refused send never stops anything.
+  const handoffEvents = await applyHumanSendPolicy(tx, {
+    accountId,
+    leadId: lead.id,
+    assistantState: lockedLead.assistantState,
+    actorType: ctx.actor.type,
+    session,
+  });
+
   // The route is captured here, in the same transaction as the queued write: a later
   // inbound on another pair must not change where this reply goes.
   const storedRoute = readChannelRoute(session.meta, channel, service);
-  return queueOutbound(tx, {
+  const sent = await queueOutbound(tx, {
     accountId,
     leadId: lead.id,
     conversationId: session.id,
@@ -113,4 +195,8 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
     category,
     activityId,
   });
+  return {
+    output: sent.output,
+    events: [...sent.events, ...handoffEvents],
+  };
 };

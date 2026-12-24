@@ -8,6 +8,17 @@ import { createAssistantSubscribers } from './triggers.ts';
 
 const FIXED_NOW = new Date('2026-12-17T16:00:00.000Z');
 
+function testClock(start: Date = new Date()) {
+  let current = start.getTime();
+  return {
+    now: () => new Date(current),
+    sleep: async (ms: number, signal?: AbortSignal) => {
+      if (signal?.aborted) return;
+      current += ms;
+    },
+  };
+}
+
 function model() {
   return new MockLanguageModelV4({
     modelId: 'mock-model',
@@ -105,8 +116,9 @@ describe('assistant triggers after lead.merge', () => {
       merged_lead_id: merged.lead_id,
     }, account.ctx);
 
+    const clock = testClock();
     const answer = createAssistantSubscribers({
-      db, model: model(), modelId: 'mock-model', now: () => FIXED_NOW,
+      db, model: model(), modelId: 'mock-model', now: clock.now, sleep: clock.sleep,
     })['temari.message.received.v1']?.at(-1);
 
     await answer?.(receivedEnvelope);

@@ -16,6 +16,7 @@ export type CommandAccess = Scope | 'system' | 'internal' | 'operator';
 export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'account.create': 'operator',
   'account.first_contact_set': 'connections:write',
+  'account.human_reply_set': 'connections:write',
   'account.lead_ref_policy_set': 'connections:write',
   'account.visit_capacity_set': 'connections:write',
   'secret.set': 'connections:write',
@@ -43,6 +44,7 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'appointment.outcome': 'leads:write',
   'appointment.update': 'leads:write',
   'lead.ingest': 'leads:write',
+  'lead.contact_save': 'leads:write',
   'csv_mapping.save': 'leads:write',
   'csv_mapping.delete': 'leads:write',
   'csv_file.upload': 'leads:write',
@@ -69,6 +71,7 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   // Host receipts by leads:write on any outbound message.
   'message.delivery': 'leads:write',
   'message.media_describe': 'leads:write',
+  'message.typing': 'leads:write',
   'conversation.ensure': 'internal',
   'conversation.remember': 'leads:write',
   'conversation.tag': 'leads:write',

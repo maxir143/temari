@@ -151,7 +151,7 @@ export function SecretsTab() {
       : draft.model_id.trim() !== '';
 
     return (
-      <li key={slot.slot} id={`modelo-${slot.slot}`} tabIndex={-1} className="grid grid-cols-[12rem_14rem_minmax(0,1fr)_12.5rem] items-center gap-x-2 gap-y-1 border-b border-hairline py-3">
+      <li key={slot.slot} id={`modelo-${slot.slot}`} tabIndex={-1} className="grid grid-cols-1 items-center gap-x-2 gap-y-1 border-b border-hairline py-3 lg:grid-cols-[12rem_14rem_minmax(0,1fr)_12.5rem]">
         <div className="min-w-0">
           <p className="text-sm font-semibold">{meta.title}</p>
           {withHint && <p className="text-xs text-muted-foreground">{meta.hint}</p>}
@@ -236,7 +236,7 @@ export function SecretsTab() {
         </div>
 
         <form
-          className="grid grid-cols-[12rem_minmax(0,1fr)_12.5rem] items-end gap-x-2 gap-y-3 border-b border-hairline pb-4"
+          className="grid grid-cols-1 items-end gap-x-2 gap-y-3 border-b border-hairline pb-4 lg:grid-cols-[12rem_minmax(0,1fr)_12.5rem]"
           onSubmit={addSecret}
         >
           <div className="grid gap-1.5">
@@ -297,9 +297,9 @@ export function SecretsTab() {
               onChange={(event) => setBaseUrl(event.target.value)}
             />
           </div>
-          <span />
+          <span className="hidden lg:block" />
           {showLabelError && (
-            <p id="clave-nombre-ayuda" className="col-span-3 text-xs text-destructive">
+            <p id="clave-nombre-ayuda" className="col-span-1 text-xs text-destructive lg:col-span-3">
               El nombre admite letras, números, punto, guion y guion bajo, sin espacios.
             </p>
           )}

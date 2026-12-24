@@ -1,5 +1,5 @@
 import {
-  accountCreate, accountFirstContactSet, accountLeadRefPolicySet, accountVisitCapacitySet,
+  accountCreate, accountFirstContactSet, accountHumanReplySet, accountLeadRefPolicySet, accountVisitCapacitySet,
 } from './commands/account.ts';
 import {
   appointmentBook, appointmentCancel, appointmentOutcome, appointmentUpdate, availabilitySet, callLog,
@@ -32,7 +32,7 @@ import {
   conversationAssistantRepin,
 } from './commands/assistant-config.ts';
 import { laneResume } from './commands/lane.ts';
-import { messageDelivery, messageLog, messageMediaDescribe, messageReceive, messageReply, messageSendEmail } from './commands/message.ts';
+import { messageDelivery, messageLog, messageMediaDescribe, messageReceive, messageReply, messageSendEmail, messageTyping } from './commands/message.ts';
 import {
   conversationEnsure, conversationListenSet, conversationRemember, conversationTag, conversationUntag,
 } from './commands/conversation.ts';
@@ -40,7 +40,7 @@ import { apikeyIssue, apikeyRevoke } from './commands/apikey.ts';
 import { connectionCreate, connectionDisable } from './commands/connection.ts';
 import { inboundLoad, inboundReplay, inboundTransform } from './commands/inbound.ts';
 import { leadOptIn, leadOptOut, leadOptOutResolve } from './commands/lead-opt-out.ts';
-import { leadDiscard, leadIngest, leadMerge, leadReopen, leadTrash } from './commands/lead.ts';
+import { leadContactSave, leadDiscard, leadIngest, leadMerge, leadReopen, leadTrash } from './commands/lead.ts';
 import { webhookCreate, webhookDelete, webhookFanout } from './commands/webhook.ts';
 import { mcpServerList } from './queries/mcp-server.ts';
 import { metadataGet } from './queries/metadata.ts';
@@ -79,6 +79,7 @@ import { inboundBlockedV1, inboundReceivedV1, inboundTransformedV1 } from './eve
 import { csvFileLoadV1 } from './events/csv.ts';
 import {
   leadAssistantResumedV1,
+  leadContactSavedV1,
   leadHandedOffV1,
   leadIngestedV1,
   leadMergedV1,
@@ -104,6 +105,7 @@ import {
 export const commands = {
   [accountCreate.name]: accountCreate,
   [accountFirstContactSet.name]: accountFirstContactSet,
+  [accountHumanReplySet.name]: accountHumanReplySet,
   [accountLeadRefPolicySet.name]: accountLeadRefPolicySet,
   [accountVisitCapacitySet.name]: accountVisitCapacitySet,
   [secretSet.name]: secretSet,
@@ -132,6 +134,7 @@ export const commands = {
   [apikeyIssue.name]: apikeyIssue,
   [apikeyRevoke.name]: apikeyRevoke,
   [leadIngest.name]: leadIngest,
+  [leadContactSave.name]: leadContactSave,
   [csvMappingSave.name]: csvMappingSave,
   [csvMappingDelete.name]: csvMappingDelete,
   [csvFileUpload.name]: csvFileUpload,
@@ -156,6 +159,7 @@ export const commands = {
   [messageReply.name]: messageReply,
   [messageSendEmail.name]: messageSendEmail,
   [messageDelivery.name]: messageDelivery,
+  [messageTyping.name]: messageTyping,
   [conversationEnsure.name]: conversationEnsure,
   [conversationRemember.name]: conversationRemember,
   [conversationTag.name]: conversationTag,
@@ -228,6 +232,7 @@ export const events = {
   [assistantDueV1.type]: assistantDueV1,
   [leadIngestedV1.type]: leadIngestedV1,
   [leadReinquiredV1.type]: leadReinquiredV1,
+  [leadContactSavedV1.type]: leadContactSavedV1,
   [leadOptOutRequestedV1.type]: leadOptOutRequestedV1,
   [leadOptedOutV1.type]: leadOptedOutV1,
   [leadOptedInV1.type]: leadOptedInV1,

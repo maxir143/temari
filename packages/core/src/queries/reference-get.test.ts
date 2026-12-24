@@ -1,5 +1,5 @@
 import {
-  CANONICAL_PROPERTY_KINDS, CSV_TARGET_FIELDS, DEFAULT_ASSISTANT_KNOBS,
+  CANONICAL_PROPERTY_KINDS, CSV_TARGET_FIELDS, DEFAULT_ASSISTANT_KNOBS, FirstContact, HumanReply,
   FOLLOW_UP_PRESETS, LIMITS, OFFERS_MODES, PACE_PRESETS, QUIET_HOURS, SCHEDULING_PRESETS,
   SPEC_CATALOG, TRANSFORM_OP_META, referenceGet,
 } from '@temari/contracts';
@@ -15,6 +15,7 @@ describe('reference.get', () => {
       limits: unknown;
       property: { kinds: unknown; spec_catalog: unknown };
       csv: { target_fields: unknown; transform_ops: unknown };
+      enums: { first_contact: unknown; human_reply: unknown };
       assistant: {
         defaults: unknown;
         pace_presets: unknown;
@@ -35,6 +36,8 @@ describe('reference.get', () => {
     expect(result.csv.transform_ops).toEqual(
       Object.entries(TRANSFORM_OP_META).map(([op, meta]) => ({ op, ...meta })),
     );
+    expect(result.enums.first_contact).toEqual(FirstContact.options);
+    expect(result.enums.human_reply).toEqual(HumanReply.options);
     expect(result.assistant.defaults).toEqual(DEFAULT_ASSISTANT_KNOBS);
     expect(result.assistant.pace_presets).toEqual(PACE_PRESETS);
     expect(result.assistant.follow_up_presets).toEqual(FOLLOW_UP_PRESETS);

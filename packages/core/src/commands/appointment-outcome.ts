@@ -94,23 +94,23 @@ export const appointmentOutcomeHandler: Handler = async (tx, input, ctx) => {
     },
   }];
 
-  // Same effect as lead.assistant_resume, only for handoff and only on no_show.
-  if (parsed.outcome === 'no_show') {
-    if (lead.assistantState === 'handoff') {
-      await tx.update(leads)
-        .set({ assistantState: 'active', updatedAt: now })
-        .where(eq(leads.id, lead.id));
-      events.push({
-        type: 'temari.lead.assistant_resumed.v1',
-        accountId,
-        subject: `lead/${lead.id}`,
-        data: {
-          lead_id: lead.id,
-          ref_source: lead.refSource,
-          ref_id: lead.refId,
-        },
-      });
-    }
+  // A no_show reopens a handoff lead for the rebook run; the event still mirrors
+  // the state change, and the worker's resume trigger ignores its cause.
+  if (parsed.outcome === 'no_show' && lead.assistantState === 'handoff') {
+    await tx.update(leads)
+      .set({ assistantState: 'active', updatedAt: now })
+      .where(eq(leads.id, lead.id));
+    events.push({
+      type: 'temari.lead.assistant_resumed.v1',
+      accountId,
+      subject: `lead/${lead.id}`,
+      data: {
+        lead_id: lead.id,
+        ref_source: lead.refSource,
+        ref_id: lead.refId,
+        cause: 'no_show',
+      },
+    });
   }
 
   return {
