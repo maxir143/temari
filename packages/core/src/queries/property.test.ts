@@ -715,6 +715,352 @@ describe('property.search locations', () => {
     }]);
     expect(result.items).toEqual([]);
   });
+
+  it('Polanco finds homes in every Polanco section and lists all three labels', async () => {
+    const place = { state: 'Ciudad de México', city: 'Ciudad de México' };
+    await active('polanco-v', { ...place, neighborhood: 'Polanco V Sección' });
+    await active('polanco-iv', { ...place, neighborhood: 'Polanco IV Sección' });
+    await active('polanco-reforma', { ...place, neighborhood: 'Polanco Reforma' });
+    const names = [
+      'Polanco IV Sección, Ciudad de México',
+      'Polanco Reforma, Ciudad de México',
+      'Polanco V Sección, Ciudad de México',
+    ];
+
+    for (const text of ['Polanco', 'todo Polanco']) {
+      const result = await executeQuery(db, 'property.search',
+        { locations: [text] }, context(accountA)) as SearchOut;
+      expect(result.locations).toEqual([{
+        text, matched: 'neighborhood', names, suggestions: [],
+      }]);
+      expect(result.items.map((item) => item.name).sort())
+        .toEqual(['polanco-iv', 'polanco-reforma', 'polanco-v']);
+    }
+  });
+
+  it('Polanco also covers a home stored as plain Polanco and the other sections of its city', async () => {
+    const place = { state: 'Ciudad de México', city: 'Ciudad de México' };
+    await active('polanco-plain', { ...place, neighborhood: 'Polanco' });
+    await active('polanco-v', { ...place, neighborhood: 'Polanco V Sección' });
+    await active('polanco-iv', { ...place, neighborhood: 'Polanco IV Sección' });
+    await active('polanco-reforma', { ...place, neighborhood: 'Polanco Reforma' });
+    const names = [
+      'Polanco IV Sección, Ciudad de México',
+      'Polanco Reforma, Ciudad de México',
+      'Polanco V Sección, Ciudad de México',
+      'Polanco, Ciudad de México',
+    ];
+
+    for (const text of ['Polanco', 'todo Polanco']) {
+      const result = await executeQuery(db, 'property.search',
+        { locations: [text] }, context(accountA)) as SearchOut;
+      expect(result.locations).toEqual([{
+        text, matched: 'neighborhood', names, suggestions: [],
+      }]);
+      expect(result.items.map((item) => item.name).sort())
+        .toEqual(['polanco-iv', 'polanco-plain', 'polanco-reforma', 'polanco-v']);
+    }
+  });
+
+  it('Polanco V texts find only section V', async () => {
+    const place = { state: 'Ciudad de México', city: 'Ciudad de México' };
+    await active('polanco-v', { ...place, neighborhood: 'Polanco V Sección' });
+    await active('polanco-iv', { ...place, neighborhood: 'Polanco IV Sección' });
+    await active('polanco-reforma', { ...place, neighborhood: 'Polanco Reforma' });
+
+    for (const text of ['Polanco V', 'polanco sección 5', 'quinta sección de Polanco']) {
+      const result = await executeQuery(db, 'property.search',
+        { locations: [text] }, context(accountA)) as SearchOut;
+      expect(result.locations).toEqual([{
+        text, matched: 'neighborhood',
+        names: ['Polanco V Sección, Ciudad de México'], suggestions: [],
+      }]);
+      expect(result.items.map((item) => item.name)).toEqual(['polanco-v']);
+    }
+  });
+
+  it('Polanco V texts with a zone Polanco still find only section V', async () => {
+    const place = { state: 'Ciudad de México', city: 'Ciudad de México' };
+    await active('polanco-v', { ...place, neighborhood: 'Polanco V Sección' });
+    await active('polanco-iv', { ...place, neighborhood: 'Polanco IV Sección' });
+    await active('polanco-reforma', { ...place, neighborhood: 'Polanco Reforma' });
+    await executeCommand(db, 'zone.upsert', {
+      name: 'Polanco', members: [{ state: 'Ciudad de México', city: 'Ciudad de México' }],
+    }, context(accountA));
+
+    for (const text of ['Polanco V', 'polanco sección 5', 'quinta sección de Polanco']) {
+      const result = await executeQuery(db, 'property.search',
+        { locations: [text] }, context(accountA)) as SearchOut;
+      expect(result.locations).toEqual([{
+        text, matched: 'neighborhood',
+        names: ['Polanco V Sección, Ciudad de México'], suggestions: [],
+      }]);
+      expect(result.items.map((item) => item.name)).toEqual(['polanco-v']);
+    }
+  });
+
+  it('Polanco V when only section IV exists returns none and suggests IV', async () => {
+    await active('polanco-iv', {
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Polanco IV Sección',
+    });
+    const result = await executeQuery(db, 'property.search',
+      { locations: ['Polanco V'] }, context(accountA)) as SearchOut;
+    expect(result.locations?.[0]).toMatchObject({ text: 'Polanco V', matched: 'none', names: [] });
+    expect(result.locations?.[0]?.suggestions)
+      .toContain('Polanco IV Sección, Ciudad de México');
+    expect(result.items).toEqual([]);
+  });
+
+  it('Polanco V with a zone Polanco returns none and still suggests IV', async () => {
+    await active('polanco-iv', {
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Polanco IV Sección',
+    });
+    await executeCommand(db, 'zone.upsert', {
+      name: 'Polanco', members: [{ state: 'Ciudad de México', city: 'Ciudad de México' }],
+    }, context(accountA));
+    const result = await executeQuery(db, 'property.search',
+      { locations: ['Polanco V'] }, context(accountA)) as SearchOut;
+    expect(result.locations?.[0]).toMatchObject({ text: 'Polanco V', matched: 'none', names: [] });
+    expect(result.locations?.[0]?.suggestions)
+      .toContain('Polanco IV Sección, Ciudad de México');
+    expect(result.items).toEqual([]);
+  });
+
+  it('CDMX and D.F. find homes stored with city Ciudad de México or only state Ciudad de México', async () => {
+    await active('miguel-hidalgo-home', {
+      state: 'Ciudad de México', city: 'Miguel Hidalgo', neighborhood: 'Polanco',
+    });
+    await active('ciudad-cdmx-home', {
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Roma Norte',
+    });
+
+    for (const text of ['CDMX', 'D.F.']) {
+      const result = await executeQuery(db, 'property.search',
+        { locations: [text] }, context(accountA)) as SearchOut;
+      expect(result.locations).toEqual([{
+        text, matched: 'state', names: ['Ciudad de México'], suggestions: [],
+      }]);
+      expect(result.items.map((item) => item.name).sort())
+        .toEqual(['ciudad-cdmx-home', 'miguel-hidalgo-home']);
+    }
+  });
+
+  it('resolves a place name followed by its city or state, and a parent before it', async () => {
+    await active('recoletos-home', {
+      state: 'Comunidad de Madrid', city: 'Madrid', neighborhood: 'Recoletos',
+    });
+    await active('polanco-cdmx-home', {
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Polanco',
+    });
+    await active('madrid-centro-home', {
+      state: 'Comunidad de Madrid', city: 'Madrid', neighborhood: 'Centro',
+    });
+    await active('queretaro-centro-home', {
+      state: 'Querétaro', city: 'Querétaro', neighborhood: 'Centro',
+    });
+
+    const recoletos = await executeQuery(db, 'property.search',
+      { locations: ['Recoletos Madrid'] }, context(accountA)) as SearchOut;
+    expect(recoletos.locations?.[0]).toEqual({
+      text: 'Recoletos Madrid', matched: 'neighborhood',
+      names: ['Recoletos, Madrid'], suggestions: [],
+    });
+    expect(recoletos.items.map((item) => item.name)).toEqual(['recoletos-home']);
+
+    const polanco = await executeQuery(db, 'property.search',
+      { locations: ['Polanco CDMX'] }, context(accountA)) as SearchOut;
+    expect(polanco.locations?.[0]).toEqual({
+      text: 'Polanco CDMX', matched: 'neighborhood',
+      names: ['Polanco, Ciudad de México'], suggestions: [],
+    });
+    expect(polanco.items.map((item) => item.name)).toEqual(['polanco-cdmx-home']);
+
+    const madridCentro = await executeQuery(db, 'property.search',
+      { locations: ['Madrid Centro'] }, context(accountA)) as SearchOut;
+    expect(madridCentro.locations?.[0]).toEqual({
+      text: 'Madrid Centro', matched: 'neighborhood',
+      names: ['Centro, Madrid'], suggestions: [],
+    });
+    expect(madridCentro.items.map((item) => item.name)).toEqual(['madrid-centro-home']);
+  });
+
+  it('Polanco CDMX expands to the same-city Polanco sections, while Polanco V CDMX stays on V', async () => {
+    await active('polanco-plain', {
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Polanco',
+    });
+    await active('polanco-v', {
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Polanco V Sección',
+    });
+
+    const all = await executeQuery(db, 'property.search',
+      { locations: ['Polanco CDMX'] }, context(accountA)) as SearchOut;
+    expect(all.locations?.[0]).toEqual({
+      text: 'Polanco CDMX', matched: 'neighborhood',
+      names: ['Polanco V Sección, Ciudad de México', 'Polanco, Ciudad de México'],
+      suggestions: [],
+    });
+    expect(all.items.map((item) => item.name).sort()).toEqual(['polanco-plain', 'polanco-v']);
+
+    const section = await executeQuery(db, 'property.search',
+      { locations: ['Polanco V CDMX'] }, context(accountA)) as SearchOut;
+    expect(section.locations?.[0]).toEqual({
+      text: 'Polanco V CDMX', matched: 'neighborhood',
+      names: ['Polanco V Sección, Ciudad de México'], suggestions: [],
+    });
+    expect(section.items.map((item) => item.name)).toEqual(['polanco-v']);
+  });
+
+  it('does not resolve Centro Guadalajara when Centro only exists in Querétaro', async () => {
+    await active('queretaro-centro-home', {
+      state: 'Querétaro', city: 'Querétaro', neighborhood: 'Centro',
+    });
+    const result = await executeQuery(db, 'property.search',
+      { locations: ['Centro Guadalajara'] }, context(accountA)) as SearchOut;
+    expect(result.locations?.[0]).toMatchObject({ matched: 'none', names: [] });
+    expect(result.items).toEqual([]);
+  });
+
+  it('suggests but does not match a place word found inside a wider state or city name', async () => {
+    await active('nuevo-leon-home', {
+      state: 'Nuevo León', city: 'Monterrey', neighborhood: 'Centro',
+    });
+    await active('miguel-hidalgo-home', {
+      state: 'Ciudad de México', city: 'Miguel Hidalgo', neighborhood: 'Lomas',
+    });
+
+    const leon = await executeQuery(db, 'property.search',
+      { locations: ['León'] }, context(accountA)) as SearchOut;
+    expect(leon.locations?.[0]).toMatchObject({ matched: 'none', names: [] });
+    expect(leon.locations?.[0]?.suggestions).toContain('Nuevo León');
+    expect(leon.items).toEqual([]);
+
+    const hidalgo = await executeQuery(db, 'property.search',
+      { locations: ['Hidalgo'] }, context(accountA)) as SearchOut;
+    expect(hidalgo.locations?.[0]).toMatchObject({ matched: 'none', names: [] });
+    expect(hidalgo.locations?.[0]?.suggestions)
+      .toContain('Miguel Hidalgo, Ciudad de México');
+    expect(hidalgo.items).toEqual([]);
+  });
+
+  it('Madrid Río does not match Río Rosas in Madrid', async () => {
+    await active('rio-rosas-home', {
+      state: 'Comunidad de Madrid', city: 'Madrid', neighborhood: 'Río Rosas',
+    });
+    const result = await executeQuery(db, 'property.search',
+      { locations: ['Madrid Río'] }, context(accountA)) as SearchOut;
+    expect(result.locations?.[0]).toMatchObject({ matched: 'none', names: [] });
+    expect(result.items).toEqual([]);
+  });
+
+  it('colonia Del Valle does not match Valle de Bravo', async () => {
+    await active('valle-de-bravo-home', {
+      state: 'Estado de México', city: 'Valle de Bravo', neighborhood: 'Valle de Bravo',
+    });
+    const result = await executeQuery(db, 'property.search',
+      { locations: ['colonia Del Valle'] }, context(accountA)) as SearchOut;
+    expect(result.locations?.[0]).toMatchObject({ matched: 'none', names: [] });
+    expect(result.items).toEqual([]);
+  });
+
+  it('toda la CDMX finds homes stored with city Ciudad de México or only state Ciudad de México', async () => {
+    await active('miguel-hidalgo-home', {
+      state: 'Ciudad de México', city: 'Miguel Hidalgo', neighborhood: 'Polanco',
+    });
+    await active('ciudad-cdmx-home', {
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Roma Norte',
+    });
+
+    const result = await executeQuery(db, 'property.search',
+      { locations: ['toda la CDMX'] }, context(accountA)) as SearchOut;
+    expect(result.locations).toEqual([{
+      text: 'toda la CDMX', matched: 'state', names: ['Ciudad de México'], suggestions: [],
+    }]);
+    expect(result.items.map((item) => item.name).sort())
+      .toEqual(['ciudad-cdmx-home', 'miguel-hidalgo-home']);
+  });
+
+  it('la Roma finds Roma Norte', async () => {
+    await active('roma-norte-home', {
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Roma Norte',
+    });
+
+    const result = await executeQuery(db, 'property.search',
+      { locations: ['la Roma'] }, context(accountA)) as SearchOut;
+    expect(result.locations?.[0]).toEqual({
+      text: 'la Roma', matched: 'neighborhood',
+      names: ['Roma Norte, Ciudad de México'], suggestions: [],
+    });
+    expect(result.items.map((item) => item.name)).toEqual(['roma-norte-home']);
+  });
+
+  it('zona de Polanco resolves to Polanco', async () => {
+    await active('polanco-home', {
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Polanco',
+    });
+
+    const result = await executeQuery(db, 'property.search',
+      { locations: ['zona de Polanco'] }, context(accountA)) as SearchOut;
+    expect(result.locations?.[0]).toEqual({
+      text: 'zona de Polanco', matched: 'neighborhood',
+      names: ['Polanco, Ciudad de México'], suggestions: [],
+    });
+    expect(result.items.map((item) => item.name)).toEqual(['polanco-home']);
+  });
+
+  it('barrio de la Latina resolves to a stored La Latina', async () => {
+    await active('latina-home', {
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'La Latina',
+    });
+
+    const result = await executeQuery(db, 'property.search',
+      { locations: ['barrio de la Latina'] }, context(accountA)) as SearchOut;
+    expect(result.locations?.[0]).toEqual({
+      text: 'barrio de la Latina', matched: 'neighborhood',
+      names: ['La Latina, Ciudad de México'], suggestions: [],
+    });
+    expect(result.items.map((item) => item.name)).toEqual(['latina-home']);
+  });
+
+  it('barrio de la Latina resolves to a stored Latina', async () => {
+    await active('latina-home', {
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Latina',
+    });
+
+    const result = await executeQuery(db, 'property.search',
+      { locations: ['barrio de la Latina'] }, context(accountA)) as SearchOut;
+    expect(result.locations?.[0]).toEqual({
+      text: 'barrio de la Latina', matched: 'neighborhood',
+      names: ['Latina, Ciudad de México'], suggestions: [],
+    });
+    expect(result.items.map((item) => item.name)).toEqual(['latina-home']);
+  });
+
+  it('Zona Rosa does not match a Rosa Castilla neighborhood', async () => {
+    await active('rosa-castilla-home', {
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Rosa Castilla',
+    });
+
+    const result = await executeQuery(db, 'property.search',
+      { locations: ['Zona Rosa'] }, context(accountA)) as SearchOut;
+    expect(result.locations?.[0]).toMatchObject({ matched: 'none', names: [] });
+    expect(result.items).toEqual([]);
+  });
+
+  it('an exact Polanco in one city does not pull Polanco sections of another city', async () => {
+    await active('polanco-cdmx-home', {
+      state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Polanco',
+    });
+    await active('polanco-gdl-home', {
+      state: 'Jalisco', city: 'Guadalajara', neighborhood: 'Polanco V Sección',
+    });
+    const result = await executeQuery(db, 'property.search',
+      { locations: ['Polanco'] }, context(accountA)) as SearchOut;
+    expect(result.locations?.[0]).toEqual({
+      text: 'Polanco', matched: 'neighborhood',
+      names: ['Polanco, Ciudad de México'], suggestions: [],
+    });
+    expect(result.items.map((item) => item.name)).toEqual(['polanco-cdmx-home']);
+  });
 });
 
 describe('property.search locations under load', () => {

@@ -162,6 +162,9 @@ async function seed(golden: GoldenCase): Promise<Seed> {
       use: 'residential',
       subtype: golden.property.kind === 'house' ? 'detached' : 'apartment',
       name: golden.property.name ?? 'Depto Polanco', active: true,
+      state: golden.property.state ?? null,
+      city: golden.property.city ?? null,
+      neighborhood: golden.property.neighborhood ?? null,
       address: 'Av. Polanco 123, depto 4',
       addressIsPrivate: !(golden.property.revealAddress ?? false),
     });
