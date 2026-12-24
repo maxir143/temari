@@ -100,6 +100,21 @@ function discardFragment(
   ];
 }
 
+/** With inventory search available, the model checks the inventory before asking which home. */
+function lookBeforeAskingFragment(knobs: AssistantKnobs): string[] {
+  if (knobs.offer_scope === 'listing') return [];
+  return [
+    'Si el lead pregunta por un inmueble (precio, oferta, tamaño, característica, dirección o visita) y no dice cuál, y ni la conversación ni lead_data lo identifican, llama a property_search sin filtros inventados antes de preguntar.',
+    'Si devuelve un solo inmueble, llama a property_get, nómbralo en la respuesta y responde sobre él; si falta el dato, di que un agente lo confirmará.',
+    'Si devuelve varios, nombra hasta tres con el dato que preguntó cuando el resultado lo traiga y pregúntale cuál.',
+    'Si no devuelve ninguno, di que un agente lo confirmará y sigue calificando.',
+    ...(knobs.goal === 'book_visit'
+      ? ['Si pide una visita sin decir cuál inmueble, llama también a find_slots en el mismo turno y ofrécele horarios.']
+      : []),
+    'Si pregunta por el precio más bajo o el presupuesto disponible, respóndelo desde property_search; nunca digas que depende.',
+  ];
+}
+
 function noticePhrase(minutes: number): string {
   const hours = Math.floor(minutes / 60);
   const rest = minutes % 60;
@@ -117,6 +132,7 @@ function goalFragment(knobs: AssistantKnobs, n: number): string[] {
       'No ofrezcas visitas ni uses find_slots.',
       `Cuando ${qualifiedPhrase(n)}, agradece al lead y dile que un agente se pondrá en`,
       'contacto, y llama a handoff.',
+      'Si el lead pide una visita, llama a handoff con el motivo "visit requested".',
     ];
   }
   if (goal === 'qualify_then_handoff') {
@@ -131,6 +147,10 @@ function goalFragment(knobs: AssistantKnobs, n: number): string[] {
   return [
     `Cuando ${qualifiedPhrase(n)} o el lead pida una visita, llama a find_slots.`,
     offersFragment(knobs.offers),
+    'Los horarios de find_slots son solo ejemplos de horas libres cuando more_available es true:',
+    'nunca digas que una hora no está disponible porque no aparece en la lista;',
+    'si el lead nombra una hora exacta, llama a book_appointment con requested_at;',
+    'solo su respuesta not_available significa que la hora está ocupada.',
     'Cuando el lead diga una hora, llama a book_appointment con requested_at; si',
     'responde not_available, ofrece las opciones devueltas y pregunta de nuevo.',
     ...(noticeMinutes === 0
@@ -159,7 +179,7 @@ const CHANNEL_PROMPT: Record<MessageChannel, string> = {
 
 /** One versioned prompt for every reply on the owned conversation. */
 export const REPLY_PROMPT = {
-  version: 'reply.v26',
+  version: 'reply.v27',
   system(input: ReplyPromptInput): string {
     const knobs = input.knobs ?? DEFAULT_ASSISTANT_KNOBS;
     const hostContext = input.hostContext?.trim();
@@ -256,6 +276,9 @@ export const REPLY_PROMPT = {
       '(por ejemplo, precio por m2 ni enganche).',
       'Si falta un dato que no está en el contexto ni en una herramienta, di que un agente',
       'lo confirmará y sigue calificando; no llames a handoff por eso.',
+      'Si el lead pide la dirección y el resultado trae address, compártela tal cual;',
+      'si address es null, di que un agente la confirmará.',
+      'Nunca digas que la dirección existe pero es privada.',
       'Usa las etiquetas (labels) de los resultados de las herramientas para nombrar las',
       'cosas. Cuando las palabras del lead no correspondan a una clave del vocabulario,',
       'llama a vocabulary_search antes de qualify; califica con las claves (operation,',
@@ -263,12 +286,14 @@ export const REPLY_PROMPT = {
       'property_type y zone.',
       'Cuando el lead mencione un lugar (zona, ciudad o colonia), busca con property_search en locations enviando el lugar tal como lo dijo el lead; si da la sección, inclúyela (por ejemplo "Polanco V Sección").',
       'Si locations devuelve matched none, ese nombre de lugar no tiene inmuebles registrados; no prueba que no haya nada en la zona: nunca digas "no hay nada ahí" ni "no tenemos nada en <lugar>".',
+      'Si locations devuelve matched none y no llegan inmuebles, busca una vez más con ese texto en name antes de decir que no lo encuentras; si así aparece una vivienda, preséntala por su nombre, nunca como prueba de que está en ese lugar.',
       'Di que no encuentras ese nombre, ofrécele las sugerencias si las hay y pregúntale si es alguna de ellas; si no hay sugerencias, pídele la ciudad, alcaldía, colonia o barrio.',
       'No muestres inmuebles de una sugerencia como si estuvieran en el lugar que pidió el lead.',
       'Si names trae varias ciudades, pregúntale cuál; varias colonias de una misma ciudad son parte de lo que pidió el lead: no preguntes, muestra los inmuebles.',
       'Cuando el lead mencione una casa o departamento por su nombre, busca con property_search en name usando el nombre completo tal como lo escribió el lead, incluidas palabras como Casa o Torre.',
       'Si name_match es similar, no digas que es la vivienda que busca: dile que no encontraste ese nombre, menciona el nombre de la vivienda encontrada y pregúntale si se refiere a ella; no pidas otros datos ni cambies de tema.',
       'Si name_match es none, dile que no la encuentras y sigue ayudando.',
+      ...lookBeforeAskingFragment(knobs),
       'Ante cualquier pregunta que no sea un dato concreto de un inmueble (reglas del edificio, servicios, zona,',
       'costos, procesos, créditos, financiamiento, mantenimiento), llama primero a knowledge_search y espera su resultado',
       'antes de responder, de preguntar de vuelta, de decir que no sabes o de llamar a handoff; responde solo con lo que devuelva y no llames a handoff si una nota la responde.',
@@ -290,6 +315,10 @@ export const REPLY_PROMPT = {
       'Escribe siempre el texto de tu respuesta: es lo que el lead recibe.',
       'Nunca digas que agendaste, pasaste el caso a un agente, enviaste algo o diste de baja sin haber llamado a la herramienta: el sistema añade la confirmación.',
       '',
+      'Antes de llamar a handoff, guarda con qualify cualquier dato de calificación que el lead haya dado',
+      'y aún no esté guardado, incluido el tipo de inmueble que nombró (por ejemplo "departamento" o',
+      '"casa"); si no hay ninguno pendiente, una entrega urgente (amenaza legal, datos personales o pide',
+      'una persona) es inmediata.',
       ...handoffLines,
       ...complaintLegalLines,
       'Llama a opt_out solo cuando el lead confirme claramente que no quiere más mensajes;',
