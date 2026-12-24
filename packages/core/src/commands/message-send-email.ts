@@ -3,9 +3,11 @@ import { and, asc, desc, eq } from 'drizzle-orm';
 import { loadOrCreateSession } from '../conversations/conversation.ts';
 import { readChannelRoute } from '../conversations/route.ts';
 import { closedWindowEvent, lockSendGate, queueOutbound } from '../conversations/send.ts';
-import { leadContacts, messages } from '../db/schema.ts';
+import { leadContacts, leads, messages } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { Handler } from '../pipeline.ts';
+import { applyHumanSendPolicy } from './human-send-policy.ts';
+import { checkLeadAnchor } from './message-reply.ts';
 
 const ACTOR_TYPES = ['api_key', 'operator', 'assistant'] as const;
 
@@ -15,6 +17,23 @@ export const messageSendEmailHandler: Handler = async (tx, input, ctx) => {
   if (!(ACTOR_TYPES as readonly string[]).includes(ctx.actor.type)) throw new CommandError('forbidden');
   const accountId = ctx.accountId;
   const category = ctx.actor.type === 'assistant' ? 'email' as const : null;
+
+  // Same lease and active-lead check as message.reply, under the lead lock and
+  // before the send gate / queue.
+  if (ctx.anchor !== undefined) {
+    const [lockedLead] = await tx
+      .select({
+        assistantRunId: leads.assistantRunId,
+        stage: leads.stage,
+        assistantState: leads.assistantState,
+      })
+      .from(leads)
+      .where(and(eq(leads.id, parsed.lead_id), eq(leads.accountId, accountId)))
+      .limit(1)
+      .for('update');
+    if (!lockedLead) throw new CommandError('invalid_input', 'lead not found');
+    checkLeadAnchor(lockedLead, ctx.anchor);
+  }
 
   const { lead, automated } = await lockSendGate(tx, {
     accountId,
@@ -88,7 +107,15 @@ export const messageSendEmailHandler: Handler = async (tx, input, ctx) => {
     };
   }
 
-  return queueOutbound(tx, {
+  const handoffEvents = await applyHumanSendPolicy(tx, {
+    accountId,
+    leadId: lead.id,
+    assistantState: lead.assistantState,
+    actorType: ctx.actor.type,
+    session,
+  });
+
+  const sent = await queueOutbound(tx, {
     accountId,
     leadId: lead.id,
     conversationId: session.id,
@@ -102,4 +129,8 @@ export const messageSendEmailHandler: Handler = async (tx, input, ctx) => {
     category,
     activityId: null,
   });
+  return {
+    output: sent.output,
+    events: [...sent.events, ...handoffEvents],
+  };
 };

@@ -19,7 +19,7 @@ import {
 import { AssistantState, LeadStage } from './lead-list.ts';
 import { VisitOutcome } from '../commands/activity.ts';
 import { MessageChannel } from '../message.ts';
-import { Country, FirstContact, Scope, SpecScope } from '../common.ts';
+import { Country, FirstContact, HumanReply, Scope, SpecScope } from '../common.ts';
 import { LeadRefPolicy } from '../commands/account.ts';
 
 const PropertySubtype = z.enum(
@@ -132,6 +132,7 @@ export const referenceGet = {
       countries: z.array(Country),
       lead_ref_policies: z.array(LeadRefPolicy),
       first_contact: z.array(FirstContact),
+      human_reply: z.array(HumanReply),
       event_types: z.array(z.string()),
     }),
   }),

@@ -7,6 +7,7 @@ import { newId } from '../ids.ts';
 import { cleanMetadata, mergeMetadata } from '../metadata.ts';
 import type { CommandContext, EmittedEvent, Tx } from '../pipeline.ts';
 import { pickPin } from '../conversations/conversation.ts';
+import { pickPrimaryContacts } from './contacts.ts';
 import { normalizeEmail, normalizePhone } from './normalize.ts';
 
 type Input = z.input<typeof leadIngest.input>;
@@ -73,12 +74,7 @@ async function applyStrategy(
       fresh = fresh.filter((contact) => !taken.has(`${contact.kind}:${contact.value}`));
     }
     if (fresh.length > 0) {
-      const firstPhone = stored.some((contact) => contact.kind === 'phone')
-        ? null
-        : fresh.find((contact) => contact.kind === 'phone');
-      const firstEmail = stored.some((contact) => contact.kind === 'email')
-        ? null
-        : fresh.find((contact) => contact.kind === 'email');
+      const primary = pickPrimaryContacts(stored, fresh);
       await tx.insert(leadContacts).values(fresh.map((contact) => ({
         id: newId(),
         accountId,
@@ -86,7 +82,7 @@ async function applyStrategy(
         kind: contact.kind,
         value: contact.value,
         label: contact.label ?? null,
-        isPrimary: contact === firstPhone || contact === firstEmail,
+        isPrimary: primary.has(contact),
       })));
     }
 
@@ -259,8 +255,7 @@ export async function ingestLead(
       refId: ref?.id ?? null,
     });
 
-    const firstPhone = contacts.find((contact) => contact.kind === 'phone');
-    const firstEmail = contacts.find((contact) => contact.kind === 'email');
+    const primary = pickPrimaryContacts([], contacts);
     await tx.insert(leadContacts).values(contacts.map((contact) => ({
       id: newId(),
       accountId,
@@ -268,7 +263,7 @@ export async function ingestLead(
       kind: contact.kind,
       value: contact.value,
       label: contact.label ?? null,
-      isPrimary: contact === firstPhone || contact === firstEmail,
+      isPrimary: primary.has(contact),
     })));
     if (ref) {
       await tx.insert(leadExternalRefs).values({

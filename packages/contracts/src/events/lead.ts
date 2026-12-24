@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { QualificationField } from '../commands/assistant.ts';
 import { ConversationTag } from '../commands/conversation.ts';
-import { LeadSource } from '../common.ts';
+import { Email, LeadSource } from '../common.ts';
 import { LeadStage } from '../queries/lead-list.ts';
 
 export const leadIngestedV1 = {
@@ -28,6 +28,19 @@ export const leadReinquiredV1 = {
     ref_source: z.string().nullable(),
     ref_id: z.string().nullable(),
     conflict_lead_ids: z.array(z.uuid()),
+  }),
+} as const;
+
+export const leadContactSavedV1 = {
+  type: 'temari.lead.contact_saved.v1',
+  label: 'Contacto del lead guardado',
+  group: 'Leads',
+  data: z.object({
+    lead_id: z.uuid(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
+    name: z.string().nullable(),
+    email: Email.nullable(),
   }),
 } as const;
 
@@ -106,6 +119,9 @@ export const leadHandedOffV1 = {
   }),
 } as const;
 
+export const AssistantResumedCause = z.enum(['resume', 'no_show']);
+export type AssistantResumedCause = z.infer<typeof AssistantResumedCause>;
+
 export const leadAssistantResumedV1 = {
   type: 'temari.lead.assistant_resumed.v1',
   label: 'Asistente reanudado',
@@ -114,6 +130,7 @@ export const leadAssistantResumedV1 = {
     lead_id: z.uuid(),
     ref_source: z.string().nullable(),
     ref_id: z.string().nullable(),
+    cause: AssistantResumedCause,
   }),
 } as const;
 

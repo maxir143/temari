@@ -14,6 +14,8 @@ import { createPinnedLookup, type WebhookLookup } from '../webhooks.ts';
 
 export type HostToolsSession = {
   tools: Record<string, Tool>;
+  /** Tool names whose MCP definition declared `annotations.readOnlyHint: true`. */
+  readOnly: ReadonlySet<string>;
   close(): Promise<void>;
 };
 
@@ -65,7 +67,7 @@ function toolKey(serverName: string, toolName: string): string {
 type OpenedServer = {
   client: Client;
   agent: Agent;
-  tools: Array<[string, Tool]>;
+  tools: Array<[string, Tool, boolean]>;
 };
 
 export function createHostToolsLoader(config: HostToolsLoaderConfig) {
@@ -142,11 +144,12 @@ export function createHostToolsLoader(config: HostToolsLoaderConfig) {
 
       // shortcut: tools/list on every run, cache per server when latency shows up.
       const allowlist = server.tools === null ? null : new Set(server.tools);
-      const entries: Array<[string, Tool]> = [];
+      const entries: Array<[string, Tool, boolean]> = [];
       for (const mcpTool of listed) {
         if (allowlist !== null && !allowlist.has(mcpTool.name)) continue;
         const name = toolKey(server.name, mcpTool.name);
         const description = `[host ${server.name}] ${(mcpTool.description ?? '').slice(0, MAX_DESCRIPTION)}`;
+        const readOnly = mcpTool.annotations?.readOnlyHint === true;
         entries.push([name, tool({
           description,
           inputSchema: jsonSchema(mcpTool.inputSchema),
@@ -176,7 +179,7 @@ export function createHostToolsLoader(config: HostToolsLoaderConfig) {
               return { ok: false as const, error: 'host_tool_failed' as const };
             }
           },
-        })]);
+        }), readOnly]);
       }
       return { client: serverClient, agent: serverAgent, tools: entries };
     } catch {
@@ -191,8 +194,9 @@ export function createHostToolsLoader(config: HostToolsLoaderConfig) {
     const opened = (await Promise.all(servers.map((server) => openServer(server))))
       .filter((session): session is OpenedServer => session !== null);
     const tools: Record<string, Tool> = {};
+    const readOnly = new Set<string>();
     for (const session of opened) {
-      for (const [baseName, modelTool] of session.tools) {
+      for (const [baseName, modelTool, isReadOnly] of session.tools) {
         let name = baseName;
         let suffix = 1;
         while (name in tools) {
@@ -200,10 +204,12 @@ export function createHostToolsLoader(config: HostToolsLoaderConfig) {
           name = `${baseName.slice(0, MAX_TOOL_NAME - discriminator.length)}${discriminator}`;
         }
         tools[name] = modelTool;
+        if (isReadOnly) readOnly.add(name);
       }
     }
     return {
       tools,
+      readOnly,
       async close() {
         for (const session of opened) {
           await closeQuietly(session.client, session.agent);

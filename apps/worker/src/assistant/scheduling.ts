@@ -83,7 +83,16 @@ export function mergeRanges(slots: Slot[], timeZone: string): MergedRange[] {
   return ranges;
 }
 
-function dateWords(t: number, locale: string, timeZone: string): string {
+/** Local date words in the language's format: en-US keeps its natural comma, Spanish stays "weekday day de month". */
+export function formatDay(t: number, locale: string, timeZone: string): string {
+  if (locale.toLowerCase().startsWith('en')) {
+    return new Intl.DateTimeFormat(locale, {
+      timeZone,
+      weekday: 'long',
+      day: 'numeric',
+      month: 'long',
+    }).format(new Date(t));
+  }
   const parts = new Intl.DateTimeFormat(locale, {
     timeZone,
     weekday: 'long',
@@ -92,6 +101,10 @@ function dateWords(t: number, locale: string, timeZone: string): string {
   }).formatToParts(new Date(t));
   const get = (type: string) => parts.find((p) => p.type === type)?.value ?? '';
   return `${get('weekday')} ${get('day')} de ${get('month')}`;
+}
+
+function dateWords(t: number, locale: string, timeZone: string): string {
+  return formatDay(t, locale, timeZone);
 }
 
 function clock(t: number, locale: string, timeZone: string): string {

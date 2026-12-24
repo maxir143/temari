@@ -133,6 +133,14 @@ export async function setFirstContact(ctx: SeedContext, setting: 'auto' | 'off' 
   await run(ctx, 'account.first_contact_set', { setting });
 }
 
+/** Sets what a human reply does to an active assistant through the command, like the panel does. */
+export async function setHumanReply(
+  ctx: SeedContext,
+  setting: 'stop_assistant' | 'require_stop' = 'require_stop',
+): Promise<void> {
+  await run(ctx, 'account.human_reply_set', { setting });
+}
+
 export type ProjectHandle = { projectId: string; name: string };
 
 export async function createProject(

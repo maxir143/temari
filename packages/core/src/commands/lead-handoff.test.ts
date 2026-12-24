@@ -93,6 +93,51 @@ describe('lead.handoff', () => {
     expect(await outboundBodies(db, budget)).toContain('Seguimos por aquí con una persona.');
   });
 
+  it('adds the fixed handoff line alone or after the reply only when handoff_message does not send', async () => {
+    const db = await freshDb();
+    const always = await seedPinned(db, {
+      handoff_message_mode: 'always',
+      handoff_message: 'Te atiende una persona.',
+    });
+    await executeCommand(db, 'lead.handoff', {
+      lead_id: always, reason: 'cliente pide agente',
+    }, {
+      ...context(accountA, assistantActor),
+      handoffReply: { body: 'Ya te atiendo.', category: 'reply' },
+      handoffLine: { body: 'Un agente te escribirá por aquí.' },
+    });
+    const alwaysBodies = await outboundBodies(db, always);
+    expect(alwaysBodies).toHaveLength(2);
+    expect(alwaysBodies).toEqual(expect.arrayContaining(['Te atiende una persona.', 'Ya te atiendo.']));
+
+    const off = await seedPinned(db, {
+      handoff_message_mode: 'off',
+      handoff_message: null,
+    });
+    await executeCommand(db, 'lead.handoff', {
+      lead_id: off, reason: 'assistant produced no text',
+    }, {
+      ...context(accountA, assistantActor),
+      handoffLine: { body: 'An agent will write to you here.' },
+    });
+    expect(await outboundBodies(db, off)).toEqual(['An agent will write to you here.']);
+
+    const replied = await seedPinned(db, {
+      handoff_message_mode: 'off',
+      handoff_message: null,
+    });
+    await executeCommand(db, 'lead.handoff', {
+      lead_id: replied, reason: 'cliente pide agente',
+    }, {
+      ...context(accountA, assistantActor),
+      handoffReply: { body: 'Enseguida te atiende alguien.', category: 'reply' },
+      handoffLine: { body: 'Un agente te escribirá por aquí.' },
+    });
+    expect(await outboundBodies(db, replied)).toEqual([
+      'Enseguida te atiende alguien.\n\nUn agente te escribirá por aquí.',
+    ]);
+  });
+
   it('sends nothing when the mode does not match the reason or the actor is api_key or user', async () => {
     const db = await freshDb();
     const otherReason = await seedPinned(db, {

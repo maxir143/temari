@@ -39,6 +39,7 @@ CREATE TABLE "accounts" (
 	"country" text NOT NULL,
 	"timezone" text NOT NULL,
 	"first_contact" text DEFAULT 'off' NOT NULL,
+	"human_reply" text DEFAULT 'stop_assistant' NOT NULL,
 	"lead_ref_policy" text DEFAULT 'first' NOT NULL,
 	"visit_capacity" integer DEFAULT 1 NOT NULL,
 	"assistant_rr_cursor" integer DEFAULT 0 NOT NULL,
@@ -51,6 +52,7 @@ CREATE TABLE "accounts" (
 	CONSTRAINT "accounts_ref_key" UNIQUE("ref_source","ref_id"),
 	CONSTRAINT "accounts_country_check" CHECK ("accounts"."country" in ('MX', 'ES')),
 	CONSTRAINT "accounts_first_contact_check" CHECK ("accounts"."first_contact" in ('auto', 'off')),
+	CONSTRAINT "accounts_human_reply_check" CHECK ("accounts"."human_reply" in ('stop_assistant', 'require_stop')),
 	CONSTRAINT "accounts_lead_ref_policy_check" CHECK ("accounts"."lead_ref_policy" in ('first', 'latest')),
 	CONSTRAINT "accounts_visit_capacity_check" CHECK ("accounts"."visit_capacity" between 1 and 50),
 	CONSTRAINT "accounts_ref_pair_check" CHECK (("accounts"."ref_source" is null) = ("accounts"."ref_id" is null))
@@ -204,6 +206,7 @@ CREATE TABLE "conversations" (
 	"tags" text[] DEFAULT '{}' NOT NULL,
 	"last_inbound_at" timestamp with time zone,
 	"opt_out_requested_at" timestamp with time zone,
+	"typing_until" timestamp with time zone,
 	"listening" boolean DEFAULT false NOT NULL,
 	"handoff_note" text,
 	"handoff_note_at" timestamp with time zone,

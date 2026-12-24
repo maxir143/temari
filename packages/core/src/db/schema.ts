@@ -42,6 +42,7 @@ export const accounts = pgTable('accounts', {
   country: text('country').notNull(),
   timezone: text('timezone').notNull(),
   firstContact: text('first_contact').$type<'auto' | 'off'>().notNull().default('off'),
+  humanReply: text('human_reply').$type<'stop_assistant' | 'require_stop'>().notNull().default('stop_assistant'),
   leadRefPolicy: text('lead_ref_policy').$type<'first' | 'latest'>().notNull().default('first'),
   visitCapacity: integer('visit_capacity').notNull().default(1),
   assistantRrCursor: integer('assistant_rr_cursor').notNull().default(0),
@@ -53,6 +54,7 @@ export const accounts = pgTable('accounts', {
 }, (t) => [
   check('accounts_country_check', sql`${t.country} in ('MX', 'ES')`),
   check('accounts_first_contact_check', sql`${t.firstContact} in ('auto', 'off')`),
+  check('accounts_human_reply_check', sql`${t.humanReply} in ('stop_assistant', 'require_stop')`),
   check('accounts_lead_ref_policy_check', sql`${t.leadRefPolicy} in ('first', 'latest')`),
   check('accounts_visit_capacity_check', sql`${t.visitCapacity} between 1 and 50`),
   check('accounts_ref_pair_check', sql`(${t.refSource} is null) = (${t.refId} is null)`),
@@ -543,6 +545,8 @@ export const conversations = pgTable(
     tags: text('tags').array().$type<ConversationTag[]>().notNull().default([]),
     lastInboundAt: timestamp('last_inbound_at', { withTimezone: true }),
     optOutRequestedAt: timestamp('opt_out_requested_at', { withTimezone: true }),
+    // Host-reported typing/recording signal; the session holds a ready reply until it expires.
+    typingUntil: timestamp('typing_until', { withTimezone: true }),
     listening: boolean('listening').notNull().default(false),
     handoffNote: text('handoff_note'),
     handoffNoteAt: timestamp('handoff_note_at', { withTimezone: true }),

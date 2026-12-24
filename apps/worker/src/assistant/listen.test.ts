@@ -301,6 +301,28 @@ describe('runListening', () => {
     expect(alert.note).toContain('Se avisó al lead.');
   });
 
+  it('sends the English confirmation to an English lead and keeps the human alert in Spanish', async () => {
+    const seeded = await seed({ body: 'Hello, I need to move my visit' });
+    const model = modelWith(
+      toolStep([toolCall('reschedule_appointment', {
+        activity_id: seeded.activityId,
+        requested_at: '2030-01-18T17:00',
+      })]),
+      textStep('Done.'),
+    );
+
+    await runListening({ db: seeded.db, model, modelId: MODEL_ID }, jobFor(seeded));
+
+    const sent = await outbound(seeded.db);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.body).toBe('Visit rescheduled: Friday, January 18, 17:00.');
+    const alert = (await events(seeded.db, 'temari.lead.handed_off.v1'))[0]!.envelope.data as {
+      note: string;
+    };
+    expect(alert.note).toContain('Visita reagendada');
+    expect(alert.note).toContain('Se avisó al lead.');
+  });
+
   it('moves the visit and says the lead was not told when the send window is closed', async () => {
     const seeded = await seed({ replyUntil: new Date(Date.now() - 60_000) });
     const model = modelWith(

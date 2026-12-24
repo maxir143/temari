@@ -13,6 +13,11 @@ One [Lead](../glossary.md) per [Account](../glossary.md), found by any of its ph
 - **MX numbers with the legacy `+521` prefix are repaired to E.164** — otherwise one person is stored twice under two dialing conventions.
 - **Emails are trimmed and lowercased before storage** — providers send the same address with different casing.
 - **A contact is unique per Account and normalized value, with one primary of each kind** — the uniqueness rule is the dedup rule.
+- **`lead.contact_save { lead_id, name?, email? }` accepts `api_key`, `operator` and `assistant` with scope `leads:write` and at least one field** — the assistant and hosts save a contact the lead gave without a separate edit path, and phone stays out of scope.
+- **`lead.contact_save` fills a blank name only and keeps a different existing name as `kept`, adds a new email as a contact primary only when the lead has no email, and answers `unchanged` for a repeated value** — the lead's words update the CRM without overwriting a name a person already recorded.
+- **`lead.contact_save` normalizes email like `lead.ingest` and refuses an email held by another lead of the account with stable reason `contact_taken`, writing nothing, name included** — contacts stay unique per account and a chat never merges or reveals another lead.
+- **`lead.contact_save` emits `temari.lead.contact_saved.v1` with `lead_id`, refs and the changed `name` and `email` (null when unchanged), and emits nothing when nothing changed** — hosts sync captured contacts once from the outbox.
+- **The assistant may call `lead.contact_save` only while the lead is `active` or `handoff` and its stage is not `trash` or `discarded`** — opt-out, pause, trash and discard refuse assistant writes like `appointment.update`.
 - **Any matching phone or email makes the inquiry a reinquiry** — the same person arriving through another Source is not a new Lead.
 - **When a phone and an email match different Leads, the phone wins and the conflict is recorded** — a number is a stronger identity signal than an address a person can change.
 - **On `append`, a reinquiry adds an inquiry only; it does not rewrite Lead fields or contacts** — filling or replacing details later needs `fill_blanks` or `overwrite`.

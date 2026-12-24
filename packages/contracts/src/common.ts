@@ -9,6 +9,10 @@ export const Country = z.enum(['MX', 'ES']);
 export const FirstContact = z.enum(['auto', 'off']);
 export type FirstContact = z.infer<typeof FirstContact>;
 
+/** What a human reply or email does to an active assistant: stop it or require an explicit stop first. */
+export const HumanReply = z.enum(['stop_assistant', 'require_stop']);
+export type HumanReply = z.infer<typeof HumanReply>;
+
 export const LOCALES = ['es-MX', 'es-ES'] as const;
 export const Locale = z.enum(LOCALES);
 export type Locale = z.infer<typeof Locale>;

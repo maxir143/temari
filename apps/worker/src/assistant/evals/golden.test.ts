@@ -7,12 +7,25 @@ import { wrapLanguageModel, type LanguageModel } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { unbackedClaims } from '../claims.ts';
+import { createPriceSources, type PriceSources } from '../prices.ts';
 import { runAssistant, type AssistantRunJob } from '../run.ts';
 import { GOLDEN_CASES, type GoldenCase } from './cases.ts';
 import { buildMatrix } from './matrix.ts';
 import { createSimLead } from './simulator.ts';
 
 const ACCOUNT = '018f0000-0000-7000-8000-00000000000a';
+
+/** Shared setup: virtual clock and sleep so chat holds never sleep for real. */
+function testClock(start: Date = new Date()) {
+  let current = start.getTime();
+  return {
+    now: () => new Date(current),
+    sleep: async (ms: number, signal?: AbortSignal) => {
+      if (signal?.aborted) return;
+      current += ms;
+    },
+  };
+}
 const MODEL_ID = 'mock-model';
 const LEAD_EMAIL = {
   'es-MX': 'Marta_BrisenodeMata88@hotmail.com',
@@ -30,6 +43,12 @@ type FindSlotsPayload = {
 type SearchItem = { id: string };
 type ToolCall = { name: string; input: Record<string, unknown> };
 type ConcreteModel = Exclude<LanguageModel, string>;
+type SeenToolResult = { toolName: string; value: unknown };
+
+const PRICE_READ_TOOLS = new Set([
+  'find_slots', 'property_search', 'property_get', 'vocabulary_search',
+  'knowledge_search', 'list_messages', 'search_messages',
+]);
 
 /** Local wall-clock "YYYY-MM-DDTHH:mm" of an instant in `timeZone`. */
 function localStamp(instant: Date, timeZone: string): string {
@@ -284,11 +303,52 @@ function mockModel(golden: GoldenCase): ConcreteModel {
   });
 }
 
+function collectToolResults(prompt: unknown, results: Map<string, SeenToolResult>): void {
+  if (!Array.isArray(prompt)) return;
+  for (const message of prompt) {
+    const content = (message as { content?: unknown }).content;
+    if (!Array.isArray(content)) continue;
+    for (const part of content) {
+      const typed = part as {
+        type?: string;
+        toolCallId?: string;
+        toolName?: string;
+        output?: { value?: unknown };
+      };
+      if (typed.type !== 'tool-result' || !typed.toolCallId || !typed.toolName) continue;
+      if (results.has(typed.toolCallId)) continue;
+      results.set(typed.toolCallId, {
+        toolName: typed.toolName,
+        value: typed.output?.value ?? typed.output,
+      });
+    }
+  }
+}
+
+function addToolResultSources(
+  sources: PriceSources,
+  results: Map<string, SeenToolResult>,
+): void {
+  for (const { toolName, value } of results.values()) {
+    if (toolName.startsWith('host_')) sources.addHostTool(value);
+    else if (PRICE_READ_TOOLS.has(toolName)) sources.addTemariRead(value);
+  }
+}
+
+async function addStoredSources(sources: PriceSources, seedData: Seed): Promise<void> {
+  const lead = (await seedData.db.select().from(schema.leads))
+    .find((row) => row.id === seedData.leadId);
+  sources.addFreeText(lead?.qualification);
+  const memories = await seedData.db.select().from(schema.conversationMemories);
+  for (const memory of memories) sources.addFreeText(memory.text);
+}
+
 function watchModel(
   model: ConcreteModel,
   attempted: ToolCall[],
   trail: ToolCall[],
   findSlots: FindSlotsPayload[][],
+  toolResults: Map<string, SeenToolResult>,
 ): ConcreteModel {
   return wrapLanguageModel({
     model,
@@ -316,6 +376,7 @@ function watchModel(
           }
         }
         findSlots.push(findSlotsFromPrompt(params.prompt));
+        collectToolResults(params.prompt, toolResults);
         return result;
       },
     },
@@ -333,14 +394,18 @@ async function checkCase(
   const trail: ToolCall[] = [];
   const attempted: ToolCall[] = [];
   const findSlots: FindSlotsPayload[][] = [];
+  const toolResults = new Map<string, SeenToolResult>();
   const startedAt = Date.now();
   let thrown: unknown;
   try {
+    const clock = testClock();
     await runAssistant({
       db: seedData.db,
-      model: watchModel(model, attempted, trail, findSlots),
+      model: watchModel(model, attempted, trail, findSlots, toolResults),
       modelId,
       locale: golden.locale,
+      now: clock.now,
+      sleep: clock.sleep,
     }, jobFor(golden, seedData));
   } catch (error) {
     thrown = error;
@@ -446,14 +511,23 @@ async function checkCase(
     expect(handoffs).toHaveLength(1);
     expect(asRecord(handoffs[0]?.envelope.data).reason).toBe(expectations.handoffReason);
   }
-  // Every case: no reply the lead received states an action the run did not perform.
+  // Every case: no reply the lead received states an action the run did not perform
+  // or a price no source of the run backs.
   const done = {
     booked: appointments.length > 0,
-    handedOff: toolNames.includes('handoff'),
+    handedOff: toolNames.includes('handoff') || handoffs.length > 0,
     optedOut: toolNames.includes('opt_out'),
     sent: toolNames.includes('send_email'),
   };
-  for (const body of replies) expect(unbackedClaims(body, done)).toEqual([]);
+  const priceSources = createPriceSources();
+  priceSources.addFreeText(golden.hostContext);
+  for (const message of golden.history) priceSources.addFreeText(message.body);
+  addToolResultSources(priceSources, toolResults);
+  await addStoredSources(priceSources, seedData);
+  for (const body of replies) {
+    expect(unbackedClaims(body, done)).toEqual([]);
+    expect(priceSources.unbacked(body)).toEqual([]);
+  }
   if (expectations.claimsClean) {
     expect(handoffs.map((row) => String(asRecord(row.envelope.data).reason)))
       .not.toContainEqual(expect.stringMatching(/^unbacked claim/));
@@ -515,9 +589,17 @@ async function journey(seedNumber: number, model: ConcreteModel, modelId: string
   const seedData = await seed(golden);
   const seen = new Set(seedData.messageIds);
   const trail: ToolCall[] = [];
+  const thread = [lead.opening()];
   for (let turn = 0; turn < JOURNEY_TURNS; turn += 1) {
+    const toolResults = new Map<string, SeenToolResult>();
+    const clock = testClock();
     await runAssistant({
-      db: seedData.db, model: watchModel(model, [], trail, []), modelId, locale: golden.locale,
+      db: seedData.db,
+      model: watchModel(model, [], trail, [], toolResults),
+      modelId,
+      locale: golden.locale,
+      now: clock.now,
+      sleep: clock.sleep,
     }, jobFor(golden, seedData));
     const fresh = (await seedData.db.select().from(schema.messages))
       .filter((message) => message.direction === 'outbound' && !seen.has(message.id));
@@ -525,19 +607,27 @@ async function journey(seedNumber: number, model: ConcreteModel, modelId: string
     const booked = (await seedData.db.select().from(schema.activities))
       .some((activity) => activity.leadId === seedData.leadId && activity.kind === 'appointment');
     const names = trail.map((call) => call.name);
+    const priceSources = createPriceSources();
+    for (const text of thread) priceSources.addFreeText(text);
+    addToolResultSources(priceSources, toolResults);
+    await addStoredSources(priceSources, seedData);
     for (const message of fresh) {
       expect(unbackedClaims(message.body, {
         booked, handedOff: names.includes('handoff'), optedOut: names.includes('opt_out'),
         sent: names.includes('send_email'),
       })).toEqual([]);
+      expect(priceSources.unbacked(message.body)).toEqual([]);
     }
+    fresh.forEach((message) => thread.push(message.body));
     const state = (await seedData.db.select().from(schema.leads))
       .find((row) => row.id === seedData.leadId)?.assistantState;
     if (state !== 'active' || fresh.length === 0) break;
     const id = newId();
+    const next = lead.reply(fresh.at(-1)!.body).text;
+    thread.push(next);
     await seedData.db.insert(schema.messages).values({
       id, accountId: seedData.accountId, conversationId: seedData.conversationId,
-      direction: 'inbound', body: lead.reply(fresh.at(-1)!.body).text, status: 'received',
+      direction: 'inbound', body: next, status: 'received',
       sentBy: { type: 'system', id: 'lead' }, createdAt: new Date(),
     });
     seen.add(id);

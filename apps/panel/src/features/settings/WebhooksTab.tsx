@@ -134,7 +134,7 @@ export function WebhooksTab() {
                 <CardContent className="flex flex-wrap items-end justify-between gap-3">
                   <div className="flex max-w-full flex-wrap gap-1" aria-label="Eventos del webhook">
                     {item.event_types.map((type) => (
-                      <Badge key={type} variant="outline" className="max-w-full truncate font-mono text-xs" title={type}>
+                      <Badge key={type} variant="outline" className="max-w-full whitespace-normal break-all font-mono text-xs" title={type}>
                         {type}
                       </Badge>
                     ))}

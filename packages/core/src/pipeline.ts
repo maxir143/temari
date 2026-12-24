@@ -5,6 +5,7 @@ import {
   type Actor,
   type CommandName,
   type EventType,
+  type MediaLink,
   type MessageCategory,
 } from '@temari/contracts';
 import { and, eq, sql } from 'drizzle-orm';
@@ -28,6 +29,32 @@ export type CommandContext = {
   scopes?: Scope[];
   /** Internal only: our code, never the model or a public input, sets a message category. */
   automation?: { category: MessageCategory; activityId?: string };
+  /** Internal only: re-check the reply/follow-up anchor inside the send transaction. */
+  anchor?: {
+    /** The newest inbound the reply was generated for; omitted once restarts are exhausted. */
+    inboundId?: string;
+    /** The newest message a follow-up was anchored to. */
+    newestMessageId?: string;
+    /** The inbound the reply points at; a human or another run must not have answered it. */
+    unansweredInboundId?: string;
+    /** The lead must still be active (handoff and booked runs may pass false). */
+    requireActive?: boolean;
+    /** The assistant lease must still belong to this run id. */
+    runId?: string;
+  };
+  /** Internal only: the run's final message (or the fixed handoff line) stored in the handoff transaction. */
+  handoffReply?: {
+    body?: string;
+    attachments?: MediaLink[];
+    replyToMessageId?: string;
+    category: MessageCategory;
+    activityId?: string;
+  };
+  /** Internal only: the fixed handoff line added only when `handoff_message` does not send. */
+  handoffLine?: {
+    body: string;
+    replyToMessageId?: string;
+  };
 };
 
 export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;

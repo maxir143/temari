@@ -53,6 +53,10 @@ export {
   findNewestMessageWithMedia,
   loadAssistantContext,
   loadAssistantTurn,
+  loadReplyWatch,
+  loadReplyAnchor,
+  loadLeadRunState,
+  loadLeadInboundTexts,
   loadAppointment,
   lockListeningLead,
   withListeningLead,
@@ -61,6 +65,7 @@ export {
   loadConversationConfig,
   type AssistantContext,
   type AssistantTurn,
+  type ReplyWatch,
   type ConversationConfig,
 } from './assistant/index.ts';
 

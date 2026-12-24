@@ -4,7 +4,8 @@ import { loadOrCreateSession } from '../conversations/conversation.ts';
 import { accounts, assistantConfigs, conversations, leads } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { EmittedEvent, Handler } from '../pipeline.ts';
-import { messageReplyHandler } from './message-reply.ts';
+import { checkReplyAnchor, messageReplyHandler } from './message-reply.ts';
+import { transitionLeadToHandoff } from './lead-handoff-transition.ts';
 
 const ACTOR_TYPES = ['api_key', 'operator', 'assistant'];
 
@@ -19,6 +20,8 @@ export const leadHandoffHandler: Handler = async (tx, input, ctx) => {
       name: leads.name,
       agentName: leads.agentName,
       assistantState: leads.assistantState,
+      stage: leads.stage,
+      assistantRunId: leads.assistantRunId,
       refSource: leads.refSource,
       refId: leads.refId,
     })
@@ -27,6 +30,25 @@ export const leadHandoffHandler: Handler = async (tx, input, ctx) => {
     .limit(1)
     .for('update');
   if (!lead) throw new CommandError('invalid_input', 'lead not found');
+  // Check every anchor once, before the first write of the transaction: storing a
+  // message changes the newest-message anchor the next message would compare against.
+  let messagesAllowed = true;
+  if (ctx.anchor !== undefined) {
+    try {
+      await checkReplyAnchor(tx, ctx.accountId, lead, ctx.anchor);
+    } catch (error) {
+      if (
+        error instanceof CommandError
+        && error.code === 'conflict'
+        && (error.message === 'opt_out_pending' || error.message === 'reply_answered')
+      ) {
+        // A refused message never blocks or rolls back the handoff.
+        messagesAllowed = false;
+      } else {
+        throw error;
+      }
+    }
+  }
   if (lead.assistantState === 'opted_out') {
     throw new CommandError('invalid_input', 'lead opted out');
   }
@@ -66,6 +88,7 @@ export const leadHandoffHandler: Handler = async (tx, input, ctx) => {
     };
   }
 
+  const { anchor: _anchor, ...replyCtxBase } = ctx;
   const session = await loadOrCreateSession(tx, {
     accountId: ctx.accountId,
     leadId: lead.id,
@@ -81,7 +104,6 @@ export const leadHandoffHandler: Handler = async (tx, input, ctx) => {
           mode: assistantConfigs.handoffMessageMode,
           message: assistantConfigs.handoffMessage,
           agentName: assistantConfigs.agentName,
-          afterHandoff: assistantConfigs.afterHandoff,
         })
         .from(assistantConfigs)
         .where(and(
@@ -91,64 +113,107 @@ export const leadHandoffHandler: Handler = async (tx, input, ctx) => {
         .limit(1);
   const mode = pinned?.mode ?? 'off';
   const handoffMessage = pinned?.message ?? null;
-  const afterHandoff = pinned?.afterHandoff ?? 'listen';
 
-  if (
-    ctx.actor.type === 'assistant'
+  const handoffMessageSends = ctx.actor.type === 'assistant'
     && handoffMessage !== null
-    && (mode === 'always' || (mode === 'budget' && parsed.reason === 'turn budget'))
-  ) {
-    // Same internal path as model replies so window, opt-out and delivery events
-    // behave alike; a refusal never blocks the handoff. A withheld text still emits
-    // its event so the host can deliver the text itself.
+    && (mode === 'always' || (mode === 'budget' && parsed.reason === 'turn budget'));
+
+  async function sendReplyMessage(
+    input: Record<string, unknown>,
+    replyCtx: typeof ctx,
+  ): Promise<void> {
+    if (!messagesAllowed) return;
     try {
-      const [account] = await tx
-        .select({ name: accounts.name })
-        .from(accounts)
-        .where(eq(accounts.id, ctx.accountId!))
-        .limit(1);
-      const agentName = lead.agentName ?? pinned?.agentName ?? null;
-      const body = renderTemplate(handoffMessage, {
-        ...(agentName === null ? {} : { 'agent.name': agentName }),
-        'account.name': account?.name ?? '',
-        ...(lead.name === null ? {} : { 'lead.name': lead.name }),
-      });
-      const sent = await messageReplyHandler(tx, { lead_id: lead.id, body }, {
-        ...ctx,
-        automation: { category: 'handoff' },
-      });
+      const sent = await messageReplyHandler(tx, input, replyCtx);
       events.push(...sent.events);
     } catch (error) {
-      if (!(error instanceof CommandError)) throw error;
+      if (error instanceof CommandError) {
+        // Lease loss, a lead no longer active or a newer inbound abort the whole handoff.
+        if (
+          error.code === 'conflict'
+          && (error.message === 'lease_lost'
+            || error.message === 'lead_not_active'
+            || error.message === 'reply_anchor_changed'
+            || error.message === 'message_anchor_changed')
+        ) {
+          throw error;
+        }
+        // Other refusals (closed window, opt-out, already answered, body cap) never
+        // block or roll back the handoff.
+        return;
+      }
+      throw error;
     }
   }
 
-  await tx.update(leads)
-    .set({ assistantState: 'handoff', updatedAt: now })
-    .where(eq(leads.id, lead.id));
-  await tx.update(conversations)
-    .set({
-      listening: afterHandoff === 'listen',
-      handoffNote: note,
-      handoffNoteAt: note === null ? null : now,
-      updatedAt: now,
-    })
-    .where(eq(conversations.id, session.id));
+  if (handoffMessageSends) {
+    // Same internal path as model replies so window, opt-out and delivery events
+    // behave alike; a refusal never blocks the handoff. A withheld text still emits
+    // its event so the host can deliver the text itself.
+    const [account] = await tx
+      .select({ name: accounts.name })
+      .from(accounts)
+      .where(eq(accounts.id, ctx.accountId!))
+      .limit(1);
+    const agentName = lead.agentName ?? pinned?.agentName ?? null;
+    const body = renderTemplate(handoffMessage, {
+      ...(agentName === null ? {} : { 'agent.name': agentName }),
+      'account.name': account?.name ?? '',
+      ...(lead.name === null ? {} : { 'lead.name': lead.name }),
+    });
+    await sendReplyMessage({ lead_id: lead.id, body }, {
+      ...replyCtxBase,
+      automation: { category: 'handoff' },
+    });
+  }
 
-  events.push({
-    type: 'temari.lead.handed_off.v1',
+  if (ctx.actor.type === 'assistant') {
+    // The current pin decides whether the account's handoff message goes out;
+    // the fixed line is sent only when it does not.
+    const line = handoffMessageSends ? undefined : ctx.handoffLine;
+    if (ctx.handoffReply !== undefined) {
+      const reply = ctx.handoffReply;
+      const body = line === undefined
+        ? reply.body
+        : reply.body === undefined || reply.body === ''
+          ? line.body
+          : `${reply.body}\n\n${line.body}`;
+      const replyToMessageId = reply.replyToMessageId ?? line?.replyToMessageId;
+      await sendReplyMessage({
+        lead_id: lead.id,
+        ...(body === undefined ? {} : { body }),
+        ...(reply.attachments === undefined ? {} : { attachments: reply.attachments }),
+        ...(replyToMessageId === undefined
+          ? {}
+          : { reply_to_message_id: replyToMessageId }),
+      }, {
+        ...replyCtxBase,
+        automation: {
+          category: reply.category,
+          ...(reply.activityId === undefined ? {} : { activityId: reply.activityId }),
+        },
+      });
+    } else if (line !== undefined) {
+      await sendReplyMessage({
+        lead_id: lead.id,
+        body: line.body,
+        ...(line.replyToMessageId === undefined
+          ? {}
+          : { reply_to_message_id: line.replyToMessageId }),
+      }, {
+        ...replyCtxBase,
+        automation: { category: 'handoff' },
+      });
+    }
+  }
+
+  events.push(await transitionLeadToHandoff(tx, {
     accountId: ctx.accountId,
-    subject: `lead/${lead.id}`,
-    data: {
-      lead_id: lead.id,
-      ref_source: lead.refSource,
-      ref_id: lead.refId,
-      reason: parsed.reason,
-      note,
-      repeat: false,
-      tags: session.tags,
-    },
-  });
+    leadId: lead.id,
+    session,
+    reason: parsed.reason,
+    note,
+  }));
 
   return {
     output: { lead_id: lead.id },

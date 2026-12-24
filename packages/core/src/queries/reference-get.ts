@@ -2,7 +2,7 @@ import {
   CANONICAL_PROPERTY_KINDS, CHARGE_KINDS, CHARGE_PERIODS, CSV_HEADER_SYNONYMS,
   CSV_REQUIRED_GROUPS, CSV_SEPARATOR_OPTIONS, CSV_TARGET_FIELDS, Country, CsvDuplicateStrategy,
   DEFAULT_ASSISTANT_KNOBS, DELIVERY_DATE_PRECISIONS, DELIVERY_FINISHES, DELIVERY_STAGES,
-  FirstContact, FOLLOW_UP_PRESETS, isInternalEvent, LeadRefPolicy, LeadStage, LIMITS,
+  FirstContact, FOLLOW_UP_PRESETS, HumanReply, isInternalEvent, LeadRefPolicy, LeadStage, LIMITS,
   MessageChannel, OFFERS_MODES, PACE_PRESETS, PRICE_BASES, PROPERTY_PARENT_KINDS,
   PROPERTY_SUBTYPES, PROPERTY_USES, QUIET_HOURS, RENTAL_INCLUDES, RENTAL_PERIODS, SALE_FINANCING,
   SCHEDULING_PRESETS, Scope, SPEC_CATALOG, TRANSFORM_OP_META, VisitOutcome, AssistantState,
@@ -53,6 +53,7 @@ export const referenceGetHandler: QueryHandler = async () => ({
     countries: Country.options,
     lead_ref_policies: LeadRefPolicy.options,
     first_contact: FirstContact.options,
+    human_reply: HumanReply.options,
     event_types: Object.keys(events).filter((type) => !isInternalEvent(type as EventType)),
   },
 });

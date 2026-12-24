@@ -1,5 +1,5 @@
 import { DEFAULT_ASSISTANT_KNOBS, EventEnvelope, type AssistantKnobs } from '@temari/contracts';
-import { executeCommand, newId, type Db } from '@temari/core';
+import { createDefaultHandlers, executeCommand, newId, type Db } from '@temari/core';
 import { eq } from 'drizzle-orm';
 import { schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
@@ -124,20 +124,40 @@ function firstContactModel() {
   });
 }
 
+
+/** Shared setup: wrap a test clock and sleep together so a hold never sleeps for real. */
+function injectedClock(now: () => Date) {
+  let current = now().getTime();
+  return {
+    now: () => new Date(current),
+    sleep: async (ms: number, signal?: AbortSignal) => {
+      if (signal?.aborted) return;
+      current += ms;
+    },
+  };
+}
+
+function assistantSubscribers<T extends Parameters<typeof createAssistantSubscribers>[0]>(
+  deps: Omit<T, 'now' | 'sleep'> & { now?: () => Date },
+) {
+  const clock = injectedClock(deps.now ?? (() => new Date()));
+  return createAssistantSubscribers({ ...deps, now: clock.now, sleep: clock.sleep } as T);
+}
+
 function firstContact(db: Db, now: () => Date = TEN_AM_MX) {
-  return createAssistantSubscribers({
+  return assistantSubscribers({
     db, model: firstContactModel(), modelId: 'mock-model', now,
   })['temari.lead.ingested.v1']?.[0];
 }
 
 function dueSubscriber(db: Db, now: () => Date, model = firstContactModel()) {
-  return createAssistantSubscribers({
+  return assistantSubscribers({
     db, model, modelId: 'mock-model', now,
   })['temari.assistant.due.v1']?.[0];
 }
 
 function messageSubscriber(db: Db, now: () => Date) {
-  return createAssistantSubscribers({
+  return assistantSubscribers({
     db, model: firstContactModel(), modelId: 'mock-model', now,
   })['temari.message.received.v1']?.at(-1);
 }
@@ -217,7 +237,8 @@ async function seed(
     id: messageId, accountId: ACCOUNT, conversationId, direction: 'inbound',
     body: 'Hola, me interesa un departamento', status: 'received',
     sentBy: { type: 'system', id: 'lead' },
-    ...(options.messageCreatedAt ? { createdAt: options.messageCreatedAt } : {}),
+    // Older than every fixed test clock, so the chat hold does not wait.
+    createdAt: options.messageCreatedAt ?? new Date('2026-12-17T15:59:55.000Z'),
   });
   return { leadId, conversationId, messageId };
 }
@@ -235,9 +256,12 @@ function subscribers(db: Db, withAssistant = true) {
       warnings: [],
     }),
   });
+  const clock = injectedClock(() => new Date());
   return createSubscribers({
     db,
-    ...(withAssistant ? { assistant: { model, modelId: 'mock-model' } } : {}),
+    ...(withAssistant
+      ? { assistant: { model, modelId: 'mock-model', now: clock.now, sleep: clock.sleep } }
+      : {}),
   });
 }
 
@@ -464,7 +488,7 @@ describe('assistant triggers', () => {
 
   it('skips first contact without throwing when the account has no chat model', async () => {
     const leadId = await seedNewLead(db, { firstContact: 'auto' });
-    const subscriber = createAssistantSubscribers({ db, modelFor: async () => null })
+    const subscriber = assistantSubscribers({ db, modelFor: async () => null })
       ['temari.lead.ingested.v1']?.[0];
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     try {
@@ -883,7 +907,7 @@ describe('assistant triggers', () => {
   it('hands off at the final step with no chat model configured', async () => {
     const seeded = await seedAwaitingFollowUp(db);
     const atDay10 = () => new Date('2026-12-27T16:00:00.000Z');
-    const subscriber = createAssistantSubscribers({ db, modelFor: async () => null, now: atDay10 })
+    const subscriber = assistantSubscribers({ db, modelFor: async () => null, now: atDay10 })
       ['temari.assistant.due.v1']?.[0];
     await subscriber?.(dueEvent(seeded.leadId, {
       purpose: 'follow_up', step: 3, silenceFrom: SILENCE_FROM, afterMessageId: seeded.replyId,
@@ -990,7 +1014,7 @@ describe('assistant triggers', () => {
 
   it('advances a follow-up chain without a model so the final handoff still happens', async () => {
     const seeded = await seedAwaitingFollowUp(db);
-    const subscriber = createAssistantSubscribers({
+    const subscriber = assistantSubscribers({
       db, modelFor: async () => null, now: TEN_AM_MX,
     })['temari.assistant.due.v1']?.[0];
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
@@ -1116,13 +1140,13 @@ async function seedAppointment(
 }
 
 function bookedSubscriber(db: Db, now: () => Date = TEN_AM_MX) {
-  return createAssistantSubscribers({
+  return assistantSubscribers({
     db, model: firstContactModel(), modelId: 'mock-model', now,
   })['temari.appointment.booked.v1']?.[0];
 }
 
 function updatedSubscriber(db: Db, now: () => Date = TEN_AM_MX) {
-  return createAssistantSubscribers({
+  return assistantSubscribers({
     db, model: firstContactModel(), modelId: 'mock-model', now,
   })['temari.appointment.updated.v1']?.[0];
 }
@@ -1258,6 +1282,52 @@ describe('visit reminders', () => {
     expect(await db.select().from(schema.tokenUsage)).toEqual([]);
   });
 
+  it.each([
+    {
+      label: 'today',
+      startsAt: new Date('2026-12-20T17:00:00.000Z'),
+      now: new Date('2026-12-20T15:00:00.000Z'),
+      step: 0,
+      body: 'Hi, a reminder of your visit today, Sunday, December 20 at 11:00. If you need to change it, reply here.',
+    },
+    {
+      label: 'tomorrow',
+      startsAt: new Date('2026-12-20T17:00:00.000Z'),
+      now: new Date('2026-12-19T16:00:00.000Z'),
+      step: 0,
+      body: 'Hi, a reminder of your visit tomorrow, Sunday, December 20 at 11:00. If you need to change it, reply here.',
+    },
+    {
+      label: 'later',
+      startsAt: new Date('2026-12-20T17:00:00.000Z'),
+      now: new Date('2026-12-18T16:00:00.000Z'),
+      step: 0,
+      body: 'Hi, a reminder of your visit on Sunday, December 20 at 11:00. If you need to change it, reply here.',
+    },
+    {
+      label: '2h',
+      startsAt: new Date('2026-12-20T17:00:00.000Z'),
+      now: new Date('2026-12-20T15:00:00.000Z'),
+      step: 1,
+      body: 'Hi, we expect you today at 11:00 for your visit. If something comes up, let us know here.',
+    },
+  ])('sends the English reminder text for $label', async ({ startsAt, now, step, body }) => {
+    const seeded = await seed(db);
+    await db.update(schema.messages)
+      .set({ body: 'Hello, I am looking for an apartment' })
+      .where(eq(schema.messages.id, seeded.messageId));
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
+    const clock = () => now;
+
+    await dueSubscriber(db, clock)?.(dueEvent(seeded.leadId, {
+      purpose: 'visit_reminder', startsAt: startsAt.toISOString(), step, activityId,
+    }));
+
+    const outbound = await outboundMessages(db);
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]).toMatchObject({ body, status: 'queued', category: 'visit_reminder' });
+  });
+
   it('does not send a reminder for a cancelled visit', async () => {
     const seeded = await seed(db);
     const startsAt = new Date('2026-12-20T17:00:00.000Z');
@@ -1295,7 +1365,7 @@ describe('visit reminders', () => {
     const startsAt = new Date('2026-12-20T17:00:00.000Z');
     const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
     const now = () => new Date('2026-12-20T15:00:00.000Z');
-    const subscriber = createAssistantSubscribers({ db, modelFor: async () => null, now })
+    const subscriber = assistantSubscribers({ db, modelFor: async () => null, now })
       ['temari.assistant.due.v1']?.[0];
 
     await subscriber?.(dueEvent(seeded.leadId, {
@@ -1513,7 +1583,7 @@ describe('rebook offer', () => {
   }
 
   function completedSubscriber(db: Db, now: () => Date, model = firstContactModel()) {
-    return createAssistantSubscribers({
+    return assistantSubscribers({
       db, model, modelId: 'mock-model', now,
     })['temari.appointment.completed.v1']?.[0];
   }
@@ -1523,7 +1593,7 @@ describe('rebook offer', () => {
     const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
     const close = vi.fn(async () => {});
     const hostTools = vi.fn(async () => ({ tools: {}, close }));
-    const subscriber = createAssistantSubscribers({
+    const subscriber = assistantSubscribers({
       db, model: firstContactModel(), modelId: 'mock-model', hostTools, now: () => at,
     })['temari.appointment.completed.v1']?.[0];
 
@@ -1562,6 +1632,16 @@ describe('rebook offer', () => {
       const event = await outcomeEvent(activityId, 'no_show');
       const [lead] = await db.select().from(schema.leads);
       expect(lead?.assistantState).toBe('active');
+      const resumed = (await db.select().from(schema.outbox))
+        .find((row) => row.type === 'temari.lead.assistant_resumed.v1');
+      expect(resumed?.envelope.data).toMatchObject({
+        lead_id: seeded.leadId,
+        cause: 'no_show',
+      });
+      // The resumed subscriber ignores cause no_show, so the rebook run owns the message.
+      await assistantSubscribers({
+        db, model, modelId: 'mock-model', now: () => at,
+      })['temari.lead.assistant_resumed.v1']?.[0]?.(resumed!.envelope);
       await completedSubscriber(db, () => at, model)?.(event);
     });
 
@@ -1678,7 +1758,7 @@ describe('rebook offer', () => {
     try {
       await withFixedTime(at, async () => {
         const event = await outcomeEvent(activityId, 'no_show');
-        const subscriber = createAssistantSubscribers({
+        const subscriber = assistantSubscribers({
           db, modelFor: async () => null, now: () => at,
         })['temari.appointment.completed.v1']?.[0];
         await expect(subscriber?.(event)).resolves.toBeUndefined();
@@ -1690,5 +1770,271 @@ describe('rebook offer', () => {
     expect(await outboundMessages(db)).toEqual([]);
     expect(await db.select().from(schema.tokenUsage)).toEqual([]);
     expect(await dueRows(db)).toEqual([]);
+  });
+});
+
+describe('assistant resume trigger', () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await createTestDb();
+  });
+
+  function resumedEvent(
+    leadId: string,
+    cause: 'resume' | 'no_show' = 'resume',
+  ): EventEnvelope {
+    return EventEnvelope.parse({
+      specversion: '1.0',
+      id: newId(),
+      type: 'temari.lead.assistant_resumed.v1',
+      source: `temari/accounts/${ACCOUNT}`,
+      subject: `lead/${leadId}`,
+      time: new Date().toISOString(),
+      data: { lead_id: leadId, ref_source: null, ref_id: null, cause },
+      temariactor: { type: 'api_key', id: 'test_key' },
+      temaricorrelation: 'cmd_resume',
+    });
+  }
+
+  function resumeSubscriber(db: Db, model = firstContactModel()) {
+    return assistantSubscribers({
+      db, model, modelId: 'mock-model', now: TEN_AM_MX,
+    })['temari.lead.assistant_resumed.v1']?.[0];
+  }
+
+  it('answers a still-unanswered newest inbound after a human resume', async () => {
+    const seeded = await seed(db, { assistantState: 'handoff' });
+    await executeCommand(db, 'lead.assistant_resume', {
+      lead_id: seeded.leadId,
+    }, {
+      accountId: ACCOUNT,
+      actor: { type: 'api_key', id: 'test_key' },
+      scopes: ['leads:write'],
+      correlationId: 'resume',
+    });
+    const event = (await db.select().from(schema.outbox))
+      .find((row) => row.type === 'temari.lead.assistant_resumed.v1')!.envelope;
+
+    await resumeSubscriber(db)?.(event);
+
+    const outbound = await outboundMessages(db);
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]).toMatchObject({
+      body: 'Hola, ¿en qué zona buscas?',
+      status: 'queued',
+      category: 'reply',
+    });
+    expect((await db.select().from(schema.leads))[0]?.assistantState).toBe('active');
+  });
+
+  it('delivers one answer for two resumes or a retried resume event', async () => {
+    const seeded = await seed(db, { assistantState: 'handoff' });
+    const resume = () => executeCommand(db, 'lead.assistant_resume', {
+      lead_id: seeded.leadId,
+    }, {
+      accountId: ACCOUNT,
+      actor: { type: 'api_key', id: 'test_key' },
+      scopes: ['leads:write'],
+      correlationId: 'resume',
+    });
+    await resume();
+    await resume();
+    const events = (await db.select().from(schema.outbox))
+      .filter((row) => row.type === 'temari.lead.assistant_resumed.v1');
+    expect(events).toHaveLength(1);
+
+    const subscriber = resumeSubscriber(db);
+    await subscriber?.(events[0]!.envelope);
+    await subscriber?.(events[0]!.envelope);
+
+    expect(await outboundMessages(db)).toHaveLength(1);
+    expect(await db.select().from(schema.tokenUsage)).toHaveLength(1);
+  });
+
+  it('does nothing when the newest inbound is already answered', async () => {
+    const seeded = await seed(db, { assistantState: 'handoff' });
+    await db.insert(schema.messages).values({
+      id: newId(),
+      accountId: ACCOUNT,
+      conversationId: seeded.conversationId,
+      direction: 'outbound',
+      body: 'Ya le contesté',
+      status: 'sent',
+      sentBy: { type: 'api_key', id: 'broker' },
+      meta: { reply_to_message_id: seeded.messageId },
+      createdAt: new Date('2026-12-17T16:00:00.000Z'),
+    });
+
+    await resumeSubscriber(db)?.(resumedEvent(seeded.leadId));
+
+    expect(await outboundMessages(db)).toHaveLength(1);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
+  });
+
+  it('lead.opt_in starts no reply run', async () => {
+    const seeded = await seed(db, { assistantState: 'opted_out' });
+    await executeCommand(db, 'lead.opt_in', {
+      lead_id: seeded.leadId,
+      reason: 'pidió volver a recibir mensajes',
+    }, {
+      accountId: ACCOUNT,
+      actor: { type: 'api_key', id: 'test_key' },
+      scopes: ['leads:write'],
+      correlationId: 'opt_in',
+    });
+
+    const assistant = assistantSubscribers({
+      db, model: firstContactModel(), modelId: 'mock-model', now: TEN_AM_MX,
+    });
+    expect(assistant['temari.lead.opted_in.v1']).toBeUndefined();
+    expect((await db.select().from(schema.outbox))
+      .filter((row) => row.type === 'temari.lead.assistant_resumed.v1')).toEqual([]);
+    expect(await outboundMessages(db)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
+  });
+
+  it('sends the fixed handoff line at the turn budget and starts no follow-up chain', async () => {
+    const seeded = await seed(db);
+    await db.insert(schema.messages).values(Array.from({ length: 20 }, (_, index) => ({
+      id: newId(),
+      accountId: ACCOUNT,
+      conversationId: seeded.conversationId,
+      direction: 'outbound' as const,
+      body: 'Mensaje anterior',
+      status: 'sent',
+      sentBy: { type: 'assistant' as const, id: 'assistant' },
+      createdAt: new Date(new Date('2026-12-17T15:00:00.000Z').getTime() - index * 60_000),
+    })));
+
+    await messageSubscriber(db, TEN_AM_MX)?.(received(
+      seeded.leadId, seeded.conversationId, seeded.messageId,
+    ));
+
+    const outbound = await outboundMessages(db);
+    const line = outbound.find((message) => message.category === 'handoff');
+    expect(line).toMatchObject({
+      body: 'Un agente te escribirá por aquí.',
+      status: 'queued',
+    });
+    expect(outbound).toHaveLength(21);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
+    expect(await dueRows(db)).toEqual([]);
+    const handoff = (await db.select().from(schema.outbox))
+      .find((row) => row.type === 'temari.lead.handed_off.v1');
+    expect(handoff?.envelope.data).toMatchObject({ reason: 'turn budget' });
+  });
+
+  it('does not answer a trashed lead on resume', async () => {
+    const seeded = await seed(db, { assistantState: 'handoff' });
+    await db.update(schema.leads)
+      .set({ stage: 'trash' })
+      .where(eq(schema.leads.id, seeded.leadId));
+    await executeCommand(db, 'lead.assistant_resume', {
+      lead_id: seeded.leadId,
+    }, {
+      accountId: ACCOUNT,
+      actor: { type: 'api_key', id: 'test_key' },
+      scopes: ['leads:write'],
+      correlationId: 'resume',
+    });
+    const event = (await db.select().from(schema.outbox))
+      .find((row) => row.type === 'temari.lead.assistant_resumed.v1')!.envelope;
+
+    await resumeSubscriber(db)?.(event);
+
+    expect(await outboundMessages(db)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
+  });
+
+  it('does nothing when a human answered the newest inbound after it', async () => {
+    const seeded = await seed(db, { assistantState: 'handoff' });
+    await db.insert(schema.messages).values({
+      id: newId(),
+      accountId: ACCOUNT,
+      conversationId: seeded.conversationId,
+      direction: 'outbound',
+      body: 'Yo le contesto',
+      status: 'sent',
+      sentBy: { type: 'api_key', id: 'broker' },
+      createdAt: new Date('2026-12-17T16:00:00.000Z'),
+    });
+
+    await resumeSubscriber(db)?.(resumedEvent(seeded.leadId));
+
+    expect(await outboundMessages(db)).toHaveLength(1);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
+  });
+
+  it('ignores assistant_resumed caused by a no_show outcome', async () => {
+    const seeded = await seed(db);
+    await resumeSubscriber(db)?.(resumedEvent(seeded.leadId, 'no_show'));
+
+    expect(await outboundMessages(db)).toEqual([]);
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
+  });
+
+  it('retries a handoff after the budget line was stored without doubling the line or chaining', async () => {
+    const seeded = await seed(db);
+    await db.insert(schema.messages).values(Array.from({ length: 20 }, (_, index) => ({
+      id: newId(),
+      accountId: ACCOUNT,
+      conversationId: seeded.conversationId,
+      direction: 'outbound' as const,
+      body: 'Mensaje anterior',
+      status: 'sent',
+      sentBy: { type: 'assistant' as const, id: 'assistant' },
+      createdAt: new Date(new Date('2026-12-17T15:00:00.000Z').getTime() - index * 60_000),
+    })));
+    const defaults = createDefaultHandlers({ secretsKey: process.env.SECRETS_KEY ?? '' });
+    let failHandoff = true;
+    const handlers = {
+      ...defaults,
+      'lead.handoff': async (
+        tx: Parameters<typeof defaults['lead.handoff']>[0],
+        input: unknown,
+        ctx: Parameters<typeof defaults['lead.handoff']>[2],
+      ) => {
+        const result = await defaults['lead.handoff'](tx, input, ctx);
+        if (failHandoff) {
+          failHandoff = false;
+          throw new Error('handoff down');
+        }
+        return result;
+      },
+    };
+    const subscriber = assistantSubscribers({
+      db, model: firstContactModel(), modelId: 'mock-model', now: TEN_AM_MX, handlers,
+    })['temari.message.received.v1']?.at(-1);
+    const envelope = received(seeded.leadId, seeded.conversationId, seeded.messageId);
+
+    await expect(subscriber?.(envelope)).rejects.toThrow('handoff down');
+    await subscriber?.(envelope);
+
+    const [lead] = await db.select().from(schema.leads);
+    expect(lead?.assistantState).toBe('handoff');
+    const outbound = await outboundMessages(db);
+    expect(outbound.filter((message) => message.category === 'handoff')).toHaveLength(1);
+    expect(await dueRows(db)).toEqual([]);
+    expect((await db.select().from(schema.outbox))
+      .filter((row) => row.type === 'temari.lead.handed_off.v1')).toHaveLength(1);
+  });
+
+  it('skips a due follow-up when the lead is in handoff', async () => {
+    const seeded = await seedAwaitingFollowUp(db);
+    await db.update(schema.leads)
+      .set({ assistantState: 'handoff' })
+      .where(eq(schema.leads.id, seeded.leadId));
+    const atDay1 = () => new Date('2026-12-18T16:00:00.000Z');
+
+    await dueSubscriber(db, atDay1)?.(dueEvent(seeded.leadId, {
+      purpose: 'follow_up',
+      step: 0,
+      silenceFrom: SILENCE_FROM,
+      afterMessageId: seeded.replyId,
+    }));
+
+    expect(await db.select().from(schema.tokenUsage)).toEqual([]);
+    expect(await outboundMessages(db)).toHaveLength(1);
   });
 });

@@ -61,10 +61,12 @@ function newTransform(op: CsvTransform['op']): CsvTransform {
 function EnumRemapEditor({
   transform,
   idPrefix,
+  targetLabel,
   onChange,
 }: {
   transform: Extract<CsvTransform, { op: 'enum_remap' }>;
   idPrefix: string;
+  targetLabel: string;
   onChange: (next: CsvTransform) => void;
 }) {
   const entries: [string, string][] = Object.entries(transform.map);
@@ -100,7 +102,7 @@ function EnumRemapEditor({
           // Índice como key a propósito: renombrar una clave no debe perder el foco.
           <li key={index} className="flex items-center gap-1">
             <Input
-              aria-label={`Valor de origen ${index + 1}`}
+              aria-label={`Valor de origen ${index + 1} de ${targetLabel}`}
               placeholder="valor en el archivo"
               maxLength={120}
               value={key}
@@ -109,7 +111,7 @@ function EnumRemapEditor({
             />
             <span aria-hidden="true" className="text-xs text-muted-foreground">→</span>
             <Input
-              aria-label={`Valor guardado ${index + 1}`}
+              aria-label={`Valor guardado ${index + 1} de ${targetLabel}`}
               placeholder="valor guardado"
               maxLength={500}
               value={value}
@@ -120,7 +122,7 @@ function EnumRemapEditor({
             <Button
               variant="ghost"
               size="icon-xs"
-              aria-label={`Quitar equivalencia ${key || index + 1}`}
+              aria-label={`Quitar equivalencia ${key || index + 1} de ${targetLabel}`}
               disabled={key === ''}
               onClick={() => remove(key)}
             >
@@ -132,6 +134,7 @@ function EnumRemapEditor({
       <div className="space-y-1">
         <label htmlFor={`${idPrefix}-enum-default`} className="text-xs text-muted-foreground">
           Valor para claves sin equivalencia (opcional)
+          <span className="sr-only"> para {targetLabel}</span>
         </label>
         <Input
           id={`${idPrefix}-enum-default`}
@@ -153,18 +156,20 @@ function TransformArgs({
   transform,
   columns,
   idPrefix,
+  targetLabel,
   onChange,
 }: {
   transform: CsvTransform;
   columns: string[];
   idPrefix: string;
+  targetLabel: string;
   onChange: (next: CsvTransform) => void;
 }) {
   switch (transform.op) {
     case 'parse_date':
       return (
         <Input
-          aria-label="Formato de fecha"
+          aria-label={`Formato de fecha de ${targetLabel}`}
           maxLength={24}
           placeholder="dd/mm/yyyy"
           value={transform.format ?? ''}
@@ -181,7 +186,7 @@ function TransformArgs({
       return (
         <div className="flex flex-wrap items-center gap-1">
           <Input
-            aria-label="Columnas a concatenar"
+            aria-label={`Columnas a concatenar de ${targetLabel}`}
             placeholder="Nombre, Apellido"
             list={`${idPrefix}-columns`}
             value={transform.from.join(', ')}
@@ -198,7 +203,7 @@ function TransformArgs({
             }
           />
           <Input
-            aria-label="Separador"
+            aria-label={`Separador de ${targetLabel}`}
             placeholder="separador"
             value={transform.separator}
             maxLength={10}
@@ -216,7 +221,7 @@ function TransformArgs({
       return (
         <div className="flex flex-wrap items-center gap-1">
           <Input
-            aria-label="Separador para dividir"
+            aria-label={`Separador para dividir de ${targetLabel}`}
             placeholder="separador"
             value={transform.separator}
             maxLength={10}
@@ -224,7 +229,7 @@ function TransformArgs({
             onChange={(event) => onChange({ ...transform, separator: event.target.value })}
           />
           <Input
-            aria-label="Posición a tomar"
+            aria-label={`Posición a tomar de ${targetLabel}`}
             type="number"
             min={0}
             max={50}
@@ -240,7 +245,7 @@ function TransformArgs({
       return (
         <div className="flex flex-wrap items-center gap-1">
           <Input
-            aria-label="Texto a reemplazar"
+            aria-label={`Texto a reemplazar de ${targetLabel}`}
             placeholder="buscar"
             maxLength={120}
             value={transform.find}
@@ -248,7 +253,7 @@ function TransformArgs({
             onChange={(event) => onChange({ ...transform, find: event.target.value })}
           />
           <Input
-            aria-label="Texto de reemplazo"
+            aria-label={`Texto de reemplazo de ${targetLabel}`}
             placeholder="reemplazar por"
             maxLength={120}
             value={transform.replaceWith}
@@ -258,11 +263,18 @@ function TransformArgs({
         </div>
       );
     case 'enum_remap':
-      return <EnumRemapEditor transform={transform} idPrefix={idPrefix} onChange={onChange} />;
+      return (
+        <EnumRemapEditor
+          transform={transform}
+          idPrefix={idPrefix}
+          targetLabel={targetLabel}
+          onChange={onChange}
+        />
+      );
     case 'default':
       return (
         <Input
-          aria-label="Valor por defecto"
+          aria-label={`Valor por defecto de ${targetLabel}`}
           placeholder="valor cuando la celda viene vacía"
           maxLength={500}
           value={transform.value}
@@ -273,7 +285,7 @@ function TransformArgs({
     case 'empty_if':
       return (
         <Input
-          aria-label="Valores que cuentan como vacío"
+          aria-label={`Valores que cuentan como vacío de ${targetLabel}`}
           placeholder="N/A, -, sin dato"
           value={transform.values.join(', ')}
           className="h-7 text-xs"
@@ -302,11 +314,13 @@ export function TransformEditor({
   transforms,
   columns,
   idPrefix,
+  targetLabel,
   onChange,
 }: {
   transforms: CsvTransform[];
   columns: string[];
   idPrefix: string;
+  targetLabel: string;
   onChange: (next: CsvTransform[]) => void;
 }) {
   const kind = currentKind(transforms);
@@ -332,7 +346,7 @@ export function TransformEditor({
                 <Button
                   variant="ghost"
                   size="icon-xs"
-                  aria-label={`Quitar transformación ${TRANSFORM_OP_META[transform.op].label}`}
+                  aria-label={`Quitar transformación ${TRANSFORM_OP_META[transform.op].label} de ${targetLabel}`}
                   onClick={() => onChange(transforms.filter((_, position) => position !== index))}
                 >
                   <X aria-hidden="true" />
@@ -342,6 +356,7 @@ export function TransformEditor({
                 transform={transform}
                 columns={columns}
                 idPrefix={`${idPrefix}-${index}`}
+                targetLabel={targetLabel}
                 onChange={(next) =>
                   onChange(transforms.map((item, position) => (position === index ? next : item)))
                 }
@@ -359,7 +374,7 @@ export function TransformEditor({
             }
           }}
         >
-          <SelectTrigger size="sm" aria-label={`Agregar transformación a ${idPrefix}`} className="w-56">
+          <SelectTrigger size="sm" aria-label={`Añadir transformación a ${targetLabel}`} className="w-56">
             <SelectValue placeholder="Añadir transformación" />
           </SelectTrigger>
           <SelectContent>

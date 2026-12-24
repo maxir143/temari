@@ -1,6 +1,7 @@
 import {
   conversationTag,
   knowledgeSearch,
+  leadContactSaveFields,
   leadDiscard,
   MediaLink,
   leadHandoff,
@@ -27,7 +28,12 @@ import {
   findNewestMessageWithMedia,
   loadAssistantContext,
   loadAssistantTurn,
+  loadReplyWatch,
+  loadLeadInboundTexts,
+  loadLeadRunState,
   nextSendableAt,
+  type AssistantContext,
+  type AssistantTurn,
   type CommandContext,
   type Db,
   type Handler,
@@ -55,6 +61,9 @@ import {
   rescheduledConfirmation,
 } from './visits.ts';
 import { unbackedClaims } from './claims.ts';
+import { createPriceSources, type PriceSources } from './prices.ts';
+import { contactInInbound } from './contact.ts';
+import { leadLanguageOf, type LeadLanguage } from './language.ts';
 import { REPLY_PROMPT } from './prompts.ts';
 import {
   listMessages,
@@ -74,7 +83,16 @@ export type AssistantRunDeps = {
   provider?: SecretProvider;
   locale?: 'es-MX' | 'es-ES';
   handlers?: Partial<Record<CommandName, Handler>>;
-  hostTools?: (accountId: string) => Promise<{ tools: Record<string, Tool>; close(): Promise<void> }>;
+  hostTools?: (accountId: string) => Promise<{
+    tools: Record<string, Tool>;
+    readOnly?: ReadonlySet<string>;
+    close(): Promise<void>;
+  }>;
+  /** Clock and sleep for the chat hold; tests inject both so no test sleeps for real. */
+  now?: () => Date;
+  sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
+  /** Aborts a hold when the worker shuts down. */
+  signal?: AbortSignal;
 };
 
 export type AssistantRunJob = {
@@ -98,10 +116,69 @@ type CommandResult =
   | { ok: true; output: unknown }
   | { ok: false; error: string };
 
+function fixedHandoffLine(language: LeadLanguage): string {
+  return language === 'en'
+    ? 'An agent will write to you here.'
+    : 'Un agente te escribirá por aquí.';
+}
+
+/** Chat holds a ready reply at least 5s after the newest inbound the run read. */
+const REPLY_HOLD_MS = 5_000;
+/** A burst restarts at most twice, before 30s from the oldest unanswered inbound. */
+const BURST_MAX_RESTARTS = 2;
+const BURST_MAX_MS = 30_000;
+/** Hold polling keeps stopped/expired typing and newer inbounds responsive. */
+const HOLD_POLL_MS = 500;
+
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal?.aborted) {
+      resolve();
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout>;
+    const done = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', done);
+      resolve();
+    };
+    timer = setTimeout(done, ms);
+    signal?.addEventListener('abort', done, { once: true });
+  });
+}
+
+type Generation = {
+  context: AssistantContext;
+  newestInbound: AssistantTurn['newestInbound'];
+  replyChannel: MessageChannel;
+  priceSources: PriceSources;
+  modelReply: string;
+  handedOff: boolean;
+  handoffReason: string | null;
+  handoffNote: string | null;
+  optedOut: boolean;
+  booked: boolean;
+  rescheduled: boolean;
+  cancelled: boolean;
+  sent: boolean;
+  acted: boolean;
+  sharedLinks: MediaLink[];
+  discardReason: string | null;
+  bookedSlot: Slot | null;
+  bookedPropertyName: string | null;
+  rescheduledSlot: Slot | null;
+  cancelledSlot: Slot | null;
+  optOutPending: boolean;
+  refusedReason: 'lead not active' | 'lease lost' | null;
+};
+
 export async function runAssistant(
   deps: AssistantRunDeps,
   job: AssistantRunJob,
 ): Promise<AssistantRunResult> {
+  const now = deps.now ?? (() => new Date());
+  const sleep = deps.sleep ?? abortableSleep;
+  const signal = deps.signal;
   const systemCtx: CommandContext = {
     accountId: job.accountId,
     actor: { type: 'system', id: 'worker' },
@@ -128,9 +205,15 @@ export async function runAssistant(
     systemCtx,
     deps.handlers,
   ) as { run_id: string | null };
-  if (!claim.run_id) return { status: 'busy' };
+  const runId = claim.run_id;
+  if (!runId) return { status: 'busy' };
+  const activeRunId: string = runId;
 
-  let openedHostTools: { tools: Record<string, Tool>; close(): Promise<void> } | null = null;
+  let openedHostTools: {
+    tools: Record<string, Tool>;
+    readOnly?: ReadonlySet<string>;
+    close(): Promise<void>;
+  } | null = null;
   try {
     // First contact has no session yet: create and pin it so the pinned goal, not the
     // null-pin defaults, governs the first message. Idempotent when it already exists.
@@ -140,29 +223,25 @@ export async function runAssistant(
     // The pinned knobs load once per run; the pace preset then sizes the context.
     const config = await loadRunConfig(deps.db, job.accountId, job.leadId);
     const pace = resolvePace(config.knobs);
-    const turn = await loadAssistantTurn(deps.db, job.accountId, job.leadId, {
+    let turn = await loadAssistantTurn(deps.db, job.accountId, job.leadId, {
       messageLimit: pace.context_messages,
     });
-    const context = turn?.context;
-    if (!context) {
+    if (!turn?.context) {
       return { status: 'skipped', reason: 'lead not active' };
     }
     if (job.purpose === 'follow_up' && turn.newestMessageId !== job.afterMessageId) {
       return { status: 'skipped', reason: 'stale follow-up' };
     }
-    if (context.lead.assistantState !== 'active' || context.lead.stage === 'trash' || context.lead.stage === 'discarded') {
+    if (
+      turn.context.lead.assistantState !== 'active'
+      || turn.context.lead.stage === 'trash'
+      || turn.context.lead.stage === 'discarded'
+    ) {
       return { status: 'skipped', reason: 'lead not active' };
     }
     if (job.purpose === 'first_contact' && turn.newestInbound !== null) {
       return { status: 'skipped', reason: 'lead wrote first' };
     }
-
-    // Dedupe and history share one snapshot, so the reply that marks the newest
-    // inbound answered was built from a history that contains it. The dedupe read
-    // itself stays unbounded by pace, which only trims `context.messages`.
-    const { newestInbound, answered } = turn;
-    const outbound = context.messages.filter((message) =>
-      message.direction === 'outbound' && message.status !== 'failed' && !message.logged);
 
     // Render locale and the account's vocabulary, loaded once per run: every tool
     // result and memory fact carries the account's words.
@@ -172,17 +251,118 @@ export async function runAssistant(
     const vocabulary = await executeQuery(deps.db, 'vocabulary.get', { locale: renderLocale }, readCtx) as
       { entries: VocabEntry[] };
     const timeZone = me.account.timezone;
-    const replyChannel = (turn.newestInbound?.channel
-      ?? context.conversations[0]?.channel
-      ?? 'chat') as MessageChannel;
-    const anchoredPropertyBrief = context.lead.anchorPropertyId === null
-      ? null
-      : await executeQuery(deps.db, 'property.brief', {
-        property_id: context.lead.anchorPropertyId,
-      }, readCtx).catch((error: unknown) => {
-        if (error instanceof CommandError && error.code === 'not_found') return null;
+
+    type RunHandoffReply = NonNullable<CommandContext['handoffReply']>;
+    type RunHandoffAnchorExtra = Partial<Pick<
+      NonNullable<CommandContext['anchor']>,
+      'inboundId' | 'unansweredInboundId' | 'newestMessageId'
+    >>;
+
+    /** Stores a kept confirmation through the normal reply path after a takeover. */
+    async function storeConfirmationReply(
+      reply: RunHandoffReply,
+      anchorExtra?: RunHandoffAnchorExtra,
+    ): Promise<AssistantRunResult> {
+      try {
+        const stored = await executeCommand(deps.db, 'message.reply', {
+          lead_id: job.leadId,
+          ...(reply.body === undefined ? {} : { body: reply.body }),
+          ...(reply.attachments === undefined ? {} : { attachments: reply.attachments }),
+          ...(reply.replyToMessageId === undefined
+            ? {}
+            : { reply_to_message_id: reply.replyToMessageId }),
+        }, {
+          ...assistantCtx,
+          anchor: {
+            runId: activeRunId,
+            requireActive: false,
+            ...(anchorExtra ?? {}),
+          },
+          automation: {
+            category: reply.category,
+            ...(reply.activityId === undefined ? {} : { activityId: reply.activityId }),
+          },
+        }, deps.handlers) as { message_id?: string; withheld?: true };
+        if (stored.withheld) return { status: 'skipped', reason: 'window closed' };
+        return {
+          status: 'replied',
+          ...(stored.message_id === undefined ? {} : { messageId: stored.message_id }),
+        };
+      } catch (error) {
+        if (error instanceof CommandError && error.code === 'conflict') {
+          if (error.message === 'reply_anchor_changed' || error.message === 'message_anchor_changed') {
+            throw error;
+          }
+          if (error.message === 'lease_lost') return { status: 'skipped', reason: 'lease lost' };
+          if (error.message === 'lead_not_active') return { status: 'skipped', reason: 'lead not active' };
+          if (error.message === 'reply_answered') return { status: 'skipped', reason: 'answered' };
+          if (error.message === 'opt_out_pending') return { status: 'skipped', reason: 'opt-out pending' };
+        }
+        if (error instanceof CommandError) return { status: 'skipped', reason: 'lead not active' };
         throw error;
-      }) as object | null;
+      }
+    }
+
+    /**
+     * Every handoff of a run commits in one transaction: the transition and the
+     * run's final reply (or the fixed handoff line when there is no reply to send).
+     * Lease loss and an inactive lead abort the transaction and end the run skipped,
+     * except a run that keeps its confirmation when a person took over: that reply
+     * goes out through `message.reply` without a second handoff or the fixed line.
+     */
+    async function commitRunHandoff(input: {
+      reason: string;
+      note?: string | null;
+      reply?: RunHandoffReply | null;
+      fallbackReply?: RunHandoffReply | null;
+      keepConfirmation?: boolean;
+      newestInbound?: { id: string } | null;
+      anchorExtra?: RunHandoffAnchorExtra;
+      allowFixedLine?: boolean;
+    }): Promise<AssistantRunResult> {
+      const reply = input.reply ?? null;
+      const handoffLine = (input.allowFixedLine ?? true) && job.purpose === 'reply'
+        ? {
+            body: fixedHandoffLine(leadLanguageOf(turn?.context.messages ?? [])),
+            ...(input.newestInbound === null || input.newestInbound === undefined
+              ? {}
+              : { replyToMessageId: input.newestInbound.id }),
+          }
+        : null;
+      try {
+        await executeCommand(deps.db, 'lead.handoff', {
+          lead_id: job.leadId,
+          reason: input.reason,
+          ...(input.note === undefined || input.note === null ? {} : { note: input.note }),
+        }, {
+          ...assistantCtx,
+          anchor: {
+            runId: activeRunId,
+            requireActive: true,
+            ...(input.anchorExtra ?? {}),
+          },
+          ...(reply === null ? {} : { handoffReply: reply }),
+          ...(handoffLine === null ? {} : { handoffLine }),
+        }, deps.handlers);
+        return { status: 'handed_off' };
+      } catch (error) {
+        if (error instanceof CommandError && error.code === 'conflict') {
+          if (error.message === 'lease_lost') return { status: 'skipped', reason: 'lease lost' };
+          if (error.message === 'lead_not_active') {
+            if (
+              input.keepConfirmation === true
+              && input.fallbackReply !== null
+              && input.fallbackReply !== undefined
+            ) {
+              // shortcut: a database failure while this fallback confirmation is stored loses it, because the retry skips an inactive lead and a person already has the chat; store a pending confirmation to retry it.
+              return await storeConfirmationReply(input.fallbackReply, input.anchorExtra);
+            }
+            return { status: 'skipped', reason: 'lead not active' };
+          }
+        }
+        throw error;
+      }
+    }
 
     const visits = createVisitHelpers({
       db: deps.db,
@@ -213,22 +393,24 @@ export async function runAssistant(
 
     // Dedupe belongs under the lease: an older event may answer the newest inbound,
     // but that inbound's own event must not produce a second reply.
-    if (job.purpose === 'first_contact' && outbound.length > 0) {
-      // Retryable: a first reply that committed before compaction still gets its facts stored.
-      await compact();
-      // A retry after the reply committed but before its chain was scheduled recovers
-      // the stored reply as the anchor; the schedule idempotency key dedupes the
-      // original attempt.
-      return {
-        status: 'skipped',
-        reason: 'already contacted',
-        ...(turn.newestAssistantOutboundId === null
-          ? {}
-          : { messageId: turn.newestAssistantOutboundId }),
-      };
-    }
-    if (job.purpose === 'reply' && newestInbound) {
-      if (answered) {
+    async function skipIfDone(nextTurn: AssistantTurn): Promise<AssistantRunResult | null> {
+      const outbound = nextTurn.context.messages.filter((message) =>
+        message.direction === 'outbound' && message.status !== 'failed' && !message.logged);
+      if (job.purpose === 'first_contact' && outbound.length > 0) {
+        // Retryable: a first reply that committed before compaction still gets its facts stored.
+        await compact();
+        // A retry after the reply committed but before its chain was scheduled recovers
+        // the stored reply as the anchor; the schedule idempotency key dedupes the
+        // original attempt.
+        return {
+          status: 'skipped',
+          reason: 'already contacted',
+          ...(nextTurn.newestAssistantOutboundId === null
+            ? {}
+            : { messageId: nextTurn.newestAssistantOutboundId }),
+        };
+      }
+      if (job.purpose === 'reply' && nextTurn.newestInbound && nextTurn.answered) {
         // Retryable: a reply that committed before the compaction step still gets its
         // facts stored on the next run, without sending a second reply.
         await compact();
@@ -236,49 +418,61 @@ export async function runAssistant(
         return {
           status: 'skipped',
           reason: 'answered',
-          ...(turn.assistantAnswerId === null ? {} : { messageId: turn.assistantAnswerId }),
+          ...(nextTurn.assistantAnswerId === null ? {} : { messageId: nextTurn.assistantAnswerId }),
         };
       }
+      return null;
     }
 
-    const cutoff = Date.now() - 24 * 3600_000;
+    const initialSkip = await skipIfDone(turn);
+    if (initialSkip !== null) return initialSkip;
+
+    const cutoff = now().getTime() - 24 * 3600_000;
     const recentAssistantReplies = await countRecentAssistantReplies(
       deps.db, job.accountId, job.leadId, new Date(cutoff),
     );
     if (recentAssistantReplies >= pace.replies_24h) {
-      await executeCommand(deps.db, 'lead.handoff', {
-        lead_id: job.leadId,
-        reason: 'turn budget',
-      }, assistantCtx, deps.handlers);
-      return { status: 'handed_off' };
+      try {
+        return await commitRunHandoff({
+          reason: 'turn budget',
+          newestInbound: turn.newestInbound,
+          anchorExtra: {
+            ...(job.purpose === 'reply' && turn.newestInbound !== null
+              ? { unansweredInboundId: turn.newestInbound.id }
+              : {}),
+            ...(job.purpose === 'follow_up' && job.afterMessageId !== undefined
+              ? { newestMessageId: job.afterMessageId }
+              : {}),
+          },
+        });
+      } catch (error) {
+        if (
+          error instanceof CommandError
+          && error.code === 'conflict'
+          && error.message === 'message_anchor_changed'
+          && job.purpose === 'follow_up'
+        ) {
+          return { status: 'skipped', reason: 'stale follow-up' };
+        }
+        throw error;
+      }
     }
 
-    const optOutPending = context.conversations.some((conversation) =>
-      conversation.optOutRequestedAt !== null);
-    const hostSession = optOutPending || !deps.hostTools
-      ? null
-      : await deps.hostTools(job.accountId);
-    openedHostTools = hostSession;
-
-    let handedOff = false;
-    let optedOut = false;
-    let booked = false;
-    let rescheduled = false;
-    let cancelled = false;
-    let sent = false;
-    const sharedLinks: MediaLink[] = [];
-    let discardReason: string | null = null;
-    let bookedSlot: Slot | null = null;
-    let bookedPropertyName: string | null = null;
-    let rescheduledSlot: Slot | null = null;
-    let cancelledSlot: Slot | null = null;
-    let fatal: unknown = null;
+    async function hostSessionForRun(): Promise<{
+      tools: Record<string, Tool>;
+      readOnly?: ReadonlySet<string>;
+      close(): Promise<void>;
+    } | null> {
+      if (!deps.hostTools) return null;
+      if (openedHostTools === null) openedHostTools = await deps.hostTools(job.accountId);
+      return openedHostTools;
+    }
 
     /** Executes a deferred discard once; the flag clears so a second branch cannot repeat it. */
-    async function discardPending(): Promise<void> {
-      if (discardReason === null) return;
-      const reason = discardReason;
-      discardReason = null;
+    async function discardPending(gen: Generation): Promise<void> {
+      if (gen.discardReason === null) return;
+      const reason = gen.discardReason;
+      gen.discardReason = null;
       // shortcut: a failed lead.discard after the stored reply is not retried (the retry sees the lead answered), add an outbox step if pilots show lost discards.
       await executeCommand(deps.db, 'lead.discard', {
         lead_id: job.leadId,
@@ -286,8 +480,100 @@ export async function runAssistant(
       }, assistantCtx, deps.handlers);
     }
 
+    async function reloadForRestart(): Promise<
+      { ok: true; turn: AssistantTurn } | { ok: false; result: AssistantRunResult }
+    > {
+      const reloaded = await loadAssistantTurn(deps.db, job.accountId, job.leadId, {
+        messageLimit: pace.context_messages,
+      });
+      if (!reloaded) return { ok: false, result: { status: 'skipped', reason: 'lead not active' } };
+      if (
+        reloaded.context.lead.assistantState !== 'active'
+        || reloaded.context.lead.stage === 'trash'
+        || reloaded.context.lead.stage === 'discarded'
+      ) {
+        return { ok: false, result: { status: 'skipped', reason: 'lead not active' } };
+      }
+      const skip = await skipIfDone(reloaded);
+      if (skip !== null) return { ok: false, result: skip };
+      return { ok: true, turn: reloaded };
+    }
+
+    /** Generation only as far as a restart needs it: fresh turn, sources, flags and tools. */
+    async function generate(nextTurn: AssistantTurn): Promise<Generation> {
+      const context = nextTurn.context;
+      const { newestInbound } = nextTurn;
+      const replyChannel = (newestInbound?.channel
+        ?? context.conversations[0]?.channel
+        ?? 'chat') as MessageChannel;
+      const anchoredPropertyBrief = context.lead.anchorPropertyId === null
+        ? null
+        : await executeQuery(deps.db, 'property.brief', {
+          property_id: context.lead.anchorPropertyId,
+        }, readCtx).catch((error: unknown) => {
+          if (error instanceof CommandError && error.code === 'not_found') return null;
+          throw error;
+        }) as object | null;
+
+      // Every money amount a source in this attempt gave backs a price in the reply or email.
+      // A restart builds fresh sources from its reloaded turn; dropped tool results are gone.
+      const priceSources = createPriceSources();
+      priceSources.addTemariRead(anchoredPropertyBrief);
+      priceSources.addFreeText(context.lead.context);
+      priceSources.addFreeText(context.lead.qualification);
+      for (const fact of context.memory) priceSources.addFreeText(fact);
+      for (const message of context.messages) {
+        priceSources.addFreeText(message.body);
+        for (const attachment of message.attachments) priceSources.addFreeText(attachment.text);
+      }
+
+      const optOutPending = context.conversations.some((conversation) =>
+        conversation.optOutRequestedAt !== null);
+      const leadLanguage = leadLanguageOf(context.messages);
+      const hostSession = optOutPending ? null : await hostSessionForRun();
+
+      let handedOff = false;
+      let handoffReason: string | null = null;
+      let handoffNote: string | null = null;
+      let optedOut = false;
+      let booked = false;
+      let rescheduled = false;
+      let cancelled = false;
+      let sent = false;
+      let acted = false;
+      const sharedLinks: MediaLink[] = [];
+      let discardReason: string | null = null;
+      let bookedSlot: Slot | null = null;
+      let bookedPropertyName: string | null = null;
+      let rescheduledSlot: Slot | null = null;
+      let cancelledSlot: Slot | null = null;
+      let fatal: unknown = null;
+      let refusedReason: 'lead not active' | 'lease lost' | null = null;
+
+      /**
+       * A run that has not acted must do nothing more once the lead is not active or
+       * the lease is lost. Plain read before the command call: appointment commands lock
+       * the account before the lead, and locking the lead first here could deadlock.
+       * shortcut: the few milliseconds left before the command's own lock are accepted.
+       */
+      async function refuseIfTakenOver(): Promise<boolean> {
+        if (acted) return false;
+        if (refusedReason !== null) return true;
+        const state = await loadLeadRunState(deps.db, job.accountId, job.leadId);
+        if (!state || state.assistantRunId !== activeRunId) {
+          refusedReason = 'lease lost';
+        } else if (
+          state.assistantState !== 'active'
+          || state.stage === 'trash'
+          || state.stage === 'discarded'
+        ) {
+          refusedReason = 'lead not active';
+        }
+        return refusedReason !== null;
+      }
+
     async function runCommand(
-      name: 'lead.qualify' | 'appointment.book' | 'appointment.update' | 'appointment.cancel' | 'lead.handoff' | 'lead.opt_out' | 'conversation.tag',
+      name: 'lead.qualify' | 'lead.contact_save' | 'appointment.book' | 'appointment.update' | 'appointment.cancel' | 'lead.handoff' | 'lead.opt_out' | 'conversation.tag',
       input: unknown,
     ): Promise<CommandResult> {
       // A discard ends the turn; no later write in the same step may land on the old stage.
@@ -295,7 +581,12 @@ export async function runAssistant(
       try {
         return { ok: true, output: await executeCommand(deps.db, name, input, assistantCtx, deps.handlers) };
       } catch (error) {
-        if (error instanceof CommandError) return { ok: false, error: error.code };
+        if (error instanceof CommandError) {
+          if (name === 'lead.contact_save' && error.code === 'invalid_input' && error.message === 'contact_taken') {
+            return { ok: false, error: 'contact_taken' };
+          }
+          return { ok: false, error: error.code };
+        }
         throw error;
       }
     }
@@ -327,6 +618,29 @@ export async function runAssistant(
       };
     }
 
+    /** Records a read or host tool result as a price source for the rest of the attempt. */
+    function trackSource(
+      definition: Tool,
+      add: (value: unknown) => void,
+      before?: () => boolean | Promise<boolean>,
+    ): Tool {
+      const execute = (definition as {
+        execute?: (input: unknown, options: unknown) => Promise<unknown>;
+      }).execute;
+      if (typeof execute !== 'function') return definition;
+      return {
+        ...definition,
+        execute: async (input: unknown, options: unknown) => {
+          if (before !== undefined && !(await before())) {
+            return { ok: false, error: 'not_active' };
+          }
+          const result = await execute(input, options);
+          add(result);
+          return result;
+        },
+      } as Tool;
+    }
+
     const allTools = {
       qualify: tool({
         description: 'Guarda los datos de calificación que el lead ha confirmado.',
@@ -334,6 +648,21 @@ export async function runAssistant(
         execute: guarded(async (fields) => runCommand('lead.qualify', {
           lead_id: job.leadId, ...fields,
         })),
+      }),
+      save_contact: tool({
+        description: 'Guarda el nombre o el correo que el lead escribió en la conversación.',
+        inputSchema: leadContactSaveFields,
+        execute: guarded(async (input) => {
+          const inbound = await loadLeadInboundTexts(deps.db, job.accountId, job.leadId);
+          if (!contactInInbound(input, inbound)) {
+            return { ok: false, error: 'not_in_messages' };
+          }
+          const result = await runCommand('lead.contact_save', {
+            lead_id: job.leadId, ...input,
+          });
+          if (!result.ok) return result;
+          return { ok: true, ...result.output as Record<string, unknown> };
+        }),
       }),
       find_slots: tool({
         description:
@@ -404,6 +733,7 @@ export async function runAssistant(
           }
           const snapped = await visits.snapVisit(requested_at, 60);
           if (!snapped.ok) return snapped;
+          if (await refuseIfTakenOver()) return { ok: false, error: 'not_active' };
           const result = await runCommand('appointment.book', {
             lead_id: job.leadId,
             starts_at: snapped.startsAt.toISOString(),
@@ -411,6 +741,7 @@ export async function runAssistant(
             ...(property_id === undefined ? {} : { property_id }),
           });
           if (result.ok) {
+            acted = true;
             booked = true;
             bookedSlot = { startsAt: snapped.startsAt, endsAt: snapped.endsAt };
             bookedPropertyName = property_id === undefined
@@ -435,11 +766,13 @@ export async function runAssistant(
           );
           const snapped = await visits.snapVisit(requested_at, durationMinutes, activity_id);
           if (!snapped.ok) return snapped;
+          if (await refuseIfTakenOver()) return { ok: false, error: 'not_active' };
           const result = await runCommand('appointment.update', {
             activity_id,
             starts_at: snapped.startsAt.toISOString(),
           });
           if (result.ok) {
+            acted = true;
             rescheduled = true;
             const output = result.output as { starts_at: string; ends_at: string };
             rescheduledSlot = {
@@ -456,8 +789,10 @@ export async function runAssistant(
         execute: guarded(async ({ activity_id }) => {
           const visit = await visits.ownUpcomingVisit(activity_id);
           if (!visit) return { ok: false, error: 'unknown_appointment' };
+          if (await refuseIfTakenOver()) return { ok: false, error: 'not_active' };
           const result = await runCommand('appointment.cancel', { activity_id });
           if (result.ok) {
+            acted = true;
             cancelled = true;
             cancelledSlot = visit;
           }
@@ -476,10 +811,15 @@ export async function runAssistant(
       handoff: tool({
         description: 'Pasa el lead a una persona cuando no puedes ayudar con certeza.',
         inputSchema: leadHandoff.input.omit({ lead_id: true }),
-        execute: guarded(async ({ reason }) => {
-          const result = await runCommand('lead.handoff', { lead_id: job.leadId, reason });
-          if (result.ok) handedOff = true;
-          return result;
+        execute: guarded(async ({ reason, note }) => {
+          // A discard ends the turn; no later handoff may land on the old stage.
+          if (discardReason !== null) return { ok: false, error: 'discarded' };
+          if (handoffReason === null) {
+            handoffReason = reason;
+            handoffNote = note ?? null;
+          }
+          handedOff = true;
+          return { ok: true, output: { lead_id: job.leadId } };
         }),
       }),
       discard: tool({
@@ -487,9 +827,11 @@ export async function runAssistant(
           'Descarta al lead cuando el inmueble no es para él y ya no está comprando ni rentando; indica el motivo.',
         inputSchema: leadDiscard.input.omit({ lead_id: true }),
         execute: guarded(async ({ reason }) => {
+          if (await refuseIfTakenOver()) return { ok: false, error: 'not_active' };
           // Deferred until the closing reply is stored: a discarded lead refuses
           // automated sends, and this run's reply is the polite close.
           discardReason = reason;
+          acted = true;
           return { ok: true, output: { lead_id: job.leadId } };
         }),
       }),
@@ -498,7 +840,10 @@ export async function runAssistant(
         inputSchema: leadOptOut.input.omit({ lead_id: true }),
         execute: guarded(async () => {
           const result = await runCommand('lead.opt_out', { lead_id: job.leadId });
-          if (result.ok) optedOut = true;
+          if (result.ok) {
+            optedOut = true;
+            acted = true;
+          }
           return result;
         }),
       }),
@@ -507,12 +852,27 @@ export async function runAssistant(
           'Envía un correo electrónico al lead a su dirección conocida y devuelve ok, no_email o withheld.',
         inputSchema: messageSendEmail.input.omit({ lead_id: true }),
         execute: guarded(async ({ subject, body }) => {
+          if (
+            priceSources.unbacked(subject).length > 0
+            || priceSources.unbacked(body).length > 0
+          ) {
+            return { ok: false, error: 'unbacked_price' };
+          }
+          if (refusedReason !== null && !acted) {
+            return { ok: false, error: 'not_active' };
+          }
           try {
             const result = await executeCommand(deps.db, 'message.send_email', {
               lead_id: job.leadId, subject, body,
-            }, assistantCtx, deps.handlers) as { withheld?: true };
+            }, {
+              ...assistantCtx,
+              ...(acted
+                ? {}
+                : { anchor: { runId: activeRunId, requireActive: true } }),
+            }, deps.handlers) as { withheld?: true };
             if (result.withheld) return { ok: false, reason: 'withheld' };
             sent = true;
+            acted = true;
             return { ok: true };
           } catch (error) {
             if (
@@ -521,6 +881,16 @@ export async function runAssistant(
               && error.message === 'no_email'
             ) {
               return { ok: false, reason: 'no_email' };
+            }
+            if (
+              error instanceof CommandError
+              && error.code === 'conflict'
+              && (error.message === 'lead_not_active' || error.message === 'lease_lost')
+            ) {
+              if (refusedReason === null) {
+                refusedReason = error.message === 'lease_lost' ? 'lease lost' : 'lead not active';
+              }
+              return { ok: false, error: 'not_active' };
             }
             if (error instanceof CommandError) return { ok: false, error: error.code };
             throw error;
@@ -612,6 +982,17 @@ export async function runAssistant(
           }, input)),
       }),
     };
+    const READ_TOOLS = new Set([
+      'find_slots', 'property_search', 'property_get', 'vocabulary_search',
+      'knowledge_search', 'list_messages', 'search_messages',
+    ]);
+    const sourcedTools = Object.fromEntries(
+      Object.entries(allTools).map(([name, definition]) => [
+        name, READ_TOOLS.has(name)
+          ? trackSource(definition, (value) => priceSources.addTemariRead(value))
+          : definition,
+      ]),
+    ) as typeof allTools;
     // Code guard, not only a prompt rule: a non-booking goal cannot call the booking
     // tools, so the funnel's end state is real even if the model tries.
     const {
@@ -620,14 +1001,31 @@ export async function runAssistant(
       reschedule_appointment: _reschedule,
       cancel_appointment: _cancel,
       ...nonBookingTools
-    } = allTools;
-    const goalTools = config.knobs.goal === 'book_visit' ? allTools : nonBookingTools;
+    } = sourcedTools;
+    const goalTools = config.knobs.goal === 'book_visit' ? sourcedTools : nonBookingTools;
     // A listing-scoped conversation cannot offer inventory it cannot search.
     const { property_search: _search, ...listingScopeTools } = goalTools;
     const scopedTools = config.knobs.offer_scope === 'listing' ? listingScopeTools : goalTools;
+    const trackedHostTools = hostSession === null
+      ? {}
+      : Object.fromEntries(
+          Object.entries(hostSession.tools).map(([name, definition]) => [
+            name, trackSource(
+              definition,
+              (value) => priceSources.addHostTool(value),
+              hostSession.readOnly?.has(name) === true
+                ? undefined
+                : async () => {
+                    if (await refuseIfTakenOver()) return false;
+                    acted = true;
+                    return true;
+                  },
+            ),
+          ]),
+        ) as Record<string, Tool>;
     const tools = optOutPending
-      ? { opt_out: allTools.opt_out, handoff: allTools.handoff }
-      : { ...(hostSession?.tools ?? {}), ...scopedTools };
+      ? { opt_out: sourcedTools.opt_out, handoff: sourcedTools.handoff }
+      : { ...trackedHostTools, ...scopedTools };
 
     // The cutover is a view for the model only: dedupe and the reply budget above read
     // the full stored thread, never contextFrom.
@@ -645,7 +1043,7 @@ export async function runAssistant(
       {
         role: 'user',
         content: REPLY_PROMPT.leadData({
-          now: new Date(),
+          now: now(),
           accountName: me.account.name,
           leadName: context.lead.name,
           presentation,
@@ -672,9 +1070,9 @@ export async function runAssistant(
     const recordTokens = (usage: { inputTokens?: number; outputTokens?: number }) =>
       recordTokenUsage(deps.db, systemCtx, deps.handlers, usage);
 
-    let completion;
+    let modelReply = '';
     try {
-      completion = await propagateAttributes({
+      const completion = await propagateAttributes({
         traceName: `assistant.${job.purpose}`,
         userId: job.accountId,
         sessionId: job.leadId,
@@ -683,7 +1081,7 @@ export async function runAssistant(
       }, () => generateText({
         model: deps.model,
         system: REPLY_PROMPT.system({
-          now: new Date(),
+          now: now(),
           accountName: me.account.name,
           leadName: context.lead.name,
           presentation,
@@ -692,6 +1090,7 @@ export async function runAssistant(
           memory: context.memory,
           locale: deps.locale ?? renderLocale,
           timeZone: me.account.timezone,
+          leadLanguage,
           channel: replyChannel,
           optOutPending,
           knobs: config.knobs,
@@ -717,89 +1116,439 @@ export async function runAssistant(
           isStepCount(pace.max_steps),
         ],
       }));
+      modelReply = completion.text.trim();
     } catch (error) {
       const status = unavailableStatus(error);
-      if (status !== null) {
-        await executeCommand(deps.db, 'lead.handoff', {
-          lead_id: job.leadId,
-          reason: `model unavailable: ${status}`,
-        }, assistantCtx, deps.handlers);
-        return { status: 'handed_off' };
-      }
-      throw error;
+      if (status === null) throw error;
+      handedOff = true;
+      if (handoffReason === null) handoffReason = `model unavailable: ${status}`;
     }
 
-    if (fatal !== null) throw fatal;
+      if (fatal !== null) throw fatal;
 
-    // A successful opt-out ends the turn, but the turn's facts still compact: a later
-    // inbound to an opted-out lead must not lose what this run learned.
-    if (optedOut) {
-      await compact();
-      return { status: 'opted_out' };
+      return {
+        context,
+        newestInbound,
+        replyChannel,
+        priceSources,
+        modelReply,
+        handedOff,
+        handoffReason,
+        handoffNote,
+        optedOut,
+        booked,
+        rescheduled,
+        cancelled,
+        sent,
+        acted,
+        sharedLinks,
+        discardReason,
+        bookedSlot,
+        bookedPropertyName,
+        rescheduledSlot,
+        cancelledSlot,
+        optOutPending,
+        refusedReason,
+      };
     }
 
-    // An unbacked claim never reaches the lead: the reply is dropped and a human takes over,
-    // because a lead told "agendé tu visita" without a booking waits for nothing.
-    const modelReply = completion.text.trim();
-    // Accepted media links ride on this reply; the "sent" claim is checked before storage, but text and links are one message, so a withheld reply shows the lead neither.
-    const unbacked = optOutPending
-      ? []
-      : unbackedClaims(modelReply, {
-          booked,
-          handedOff,
-          optedOut,
-          sent: sent || sharedLinks.length > 0,
-          rescheduled,
-          cancelled,
-        });
-    if (unbacked.length > 0) {
-      // A pending discard is the model's own decision and lands before the handoff.
-      await discardPending();
-      if (!handedOff) {
-        await executeCommand(deps.db, 'lead.handoff', {
-          lead_id: job.leadId,
-          reason: `unbacked claim: ${unbacked.join(', ')}`,
-        }, assistantCtx, deps.handlers);
-      }
-      await compact();
-      return { status: 'handed_off' };
+    function keepsConfirmationInHandoff(gen: Pick<
+      Generation,
+      'discardReason' | 'booked' | 'rescheduled' | 'cancelled' | 'sent'
+    >): boolean {
+      return gen.discardReason === null
+        && (gen.booked || gen.rescheduled || gen.cancelled || gen.sent);
     }
 
-    // Confirmations of real actions are written by code from the tool result, never by the model.
-    const confirmations = [
-      booked && bookedSlot
-        ? bookedConfirmation(bookedSlot, bookedPropertyName, renderLocale, timeZone)
-        : null,
-      rescheduled && rescheduledSlot
-        ? rescheduledConfirmation(rescheduledSlot, renderLocale, timeZone)
-        : null,
-      cancelled && cancelledSlot
-        ? cancelledConfirmation(cancelledSlot, renderLocale, timeZone)
-        : null,
-      handedOff ? 'Un agente te escribirá por aquí.' : null,
-    ].filter((line): line is string => line !== null);
-    // The reply lands through message.reply: every channel and service queues, then the host delivers.
-    const reply = [modelReply, ...confirmations].filter(function (line) { return line !== ''; }).join('\n\n');
-    const hasSharedLinks = sharedLinks.length > 0;
-    const replied = (reply !== '' || hasSharedLinks) && !optOutPending;
-    let messageId: string | undefined;
-    if (replied) {
-      try {
-        // Revalidate the anchor at the send boundary: the lease fences runs, not inbound
-        // commits, so a lead reply during generation must not get a proactive nudge on top.
-        // shortcut: a commit racing the same read can still slip through, an in-command check needs an anchor field on the message.reply contract.
-        if (job.purpose === 'follow_up') {
-          const fresh = await loadAssistantTurn(deps.db, job.accountId, job.leadId, {
-            messageLimit: pace.context_messages,
-          });
-          if (!fresh || fresh.newestMessageId !== job.afterMessageId) {
-            await compact();
-            return { status: 'skipped', reason: 'stale follow-up' };
+    /**
+     * Chat burst hold: wait 5s after the newest inbound read, poll for newer inbounds
+     * and a fresh typing signal, and hold typing until the 30s burst deadline unless
+     * an action executed. Restarting drops the ready reply and regenerates in this run.
+     *
+     * Worst case fits the 180s lease and 60s model timeout: a dropped generation can
+     * only restart before oldest + 30s, and the last generation can take at most 60s
+     * after that, so the run finishes by ~90s plus one short store. While the lease is
+     * held, a newer message's own event gets `busy` and retries through the outbox:
+     * `message.received` has no lane, and exponential backoff (2, 4, 8, 16, 32, 64s)
+     * yields at most ~6 attempts in 90s and ~7 in 180s, far below the 20-attempt cap.
+     */
+    async function holdForBurst(
+      nextTurn: AssistantTurn,
+      gen: Generation,
+      restarts: number,
+    ): Promise<'send' | 'restart' | { skip: AssistantRunResult }> {
+      const newest = gen.newestInbound!;
+      const holdUntil = newest.createdAt.getTime() + REPLY_HOLD_MS;
+      const deadline = (nextTurn.oldestUnansweredInboundAt ?? newest.createdAt).getTime()
+        + BURST_MAX_MS;
+      while (true) {
+        if (signal?.aborted) throw new RetryableError('assistant hold aborted');
+        const currentMs = now().getTime();
+        const watch = await loadReplyWatch(deps.db, job.accountId, job.leadId, newest.id);
+        if (watch.lead.assistantRunId !== activeRunId) {
+          return { skip: { status: 'skipped', reason: 'lease lost' } };
+        }
+        const newer = watch.newestInbound !== null && watch.newestInbound.id !== newest.id;
+        const canRestart = !gen.acted
+          && restarts < BURST_MAX_RESTARTS
+          && currentMs < deadline;
+        if (watch.optOutPending && !gen.optOutPending) {
+          return canRestart
+            ? 'restart'
+            : { skip: { status: 'skipped', reason: 'opt-out pending' } };
+        }
+        const stageClosed = watch.lead.stage === 'trash' || watch.lead.stage === 'discarded';
+        const stateInactive = watch.lead.assistantState !== 'active'
+          && !keepsConfirmationInHandoff(gen);
+        if (stageClosed || watch.lead.assistantState === 'opted_out' || stateInactive) {
+          return { skip: { status: 'skipped', reason: 'lead not active' } };
+        }
+        if (!gen.acted && !gen.handedOff && watch.answered) {
+          return { skip: { status: 'skipped', reason: 'answered' } };
+        }
+        if (newer && canRestart) return 'restart';
+        let waitUntil = holdUntil;
+        if (
+          !gen.acted
+          && !gen.handedOff
+          && !newer
+          && watch.typingUntil !== null
+          && currentMs < deadline
+        ) {
+          const typingUntil = watch.typingUntil.getTime();
+          if (typingUntil > currentMs) {
+            waitUntil = Math.max(waitUntil, Math.min(typingUntil, deadline));
           }
         }
+        if (waitUntil > currentMs) {
+          await sleep(Math.min(waitUntil - currentMs, HOLD_POLL_MS), signal);
+          continue;
+        }
+        return 'send';
+      }
+    }
+
+    let restarts = 0;
+    while (true) {
+      const gen = await generate(turn);
+      if (gen.refusedReason !== null && !gen.acted) {
+        return { status: 'skipped', reason: gen.refusedReason };
+      }
+
+      // A successful opt-out ends the turn, but the turn's facts still compact: a later
+      // inbound to an opted-out lead must not lose what this run learned.
+      if (gen.optedOut) {
+        await compact();
+        return { status: 'opted_out' };
+      }
+
+      const chatBurst = job.purpose === 'reply'
+        && gen.replyChannel === 'chat'
+        && gen.newestInbound !== null;
+      if (chatBurst) {
+        const decision = await holdForBurst(turn, gen, restarts);
+        if (decision === 'restart') {
+          restarts += 1;
+          const reloaded = await reloadForRestart();
+          if (!reloaded.ok) return reloaded.result;
+          turn = reloaded.turn;
+          continue;
+        }
+        if (decision !== 'send') return decision.skip;
+      }
+
+      const {
+        context,
+        newestInbound,
+        priceSources,
+        modelReply,
+        handedOff,
+        handoffReason,
+        handoffNote,
+        optedOut,
+        booked,
+        rescheduled,
+        cancelled,
+        sent,
+        acted,
+        sharedLinks,
+        discardReason,
+        bookedSlot,
+        bookedPropertyName,
+        rescheduledSlot,
+        cancelledSlot,
+        optOutPending,
+      } = gen;
+      const burstDeadline = newestInbound === null
+        ? 0
+        : (turn.oldestUnansweredInboundAt ?? newestInbound.createdAt).getTime() + BURST_MAX_MS;
+      const keepInHandoff = keepsConfirmationInHandoff({
+        discardReason, booked, rescheduled, cancelled, sent,
+      });
+      const baseAnchorExtra = (): RunHandoffAnchorExtra => ({
+        ...(job.purpose === 'follow_up' && job.afterMessageId !== undefined && !acted
+          ? { newestMessageId: job.afterMessageId }
+          : {}),
+      });
+
+      type CommitHandoffOutcome =
+        | { kind: 'result'; result: AssistantRunResult }
+        | { kind: 'restart' }
+        | { kind: 'stale' };
+
+      /** Shared commit loop for every handoff: guard, restart decision and stale result. */
+      async function commitHandoffGuarded(input: {
+        reason: string;
+        note?: string | null;
+        reply?: RunHandoffReply | null;
+        fallbackReply?: RunHandoffReply | null;
+        keepConfirmation?: boolean;
+        allowFixedLine?: boolean;
+        anchorExtra: (canGuard: boolean) => RunHandoffAnchorExtra;
+      }): Promise<CommitHandoffOutcome> {
+        let forceUnguarded = false;
+        while (true) {
+          const canGuard = chatBurst && !acted && !forceUnguarded
+            && restarts < BURST_MAX_RESTARTS
+            && now().getTime() < burstDeadline;
+          try {
+            const result = await commitRunHandoff({
+              reason: input.reason,
+              ...(input.note === undefined ? {} : { note: input.note }),
+              reply: input.reply ?? null,
+              fallbackReply: input.fallbackReply ?? null,
+              keepConfirmation: input.keepConfirmation === true,
+              ...(input.allowFixedLine === undefined
+                ? {}
+                : { allowFixedLine: input.allowFixedLine }),
+              newestInbound,
+              anchorExtra: input.anchorExtra(canGuard),
+            });
+            return { kind: 'result', result };
+          } catch (error) {
+            if (error instanceof CommandError && error.code === 'conflict') {
+              if (error.message === 'message_anchor_changed' && job.purpose === 'follow_up') {
+                return { kind: 'stale' };
+              }
+              if (error.message === 'reply_anchor_changed' && chatBurst) {
+                if (restarts < BURST_MAX_RESTARTS && now().getTime() < burstDeadline) {
+                  return { kind: 'restart' };
+                }
+                forceUnguarded = true;
+                continue;
+              }
+            }
+            throw error;
+          }
+        }
+      }
+
+      // Confirmations of real actions are written by code from the tool result, never by the model.
+      const language = leadLanguageOf(context.messages);
+      const confirmations = [
+        booked && bookedSlot
+          ? bookedConfirmation(bookedSlot, bookedPropertyName, renderLocale, timeZone, language)
+          : null,
+        rescheduled && rescheduledSlot
+          ? rescheduledConfirmation(rescheduledSlot, renderLocale, timeZone, language)
+          : null,
+        cancelled && cancelledSlot
+          ? cancelledConfirmation(cancelledSlot, renderLocale, timeZone, language)
+          : null,
+      ].filter((line): line is string => line !== null);
+      // An unbacked claim never reaches the lead: the model's text is dropped and a human takes over,
+      // because a lead told "agendé tu visita" without a booking waits for nothing.
+      // Confirmations and accepted media links ride on the handoff reply; the model's text is dropped, while accepted links still go out.
+      const unbacked = optOutPending
+        ? []
+        : [
+            ...unbackedClaims(modelReply, {
+              booked,
+              handedOff,
+              optedOut,
+              sent: sent || sharedLinks.length > 0,
+              rescheduled,
+              cancelled,
+            }),
+            ...(priceSources.unbacked(modelReply).length > 0 ? ['price'] : []),
+          ];
+      if (unbacked.length > 0) {
+        // A newer inbound arriving after the hold's last check restarts instead of
+        // handing off on an old reply, while a restart is still allowed.
+        if (chatBurst && !acted && restarts < BURST_MAX_RESTARTS) {
+          const currentMs = now().getTime();
+          if (currentMs < burstDeadline) {
+            const watch = await loadReplyWatch(deps.db, job.accountId, job.leadId, newestInbound!.id);
+            if (watch.newestInbound !== null && watch.newestInbound.id !== newestInbound!.id) {
+              restarts += 1;
+              const reloaded = await reloadForRestart();
+              if (!reloaded.ok) return reloaded.result;
+              turn = reloaded.turn;
+              continue;
+            }
+          }
+        }
+        const reason = handoffReason ?? `unbacked claim: ${unbacked.join(', ')}`;
+        const note = handoffReason !== null ? handoffNote : null;
+        const confirmationsBody = confirmations.join('\n\n');
+        const hasSharedLinks = sharedLinks.length > 0;
+        const hasConfirmationReply = confirmationsBody !== '' || hasSharedLinks;
+        const confirmationReply: RunHandoffReply | null = hasConfirmationReply
+          ? {
+              ...(confirmationsBody === '' ? {} : { body: confirmationsBody }),
+              ...(hasSharedLinks ? { attachments: sharedLinks } : {}),
+              ...(newestInbound ? { replyToMessageId: newestInbound.id } : {}),
+              category: job.purpose,
+              ...(job.activityId === undefined ? {} : { activityId: job.activityId }),
+            }
+          : null;
+        const confirmationFallback: RunHandoffReply | null = hasConfirmationReply
+          ? {
+              ...(confirmationsBody === '' ? {} : { body: confirmationsBody }),
+              ...(hasSharedLinks ? { attachments: sharedLinks } : {}),
+              ...(newestInbound ? { replyToMessageId: newestInbound.id } : {}),
+              category: job.purpose,
+              ...(job.activityId === undefined ? {} : { activityId: job.activityId }),
+            }
+          : null;
+        const outcome = await commitHandoffGuarded({
+          reason,
+          note,
+          reply: confirmationReply,
+          fallbackReply: confirmationFallback,
+          // A run that also discards does not promise a human will write.
+          allowFixedLine: discardReason === null,
+          keepConfirmation: keepInHandoff,
+          anchorExtra: (canGuard) => ({
+            ...baseAnchorExtra(),
+            ...(job.purpose === 'reply' && newestInbound !== null && !acted
+              ? { unansweredInboundId: newestInbound.id }
+              : {}),
+            ...(canGuard ? { inboundId: newestInbound!.id } : {}),
+          }),
+        });
+        if (outcome.kind === 'stale') {
+          await compact();
+          return { status: 'skipped', reason: 'stale follow-up' };
+        }
+        if (outcome.kind === 'restart') {
+          restarts += 1;
+          const reloaded = await reloadForRestart();
+          if (!reloaded.ok) return reloaded.result;
+          turn = reloaded.turn;
+          continue;
+        }
+        if (outcome.result.status === 'skipped') return outcome.result;
+        if (discardReason !== null) await discardPending(gen);
+        await compact();
+        return outcome.result;
+      }
+
+      // The reply lands through message.reply: every channel and service queues, then the host delivers.
+      const actionReply = [modelReply, ...confirmations]
+        .filter(function (line) { return line !== ''; })
+        .join('\n\n');
+      const reply = actionReply;
+      const hasSharedLinks = sharedLinks.length > 0;
+      const replied = (reply !== '' || hasSharedLinks) && !optOutPending;
+      const repliedWithoutFixedLine = (actionReply !== '' || hasSharedLinks) && !optOutPending;
+      let runHandoff: { reason: string; note: string | null } | null = null;
+      if (handedOff && handoffReason !== null) {
+        runHandoff = { reason: handoffReason, note: handoffNote };
+      } else if (discardReason === null) {
+        if (booked) {
+          runHandoff = { reason: 'appointment booked', note: null };
+        } else if (reply === '' && !hasSharedLinks) {
+          runHandoff = { reason: 'assistant produced no text', note: null };
+        } else if (replied) {
+          const repliesBefore = await countRecentAssistantReplies(
+            deps.db, job.accountId, job.leadId, new Date(now().getTime() - 24 * 3600_000),
+          );
+          if (repliesBefore + 1 >= pace.replies_24h) {
+            runHandoff = { reason: 'turn budget', note: null };
+          }
+        }
+      }
+
+      if (runHandoff !== null) {
         // A proactive send that crosses 21:00 during generation is retried, and the due
         // event defers it to the next 09:00; inbound replies are exempt. A booked visit or
-        // an executed handoff sends its confirmation like a reply.
+        // a handoff sends its confirmation like a reply.
+        // shortcut: the external transport delivers its queued sends without this check, add it when a real sender lands.
+        if (
+          replied
+          && job.purpose !== 'reply'
+          && !booked
+          && !rescheduled
+          && !cancelled
+          && !handedOff
+          && nextSendableAt(now(), timeZone, resolveQuietHours(config.knobs)).getTime() > now().getTime()
+        ) {
+          throw new RetryableError('assistant quiet hours');
+        }
+        const finalReply: RunHandoffReply | null = replied
+          ? {
+              ...(reply === '' ? {} : { body: reply }),
+              ...(hasSharedLinks ? { attachments: sharedLinks } : {}),
+              ...(newestInbound ? { replyToMessageId: newestInbound.id } : {}),
+              category: job.purpose,
+              ...(job.activityId === undefined ? {} : { activityId: job.activityId }),
+            }
+          : null;
+        const fallbackReply: RunHandoffReply | null = repliedWithoutFixedLine
+          ? {
+              ...(actionReply === '' ? {} : { body: actionReply }),
+              ...(hasSharedLinks ? { attachments: sharedLinks } : {}),
+              ...(newestInbound ? { replyToMessageId: newestInbound.id } : {}),
+              category: job.purpose,
+              ...(job.activityId === undefined ? {} : { activityId: job.activityId }),
+            }
+          : null;
+        const outcome = await commitHandoffGuarded({
+          reason: runHandoff.reason,
+          note: runHandoff.note,
+          reply: finalReply,
+          fallbackReply,
+          keepConfirmation: keepInHandoff,
+          // The fixed line belongs to model handoffs, model failures, dropped
+          // claims and silent runs, never to a booking or budget handoff with a reply.
+          allowFixedLine: discardReason === null && (handedOff || !replied),
+          anchorExtra: (canGuard) => ({
+            ...baseAnchorExtra(),
+            ...(job.purpose === 'reply' && newestInbound !== null && !acted
+              ? { unansweredInboundId: newestInbound.id }
+              : {}),
+            ...(canGuard ? { inboundId: newestInbound!.id } : {}),
+          }),
+        });
+        if (outcome.kind === 'stale') {
+          await compact();
+          return { status: 'skipped', reason: 'stale follow-up' };
+        }
+        if (outcome.kind === 'restart') {
+          restarts += 1;
+          const reloaded = await reloadForRestart();
+          if (!reloaded.ok) return reloaded.result;
+          turn = reloaded.turn;
+          continue;
+        }
+        if (outcome.result.status === 'skipped') return outcome.result;
+        if (discardReason !== null) await discardPending(gen);
+        // Only a reply stores the session this fragment lands in.
+        if (booked && !handedOff && replied) {
+          await executeCommand(deps.db, 'conversation.remember', {
+            lead_id: job.leadId,
+            fragments: ['visita agendada'],
+          }, assistantCtx, deps.handlers);
+        }
+        await compact();
+        return outcome.result;
+      }
+
+      let messageId: string | undefined;
+      if (replied) {
+        // A proactive send that crosses 21:00 during generation is retried, and the due
+        // event defers it to the next 09:00; inbound replies are exempt.
         // shortcut: the external transport delivers its queued sends without this check, add it when a real sender lands.
         if (
           job.purpose !== 'reply'
@@ -807,98 +1556,117 @@ export async function runAssistant(
           && !rescheduled
           && !cancelled
           && !handedOff
-          && nextSendableAt(new Date(), timeZone, resolveQuietHours(config.knobs)).getTime() > Date.now()
+          && nextSendableAt(now(), timeZone, resolveQuietHours(config.knobs)).getTime() > now().getTime()
         ) {
           throw new RetryableError('assistant quiet hours');
         }
-        const stored = await executeCommand(deps.db, 'message.reply', {
-          lead_id: job.leadId,
-          ...(reply === '' ? {} : { body: reply }),
-          ...(hasSharedLinks ? { attachments: sharedLinks } : {}),
-          ...(newestInbound ? { reply_to_message_id: newestInbound.id } : {}),
-        }, {
-          ...assistantCtx,
-          automation: {
-            category: job.purpose,
-            ...(job.activityId === undefined ? {} : { activityId: job.activityId }),
-          },
-        }, deps.handlers) as { message_id?: string; withheld?: true };
-        if (stored.withheld) {
-          await discardPending();
-          return { status: 'skipped', reason: 'window closed' };
+        let anchorRestart = false;
+        let forceUnguarded = false;
+        while (true) {
+          const canGuard = chatBurst && !acted && !forceUnguarded
+            && restarts < BURST_MAX_RESTARTS
+            && now().getTime() < burstDeadline;
+          const anchor = {
+            runId: activeRunId,
+            ...(job.purpose === 'follow_up' && job.afterMessageId !== undefined && !acted
+              ? { newestMessageId: job.afterMessageId }
+              : {}),
+            ...(job.purpose === 'reply' && newestInbound !== null && !acted
+              ? { unansweredInboundId: newestInbound.id }
+              : {}),
+            ...(keepInHandoff ? {} : { requireActive: true }),
+            ...(canGuard ? { inboundId: newestInbound!.id } : {}),
+          };
+          try {
+            const stored = await executeCommand(deps.db, 'message.reply', {
+              lead_id: job.leadId,
+              ...(reply === '' ? {} : { body: reply }),
+              ...(hasSharedLinks ? { attachments: sharedLinks } : {}),
+              ...(newestInbound ? { reply_to_message_id: newestInbound.id } : {}),
+            }, {
+              ...assistantCtx,
+              anchor,
+              automation: {
+                category: job.purpose,
+                ...(job.activityId === undefined ? {} : { activityId: job.activityId }),
+              },
+            }, deps.handlers) as { message_id?: string; withheld?: true };
+            if (stored.withheld) {
+              await discardPending(gen);
+              return { status: 'skipped', reason: 'window closed' };
+            }
+            messageId = stored.message_id;
+            break;
+          } catch (error) {
+            if (
+              error instanceof CommandError
+              && error.code === 'conflict'
+              && error.message === 'message_anchor_changed'
+              && job.purpose === 'follow_up'
+            ) {
+              await compact();
+              return { status: 'skipped', reason: 'stale follow-up' };
+            }
+            if (
+              error instanceof CommandError
+              && error.code === 'conflict'
+              && error.message === 'reply_anchor_changed'
+              && chatBurst
+            ) {
+              if (restarts < BURST_MAX_RESTARTS && now().getTime() < burstDeadline) {
+                anchorRestart = true;
+                break;
+              }
+              forceUnguarded = true;
+              continue;
+            }
+            if (error instanceof CommandError && error.code === 'conflict') {
+              if (error.message === 'lease_lost') {
+                return { status: 'skipped', reason: 'lease lost' };
+              }
+              if (error.message === 'lead_not_active') {
+                return { status: 'skipped', reason: 'lead not active' };
+              }
+              if (error.message === 'reply_answered') {
+                return { status: 'skipped', reason: 'answered' };
+              }
+              if (error.message === 'opt_out_pending') {
+                if (
+                  chatBurst && !acted
+                  && restarts < BURST_MAX_RESTARTS
+                  && now().getTime() < burstDeadline
+                ) {
+                  anchorRestart = true;
+                  break;
+                }
+                return { status: 'skipped', reason: 'opt-out pending' };
+              }
+            }
+            // The model chose to discard even though the reply failed: execute it before retrying.
+            await discardPending(gen);
+            throw error;
+          }
         }
-        messageId = stored.message_id;
-      } catch (error) {
-        // The model chose to discard even though the reply failed: execute it before retrying.
-        await discardPending();
-        throw error;
+        if (anchorRestart) {
+          restarts += 1;
+          const reloaded = await reloadForRestart();
+          if (!reloaded.ok) return reloaded.result;
+          turn = reloaded.turn;
+          continue;
+        }
       }
-    }
 
-    if (discardReason !== null) {
-      await discardPending();
-      await compact();
-      return { status: 'replied' };
-    }
-
-    // A handoff the model already executed still compacts: a later inbound must not lose
-    // this turn's facts. The handoff came first, so a compaction throw cannot skip it.
-    if (handedOff) {
-      await compact();
-      return { status: 'handed_off' };
-    }
-
-    // A booked visit ends the automated funnel: a human confirms the details. The handoff
-    // runs before compaction so a compaction throw cannot skip it. Accepted limitation: the
-    // memory write is best-effort, so a throw loses this turn's fragments. That is fine
-    // because the lead left the assistant loop; revival or re-ingestion re-seeds the facts.
-    if (booked) {
-      await executeCommand(deps.db, 'lead.handoff', {
-        lead_id: job.leadId,
-        reason: 'appointment booked',
-      }, assistantCtx, deps.handlers);
-      // Only a reply stores the session this fragment lands in.
-      if (replied) {
-        await executeCommand(deps.db, 'conversation.remember', {
-          lead_id: job.leadId,
-          fragments: ['visita agendada'],
-        }, assistantCtx, deps.handlers);
-      }
-      await compact();
-      return { status: 'handed_off' };
-    }
-
-    // An empty reply without shared media also ends automated handling: the handoff
-    // runs before compaction so a compaction throw cannot skip it.
-    if (reply === '' && !hasSharedLinks) {
-      await executeCommand(deps.db, 'lead.handoff', {
-        lead_id: job.leadId,
-        reason: 'assistant produced no text',
-      }, assistantCtx, deps.handlers);
-      await compact();
-      return { status: 'handed_off' };
-    }
-
-    // The reply that reaches the 24h budget hands off in the same run, so the lead
-    // hears a human is taking over right after the last allowed reply.
-    if (replied) {
-      const repliesAfter = await countRecentAssistantReplies(
-        deps.db, job.accountId, job.leadId, new Date(Date.now() - 24 * 3600_000),
-      );
-      if (repliesAfter >= pace.replies_24h) {
-        await executeCommand(deps.db, 'lead.handoff', {
-          lead_id: job.leadId,
-          reason: 'turn budget',
-        }, assistantCtx, deps.handlers);
+      if (discardReason !== null) {
+        await discardPending(gen);
         await compact();
-        return { status: 'handed_off' };
+        return { status: 'replied' };
       }
+
+      // Every replied turn compacts, from the state the turn left behind.
+      await compact();
+
+      return { status: 'replied', ...(messageId === undefined ? {} : { messageId }) };
     }
-
-    // Every replied turn compacts, from the state the turn left behind.
-    await compact();
-
-    return { status: 'replied', ...(messageId === undefined ? {} : { messageId }) };
   } finally {
     try {
       if (openedHostTools) await openedHostTools.close();
@@ -906,7 +1674,7 @@ export async function runAssistant(
       await executeCommand(
         deps.db,
         'lead.assistant_release',
-        { lead_id: job.leadId, run_id: claim.run_id },
+        { lead_id: job.leadId, run_id: activeRunId },
         systemCtx,
         deps.handlers,
       );

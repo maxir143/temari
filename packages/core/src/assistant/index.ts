@@ -5,12 +5,17 @@ export {
   findNewestMessageWithMedia,
   loadAssistantContext,
   loadAssistantTurn,
+  loadReplyWatch,
+  loadReplyAnchor,
+  loadLeadRunState,
+  loadLeadInboundTexts,
   loadAppointment,
   lockListeningLead,
   withListeningLead,
   withScheduledAppointment,
   type AssistantContext,
   type AssistantTurn,
+  type ReplyWatch,
 } from './context.ts';
 export { findOpenSlots } from './slots.ts';
 export { nextSendableAt } from './next-sendable.ts';

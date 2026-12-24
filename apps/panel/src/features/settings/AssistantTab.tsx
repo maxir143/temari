@@ -64,6 +64,7 @@ export function AssistantTab() {
 
   const [edits, setEdits] = useState<Edits>({});
   const [firstContactEdit, setFirstContactEdit] = useState<'auto' | 'off' | null>(null);
+  const [humanReplyEdit, setHumanReplyEdit] = useState<'stop_assistant' | 'require_stop' | null>(null);
   const [saved, setSaved] = useState(false);
 
   const save = useMutation({
@@ -89,6 +90,21 @@ export function AssistantTab() {
             ? { ...current, account: { ...current.account, first_contact: setting } }
             : current);
         setFirstContactEdit(null);
+      }
+
+      const nextHumanReply = humanReplyEdit;
+      if (
+        nextHumanReply !== null
+        && account.data
+        && nextHumanReply !== account.data.account.human_reply
+      ) {
+        const setting = nextHumanReply;
+        await command('account.human_reply_set', { setting });
+        queryClient.setQueryData<AccountData>(settingsKeys.account, (current) =>
+          current
+            ? { ...current, account: { ...current.account, human_reply: setting } }
+            : current);
+        setHumanReplyEdit(null);
       }
 
       const merged: Knobs = { ...base, ...edits };
@@ -173,8 +189,12 @@ export function AssistantTab() {
   const firstContactBase = account.data.account.first_contact;
   const firstContactValue = firstContactEdit ?? firstContactBase;
   const firstContactReasonId = 'asistente-primer-contacto-razon';
+  const humanReplyBase = account.data.account.human_reply;
+  const humanReplyValue = humanReplyEdit ?? humanReplyBase;
   const hasActiveDefault = activeDefault.length > 0;
-  const hasChanges = hasKnobChanges(edits, liveKnobs) || firstContactValue !== firstContactBase;
+  const hasChanges = hasKnobChanges(edits, liveKnobs)
+    || firstContactValue !== firstContactBase
+    || humanReplyValue !== humanReplyBase;
   const canSave = !isSplit && (hasChanges || !hasActiveDefault) && !save.isPending;
 
   const applyProfile = (profile: AssistantProfile) => {
@@ -321,6 +341,26 @@ export function AssistantTab() {
               Este perfil espera a que el lead escriba.
             </p>
           )}
+        </div>
+
+        <div className="space-y-1.5">
+          <Label htmlFor="asistente-respuesta-humana">Cuando una persona escribe al lead</Label>
+          <Select
+            value={humanReplyValue}
+            onValueChange={(value) => {
+              clearStatus();
+              setHumanReplyEdit(value as 'stop_assistant' | 'require_stop');
+            }}
+            disabled={fieldsDisabled}
+          >
+            <SelectTrigger id="asistente-respuesta-humana" className="w-full max-w-sm">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="stop_assistant">El asistente se detiene solo</SelectItem>
+              <SelectItem value="require_stop">Hay que detener al asistente antes</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
 
         <fieldset className="space-y-3">

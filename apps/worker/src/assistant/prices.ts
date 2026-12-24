@@ -1,0 +1,537 @@
+/**
+ * Price guard: money amounts written in assistant text and the amounts no source in
+ * the run backs (docs/domains/assistant.md).
+ *
+ * shortcut: amounts written in words are not detected (voice), add word-number parsing when voice replies quote prices.
+ */
+
+export type MoneyAmount = {
+  /** Normalized amount in currency units (scale applied). */
+  value: number;
+  /** Step of the last written digit after scale (1 for whole pesos, 0.01 for cents, 100000 for 4.5 millones). */
+  precision: number;
+  /** The matched amount as written, including its scale when present. */
+  text: string;
+};
+
+type ParsedNumber = { value: number; decimals: number };
+type Scale = { exponent: number; length: number; strength: 'strong' | 'weak' };
+
+type WrittenAmount = MoneyAmount & {
+  start: number;
+  end: number;
+  prefixStart: number;
+  tailEnd: number;
+  ownCurrency: boolean;
+  currency: boolean;
+  ownScale: Scale | null;
+  scale: Scale | null;
+  unscaledValue: number;
+  unscaledDecimals: number;
+  raw: string;
+  unitAfter: boolean;
+  percentAfter: boolean;
+  excluded: boolean;
+  idLike: boolean;
+  idContext: boolean;
+  isYear: boolean;
+};
+
+const GAP = String.raw`[ \t]*(?:\r?\n[ \t]*)?`;
+const NUMBER_PATTERN = String.raw`\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?`;
+const NUMBER_AT = new RegExp(`^(?:${NUMBER_PATTERN})(?!\\d|[.,]\\d)`, 'u');
+const CURRENCY_PREFIX = new RegExp(
+  `(?:(?:US)?[$€]|(?<![\\p{L}])(?:MXN|USD|EUR)|(?<![\\p{L}])(?:pesos?|d[oó]lar(?:es)?|euros?|dollars?))${GAP}$`,
+  'iu',
+);
+const CURRENCY_AFTER = new RegExp(
+  `^${GAP}(?:de${GAP})?(?:€|(?:MXN|USD|EUR)(?![\\p{L}])|(?:pesos?|d[oó]lar(?:es)?|euros?|dollars?)(?![\\p{L}])|\\$(?![\\s]*\\d))`,
+  'iu',
+);
+const CONNECTOR_GAP = new RegExp(`^${GAP}(?:al|a|y|e|to|and|-|–|—)${GAP}$`, 'iu');
+const UNIT_AFTER = new RegExp(
+  `^${GAP}(?:(?:de|por)${GAP})?(?:m2|m²|metros?(?:${GAP}cuadrados?)?|hect[aá]reas?|km2|km²|km|kms?|kil[oó]metros?|kg|kilos?|gramos?|personas?|habitantes?|a[nñ]os?|meses?|semanas?|d[ií]as?|horas?|hrs?|minutos?|segundos?|rec[aá]maras?|habitaciones?|ba[nñ]os?|piezas?|unidades?|pisos?|niveles?|estacionamientos?|cajones?|bedrooms?|bathrooms?|rooms?|units?|people|years?|days?|hours?|minutes?)(?![\\p{L}])`,
+  'iu',
+);
+const PERCENT_AFTER = new RegExp(`^${GAP}(?:%|por${GAP}ciento|percent)`, 'iu');
+const PRICE_CONTEXT = /(?:precio|price|precios?|prices?|cuesta|cuestan|costo|cost[oa]s?|costs?|vale|valen|sale|sales|valor|presupuesto|budget|enganche|down[ \t]+payment|mensualidad|renta|arriendo|rent|rents|alquiler|tarifa|fee|fees|deposit|dep[oó]sito|pago|payment)/iu;
+const ID_CONTEXT = /(?:\b(?:id|identificador|folio|ref|referencia|c[oó]digo(?:\s+postal)?|c\.?\s?p\.?|code|no\.?|n[uú]mero|#)\s*(?:(?:es|:|#)\s*)*)$/iu;
+
+function parseToken(raw: string): ParsedNumber | null {
+  const dots = (raw.match(/\./g) ?? []).length;
+  const commas = (raw.match(/,/g) ?? []).length;
+  if (dots > 0 && commas > 0) {
+    const decimalIndex = Math.max(raw.lastIndexOf('.'), raw.lastIndexOf(','));
+    const grouping = raw[decimalIndex] === '.' ? ',' : '.';
+    const integer = raw.slice(0, decimalIndex).replaceAll(grouping, '');
+    const fraction = raw.slice(decimalIndex + 1);
+    const value = Number(`${integer}.${fraction}`);
+    return Number.isFinite(value) ? { value, decimals: fraction.length } : null;
+  }
+  const separator = dots > 0 ? '.' : commas > 0 ? ',' : null;
+  if (separator === null) {
+    const value = Number(raw);
+    return Number.isFinite(value) ? { value, decimals: 0 } : null;
+  }
+  const parts = raw.split(separator);
+  if (parts.length > 2) {
+    const value = Number(parts.join(''));
+    return Number.isFinite(value) ? { value, decimals: 0 } : null;
+  }
+  const [integer = '', fraction = ''] = parts;
+  // A single separator before exactly three digits is grouping ("4,500", "4.500"), except "0.500".
+  const grouping = fraction.length === 3 && integer.length <= 3 && Number(integer) !== 0;
+  const value = grouping ? Number(`${integer}${fraction}`) : Number(`${integer}.${fraction}`);
+  if (!Number.isFinite(value)) return null;
+  return { value, decimals: grouping ? 0 : fraction.length };
+}
+
+function gapLength(rest: string): number {
+  return new RegExp(`^${GAP}`, 'u').exec(rest)?.[0].length ?? 0;
+}
+
+function scaleAfter(rest: string): Scale | undefined {
+  const lead = gapLength(rest);
+  const body = rest.slice(lead);
+  const strong = /^(?:mill[oó]n(?:es)?|millions?|mdp)(?![\p{L}])/iu.exec(body);
+  if (strong) return { exponent: 6, length: lead + strong[0].length, strength: 'strong' };
+  const million = /^M(?![\p{L}])/u.exec(body);
+  if (million) return { exponent: 6, length: lead + million[0].length, strength: 'strong' };
+  const thousand = /^(?:mil|k)(?![\p{L}])/iu.exec(body);
+  if (thousand) return { exponent: 3, length: lead + thousand[0].length, strength: 'weak' };
+  return undefined;
+}
+
+function prefixLength(before: string): number {
+  return CURRENCY_PREFIX.exec(before)?.[0].length ?? 0;
+}
+
+function suffixLength(after: string): number {
+  return CURRENCY_AFTER.exec(after)?.[0].length ?? 0;
+}
+
+type Span = { start: number; end: number };
+
+function findExcludedSpans(text: string): Span[] {
+  const spans: Span[] = [];
+  const add = (pattern: RegExp): void => {
+    for (const match of text.matchAll(pattern)) {
+      if (match.index !== undefined) {
+        spans.push({ start: match.index, end: match.index + match[0].length });
+      }
+    }
+  };
+  add(/https?:\/\/[^\s"'<>()]+|www\.[^\s"'<>()]+/giu);
+  add(/\b(?:[a-z0-9-]+\.)+(?:com|mx|es|org|net|io|co|dev|app|site|info)(?:\/[^\s"'<>()]*)?/giu);
+  add(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/giu);
+  add(/\d{4}-\d{1,2}-\d{1,2}(?:[Tt ]\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:[Zz]|[+-]\d{2}:?\d{2})?)?/gu);
+  add(/\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b/gu);
+  add(/\b\d{1,2}:\d{2}(?::\d{2})?(?:[ \t]*[ap]\.?m\.?)?/giu);
+  add(/(?<![\p{L}\p{N}])\+\s?\d[\d \t().-]{4,}\d/gu);
+  add(/\b(?:tel(?:[eé]fono)?|phone|whatsapp|celular|m[oó]vil|cel)\b[^\d\n]{0,20}(?:\+?\d[\d \t().-]{4,}\d)/giu);
+  return spans;
+}
+
+function inSpan(spans: readonly Span[], start: number, end: number): boolean {
+  return spans.some((span) => span.start < end && span.end > start);
+}
+
+function compoundAfter(text: string, first: {
+  scale: Scale | undefined;
+  end: number;
+  value: number;
+  precision: number;
+  strength: Scale['strength'] | undefined;
+}): {
+  end: number;
+  value: number;
+  precision: number;
+  strength: Scale['strength'] | undefined;
+} {
+  let { end, value, precision, strength } = first;
+  let exponent = first.scale?.exponent ?? 0;
+  if (!first.scale || exponent === 0) return { end, value, precision, strength };
+  while (true) {
+    const gap = gapLength(text.slice(end));
+    const nextStart = end + gap;
+    const nextRaw = NUMBER_AT.exec(text.slice(nextStart))?.[0];
+    if (!nextRaw) break;
+    const parsed = parseToken(nextRaw);
+    if (!parsed) break;
+    const nextEnd = nextStart + nextRaw.length;
+    const nextScale = scaleAfter(text.slice(nextEnd));
+    const nextExponent = nextScale?.exponent ?? 0;
+    if (nextExponent >= exponent) break;
+    if (UNIT_AFTER.test(text.slice(nextEnd + (nextScale?.length ?? 0)))) break;
+    value += parsed.value * 10 ** nextExponent;
+    precision = 10 ** (nextExponent - parsed.decimals);
+    strength = strength === 'strong' || nextScale?.strength === 'strong' ? 'strong' : strength;
+    end = nextEnd + (nextScale?.length ?? 0);
+    exponent = nextExponent;
+    if (exponent === 0) break;
+  }
+  return { end, value, precision, strength };
+}
+
+function readAmounts(text: string): WrittenAmount[] {
+  const spans = findExcludedSpans(text);
+  const amounts: WrittenAmount[] = [];
+  const numberRe = new RegExp(`(?<![\\p{N}])(?:${NUMBER_PATTERN})`, 'gu');
+  let match: RegExpExecArray | null;
+  while ((match = numberRe.exec(text)) !== null) {
+    const raw = match[0];
+    const start = match.index;
+    const end = start + raw.length;
+    const before = text.slice(0, start);
+    const wordBefore = /([\p{L}]+)$/u.exec(before)?.[1];
+    if (wordBefore && !/^(?:MXN|USD|EUR)$/iu.test(wordBefore)) continue;
+    const parsed = parseToken(raw);
+    if (!parsed) continue;
+    const firstScale = scaleAfter(text.slice(end));
+    const initialEnd = end + (firstScale?.length ?? 0);
+    const compounded = compoundAfter(text, {
+      scale: firstScale,
+      end: initialEnd,
+      value: parsed.value * 10 ** (firstScale?.exponent ?? 0),
+      precision: 10 ** ((firstScale?.exponent ?? 0) - parsed.decimals),
+      strength: firstScale?.strength,
+    });
+    const amountEnd = compounded.end;
+    const prefixLen = prefixLength(before);
+    const prefixStart = start - prefixLen;
+    const suffixLen = suffixLength(text.slice(amountEnd));
+    const tailEnd = amountEnd + suffixLen;
+    const rest = text.slice(amountEnd);
+    const unitAfter = UNIT_AFTER.test(rest);
+    const percentAfter = PERCENT_AFTER.test(rest);
+    const ownCurrency = prefixLen > 0 || suffixLen > 0;
+    const after = text.slice(amountEnd);
+    const idLike = /^[\p{L}]/u.test(after)
+      && suffixLen === 0
+      && !unitAfter
+      && !percentAfter;
+    const rawDigits = raw.replace(/\D/g, '');
+    const idContext = !ownCurrency
+      && !firstScale
+      && (ID_CONTEXT.test(before.slice(-48)) || (/^\d+$/.test(raw) && rawDigits.length >= 10));
+    const isYear = !ownCurrency
+      && !firstScale
+      && parsed.decimals === 0
+      && /^\d{4}$/.test(raw)
+      && parsed.value >= 1900
+      && parsed.value <= 2100;
+    const scale = firstScale && compounded.strength
+      ? { ...firstScale, strength: compounded.strength }
+      : firstScale ?? null;
+    amounts.push({
+      value: compounded.value,
+      precision: compounded.precision,
+      text: text.slice(start, amountEnd),
+      start,
+      end: amountEnd,
+      prefixStart,
+      tailEnd,
+      ownCurrency,
+      currency: ownCurrency,
+      ownScale: firstScale ?? null,
+      scale,
+      unscaledValue: parsed.value,
+      unscaledDecimals: parsed.decimals,
+      raw,
+      unitAfter,
+      percentAfter,
+      excluded: inSpan(spans, start, amountEnd),
+      idLike,
+      idContext,
+      isYear,
+    });
+    // The compound already consumed the following number tokens.
+    numberRe.lastIndex = Math.max(numberRe.lastIndex, amountEnd);
+  }
+  shareRanges(amounts, text);
+  return amounts;
+}
+
+function shareRanges(amounts: WrittenAmount[], text: string): void {
+  let index = 0;
+  while (index < amounts.length) {
+    let last = index;
+    while (last + 1 < amounts.length) {
+      const gap = text.slice(amounts[last]!.tailEnd, amounts[last + 1]!.prefixStart);
+      if (!CONNECTOR_GAP.test(gap)) break;
+      last += 1;
+    }
+    if (last > index) shareGroup(amounts.slice(index, last + 1));
+    index = last + 1;
+  }
+}
+
+function shareGroup(group: WrittenAmount[]): void {
+  if (group.some((amount) => amount.ownCurrency)) {
+    for (const amount of group) amount.currency = true;
+  }
+  for (let index = group.length - 2; index >= 0; index -= 1) {
+    const first = group[index]!;
+    const second = group[index + 1]!;
+    const scale = second.scale;
+    if (first.ownScale || first.unscaledValue >= 1000 || !scale) continue;
+    first.scale = scale;
+    first.value = first.unscaledValue * 10 ** scale.exponent;
+    first.precision = 10 ** (scale.exponent - first.unscaledDecimals);
+  }
+}
+
+function sentenceAround(text: string, start: number, end: number): string {
+  const isDigit = (char: string | undefined): boolean => char !== undefined && /\d/u.test(char);
+  let left = start;
+  while (left > 0) {
+    const char = text[left - 1];
+    if (char === '\n' || char === '!' || char === '?' || char === ';') break;
+    if (char === '.' && !(isDigit(text[left - 2]) && isDigit(text[left]))) break;
+    left -= 1;
+  }
+  let right = end;
+  while (right < text.length) {
+    const char = text[right];
+    if (char === '\n' || char === '!' || char === '?' || char === ';') break;
+    if (char === '.' && !(isDigit(text[right - 1]) && isDigit(text[right + 1]))) break;
+    right += 1;
+  }
+  return text.slice(left, right);
+}
+
+function hasPriceContext(text: string, amount: WrittenAmount): boolean {
+  return PRICE_CONTEXT.test(sentenceAround(text, amount.start, amount.end));
+}
+
+function isReplyMoney(text: string, amount: WrittenAmount): boolean {
+  if (amount.excluded || amount.percentAfter || amount.idLike || amount.idContext || amount.isYear) return false;
+  if (amount.currency) return true;
+  if (amount.unitAfter) return false;
+  const strength = amount.scale?.strength;
+  if (strength === 'strong') return true;
+  if (strength === 'weak') return hasPriceContext(text, amount);
+  if (amount.value >= 100_000) return true;
+  return amount.value >= 1_000 && hasPriceContext(text, amount);
+}
+
+function isFreeTextMoney(text: string, amount: WrittenAmount): boolean {
+  if (isReplyMoney(text, amount)) return true;
+  if (amount.excluded || amount.percentAfter || amount.idLike || amount.idContext || amount.isYear) return false;
+  if (amount.currency || amount.unitAfter) return false;
+  return amount.value >= 1_000;
+}
+
+/** Every money amount written in a text, in order of appearance. */
+export function moneyAmounts(text: string): MoneyAmount[] {
+  return readAmounts(text)
+    .filter((amount) => isReplyMoney(text, amount))
+    .map(({ value, precision, text: written }) => ({ value, precision, text: written }));
+}
+
+function freeTextValues(text: string): number[] {
+  return readAmounts(text)
+    .filter((amount) => isFreeTextMoney(text, amount))
+    .map((amount) => amount.value);
+}
+
+function onlyNumber(value: string): number | null {
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  const match = NUMBER_AT.exec(trimmed);
+  if (!match || match[0].length !== trimmed.length) return null;
+  return parseToken(trimmed)?.value ?? null;
+}
+
+function keyTokens(key: string): string[] {
+  return key
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean);
+}
+
+const HOST_EXCLUDED_TOKENS = new Set([
+  'id', 'ids', 'uuid', 'identifier', 'ref', 'refs', 'reference', 'folio', 'sku', 'code',
+  'area', 'areas', 'size', 'sizes', 'surface', 'm2', 'sqm', 'sqft', 'meters', 'metros',
+  'square', 'width', 'height', 'length', 'dimension', 'dimensions', 'built', 'lot',
+  'coord', 'coords', 'coordinate', 'coordinates', 'lat', 'latitude', 'lng', 'lon',
+  'longitude', 'geolocation', 'geo',
+  'date', 'dates', 'year', 'years', 'month', 'day', 'days', 'time', 'times', 'timestamp',
+  'at', 'created', 'updated', 'expires', 'started', 'ended', 'hour', 'minute', 'second',
+  'phone', 'telefono', 'telephone', 'tel', 'mobile', 'cel', 'celular', 'whatsapp',
+  'bedroom', 'bedrooms', 'recamara', 'recamaras', 'habitacion', 'habitaciones',
+  'bath', 'baths', 'bathroom', 'bathrooms', 'bano', 'banos', 'room', 'rooms', 'bed', 'beds',
+  'guests', 'personas', 'people', 'capacity', 'occupancy',
+]);
+
+function isExcludedKey(key: string): boolean {
+  return keyTokens(key).some((token) => HOST_EXCLUDED_TOKENS.has(token));
+}
+
+const TEMARI_SKIP_TOKENS = new Set([
+  'id', 'ids', 'uuid', 'parent', 'project', 'ref', 'refs', 'source',
+  'specs', 'spec', 'area', 'areas', 'size', 'sizes', 'surface',
+  'coord', 'coords', 'coordinate', 'coordinates', 'lat', 'latitude', 'lng', 'lon', 'longitude',
+  'url', 'href', 'media_count', 'units', 'total', 'available',
+  'date', 'year', 'month', 'day', 'time', 'created', 'updated', 'delivery',
+  'phone', 'telefono', 'tel', 'email',
+]);
+
+function isTemariSkippedKey(key: string): boolean {
+  return keyTokens(key).some((token) => TEMARI_SKIP_TOKENS.has(token));
+}
+
+function isPriceKey(key: string): boolean {
+  const tokens = keyTokens(key);
+  return tokens.includes('price') || tokens.includes('amount');
+}
+
+export type PriceSources = {
+  addTemariRead(value: unknown): void;
+  addHostTool(value: unknown): void;
+  addFreeText(value: unknown): void;
+  unbacked(text: string): MoneyAmount[];
+};
+
+export function createPriceSources(): PriceSources {
+  const values: number[] = [];
+
+  function addNumber(value: number): void {
+    if (Number.isFinite(value)) values.push(value);
+  }
+
+  function collectFreeText(value: unknown): void {
+    if (value === null || value === undefined) return;
+    if (typeof value === 'string') {
+      for (const amount of freeTextValues(value)) addNumber(amount);
+      return;
+    }
+    if (typeof value === 'number') {
+      if (Math.abs(value) >= 1_000) addNumber(value);
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) collectFreeText(item);
+      return;
+    }
+    if (typeof value === 'object') {
+      for (const item of Object.values(value)) collectFreeText(item);
+    }
+  }
+
+  function addHostString(value: string): void {
+    try {
+      const parsed: unknown = JSON.parse(value.trim());
+      if (typeof parsed === 'number') {
+        addNumber(parsed);
+        return;
+      }
+      if (typeof parsed === 'object' && parsed !== null) {
+        collectHostJson(parsed);
+        return;
+      }
+      if (typeof parsed === 'string') {
+        addHostString(parsed);
+        return;
+      }
+    } catch {
+      // Not JSON: read it as free text.
+    }
+    const numeric = onlyNumber(value);
+    if (numeric !== null) {
+      addNumber(numeric);
+      return;
+    }
+    collectFreeText(value);
+  }
+
+  function collectHostJson(value: unknown): void {
+    if (value === null || value === undefined) return;
+    if (typeof value === 'number') {
+      addNumber(value);
+      return;
+    }
+    if (typeof value === 'string') {
+      addHostString(value);
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) collectHostJson(item);
+      return;
+    }
+    if (typeof value !== 'object') return;
+    for (const [key, item] of Object.entries(value)) {
+      if (isExcludedKey(key)) continue;
+      collectHostJson(item);
+    }
+  }
+
+  function collectTemari(value: unknown, key: string | null): void {
+    if (value === null || value === undefined) return;
+    if (typeof value === 'number') {
+      if (key !== null && isPriceKey(key)) addNumber(value);
+      return;
+    }
+    if (typeof value === 'string') {
+      if (key !== null && isPriceKey(key)) {
+        const numeric = onlyNumber(value);
+        if (numeric !== null) {
+          addNumber(numeric);
+          return;
+        }
+      }
+      collectFreeText(value);
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) collectTemari(item, key);
+      return;
+    }
+    if (typeof value !== 'object') return;
+    for (const [childKey, item] of Object.entries(value)) {
+      if (isTemariSkippedKey(childKey)) continue;
+      collectTemari(item, childKey);
+    }
+  }
+
+  return {
+    addTemariRead(value: unknown): void {
+      collectTemari(value, null);
+    },
+    addHostTool(value: unknown): void {
+      if (typeof value === 'string') addHostString(value);
+      else collectHostJson(value);
+    },
+    addFreeText(value: unknown): void {
+      collectFreeText(value);
+    },
+    unbacked(text: string): MoneyAmount[] {
+      const amounts = moneyAmounts(text);
+      if (amounts.length === 0) return [];
+      return amounts.filter((amount) => !values.some((value) => roundsTo(value, amount)));
+    },
+  };
+}
+
+function roundsTo(source: number, amount: MoneyAmount): boolean {
+  const step = amount.precision;
+  const rounded = step >= 1
+    ? Math.round(source / step) * step
+    : Math.round(source * (1 / step)) / (1 / step);
+  const tolerance = step / 1_000_000 + Math.abs(amount.value) * 1e-12;
+  return Math.abs(rounded - amount.value) <= tolerance;
+}
+
+/** Money amounts in a text that no source text backs at the precision written. */
+export function unbackedPrices(text: string, sources: readonly string[]): MoneyAmount[] {
+  const collector = createPriceSources();
+  for (const source of sources) {
+    const trimmed = source.trim();
+    if (trimmed.startsWith('{') || trimmed.startsWith('[')) collector.addHostTool(source);
+    else collector.addFreeText(source);
+  }
+  return collector.unbacked(text);
+}

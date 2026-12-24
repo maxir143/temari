@@ -1,15 +1,21 @@
 import { z } from 'zod';
-import { LeadSource, MetadataPatch, RefId, RefSource, withRefPair } from '../common.ts';
+import { Email, LeadSource, MetadataPatch, RefId, RefSource, withRefPair } from '../common.ts';
 import { PlaybookName } from './assistant-config.ts';
 
 export const IngestStrategy = z.enum(['append', 'fill_blanks', 'overwrite']);
 export type IngestStrategy = z.infer<typeof IngestStrategy>;
 
+const LeadName = z.string().trim().max(200);
+const ContactName = z.string().trim().min(1).max(200);
+
+export const ContactFieldStatus = z.enum(['saved', 'unchanged']);
+export const ContactNameStatus = z.enum(['saved', 'unchanged', 'kept']);
+
 export const leadIngest = {
   name: 'lead.ingest',
   description: 'Call when an inquiry arrives from a channel or import. Matches leads by normalized phone or email, so repeats update that lead instead of duplicating it; on_duplicate picks append (default), fill_blanks or overwrite.',
   input: withRefPair(z.object({
-    name: z.string().trim().max(200).optional(),
+    name: LeadName.optional(),
     contacts: z
       .array(
         z.object({
@@ -75,6 +81,25 @@ export const leadReopen = {
   description: 'Call to return a trashed lead to the new stage. Only works from trash; leads in other stages are rejected.',
   input: z.object({ lead_id: z.uuid() }),
   output: z.object({ lead_id: z.uuid() }),
+} as const;
+
+export const leadContactSaveFields = z.object({
+  name: ContactName.optional(),
+  email: Email.optional(),
+});
+
+export const leadContactSave = {
+  name: 'lead.contact_save',
+  description: 'Call when the lead gives a name or email in chat. Saves what the lead wrote without overwriting an existing name, and refuses an address held by another lead.',
+  input: leadContactSaveFields.extend({ lead_id: z.uuid() }).refine(
+    (value) => value.name !== undefined || value.email !== undefined,
+    { message: 'at least one of name or email is required' },
+  ),
+  output: z.object({
+    lead_id: z.uuid(),
+    name: ContactNameStatus.optional(),
+    email: ContactFieldStatus.optional(),
+  }),
 } as const;
 
 export const leadMerge = {

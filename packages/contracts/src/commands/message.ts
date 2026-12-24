@@ -132,3 +132,14 @@ export const messageDelivery = {
   })),
   output: z.object({ message_id: z.uuid(), status: z.string() }),
 } as const;
+
+/** Optional host signal that the lead is still writing on the channel; lasts 10 seconds. */
+export const messageTyping = {
+  name: 'message.typing',
+  description: "Reports that a lead is typing, recording or stopped on the host's channel; a signal lasts 10 seconds and stopped clears it at once. Unknown sessions still succeed.",
+  input: z.object({
+    lead_id: z.uuid(),
+    state: z.enum(['typing', 'recording', 'stopped']),
+  }),
+  output: z.object({}),
+} as const;

@@ -89,6 +89,9 @@ export function Timeline({
       <div
         ref={scroller}
         onScroll={onScroll}
+        tabIndex={0}
+        role="region"
+        aria-label="Mensajes de la conversación"
         className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3"
       >
         {isPending && (

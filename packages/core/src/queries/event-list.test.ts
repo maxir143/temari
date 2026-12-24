@@ -31,6 +31,7 @@ describe('event.list', () => {
     expect(result.groups[0]?.events.map((event) => event.value)).toEqual([
       'temari.lead.ingested.v1',
       'temari.lead.reinquired.v1',
+      'temari.lead.contact_saved.v1',
       'temari.lead.qualified.v1',
       'temari.lead.handed_off.v1',
       'temari.lead.assistant_resumed.v1',

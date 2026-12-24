@@ -4,6 +4,7 @@ import {
   appointmentUpdatedV1,
   assistantDueV1,
   DEFAULT_ASSISTANT_KNOBS,
+  leadAssistantResumedV1,
   leadIngestedV1,
   messageReceivedV1,
   accountFromSource,
@@ -34,7 +35,8 @@ import { RetryableError } from '@temari/adapters';
 import type { LanguageModel } from 'ai';
 import { runAssistant, type AssistantRunDeps, type AssistantRunResult } from './run.ts';
 import { runListening } from './listen.ts';
-import { localDay, nextDay } from './scheduling.ts';
+import { formatDay, localDay, nextDay } from './scheduling.ts';
+import { leadLanguageOf, type LeadLanguage } from './language.ts';
 
 type Subscriber = (envelope: EventEnvelope) => Promise<void>;
 
@@ -51,6 +53,8 @@ export type AssistantSubscriberDeps = {
   handlers?: Partial<Record<CommandName, Handler>>;
   hostTools?: AssistantRunDeps['hostTools'];
   now?: () => Date;
+  sleep?: AssistantRunDeps['sleep'];
+  signal?: AssistantRunDeps['signal'];
 };
 
 type ResolvedFollowUp = ReturnType<typeof resolveFollowUp>;
@@ -61,24 +65,41 @@ function handoffHoursFor(followUp: ResolvedFollowUp, step: number): number | nul
   return followUp.steps_hours.length === step ? followUp.handoff_after_hours : null;
 }
 
-function visitReminderBody(step: number, startsAt: Date, timeZone: string, current: Date): string {
-  const day = new Intl.DateTimeFormat('es-MX', {
-    timeZone, weekday: 'long', day: 'numeric', month: 'long',
-  }).format(startsAt).replace(',', '');
+function visitReminderBody(
+  step: number,
+  startsAt: Date,
+  timeZone: string,
+  current: Date,
+  language: LeadLanguage,
+): string {
+  const day = formatDay(startsAt.getTime(), language === 'en' ? 'en-US' : 'es-MX', timeZone);
   const time = new Intl.DateTimeFormat('es-MX', {
     timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
   }).format(startsAt);
-  // shortcut: fixed Spanish text, no lead-language match; move to a model turn if leads in other languages miss it.
   if (step === 0) {
     const visitDay = localDay(startsAt.getTime(), timeZone);
     const today = localDay(current.getTime(), timeZone);
-    if (visitDay === today) {
+    const isToday = visitDay === today;
+    const isTomorrow = visitDay === nextDay(today);
+    if (language === 'en') {
+      if (isToday) {
+        return `Hi, a reminder of your visit today, ${day} at ${time}. If you need to change it, reply here.`;
+      }
+      if (isTomorrow) {
+        return `Hi, a reminder of your visit tomorrow, ${day} at ${time}. If you need to change it, reply here.`;
+      }
+      return `Hi, a reminder of your visit on ${day} at ${time}. If you need to change it, reply here.`;
+    }
+    if (isToday) {
       return `Hola, te recordamos tu visita de hoy, ${day} a las ${time}. Si necesitas cambiarla, respóndenos por aquí.`;
     }
-    if (visitDay === nextDay(today)) {
+    if (isTomorrow) {
       return `Hola, te recordamos tu visita de mañana, ${day} a las ${time}. Si necesitas cambiarla, respóndenos por aquí.`;
     }
     return `Hola, te recordamos tu visita del ${day} a las ${time}. Si necesitas cambiarla, respóndenos por aquí.`;
+  }
+  if (language === 'en') {
+    return `Hi, we expect you today at ${time} for your visit. If something comes up, let us know here.`;
   }
   return `Hola, te esperamos hoy a las ${time} para tu visita. Si surge algo, avísanos por aquí.`;
 }
@@ -91,6 +112,8 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
   handlers,
   hostTools,
   now = () => new Date(),
+  sleep,
+  signal,
 }: T): Partial<Record<EventType, Subscriber[]>> {
   function firstContactGuard(leadId: string, firstContact?: boolean) {
     return (context: AssistantContext): boolean => {
@@ -320,7 +343,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     const current = now();
     if (await deferIfQuiet(accountId, envelope, leadId, 'rebook', step, { activity_id: activityId }, run.timezone, current)) return;
 
-    const result = await runAssistant({ db, ...run.resolved, handlers, hostTools }, {
+    const result = await runAssistant({ db, ...run.resolved, handlers, hostTools, now, sleep, signal }, {
       accountId,
       leadId,
       purpose: 'rebook',
@@ -342,6 +365,29 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     await runRebook(accountId, envelope, resolvedLeadId, activity_id, 0);
   }
 
+  /** A human resumed the assistant: answer a still-unanswered newest inbound once. */
+  async function resume(envelope: EventEnvelope): Promise<void> {
+    const { lead_id: eventLeadId, cause } = leadAssistantResumedV1.data.parse(envelope.data);
+    if (cause === 'no_show') return;
+    const accountId = accountFromSource(envelope.source);
+    if (!accountId) throw new Error('assistant event has no account');
+    const lead_id = await resolveLeadIdForAccount(db, accountId, eventLeadId);
+    const turn = await loadAssistantTurn(db, accountId, lead_id);
+    if (!turn?.newestInbound || turn.answered) return;
+
+    const run = await resolveRun(accountId, lead_id);
+    if (run.kind !== 'ok') return;
+
+    const result = await runAssistant({ db, ...run.resolved, handlers, hostTools, now, sleep, signal }, {
+      accountId,
+      leadId: lead_id,
+      purpose: 'reply',
+      correlationId: envelope.id,
+    });
+    if (result.status === 'busy') throw new RetryableError('assistant lease busy');
+    await startChain(accountId, envelope, lead_id, result, run.timezone);
+  }
+
   /** A lead wrote in: answer on the owned conversation. */
   async function answer(envelope: EventEnvelope): Promise<void> {
     const event = messageReceivedV1.data.parse(envelope.data);
@@ -352,7 +398,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     const run = await resolveRun(accountId, lead_id);
     if (run.kind !== 'ok') return;
 
-    const result = await runAssistant({ db, ...run.resolved, handlers, hostTools }, {
+    const result = await runAssistant({ db, ...run.resolved, handlers, hostTools, now, sleep, signal }, {
       accountId,
       leadId: lead_id,
       purpose: 'reply',
@@ -413,7 +459,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     const current = now();
     if (await deferIfQuiet(accountId, envelope, lead_id, 'first_contact', 0, first_contact === undefined ? {} : { first_contact }, run.timezone, current)) return;
 
-    const result = await runAssistant({ db, ...run.resolved, handlers, hostTools }, {
+    const result = await runAssistant({ db, ...run.resolved, handlers, hostTools, now, sleep, signal }, {
       accountId,
       leadId: lead_id,
       purpose: 'first_contact',
@@ -458,7 +504,9 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
         if (startsAt.getTime() !== dueStartsAt.getTime()) return;
         await executeCommand(tx, 'message.reply', {
           lead_id,
-          body: visitReminderBody(step, startsAt, context.timezone, current),
+          body: visitReminderBody(
+            step, startsAt, context.timezone, current, leadLanguageOf(context.messages),
+          ),
         }, {
           accountId,
           actor: { type: 'assistant', id: 'assistant' },
@@ -530,7 +578,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     if (await deferIfQuiet(accountId, envelope, lead_id, purpose, step, { silence_from: silenceFrom.toISOString(), after_message_id, ...(first_contact === undefined ? {} : { first_contact }) }, run.timezone, current)) return;
 
     if (purpose === 'first_contact') {
-      const result = await runAssistant({ db, ...run.resolved, handlers, hostTools }, {
+      const result = await runAssistant({ db, ...run.resolved, handlers, hostTools, now, sleep, signal }, {
         accountId,
         leadId: lead_id,
         purpose: 'first_contact',
@@ -545,7 +593,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     const followUp = resolveFollowUp(knobs);
     const handoffStep = handoffHoursFor(followUp, step) !== null;
     if (step < followUp.steps_hours.length || handoffStep) {
-      const result = await runAssistant({ db, ...run.resolved, handlers, hostTools }, {
+      const result = await runAssistant({ db, ...run.resolved, handlers, hostTools, now, sleep, signal }, {
         accountId,
         leadId: lead_id,
         purpose: 'follow_up',
@@ -569,6 +617,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
 
   return {
     'temari.message.received.v1': [listen, answer],
+    'temari.lead.assistant_resumed.v1': [resume],
     'temari.lead.ingested.v1': [firstContact],
     'temari.assistant.due.v1': [due],
     'temari.appointment.booked.v1': [visitBooked],

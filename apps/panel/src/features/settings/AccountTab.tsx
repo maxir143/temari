@@ -35,7 +35,7 @@ export function AccountTab() {
       </div>
       <section aria-labelledby="account-agency-heading" className="border-t border-foreground pt-4 space-y-4">
         <h2 id="account-agency-heading" className="text-base font-semibold">Inmobiliaria</h2>
-        <dl className="grid grid-cols-[10rem_1fr] gap-x-6 gap-y-3 text-sm">
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm md:grid-cols-[10rem_1fr]">
           <dt className="text-muted-foreground">Nombre</dt>
           <dd className="text-foreground">{details.name}</dd>
           <dt className="text-muted-foreground">País</dt>
@@ -52,9 +52,9 @@ export function AccountTab() {
 
       <section aria-labelledby="account-email-heading" className="border-t border-foreground pt-4 space-y-4">
         <h2 id="account-email-heading" className="text-base font-semibold">Cuenta</h2>
-        <dl className="grid grid-cols-[10rem_1fr] gap-x-6 gap-y-3 text-sm">
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-3 text-sm md:grid-cols-[10rem_1fr]">
           <dt className="text-muted-foreground">Correo</dt>
-          <dd className="font-mono text-xs text-foreground">{details.email}</dd>
+          <dd className="min-w-0 break-all font-mono text-xs text-foreground">{details.email}</dd>
         </dl>
       </section>
     </div>

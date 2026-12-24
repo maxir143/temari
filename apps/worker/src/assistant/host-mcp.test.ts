@@ -25,6 +25,7 @@ type FakeTool = () => FakeToolResult | never;
 
 type FakeHostOptions = {
   tools?: Record<string, FakeTool>;
+  toolOptions?: Record<string, { annotations?: { readOnlyHint?: boolean } }>;
   neverAnswer?: boolean;
 };
 
@@ -72,6 +73,7 @@ function startFakeHost(options: FakeHostOptions = {}): Promise<FakeHost> {
         mcp.registerTool(name, {
           description: `Herramienta ${name}`,
           inputSchema: z.object({}),
+          ...(options.toolOptions?.[name] ?? {}),
         }, async () => run());
       }
       const transport = new WebStandardStreamableHTTPServerTransport({
@@ -182,6 +184,23 @@ describe('host MCP tools loader', () => {
       ]);
       expect(await executeTool(session.tools.host_inventario__precio_actual, {}))
         .toEqual({ ok: true, host_data: 'precio: 2500000 MXN' });
+    } finally {
+      await session.close();
+    }
+  });
+
+  it('carries the MCP readOnlyHint annotation for host tools', async () => {
+    const host = await startFakeHost({
+      toolOptions: {
+        precio_actual: { annotations: { readOnlyHint: true } },
+      },
+    });
+    await registerServer('inventario', host.url);
+    const load = createHostToolsLoader({ db, secretsKey, allowPrivate: true });
+    const session = await load(ACCOUNT);
+    try {
+      expect([...session.readOnly]).toEqual(['host_inventario__precio_actual']);
+      expect(session.readOnly.has('host_inventario__agenda_host')).toBe(false);
     } finally {
       await session.close();
     }
