@@ -1,6 +1,6 @@
 # Shared local Langfuse for Temari. Driven by scripts/langfuse.sh; secrets are
 # generated into docker/langfuse/.env (gitignored) with an INIT seed for the
-# org and project "temari". Only web (3000) and minio (9090) publish loopback.
+# org and project "temari". Only web (13000) and minio (9090) publish loopback.
 services:
   langfuse-worker:
     image: docker.langfuse.com/langfuse/langfuse-worker:${LANGFUSE_IMAGE_TAG:-4}
@@ -15,7 +15,7 @@ services:
       clickhouse:
         condition: service_healthy
     environment: &langfuse-shared-env
-      NEXTAUTH_URL: ${NEXTAUTH_URL:-http://localhost:3000}
+      NEXTAUTH_URL: ${NEXTAUTH_URL:-http://localhost:13000}
       DATABASE_URL: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-postgres}
       SALT: ${SALT:?SALT is required}
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?ENCRYPTION_KEY is required}
@@ -58,7 +58,7 @@ services:
     restart: unless-stopped
     depends_on: *langfuse-depends-on
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:13000:3000"
     environment:
       <<: *langfuse-shared-env
       NEXTAUTH_SECRET: ${NEXTAUTH_SECRET:?NEXTAUTH_SECRET is required}

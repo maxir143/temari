@@ -18,7 +18,7 @@ Privacy: Langfuse receives prompts, lead messages and model replies from traced 
 
 ## Local Langfuse (shared)
 
-`bash scripts/langfuse.sh up` boots one shared self-hosted Langfuse for the machine. It generates `docker/langfuse/.env` (gitignored) with the project `temari` seeded (`LANGFUSE_INIT_*`, admin credentials included) and writes `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL=http://localhost:3000` into the repo root `.env`. Only web (loopback `:3000`) and MinIO (loopback `:9090`) are published.
+`bash scripts/langfuse.sh up` boots one shared self-hosted Langfuse for the machine. It generates `docker/langfuse/.env` (gitignored) with the project `temari` seeded (`LANGFUSE_INIT_*`, admin credentials included) and writes `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL=http://localhost:13000` into the repo root `.env`. Only web (loopback `:13000`) and MinIO (loopback `:9090`) are published.
 
 ```sh
 bash scripts/langfuse.sh up      # start and wait for GET /api/public/health
