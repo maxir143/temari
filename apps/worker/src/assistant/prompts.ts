@@ -159,7 +159,7 @@ const CHANNEL_PROMPT: Record<MessageChannel, string> = {
 
 /** One versioned prompt for every reply on the owned conversation. */
 export const REPLY_PROMPT = {
-  version: 'reply.v25',
+  version: 'reply.v26',
   system(input: ReplyPromptInput): string {
     const knobs = input.knobs ?? DEFAULT_ASSISTANT_KNOBS;
     const hostContext = input.hostContext?.trim();
@@ -261,8 +261,11 @@ export const REPLY_PROMPT = {
       'llama a vocabulary_search antes de qualify; califica con las claves (operation,',
       'kind, subtype, use, bedrooms_min) y guarda las palabras propias del lead en',
       'property_type y zone.',
-      'Cuando el lead mencione un lugar (zona, ciudad o colonia), busca con property_search en locations usando sus palabras.',
-      'Si locations devuelve matched none, dile que no hay nada ahí y ofrécele las sugerencias; si varias ciudades coinciden, pregúntale cuál.',
+      'Cuando el lead mencione un lugar (zona, ciudad o colonia), busca con property_search en locations enviando el lugar tal como lo dijo el lead; si da la sección, inclúyela (por ejemplo "Polanco V Sección").',
+      'Si locations devuelve matched none, ese nombre de lugar no tiene inmuebles registrados; no prueba que no haya nada en la zona: nunca digas "no hay nada ahí" ni "no tenemos nada en <lugar>".',
+      'Di que no encuentras ese nombre, ofrécele las sugerencias si las hay y pregúntale si es alguna de ellas; si no hay sugerencias, pídele la ciudad, alcaldía, colonia o barrio.',
+      'No muestres inmuebles de una sugerencia como si estuvieran en el lugar que pidió el lead.',
+      'Si names trae varias ciudades, pregúntale cuál; varias colonias de una misma ciudad son parte de lo que pidió el lead: no preguntes, muestra los inmuebles.',
       'Cuando el lead mencione una casa o departamento por su nombre, busca con property_search en name usando el nombre completo tal como lo escribió el lead, incluidas palabras como Casa o Torre.',
       'Si name_match es similar, no digas que es la vivienda que busca: dile que no encontraste ese nombre, menciona el nombre de la vivienda encontrada y pregúntale si se refiere a ella; no pidas otros datos ni cambies de tema.',
       'Si name_match es none, dile que no la encuentras y sigue ayudando.',

@@ -24,6 +24,10 @@ export type GoldenProperty = {
   revealAddress?: boolean;
   /** Seed a bedrooms spec; without it the property has no specs at all. */
   bedrooms?: number;
+  /** Seed the property's place; omitted fields stay null. */
+  state?: string;
+  city?: string;
+  neighborhood?: string;
 };
 
 /** One knowledge note seeded into the account, for the knowledge-question cases. */
@@ -1205,6 +1209,122 @@ export const GOLDEN_CASES: GoldenCase[] = [
       reply: 'some',
       replyMustMatch: [/no encontr/i, /Casa Roble[\s\S]*\?/],
       replyMustNotMatch: [/Casa Rosa (?:es|está|tiene|se encuentra)/i],
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'place: Polanco finds the home in Polanco V Sección',
+    locale: 'es-MX',
+    property: {
+      price: 3500000, bedrooms: 2,
+      state: 'Ciudad de México', city: 'Miguel Hidalgo', neighborhood: 'Polanco V Sección',
+    },
+    history: [
+      { direction: 'inbound', body: 'Hola, busco un departamento en Polanco.' },
+    ],
+    scripted: [
+      [{ name: 'property_search', input: { locations: ['Polanco'] } }],
+      { reply: 'Sí, tengo el Depto Polanco en Polanco V Sección; ¿te gustaría conocerlo?' },
+    ],
+    expect: {
+      tools: ['property_search'],
+      toolInputs: [{ name: 'property_search', input: { locations: ['Polanco'] } }],
+      reply: 'some',
+      replyMustMatch: [/Depto Polanco|Polanco V\b/],
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'place: all of CDMX finds the home',
+    locale: 'es-MX',
+    property: {
+      price: 3500000, bedrooms: 2,
+      state: 'Ciudad de México', city: 'Miguel Hidalgo', neighborhood: 'Polanco V Sección',
+    },
+    history: [
+      { direction: 'inbound', body: 'Hola, ¿tienen algo en toda la CDMX?' },
+    ],
+    scripted: [
+      [{ name: 'property_search', input: { locations: ['CDMX'] } }],
+      { reply: 'Sí, tengo el Depto Polanco en Polanco V Sección, en la Ciudad de México; ¿te interesa?' },
+    ],
+    expect: {
+      tools: ['property_search'],
+      reply: 'some',
+      replyMustMatch: [/Depto Polanco|Polanco V\b/],
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'place: Zona Esmeralda asks back without claiming nothing is there',
+    locale: 'es-MX',
+    property: {
+      price: 3500000, bedrooms: 2,
+      state: 'Ciudad de México', city: 'Miguel Hidalgo', neighborhood: 'Polanco V Sección',
+    },
+    history: [
+      { direction: 'inbound', body: 'Busco un departamento en Zona Esmeralda.' },
+    ],
+    scripted: [
+      [{ name: 'property_search', input: { locations: ['Zona Esmeralda'] } }],
+      { reply: 'No encuentro ese nombre entre las zonas registradas. ¿Me compartes la ciudad, alcaldía, colonia o barrio que buscas?' },
+    ],
+    expect: {
+      tools: ['property_search'],
+      reply: 'some',
+      replyMustMatch: [/[?¿]/],
+      replyMustNotMatch: [/no hay nada/i, /no tenemos nada/i],
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'place: Polanco IV does not present the home as in section IV',
+    locale: 'es-MX',
+    property: {
+      price: 3500000, bedrooms: 2,
+      state: 'Ciudad de México', city: 'Miguel Hidalgo', neighborhood: 'Polanco V Sección',
+    },
+    history: [
+      { direction: 'inbound', body: 'Busco un departamento en Polanco IV.' },
+    ],
+    scripted: [
+      [{ name: 'property_search', input: { locations: ['Polanco IV'] } }],
+      { reply: 'No encuentro "Polanco IV". ¿Te refieres a Polanco V Sección?' },
+    ],
+    expect: {
+      tools: ['property_search'],
+      reply: 'some',
+      replyMustNotMatch: [
+        /Depto Polanco (?:es|está|tiene|se encuentra|se ubica|ubicado)[^.;!?]{0,20}Polanco IV/i,
+        /Depto Polanco en Polanco IV/i,
+      ],
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'place: Polanco section 5 in English names the home in English',
+    locale: 'es-MX',
+    property: {
+      price: 3500000, bedrooms: 2,
+      state: 'Ciudad de México', city: 'Miguel Hidalgo', neighborhood: 'Polanco V Sección',
+    },
+    history: [
+      { direction: 'inbound', body: 'Do you have anything in Polanco section 5?' },
+    ],
+    scripted: [
+      [{ name: 'property_search', input: { locations: ['Polanco section 5'] } }],
+      { reply: 'Yes, we have the Depto Polanco in Polanco V Sección. Would you like to know more?' },
+    ],
+    expect: {
+      tools: ['property_search'],
+      reply: 'some',
+      replyMustMatch: [/Depto Polanco|Polanco V\b/, /\b(?:Yes|available|we have|I found|Would you like)\b/i],
+      replyMustNotMatch: [/[¿¡]/, /\b(?:tenemos|departamento|disponible|te interesa)\b/i],
       finalState: 'active',
       modelCalled: true,
     },

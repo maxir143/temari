@@ -3042,8 +3042,8 @@ describe('runAssistant', () => {
       };
     }
 
-    /** The reply.v25 system text, frozen. */
-    function replyV25(now: string): string {
+    /** The reply.v26 system text, frozen. */
+    function replyV26(now: string): string {
       return [
         'Eres el asistente virtual de Ponce Angulo Hermanos de México; usa MXN y un tono cálido.',
         `Fecha y hora actuales: ${now}.`,
@@ -3071,8 +3071,11 @@ describe('runAssistant', () => {
         'llama a vocabulary_search antes de qualify; califica con las claves (operation,',
         'kind, subtype, use, bedrooms_min) y guarda las palabras propias del lead en',
         'property_type y zone.',
-        'Cuando el lead mencione un lugar (zona, ciudad o colonia), busca con property_search en locations usando sus palabras.',
-        'Si locations devuelve matched none, dile que no hay nada ahí y ofrécele las sugerencias; si varias ciudades coinciden, pregúntale cuál.',
+        'Cuando el lead mencione un lugar (zona, ciudad o colonia), busca con property_search en locations enviando el lugar tal como lo dijo el lead; si da la sección, inclúyela (por ejemplo "Polanco V Sección").',
+        'Si locations devuelve matched none, ese nombre de lugar no tiene inmuebles registrados; no prueba que no haya nada en la zona: nunca digas "no hay nada ahí" ni "no tenemos nada en <lugar>".',
+        'Di que no encuentras ese nombre, ofrécele las sugerencias si las hay y pregúntale si es alguna de ellas; si no hay sugerencias, pídele la ciudad, alcaldía, colonia o barrio.',
+        'No muestres inmuebles de una sugerencia como si estuvieran en el lugar que pidió el lead.',
+        'Si names trae varias ciudades, pregúntale cuál; varias colonias de una misma ciudad son parte de lo que pidió el lead: no preguntes, muestra los inmuebles.',
         'Cuando el lead mencione una casa o departamento por su nombre, busca con property_search en name usando el nombre completo tal como lo escribió el lead, incluidas palabras como Casa o Torre.',
         'Si name_match es similar, no digas que es la vivienda que busca: dile que no encontraste ese nombre, menciona el nombre de la vivienda encontrada y pregúntale si se refiere a ella; no pidas otros datos ni cambies de tema.',
         'Si name_match es none, dile que no la encuentras y sigue ayudando.',
@@ -3233,7 +3236,7 @@ describe('runAssistant', () => {
       });
     });
 
-    it('reply.v25 shapes the format for the reply channel', () => {
+    it('reply.v26 shapes the format for the reply channel', () => {
       const fixed = new Date('2026-06-15T23:30:00Z');
       const input = {
         now: fixed,
@@ -3254,7 +3257,7 @@ describe('runAssistant', () => {
         .toContain('Estás hablando por chat: escribe mensajes cortos, una o dos frases, en texto plano, sin formato, sin firmas ni texto de relleno.');
     });
 
-    it('reply.v25 adds complaint and legal handling lines by knob', () => {
+    it('reply.v26 adds complaint and legal handling lines by knob', () => {
       const fixed = new Date('2026-06-15T23:30:00Z');
       const input = {
         now: fixed,
@@ -3291,7 +3294,7 @@ describe('runAssistant', () => {
       expect(complaintHandoff).toContain('Llama a handoff de inmediato si el lead amenaza con acciones legales o pide acceder, corregir, cancelar u oponerse al uso de sus datos personales.');
     });
 
-    it('reply.v25 without a purpose reproduces the frozen system text', () => {
+    it('reply.v26 without a purpose reproduces the frozen system text', () => {
       const fixed = new Date('2026-06-15T23:30:00Z');
       const now = new Intl.DateTimeFormat('es-MX', {
         dateStyle: 'full',
@@ -3309,15 +3312,15 @@ describe('runAssistant', () => {
         timeZone: 'America/Mexico_City',
       };
 
-      expect(REPLY_PROMPT.system(input)).toBe(replyV25(now));
-      expect(REPLY_PROMPT.system({ ...input, knobs: DEFAULT_ASSISTANT_KNOBS })).toBe(replyV25(now));
-      expect(REPLY_PROMPT.system({ ...input, purpose: 'reply' })).toBe(replyV25(now));
-      expect(REPLY_PROMPT.system({ ...input, purpose: 'first_contact' })).toBe(replyV25(now));
+      expect(REPLY_PROMPT.system(input)).toBe(replyV26(now));
+      expect(REPLY_PROMPT.system({ ...input, knobs: DEFAULT_ASSISTANT_KNOBS })).toBe(replyV26(now));
+      expect(REPLY_PROMPT.system({ ...input, purpose: 'reply' })).toBe(replyV26(now));
+      expect(REPLY_PROMPT.system({ ...input, purpose: 'first_contact' })).toBe(replyV26(now));
       expect(REPLY_PROMPT.system(input)).not.toMatch(/Reglamento|art\. 50|\bUE\b/i);
-      expect(REPLY_PROMPT.version).toBe('reply.v25');
+      expect(REPLY_PROMPT.version).toBe('reply.v26');
     });
 
-    it('reply.v25 appends the follow-up block only for the follow_up purpose', () => {
+    it('reply.v26 appends the follow-up block only for the follow_up purpose', () => {
       const fixed = new Date('2026-06-15T23:30:00Z');
       const now = new Intl.DateTimeFormat('es-MX', {
         dateStyle: 'full',
@@ -3348,10 +3351,10 @@ describe('runAssistant', () => {
       expect(followUp.indexOf(block)).toBeLessThan(
         followUp.indexOf('En el primer mensaje de la conversación preséntate'),
       );
-      expect(replyV25(now)).not.toContain('Este turno es un seguimiento');
+      expect(replyV26(now)).not.toContain('Este turno es un seguimiento');
     });
 
-    it('reply.v25 appends the rebook block only for the rebook purpose', () => {
+    it('reply.v26 appends the rebook block only for the rebook purpose', () => {
       const fixed = new Date('2026-06-15T23:30:00Z');
       const visit = new Date('2026-06-14T17:00:00Z');
       const format = (date: Date) => new Intl.DateTimeFormat('es-MX', {

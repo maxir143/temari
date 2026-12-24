@@ -6,7 +6,8 @@ no mail provider and no API server are involved in the default run.
 
 A case may seed one property (`property`) for the fact cases: its operation price, an
 optional name (default `Depto Polanco`), kind (default `unit`; houses use `house`),
-an optional bedrooms spec, and whether the private address is revealed. Seeding a property with no `bedrooms` leaves it without any
+an optional bedrooms spec, optional place fields (`state`, `city`, `neighborhood`), and
+whether the private address is revealed. Seeding a property with no `bedrooms` leaves it without any
 spec, so a missing fact is really missing.
 
 A case may seed knowledge notes (`notes`: `{ title, body, topic? }[]`) for the

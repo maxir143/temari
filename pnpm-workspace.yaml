@@ -8,6 +8,8 @@ overrides:
   'esbuild@~0.18.20': 0.25.12
   # GHSA-4x64-245j-54h4, GHSA-2xp8-p559-r942, GHSA-9j36-46c5-8qff: svgo pins css-what ^7.0.0; force the fixed range.
   'css-what@<8.1.0': ^8.1.0
+  # CVE-2026-145166, CVE-2026-145167, CVE-2026-145168: svgo pins css-select ^6.0.0, which needs domutils 3; css-select 7 takes the fixed domutils 4.
+  'css-select@<7.0.0': ^7.0.0
 permissions:
   ai:
     skills: false

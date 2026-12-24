@@ -3,6 +3,10 @@ import { eq, sql, type SQL } from 'drizzle-orm';
 import { foldSql } from '../db/fold.ts';
 import { accounts, zones } from '../db/schema.ts';
 import type { Tx } from '../pipeline.ts';
+import {
+  containsAllWords, hasDigitWord, isCdmxWords, placeWords, sameSectionNumbers,
+  sameWords, startsWithWords, stripWordPrefix, stripWordSuffix,
+} from './place-words.ts';
 import { effectivePlaceLateralSql } from './property.ts';
 
 export const PLACE_KEYS = ['state', 'city', 'neighborhood'] as const;
@@ -261,6 +265,121 @@ function zoneHit(zone: ZoneEntry, text: string, places: readonly PlaceEntry[]): 
   };
 }
 
+function placeKey(place: PlaceEntry): string {
+  return JSON.stringify([place.state, place.city, place.neighborhood]);
+}
+
+function uniquePlaces(rows: readonly PlaceEntry[]): PlaceEntry[] {
+  const unique = new Map<string, PlaceEntry>();
+  for (const row of rows) unique.set(placeKey(row), row);
+  return [...unique.values()];
+}
+
+function sameCity(a: PlaceEntry, b: PlaceEntry): boolean {
+  return a.cityFold === b.cityFold;
+}
+
+function isCdmxFold(fold: string | null): boolean {
+  return fold !== null && isCdmxWords(placeWords(fold));
+}
+
+function cdmxHit(rows: PlaceEntry[], text: string): LocationResolution {
+  const stateOnly = rows.some((place) =>
+    !isCdmxFold(place.cityFold) && isCdmxFold(place.stateFold));
+  if (stateOnly) {
+    return {
+      text,
+      matched: 'state',
+      names: labelsFor(rows, 'state'),
+      suggestions: [],
+      places: rows,
+    };
+  }
+  return placeHit(rows, 'city', text);
+}
+
+function expandNeighborhoods(
+  hits: readonly PlaceEntry[], places: readonly PlaceEntry[],
+): PlaceEntry[] {
+  const expanded = new Map<string, PlaceEntry>();
+  const add = (place: PlaceEntry) => expanded.set(placeKey(place), place);
+  for (const hit of hits) {
+    add(hit);
+    const nameWords = placeWords(hit.neighborhoodFold ?? '');
+    if (nameWords.length === 0) continue;
+    for (const place of places) {
+      if (place.neighborhoodFold === null || !sameCity(hit, place)) continue;
+      if (startsWithWords(placeWords(place.neighborhoodFold), nameWords)) add(place);
+    }
+  }
+  return [...expanded.values()];
+}
+
+function neighborhoodHit(
+  rows: PlaceEntry[],
+  text: string,
+  textWords: readonly string[],
+  places: readonly PlaceEntry[],
+): LocationResolution {
+  const included = hasDigitWord(textWords) ? rows : expandNeighborhoods(rows, places);
+  return placeHit(included, 'neighborhood', text);
+}
+
+function refusedCandidate(
+  candidateWords: readonly string[], textWords: readonly string[],
+): boolean {
+  if (!sameSectionNumbers(candidateWords, textWords)) return true;
+  return textWords.length > candidateWords.length
+    && containsAllWords(textWords, candidateWords);
+}
+
+function resolveWithParents(
+  places: readonly PlaceEntry[], textWords: readonly string[],
+): { level: PlaceKey; rows: PlaceEntry[] } | null {
+  if (textWords.length === 0) return null;
+  const levels: readonly PlaceKey[] = ['neighborhood', 'city'];
+  const sameHits = new Map<PlaceKey, PlaceEntry[]>();
+  const startHits = new Map<PlaceKey, PlaceEntry[]>();
+  for (const level of levels) {
+    const sameRows: PlaceEntry[] = [];
+    const startRows: PlaceEntry[] = [];
+    for (const place of places) {
+      const nameFold = foldedNameOf(place, level);
+      if (nameFold === null) continue;
+      const nameWords = placeWords(nameFold);
+      if (nameWords.length === 0) continue;
+      const parentFolds = level === 'neighborhood'
+        ? [place.cityFold, place.stateFold]
+        : [place.stateFold];
+      const parentWords = parentFolds
+        .filter((fold): fold is string => fold !== null)
+        .map((fold) => placeWords(fold))
+        .filter((words) => words.length > 0);
+      if (parentWords.length === 0) continue;
+      const endRest = stripWordSuffix(textWords, parentWords);
+      const startRest = stripWordPrefix(textWords, parentWords);
+      const endSame = endRest.length > 0 && sameWords(endRest, nameWords);
+      const startSame = startRest.length > 0 && sameWords(startRest, nameWords);
+      if (endSame || startSame) {
+        sameRows.push(place);
+      } else if (endRest.length > 0 && startsWithWords(nameWords, endRest)) {
+        startRows.push(place);
+      }
+    }
+    if (sameRows.length > 0) sameHits.set(level, sameRows);
+    if (startRows.length > 0) startHits.set(level, startRows);
+  }
+  for (const level of levels) {
+    const rows = sameHits.get(level);
+    if (rows) return { level, rows };
+  }
+  for (const level of levels) {
+    const rows = startHits.get(level);
+    if (rows) return { level, rows };
+  }
+  return null;
+}
+
 /** Resolve every text against the distinct places and zones in a fixed number of SQL statements. */
 export async function resolveLocations(
   tx: Tx,
@@ -291,38 +410,101 @@ export async function resolveLocations(
   }
 
   const labels = new Set<string>();
+  const labelPlainFolds = new Map<string, Set<string>>();
+  const addLabel = (label: string | null, plainFold: string | null) => {
+    if (label === null) return;
+    labels.add(label);
+    if (plainFold === null) return;
+    const folds = labelPlainFolds.get(label) ?? new Set<string>();
+    folds.add(plainFold);
+    labelPlainFolds.set(label, folds);
+  };
   for (const zone of zoneRows) {
-    if (places.some((place) => zoneMatchesPlace(zone, place))) labels.add(zone.name);
+    if (!places.some((place) => zoneMatchesPlace(zone, place))) continue;
+    addLabel(zone.name, zone.nameFold);
+    for (const aliasFold of zone.aliasFolds) addLabel(zone.name, aliasFold);
   }
   for (const level of PLACE_LEVELS) {
     for (const place of places) {
-      const label = labelOf(place, level);
-      if (label !== null) labels.add(label);
+      addLabel(labelOf(place, level), foldedNameOf(place, level));
     }
   }
   const labelValues = [...labels];
 
   const scores = await similarityScores(tx, accountId, texts, candidateValues, labelValues);
+  const candidateIndex = new Map(candidateFolded.map((folded, index) => [folded, index]));
+  const candidateWords = candidateFolded.map((folded) => placeWords(folded));
 
   return texts.map((text, textIndex) => {
     const textFold = folds[textIndex] ?? '';
+    const textWords = placeWords(textFold);
+
     const exactZone = zoneRows.find((zone) =>
       zone.nameFold === textFold || zone.aliasFolds.includes(textFold));
     if (exactZone) return zoneHit(exactZone, text, places);
 
-    for (const level of PLACE_LEVELS) {
-      const rows = places.filter((place) => foldedNameOf(place, level) === textFold);
-      if (rows.length > 0) return placeHit(rows, level, text);
+    const exactNeighborhoods = places.filter((place) => place.neighborhoodFold === textFold);
+    if (exactNeighborhoods.length > 0) {
+      return neighborhoodHit(exactNeighborhoods, text, textWords, places);
     }
+    const exactCities = places.filter((place) => place.cityFold === textFold);
+    const exactStates = places.filter((place) => place.stateFold === textFold);
+    if (isCdmxWords(textWords) && (exactCities.length > 0 || exactStates.length > 0)) {
+      return cdmxHit(uniquePlaces([...exactCities, ...exactStates]), text);
+    }
+    if (exactCities.length > 0) return placeHit(exactCities, 'city', text);
+    if (exactStates.length > 0) return placeHit(exactStates, 'state', text);
+
     for (const level of PLACE_LEVELS) {
       const rows = places.filter((place) => foldedLabelOf(place, level) === textFold);
       if (rows.length > 0) return placeHit(rows, level, text);
+    }
+
+    if (textWords.length > 0) {
+      const sameZone = zoneRows.find((zone) =>
+        sameWords(placeWords(zone.nameFold), textWords)
+        || zone.aliasFolds.some((alias) => sameWords(placeWords(alias), textWords)));
+      if (sameZone) return zoneHit(sameZone, text, places);
+
+      const sameNeighborhoods = places.filter((place) =>
+        place.neighborhoodFold !== null
+        && sameWords(placeWords(place.neighborhoodFold), textWords));
+      if (sameNeighborhoods.length > 0) {
+        return neighborhoodHit(sameNeighborhoods, text, textWords, places);
+      }
+      const sameCities = places.filter((place) =>
+        place.cityFold !== null && sameWords(placeWords(place.cityFold), textWords));
+      const sameStates = places.filter((place) =>
+        place.stateFold !== null && sameWords(placeWords(place.stateFold), textWords));
+      if (isCdmxWords(textWords) && (sameCities.length > 0 || sameStates.length > 0)) {
+        return cdmxHit(uniquePlaces([...sameCities, ...sameStates]), text);
+      }
+      if (sameCities.length > 0) return placeHit(sameCities, 'city', text);
+      if (sameStates.length > 0) return placeHit(sameStates, 'state', text);
+    }
+
+    const parentHit = resolveWithParents(places, textWords);
+    if (parentHit) {
+      return parentHit.level === 'neighborhood'
+        ? neighborhoodHit(parentHit.rows, text, textWords, places)
+        : placeHit(parentHit.rows, parentHit.level, text);
+    }
+
+    if (textWords.length > 0) {
+      for (const level of ['neighborhood', 'city'] as const) {
+        const rows = places.filter((place) => {
+          const nameFold = foldedNameOf(place, level);
+          return nameFold !== null && startsWithWords(placeWords(nameFold), textWords);
+        });
+        if (rows.length > 0) return placeHit(rows, level, text);
+      }
     }
 
     let best = -Infinity;
     let bestFolded: string[] = [];
     (scores.candidates[textIndex] ?? []).forEach((score, index) => {
       if (score < 0.6) return;
+      if (refusedCandidate(candidateWords[index]!, textWords)) return;
       if (score > best) {
         best = score;
         bestFolded = [candidateFolded[index]!];
@@ -342,9 +524,25 @@ export async function resolveLocations(
     }
 
     const textLabelScores = scores.labels[textIndex] ?? [];
+    const textCandidateScores = scores.candidates[textIndex] ?? [];
     const suggestions = labelValues
-      .map((label, index) => ({ label, score: textLabelScores[index] ?? 0 }))
-      .filter((item) => item.score >= 0.3)
+      .map((label, index) => {
+        const plainFolds = labelPlainFolds.get(label) ?? new Set<string>();
+        let plainScore = 0;
+        let contains = false;
+        for (const fold of plainFolds) {
+          const candidateAt = candidateIndex.get(fold);
+          if (candidateAt !== undefined) {
+            plainScore = Math.max(plainScore, textCandidateScores[candidateAt] ?? 0);
+          }
+          if (textWords.length > 0 && containsAllWords(placeWords(fold), textWords)) {
+            contains = true;
+          }
+        }
+        const score = Math.max(textLabelScores[index] ?? 0, plainScore);
+        return { label, score, qualifies: score >= 0.3 || contains };
+      })
+      .filter((item) => item.qualifies)
       .sort((a, b) => b.score - a.score || (a.label < b.label ? -1 : 1))
       .slice(0, 3)
       .map((item) => item.label);
