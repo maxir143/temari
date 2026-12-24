@@ -672,13 +672,20 @@ export async function runAssistant(
       }),
       property_search: tool({
         description:
-          'Busca inmuebles disponibles del corredor. Pon en locations la zona, ciudad o colonia que mencionó el lead, una por elemento, con las palabras del lead. Los resultados traen etiquetas (labels), el lugar (estado, ciudad, colonia) que puedes compartir aunque la dirección sea privada, y locations con lo que se resolvió.',
+          'Busca inmuebles disponibles del corredor. Pon en locations la zona, ciudad o colonia que mencionó el lead, una por elemento, con las palabras del lead. Si el lead menciona una casa o departamento por su nombre, pon en name el nombre completo tal como lo escribió el lead, incluidas palabras como Casa o Torre; el resultado trae name_match (exact, similar o none). Si name_match es similar, di que no encontraste ese nombre, nombra la vivienda encontrada y pregúntale si es la que busca, sin presentarla como la vivienda pedida ni pedir otros datos. Los resultados traen etiquetas (labels), el lugar (estado, ciudad, colonia) que puedes compartir aunque la dirección sea privada, y locations con lo que se resolvió.',
         inputSchema: propertySearch.input,
         execute: guarded(async (input) => {
           // Core builds the labels; the worker forwards the output unchanged.
           const result = await runQuery('property.search', input);
           if (!result.ok) return result;
-          return { ok: true, ...result.output as { items: unknown[]; locations?: unknown[] } };
+          return {
+            ok: true,
+            ...result.output as {
+              items: unknown[];
+              locations?: unknown[];
+              name_match?: 'exact' | 'similar' | 'none';
+            },
+          };
         }),
       }),
       property_get: tool({
@@ -704,7 +711,7 @@ export async function runAssistant(
       }),
       knowledge_search: tool({
         description:
-          'Busca en las notas del corredor (zonas, proceso de compra, créditos, mantenimiento, preguntas frecuentes). Úsala antes de decir que no sabes algo del corredor. Usa topic "complaint" para quejas sobre el servicio y "legal" para contratos, derechos y procesos legales.',
+          'Busca en las notas del corredor (zonas, proceso de compra, créditos, mantenimiento, preguntas frecuentes). Úsala primero, antes que cualquier otra herramienta, ante cualquier pregunta que no sea un dato concreto de un inmueble (reglas del edificio, servicios, zona, costos, procesos, créditos, financiamiento, mantenimiento), antes de responder, de preguntar de vuelta, de decir que no sabes o de llamar a handoff; si una nota responde, no llames a handoff. Escribe text con palabras clave en español aunque el lead escriba en otro idioma, de 2 a 4 sinónimos y también las palabras del lead (por ejemplo "bank loan" -> "crédito hipotecario préstamo banco financiamiento bank loan"); el máximo es 200 caracteres. Usa topic solo para una queja sobre el servicio (complaint) o una pregunta legal (legal); en cualquier otro tema omítelo.',
         inputSchema: knowledgeSearch.input.omit({ limit: true }),
         execute: guarded(async ({ text, topic }) => {
           const result = await runQuery('knowledge.search', {

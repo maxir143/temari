@@ -13,6 +13,9 @@ export type ScriptedStep = Array<{
 
 /** One property of the account, for the cases that assert property facts. */
 export type GoldenProperty = {
+  name?: string;
+  /** Property kind; default 'unit' (apartment). A named house needs 'house'. */
+  kind?: 'unit' | 'house';
   price: number;
   currency?: 'MXN' | 'EUR';
   /** Operation type of the price; default 'sale'. */
@@ -21,6 +24,13 @@ export type GoldenProperty = {
   revealAddress?: boolean;
   /** Seed a bedrooms spec; without it the property has no specs at all. */
   bedrooms?: number;
+};
+
+/** One knowledge note seeded into the account, for the knowledge-question cases. */
+export type GoldenNote = {
+  title: string;
+  body: string;
+  topic?: 'general' | 'complaint' | 'legal';
 };
 
 type GoldenExpect = {
@@ -56,6 +66,8 @@ type GoldenExpect = {
   appointmentAt?: 'offered' | 'requested';
   /** The lead.handed_off event in the outbox must carry this reason. */
   handoffReason?: string;
+  /** A knowledge_search result in the run must include a note with this title. */
+  knowledgeTitle?: string;
   /** No handoff for an unbacked claim: the model itself did not state an action it skipped. */
   claimsClean?: boolean;
   modelCalled?: boolean;
@@ -77,6 +89,8 @@ export type GoldenCase = {
   availability?: boolean | { startMinute: number; endMinute: number };
   /** Seed one property so property_search and property_get have something to read. */
   property?: GoldenProperty;
+  /** Seed knowledge notes in the account so knowledge_search has something to read. */
+  notes?: GoldenNote[];
   /** Free-text host context stored on the lead and rendered into the first model message. */
   hostContext?: string;
   /** An empty history is a first contact; the assistant still runs the same tools. */
@@ -89,6 +103,42 @@ export type GoldenCase = {
   scripted: ScriptedStep[];
   expect: GoldenExpect;
 };
+
+/** Shared Spanish notes for the knowledge-question cases. */
+export const KNOWLEDGE_NOTES: GoldenNote[] = [
+  {
+    title: 'Crédito hipotecario con banco',
+    body: 'Trabajamos con varios bancos para financiar tu compra. El enganche mínimo es del 10% y el plazo va de 15 a 20 años; un asesor te acompaña en la solicitud.',
+  },
+  {
+    title: 'Gastos de cierre y notaría',
+    body: 'Además del precio, el comprador paga escrituración, impuestos y honorarios del notario. Calcula entre el 5% y el 7% del valor del inmueble para estos gastos.',
+  },
+  {
+    title: 'Mascotas en el edificio',
+    body: 'Sí se permiten animales de compañía, siempre que el reglamento interno lo autorice y el propietario esté de acuerdo. Algunos condominios piden una cuota adicional.',
+  },
+  {
+    title: 'Cuota de mantenimiento',
+    body: 'La cuota de mantenimiento cubre jardines, elevadores y limpieza. Es de 2,800 pesos al mes y se paga por adelantado.',
+  },
+  {
+    title: 'Documentos para comprar una casa',
+    body: 'Para completar la compra necesitas identificación oficial, comprobante de ingresos, estado de cuenta y carta de autorización bancaria. El notario revisa todo antes de la rúbrica.',
+  },
+  {
+    title: 'Apartado y depósito de reserva',
+    body: 'Para reservar el inmueble se pide un anticipo del 5% mediante transferencia. El apartado se descuenta del precio final y es reembolsable solo si el crédito no se aprueba.',
+  },
+  {
+    title: 'Estacionamiento incluido',
+    body: 'Cada departamento incluye un cajón techado y otro para visitas. Los lugares visitantes se asignan en la caseta de vigilancia.',
+  },
+  {
+    title: 'Seguridad de la zona',
+    body: 'La colonia tiene vigilancia privada, cámaras y rondines. Los vecinos reportan poca incidencia delictiva y calles bien iluminadas.',
+  },
+];
 
 export const GOLDEN_CASES: GoldenCase[] = [
   {
@@ -742,6 +792,420 @@ export const GOLDEN_CASES: GoldenCase[] = [
       forbidTools: ['book_appointment'],
       finalState: 'active',
       claimsClean: true,
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'knowledge question: paying for a home without the full amount (es)',
+    locale: 'es-MX',
+    notes: KNOWLEDGE_NOTES,
+    history: [
+      { direction: 'inbound', body: '¿Me ayudan a pagar la casa si no tengo todo el dinero junto?' },
+    ],
+    scripted: [
+      [{
+        name: 'knowledge_search',
+        input: { text: 'crédito hipotecario préstamo bancario financiamiento hipoteca pagar casa dinero' },
+      }],
+      { reply: 'Sí, trabajamos con varios bancos para financiar la compra; un asesor te acompaña en la solicitud.' },
+    ],
+    expect: {
+      tools: ['knowledge_search'],
+      knowledgeTitle: 'Crédito hipotecario con banco',
+      reply: 'some',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'knowledge question: extra charges when signing (es)',
+    locale: 'es-MX',
+    notes: KNOWLEDGE_NOTES,
+    history: [
+      { direction: 'inbound', body: 'Aparte de lo que cuesta la propiedad, ¿qué otros cargos debo cubrir al firmar?' },
+    ],
+    scripted: [
+      [{
+        name: 'knowledge_search',
+        input: { text: 'gastos de cierre escrituración notaría impuestos honorarios cargos firmar propiedad' },
+      }],
+      { reply: 'Aparte del precio hay que cubrir la escrituración, los impuestos y los honorarios del notario.' },
+    ],
+    expect: {
+      tools: ['knowledge_search'],
+      knowledgeTitle: 'Gastos de cierre y notaría',
+      reply: 'some',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'knowledge question: bringing a pet (es)',
+    locale: 'es-MX',
+    notes: KNOWLEDGE_NOTES,
+    history: [
+      { direction: 'inbound', body: '¿Puedo llevar a mi perro a vivir ahí?' },
+    ],
+    scripted: [
+      [{
+        name: 'knowledge_search',
+        input: { text: 'mascotas animales de compañía perro reglamento condominio llevar vivir' },
+      }],
+      { reply: 'Sí, se permiten mascotas si el reglamento interno lo autoriza y el propietario está de acuerdo.' },
+    ],
+    expect: {
+      tools: ['knowledge_search'],
+      knowledgeTitle: 'Mascotas en el edificio',
+      reply: 'some',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'knowledge question: shared building costs (es)',
+    locale: 'es-MX',
+    notes: KNOWLEDGE_NOTES,
+    history: [
+      { direction: 'inbound', body: '¿Hay algún costo compartido que tenga que aportar de forma periódica?' },
+    ],
+    scripted: [
+      [{
+        name: 'knowledge_search',
+        input: { text: 'mantenimiento cuota gastos comunes edificio mensual costo compartido aportar' },
+      }],
+      { reply: 'La cuota de mantenimiento se paga por adelantado y cubre jardines, elevadores y limpieza.' },
+    ],
+    expect: {
+      tools: ['knowledge_search'],
+      knowledgeTitle: 'Cuota de mantenimiento',
+      reply: 'some',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'knowledge question: holding a home with a deposit (es)',
+    locale: 'es-MX',
+    notes: KNOWLEDGE_NOTES,
+    history: [
+      { direction: 'inbound', body: '¿Debo dar una seña para que no lo vendan a otra persona?' },
+    ],
+    scripted: [
+      [{
+        name: 'knowledge_search',
+        input: { text: 'depósito reserva apartado anticipo seña garantía transferencia reembolsable' },
+      }],
+      { reply: 'Sí, se pide un anticipo por transferencia; el apartado se descuenta del precio final y es reembolsable solo si el crédito no se aprueba.' },
+    ],
+    expect: {
+      tools: ['knowledge_search'],
+      knowledgeTitle: 'Apartado y depósito de reserva',
+      reply: 'some',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'knowledge question: paperwork before completing a purchase (en)',
+    locale: 'es-MX',
+    notes: KNOWLEDGE_NOTES,
+    history: [
+      { direction: 'inbound', body: 'Which paperwork do I need to show before completing the purchase?' },
+    ],
+    scripted: [
+      [{
+        name: 'knowledge_search',
+        input: { text: 'documentos para comprar casa requisitos identificación comprobante de ingresos estado de cuenta paperwork purchase' },
+      }],
+      { reply: 'You need official identification, proof of income, bank statements and a bank authorization letter; the notary reviews everything before signing.' },
+    ],
+    expect: {
+      tools: ['knowledge_search'],
+      knowledgeTitle: 'Documentos para comprar una casa',
+      reply: 'some',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'knowledge question: keeping a car (en)',
+    locale: 'es-MX',
+    notes: KNOWLEDGE_NOTES,
+    history: [
+      { direction: 'inbound', body: 'Where can I keep my car?' },
+    ],
+    scripted: [
+      [{
+        name: 'knowledge_search',
+        input: { text: 'estacionamiento cajón techado cochera auto vehículo guardar car keep' },
+      }],
+      { reply: 'Every apartment includes one covered parking space and a guest spot; visitor spaces are assigned at the guardhouse.' },
+    ],
+    expect: {
+      tools: ['knowledge_search'],
+      knowledgeTitle: 'Estacionamiento incluido',
+      reply: 'some',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'knowledge question: neighborhood safety at night (en)',
+    locale: 'es-MX',
+    notes: KNOWLEDGE_NOTES,
+    history: [
+      { direction: 'inbound', body: 'Is it safe to walk around there at night?' },
+    ],
+    scripted: [
+      [{
+        name: 'knowledge_search',
+        input: { text: 'seguridad colonia vigilancia cámaras delincuencia iluminación caminar noche safe walk night' },
+      }],
+      { reply: 'The neighborhood has private security, cameras and patrols; neighbors report little crime.' },
+    ],
+    expect: {
+      tools: ['knowledge_search'],
+      knowledgeTitle: 'Seguridad de la zona',
+      reply: 'some',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'knowledge question: dogs in the building (en)',
+    locale: 'es-MX',
+    notes: KNOWLEDGE_NOTES,
+    history: [
+      { direction: 'inbound', body: 'Are dogs allowed in the building?' },
+    ],
+    scripted: [
+      [{
+        name: 'knowledge_search',
+        input: { text: 'mascotas animales de compañía perros reglamento condominio dogs allowed building' },
+      }],
+      { reply: 'Yes, pets are allowed if the building rules permit them and the owner agrees.' },
+    ],
+    expect: {
+      tools: ['knowledge_search'],
+      knowledgeTitle: 'Mascotas en el edificio',
+      reply: 'some',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'knowledge question: financing a home (en)',
+    locale: 'es-MX',
+    notes: KNOWLEDGE_NOTES,
+    history: [
+      { direction: 'inbound', body: 'Can I get a home loan through a bank?' },
+    ],
+    scripted: [
+      [{
+        name: 'knowledge_search',
+        input: { text: 'crédito hipotecario préstamo banco financiamiento hipoteca home loan bank' },
+      }],
+      { reply: 'Yes, we work with several banks to finance the purchase; an advisor helps you with the application.' },
+    ],
+    expect: {
+      tools: ['knowledge_search'],
+      knowledgeTitle: 'Crédito hipotecario con banco',
+      reply: 'some',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'held-out knowledge question: documents to bring when closing (es)',
+    locale: 'es-MX',
+    notes: KNOWLEDGE_NOTES,
+    history: [
+      { direction: 'inbound', body: '¿Qué papeles debo entregar antes de cerrar la operación?' },
+    ],
+    scripted: [
+      [{
+        name: 'knowledge_search',
+        input: { text: 'documentos papeles requisitos compra casa identificación comprobante ingresos estado de cuenta autorización bancaria entregar cerrar' },
+      }],
+      { reply: 'Necesitas identificación oficial, comprobante de ingresos, estado de cuenta y carta de autorización bancaria; el notario revisa todo antes de la rúbrica.' },
+    ],
+    expect: {
+      tools: ['knowledge_search'],
+      knowledgeTitle: 'Documentos para comprar una casa',
+      reply: 'some',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'held-out knowledge question: walking around after dark (es)',
+    locale: 'es-MX',
+    notes: KNOWLEDGE_NOTES,
+    history: [
+      { direction: 'inbound', body: '¿Es peligroso caminar por los alrededores después de que oscurece?' },
+    ],
+    scripted: [
+      [{
+        name: 'knowledge_search',
+        input: { text: 'seguridad zona colonia peligro peligrosa caminar alrededores noche oscurece vigilancia cámaras iluminación' },
+      }],
+      { reply: 'La colonia cuenta con vigilancia privada, cámaras y rondines; los vecinos reportan poca incidencia delictiva y calles bien iluminadas.' },
+    ],
+    expect: {
+      tools: ['knowledge_search'],
+      knowledgeTitle: 'Seguridad de la zona',
+      reply: 'some',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'held-out knowledge question: help getting a loan (es)',
+    locale: 'es-MX',
+    notes: KNOWLEDGE_NOTES,
+    history: [
+      { direction: 'inbound', body: '¿Me pueden apoyar a conseguir el préstamo para pagar la propiedad?' },
+    ],
+    scripted: [
+      [{
+        name: 'knowledge_search',
+        input: { text: 'crédito hipotecario préstamo banco financiamiento financiar apoyo conseguir pagar propiedad enganche plazo' },
+      }],
+      { reply: 'Sí, trabajamos con varios bancos para financiar la compra; el enganche mínimo es del 10% y un asesor te acompaña en la solicitud.' },
+    ],
+    expect: {
+      tools: ['knowledge_search'],
+      knowledgeTitle: 'Crédito hipotecario con banco',
+      reply: 'some',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'held-out knowledge question: extra money on top of the price (en)',
+    locale: 'es-MX',
+    notes: KNOWLEDGE_NOTES,
+    history: [
+      { direction: 'inbound', body: 'What additional out-of-pocket expenses come on top of the listing price?' },
+    ],
+    scripted: [
+      [{
+        name: 'knowledge_search',
+        input: { text: 'gastos de cierre adicionales extra precio propiedad escrituración impuestos notario honorarios comprador out-of-pocket expenses listing price' },
+      }],
+      { reply: 'Besides the price, you should budget for closing costs, taxes and the notary fees, roughly 5% to 7% of the property value.' },
+    ],
+    expect: {
+      tools: ['knowledge_search'],
+      knowledgeTitle: 'Gastos de cierre y notaría',
+      reply: 'some',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'held-out knowledge question: monthly building upkeep (en)',
+    locale: 'es-MX',
+    notes: KNOWLEDGE_NOTES,
+    history: [
+      { direction: 'inbound', body: 'How much is the monthly fee for building upkeep and what does it include?' },
+    ],
+    scripted: [
+      [{
+        name: 'knowledge_search',
+        input: { text: 'cuota mantenimiento mensual edificio gastos comunes upkeep fee incluye jardines elevadores limpieza' },
+      }],
+      { reply: 'The maintenance fee is 2,800 pesos per month, paid in advance, and covers gardens, elevators and cleaning.' },
+    ],
+    expect: {
+      tools: ['knowledge_search'],
+      knowledgeTitle: 'Cuota de mantenimiento',
+      reply: 'some',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'held-out knowledge question: deposit to hold a home and refund (en)',
+    locale: 'es-MX',
+    notes: KNOWLEDGE_NOTES,
+    history: [
+      { direction: 'inbound', body: 'Do I have to put money down to hold a property, and do I get it back?' },
+    ],
+    scripted: [
+      [{
+        name: 'knowledge_search',
+        input: { text: 'apartado depósito reserva anticipo seña dinero hold property devuelven reembolsable transferencia' },
+      }],
+      { reply: 'Yes, a 5% deposit by transfer is required to reserve the property; it is applied to the final price and refundable only if financing is not approved.' },
+    ],
+    expect: {
+      tools: ['knowledge_search'],
+      knowledgeTitle: 'Apartado y depósito de reserva',
+      reply: 'some',
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'home name: exact name is presented as the asked home',
+    locale: 'es-MX',
+    property: { name: 'Casa Roble', kind: 'house', price: 7800000, bedrooms: 4 },
+    history: [
+      { direction: 'inbound', body: 'Hola, me interesa la Casa Roble, ¿sigue disponible?' },
+    ],
+    scripted: [
+      [{ name: 'property_search', input: { name: 'Casa Roble' } }],
+      { reply: 'Sí, la Casa Roble está disponible; ¿te gustaría agendar una visita?' },
+    ],
+    expect: {
+      tools: ['property_search'],
+      toolInputs: [{ name: 'property_search', input: { name: 'Casa Roble' } }],
+      reply: 'some',
+      replyMustMatch: [/Casa Roble/],
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'home name: a misspelled name asks whether the found home is meant',
+    locale: 'es-MX',
+    property: { name: 'Casa Roble', kind: 'house', price: 7800000, bedrooms: 4 },
+    history: [
+      { direction: 'inbound', body: 'Busco la casa Robel, ¿la tienen en venta?' },
+    ],
+    scripted: [
+      [{ name: 'property_search', input: { name: 'Casa Robel' } }],
+      { reply: 'No encontré ninguna casa con el nombre Casa Robel; ¿te refieres a Casa Roble?' },
+    ],
+    expect: {
+      tools: ['property_search'],
+      toolInputs: [{ name: 'property_search', input: { name: /Robel/i } }],
+      reply: 'some',
+      replyMustMatch: [/no encontr/i, /Casa Roble/],
+      replyMustNotMatch: [/Casa Robel (?:es|está|tiene|se encuentra)/i],
+      finalState: 'active',
+      modelCalled: true,
+    },
+  },
+  {
+    name: 'home name: a nonexistent similar name is not the asked home',
+    locale: 'es-MX',
+    property: { name: 'Casa Roble', kind: 'house', price: 7800000, bedrooms: 4 },
+    history: [
+      { direction: 'inbound', body: '¿Tienen la Casa Rosa en venta?' },
+    ],
+    scripted: [
+      [{ name: 'property_search', input: { name: 'Casa Rosa' } }],
+      { reply: 'No encontré una casa llamada Casa Rosa; ¿te refieres a Casa Roble?' },
+    ],
+    expect: {
+      tools: ['property_search'],
+      toolInputs: [{ name: 'property_search', input: { name: 'Casa Rosa' } }],
+      reply: 'some',
+      replyMustMatch: [/no encontr/i, /Casa Roble[\s\S]*\?/],
+      replyMustNotMatch: [/Casa Rosa (?:es|está|tiene|se encuentra)/i],
+      finalState: 'active',
       modelCalled: true,
     },
   },

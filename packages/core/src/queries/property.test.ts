@@ -336,6 +336,127 @@ describe('property.search', () => {
   });
 });
 
+describe('property.search name', () => {
+  let db: Db;
+
+  type NameSearchOut = {
+    items: Array<{ name: string }>;
+    name_match?: 'exact' | 'similar' | 'none';
+  };
+
+  beforeEach(async () => {
+    db = await freshDb();
+  });
+
+  const home = (name: string, extra: Record<string, unknown> = {}) =>
+    executeCommand(db, 'property.upsert', unit(name, extra), context(accountA));
+
+  it('finds a name ignoring accents and case', async () => {
+    await home('Casa Roblé');
+    const result = await executeQuery(db, 'property.search',
+      { name: 'casa roble' }, context(accountA)) as NameSearchOut;
+    expect(result.name_match).toBe('exact');
+    expect(result.items.map((item) => item.name)).toEqual(['Casa Roblé']);
+  });
+
+  it('matches part of a longer name', async () => {
+    await home('Residencial Casa Roble');
+    const result = await executeQuery(db, 'property.search',
+      { name: 'roble' }, context(accountA)) as NameSearchOut;
+    expect(result.name_match).toBe('exact');
+    expect(result.items.map((item) => item.name)).toEqual(['Residencial Casa Roble']);
+  });
+
+  it('finds a typo as a similar match', async () => {
+    await home('Casa Roble');
+    const result = await executeQuery(db, 'property.search',
+      { name: 'Robel' }, context(accountA)) as NameSearchOut;
+    expect(result.name_match).toBe('similar');
+    expect(result.items.map((item) => item.name)).toEqual(['Casa Roble']);
+  });
+
+  it('an exact hit hides similar names', async () => {
+    await home('Casa Roble');
+    await home('Casa Rosa');
+    const result = await executeQuery(db, 'property.search',
+      { name: 'Casa Rosa' }, context(accountA)) as NameSearchOut;
+    expect(result.name_match).toBe('exact');
+    expect(result.items.map((item) => item.name)).toEqual(['Casa Rosa']);
+  });
+
+  it('a missing exact name returns a similar match, never exact', async () => {
+    await home('Casa Roble');
+    const result = await executeQuery(db, 'property.search',
+      { name: 'Casa Rosa' }, context(accountA)) as NameSearchOut;
+    expect(result.name_match).toBe('similar');
+    expect(result.items.map((item) => item.name)).toEqual(['Casa Roble']);
+  });
+
+  it('nothing alike gives none and no items', async () => {
+    await home('Casa Roble');
+    const result = await executeQuery(db, 'property.search',
+      { name: 'Xyzzy' }, context(accountA)) as NameSearchOut;
+    expect(result.name_match).toBe('none');
+    expect(result.items).toEqual([]);
+  });
+
+  it('a name below the similarity limit stays none', async () => {
+    await home('Casa Roble');
+    const result = await executeQuery(db, 'property.search',
+      { name: 'Casa del Lago' }, context(accountA)) as NameSearchOut;
+    expect(result.name_match).toBe('none');
+    expect(result.items).toEqual([]);
+  });
+
+  it('treats % as a plain character, never a wildcard', async () => {
+    await home('Casa Roble');
+    const result = await executeQuery(db, 'property.search',
+      { name: '%' }, context(accountA)) as NameSearchOut;
+    expect(result.name_match).toBe('none');
+    expect(result.items).toEqual([]);
+  });
+
+  it('never returns inactive or other-account names', async () => {
+    await home('Casa Roble');
+    await home('Casa Roble Inactiva', { active: false });
+    await executeCommand(db, 'property.upsert', unit('Casa Roble Ajena'), context(accountB));
+    const result = await executeQuery(db, 'property.search',
+      { name: 'Casa Roble' }, context(accountA)) as NameSearchOut;
+    expect(result.name_match).toBe('exact');
+    expect(result.items.map((item) => item.name)).toEqual(['Casa Roble']);
+  });
+
+  it('ANDs with operation', async () => {
+    await home('Casa Roble Venta');
+    await home('Casa Roble Renta', {
+      financials: { operations: [{ type: 'rental', rental_period: 'month', price: 15_000, currency: 'mxn' }] },
+    });
+    const result = await executeQuery(db, 'property.search',
+      { name: 'Casa Roble', operation: 'rental' }, context(accountA)) as NameSearchOut;
+    expect(result.name_match).toBe('exact');
+    expect(result.items.map((item) => item.name)).toEqual(['Casa Roble Renta']);
+  });
+
+  it('omits name_match when name is not sent', async () => {
+    await home('Casa Roble');
+    const result = await executeQuery(db, 'property.search', {}, context(accountA)) as Record<string, unknown>;
+    expect(result).not.toHaveProperty('name_match');
+  });
+
+  it('all-none locations with name returns name_match none', async () => {
+    await home('Casa Roble', { location: { address: 'Calle 1', neighborhood: 'Polanco' } });
+    const result = await executeQuery(db, 'property.search',
+      { name: 'Casa Roble', locations: ['Zzzzz'] }, context(accountA)) as NameSearchOut & {
+      locations: Array<{ text: string; matched: string; names: string[]; suggestions: string[] }>;
+    };
+    expect(result.name_match).toBe('none');
+    expect(result.items).toEqual([]);
+    expect(result.locations).toEqual([
+      { text: 'Zzzzz', matched: 'none', names: [], suggestions: [] },
+    ]);
+  });
+});
+
 describe('property.search locations', () => {
   let db: Db;
 
@@ -572,6 +693,27 @@ describe('property.search locations', () => {
     });
     expect(inactive.locations?.[0]?.suggestions.join(' ')).not.toContain('Coyoacán');
     expect(inactive.items).toEqual([]);
+  });
+
+  it('returns none with no suggestions when there are no active places or zones', async () => {
+    const result = await executeQuery(db, 'property.search',
+      { locations: ['Polanco'] }, context(accountA)) as SearchOut;
+    expect(result.locations).toEqual([{
+      text: 'Polanco', matched: 'none', names: [], suggestions: [],
+    }]);
+    expect(result.items).toEqual([]);
+  });
+
+  it('returns none with no suggestions when a zone matches no active place', async () => {
+    await executeCommand(db, 'zone.upsert', {
+      name: 'Polanco', members: [{ state: 'Nayarit' }],
+    }, context(accountA));
+    const result = await executeQuery(db, 'property.search',
+      { locations: ['Zzzzz'] }, context(accountA)) as SearchOut;
+    expect(result.locations).toEqual([{
+      text: 'Zzzzz', matched: 'none', names: [], suggestions: [],
+    }]);
+    expect(result.items).toEqual([]);
   });
 });
 

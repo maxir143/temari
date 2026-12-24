@@ -5,8 +5,13 @@ PGlite, runs `runAssistant` against a real core DB and checks the result. No net
 no mail provider and no API server are involved in the default run.
 
 A case may seed one property (`property`) for the fact cases: its operation price, an
-optional bedrooms spec, and whether the private address is revealed. Seeding a property
-with no `bedrooms` leaves it without any spec, so a missing fact is really missing.
+optional name (default `Depto Polanco`), kind (default `unit`; houses use `house`),
+an optional bedrooms spec, and whether the private address is revealed. Seeding a property with no `bedrooms` leaves it without any
+spec, so a missing fact is really missing.
+
+A case may seed knowledge notes (`notes`: `{ title, body, topic? }[]`) for the
+knowledge-question cases; `knowledgeTitle` expects that note title in a `knowledge_search`
+result of the run.
 
 A case may pin knobs (`knobs`): the harness creates an assistant config version with
 `assistant_config.create` — the given knobs spread over the built-in defaults — before
@@ -44,7 +49,10 @@ Expectations (all optional, asserted against the seeded DB):
 - `attemptedTools` — the model returned these tool calls even though the run's tool
   set did not include them (proves the code guard without executing anything).
 - `toolInputs` — the first trail call of each named tool carries at least these inputs
-  (for example the qualification fields `qualify` saved).
+  (for example the qualification fields `qualify` saved); a `RegExp` value matches part
+  of the string input.
+- `knowledgeTitle` — a `knowledge_search` result in the run includes a note with this
+  title.
 - `findSlots` — the `find_slots` result: exactly this many `slots` or `ranges` (each
   with a non-empty `label`, ranges also a local `day`), at least `minSlots` slots, or
   no slot earlier than `minNoticeHours` after the run started.

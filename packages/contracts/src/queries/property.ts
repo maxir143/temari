@@ -219,7 +219,7 @@ export type LocationMatch = z.infer<typeof LocationMatch>;
 
 export const propertySearch = {
   name: 'property.search',
-  description: 'Call to find active inventory to show a buyer. `locations` resolves zone names, aliases, place names or labels with OR and reports what matched; private addresses stay hidden.',
+  description: 'Call to find active inventory to show a buyer. `locations` resolves zone names, aliases, place names or labels with OR and reports what matched; private addresses stay hidden. `name` filters names ignoring case/accent; see `name_match`.',
   input: z.object({
     operation: OperationType.optional(),
     rental_period: z.enum(RENTAL_PERIODS).optional(),
@@ -232,6 +232,7 @@ export const propertySearch = {
     currency: z.string().length(3).transform((currency) => currency.toUpperCase()).optional(),
     project_id: z.uuid().optional(),
     locations: z.array(z.string().trim().min(1).max(120)).min(1).max(5).optional(),
+    name: z.string().trim().min(1).max(120).optional(),
     limit: z.int().min(1).max(10).default(5),
   }).refine(
     (value) => value.price_min === undefined || value.price_max === undefined || value.price_min <= value.price_max,
@@ -240,6 +241,7 @@ export const propertySearch = {
   output: z.object({
     items: z.array(PropertyCard),
     locations: z.array(LocationMatch).optional(),
+    name_match: z.enum(['exact', 'similar', 'none']).optional(),
   }),
 } as const;
 

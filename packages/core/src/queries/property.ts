@@ -5,6 +5,7 @@ import {
 } from '@temari/contracts';
 import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
+import { foldSql } from '../db/fold.ts';
 import { properties, propertyOperations, propertySpecs } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import {
@@ -299,7 +300,11 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
       }
     }
     if (matchedPlaces.size === 0) {
-      return { items: [], locations: locationResults };
+      return {
+        items: [],
+        locations: locationResults,
+        ...(parsed.name === undefined ? {} : { name_match: 'none' as const }),
+      };
     }
     where.push(placeTupleMatchSql([...matchedPlaces.values()], {
       state: sql<string | null>`place.state`,
@@ -307,24 +312,42 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
       neighborhood: sql<string | null>`place.neighborhood`,
     }));
   }
-  const rows = await tx.select({
-    id: properties.id,
-    name: properties.name,
-    kind: properties.kind,
-    subtype: properties.subtype,
-    use: properties.use,
-    address: properties.address,
-    addressIsPrivate: properties.addressIsPrivate,
-    state: sql<string | null>`place.state`,
-    city: sql<string | null>`place.city`,
-    neighborhood: sql<string | null>`place.neighborhood`,
-    deliveryStage: properties.deliveryStage,
-    mediaCount: sql<number>`jsonb_array_length(${properties.media})::int`,
-  }).from(properties)
-    .leftJoinLateral(sql`${effectivePlaceLateralSql()} as place`, sql`true`)
-    .where(and(...where))
-    .orderBy(desc(properties.updatedAt), desc(properties.id))
-    .limit(parsed.limit);
+  const runRows = async (nameWhere?: SQL, order: SQL[] = []) =>
+    tx.select({
+      id: properties.id,
+      name: properties.name,
+      kind: properties.kind,
+      subtype: properties.subtype,
+      use: properties.use,
+      address: properties.address,
+      addressIsPrivate: properties.addressIsPrivate,
+      state: sql<string | null>`place.state`,
+      city: sql<string | null>`place.city`,
+      neighborhood: sql<string | null>`place.neighborhood`,
+      deliveryStage: properties.deliveryStage,
+      mediaCount: sql<number>`jsonb_array_length(${properties.media})::int`,
+    }).from(properties)
+      .leftJoinLateral(sql`${effectivePlaceLateralSql()} as place`, sql`true`)
+      .where(and(...where, ...(nameWhere ? [nameWhere] : [])))
+      .orderBy(...order, desc(properties.updatedAt), desc(properties.id))
+      .limit(parsed.limit);
+
+  let rows: Awaited<ReturnType<typeof runRows>>;
+  let nameMatch: 'exact' | 'similar' | 'none' | undefined;
+  if (parsed.name === undefined) {
+    rows = await runRows();
+  } else {
+    const query = foldSql(parsed.name);
+    const exact = await runRows(sql`strpos(${foldSql(properties.name)}, ${query}) > 0`);
+    if (exact.length > 0) {
+      rows = exact;
+      nameMatch = 'exact';
+    } else {
+      const score = sql`word_similarity(${query}, ${foldSql(properties.name)})`;
+      rows = await runRows(sql`${score} >= 0.5`, [desc(score)]);
+      nameMatch = rows.length > 0 ? 'similar' : 'none';
+    }
+  }
   const ids = rows.map((row) => row.id);
   const containerIds = rows
     .filter((row) => (CONTAINER_KINDS as readonly string[]).includes(row.kind))
@@ -369,6 +392,7 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
 
   return {
     ...(locationResults === undefined ? {} : { locations: locationResults }),
+    ...(nameMatch === undefined ? {} : { name_match: nameMatch }),
     items: rows.map((row) => ({
       id: row.id,
       name: row.name,

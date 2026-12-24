@@ -169,28 +169,32 @@ async function similarityScores(
   labelValues: readonly string[],
 ): Promise<{ candidates: number[][]; labels: number[][] }> {
   const [row] = await tx.select({
-    candidates: sql<number[][]>`coalesce(array(
-      select array(
-        select similarity(${foldSql(sql`t.value`)}, ${foldSql(sql`c.value`)})::float8
-        from jsonb_array_elements_text(${JSON.stringify(candidateValues)}::jsonb)
-          with ordinality as c(value, ord)
-        order by c.ord
-      )
-      from jsonb_array_elements_text(${JSON.stringify(texts)}::jsonb)
-        with ordinality as t(value, ord)
-      order by t.ord
-    ), '{}'::float8[][])`,
-    labels: sql<number[][]>`coalesce(array(
-      select array(
-        select similarity(${foldSql(sql`t.value`)}, ${foldSql(sql`l.value`)})::float8
-        from jsonb_array_elements_text(${JSON.stringify(labelValues)}::jsonb)
-          with ordinality as l(value, ord)
-        order by l.ord
-      )
-      from jsonb_array_elements_text(${JSON.stringify(texts)}::jsonb)
-        with ordinality as t(value, ord)
-      order by t.ord
-    ), '{}'::float8[][])`,
+    candidates: candidateValues.length === 0
+      ? sql<number[][]>`'{}'::float8[][]`
+      : sql<number[][]>`coalesce(array(
+          select array(
+            select similarity(${foldSql(sql`t.value`)}, ${foldSql(sql`c.value`)})::float8
+            from jsonb_array_elements_text(${JSON.stringify(candidateValues)}::jsonb)
+              with ordinality as c(value, ord)
+            order by c.ord
+          )
+          from jsonb_array_elements_text(${JSON.stringify(texts)}::jsonb)
+            with ordinality as t(value, ord)
+          order by t.ord
+        ), '{}'::float8[][])`,
+    labels: labelValues.length === 0
+      ? sql<number[][]>`'{}'::float8[][]`
+      : sql<number[][]>`coalesce(array(
+          select array(
+            select similarity(${foldSql(sql`t.value`)}, ${foldSql(sql`l.value`)})::float8
+            from jsonb_array_elements_text(${JSON.stringify(labelValues)}::jsonb)
+              with ordinality as l(value, ord)
+            order by l.ord
+          )
+          from jsonb_array_elements_text(${JSON.stringify(texts)}::jsonb)
+            with ordinality as t(value, ord)
+          order by t.ord
+        ), '{}'::float8[][])`,
   }).from(accounts).where(eq(accounts.id, accountId)).limit(1);
   const normalize = (matrix: number[][] | undefined) =>
     (matrix ?? []).map((rowScores) => rowScores.map((score) => Number(score)));
