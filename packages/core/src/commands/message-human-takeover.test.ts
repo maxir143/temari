@@ -56,6 +56,10 @@ async function leadState(db: Awaited<ReturnType<typeof freshDb>>, leadId: string
   return lead;
 }
 
+function handoffEvents(db: Awaited<ReturnType<typeof freshDb>>) {
+  return db.select().from(outbox).where(eq(outbox.type, 'temari.lead.handed_off.v1'));
+}
+
 describe('human sends stop the assistant', () => {
   it('message.reply by api_key hands off an active lead in the same transaction and emits the handoff event', async () => {
     const db = await freshDb();
@@ -74,7 +78,7 @@ describe('human sends stop the assistant', () => {
       .where(eq(conversations.id, conversation_id));
     expect(session?.listening).toBe(true);
     expect(session?.handoffNote).toBeNull();
-    const events = await db.select().from(outbox).where(eq(outbox.type, 'temari.lead.handed_off.v1'));
+    const events = await handoffEvents(db);
     expect(events).toHaveLength(1);
     expect(events[0]?.envelope.data).toEqual({
       lead_id: leadId,
@@ -111,7 +115,7 @@ describe('human sends stop the assistant', () => {
     const [session] = await db.select().from(conversations)
       .where(eq(conversations.leadId, leadId));
     expect(session?.listening).toBe(false);
-    const events = await db.select().from(outbox).where(eq(outbox.type, 'temari.lead.handed_off.v1'));
+    const events = await handoffEvents(db);
     expect(events).toHaveLength(1);
     expect(events[0]?.envelope.data).toMatchObject({ reason: 'human replied' });
   });
@@ -158,8 +162,7 @@ describe('human sends stop the assistant', () => {
       lead_id: handoff.leadId, body: 'Sigo yo',
     }, human());
     expect((await leadState(db, handoff.leadId)).assistantState).toBe('handoff');
-    expect((await db.select().from(outbox)
-      .where(eq(outbox.type, 'temari.lead.handed_off.v1')))).toHaveLength(1);
+    expect(await handoffEvents(db)).toHaveLength(1);
 
     await setHumanReply(db, 'require_stop');
     const paused = await seedInbound(db);
@@ -209,8 +212,7 @@ describe('human sends stop the assistant', () => {
     }, human())).rejects.toMatchObject({ code: 'forbidden' });
     expect((await leadState(db, opted.leadId)).assistantState).toBe('opted_out');
     // Only the explicit human opt_out emits a handoff-free opted_out state.
-    const handoffs = await db.select().from(outbox)
-      .where(eq(outbox.type, 'temari.lead.handed_off.v1'));
+    const handoffs = await handoffEvents(db);
     expect(handoffs.filter((row) =>
       (row.envelope.data as { lead_id: string }).lead_id === opted.leadId)).toEqual([]);
   });
@@ -229,8 +231,7 @@ describe('human sends stop the assistant', () => {
 
     expect(second.message_id).toBe(first.message_id);
     expect(await outboundFrom(db)).toHaveLength(1);
-    expect(await db.select().from(outbox)
-      .where(eq(outbox.type, 'temari.lead.handed_off.v1'))).toHaveLength(1);
+    expect(await handoffEvents(db)).toHaveLength(1);
   });
 
   it('a second human send after the automatic handoff emits no second handoff', async () => {
@@ -246,8 +247,7 @@ describe('human sends stop the assistant', () => {
 
     expect((await leadState(db, leadId)).assistantState).toBe('handoff');
     expect(await outboundFrom(db)).toHaveLength(2);
-    expect(await db.select().from(outbox)
-      .where(eq(outbox.type, 'temari.lead.handed_off.v1'))).toHaveLength(1);
+    expect(await handoffEvents(db)).toHaveLength(1);
   });
 
   it('a send_email refused for no_email does not stop the assistant', async () => {
@@ -267,8 +267,7 @@ describe('human sends stop the assistant', () => {
     }, human(operatorActor))).rejects.toMatchObject({ code: 'invalid_input', message: 'no_email' });
 
     expect((await leadState(db, leadId)).assistantState).toBe('active');
-    expect(await db.select().from(outbox)
-      .where(eq(outbox.type, 'temari.lead.handed_off.v1'))).toEqual([]);
+    expect(await handoffEvents(db)).toEqual([]);
   });
 
   it('message.log, message.delivery and message.receive do not stop the assistant', async () => {
@@ -294,7 +293,6 @@ describe('human sends stop the assistant', () => {
     }, human());
 
     expect((await leadState(db, leadId)).assistantState).toBe('active');
-    expect(await db.select().from(outbox)
-      .where(eq(outbox.type, 'temari.lead.handed_off.v1'))).toEqual([]);
+    expect(await handoffEvents(db)).toEqual([]);
   });
 });
