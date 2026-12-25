@@ -2,11 +2,13 @@ import {
   DEFAULT_ASSISTANT_KNOBS,
   resolveNoticeMinutes,
   type AssistantKnobs,
+  type LeadLogCategory,
   type MessageChannel,
   type RequiredField,
 } from '@temari/contracts';
 import type { LeadLanguage } from './language.ts';
 import type { LeadCard } from './lead-card.ts';
+import { spanishLogCategories } from './lead-history.ts';
 
 export type PromptHints = {
   topics: Array<{ label: string; prob: number }>;
@@ -66,6 +68,7 @@ export type ReplyPromptInput = {
   }>;
   hints?: PromptHints;
   card?: LeadCard;
+  log?: Array<{ category: LeadLogCategory }>;
   move?: ReplyMove;
 };
 
@@ -242,13 +245,15 @@ const CHANNEL_PROMPT: Record<MessageChannel, string> = {
 
 /** One versioned prompt for every reply on the owned conversation. */
 export const REPLY_PROMPT = {
-  version: 'reply.v30',
+  version: 'reply.v31',
   system(input: ReplyPromptInput): string {
     const knobs = input.knobs ?? DEFAULT_ASSISTANT_KNOBS;
     const cardHomes = input.card?.viviendas ?? [];
     const cardHasUnavailable = cardHomes.some((home) => home.estado === 'ya_no_disponible');
     const cardHasHomesOrPastVisits = cardHomes.length > 0
       || (input.card?.visitas?.pasadas?.length ?? 0) > 0;
+    const logCategories = (input.log ?? []).map((entry) => entry.category);
+    const hasLog = logCategories.length > 0;
     const hostContext = input.hostContext?.trim();
     const region = `${input.locale === 'es-MX' ? 'México; usa MXN' : 'España; usa EUR'} y ${toneFragment(input.locale, knobs.tone)}`;
     const now = new Intl.DateTimeFormat(input.locale, {
@@ -363,6 +368,9 @@ export const REPLY_PROMPT = {
       'Cuando el lead mencione una casa o departamento por su nombre, busca con property_search en name usando el nombre completo tal como lo escribió el lead, incluidas palabras como Casa o Torre.',
       'Si name_match es similar, no digas que es la vivienda que busca: dile que no encontraste ese nombre, menciona el nombre de la vivienda encontrada y pregúntale si se refiere a ella; no pidas otros datos ni cambies de tema.',
       'Si name_match es none, dile que no la encuentras y sigue ayudando.',
+      ...(hasLog
+        ? [`Hay historial del lead fuera del chat (${spanishLogCategories(logCategories)}): si se refiere a algo que vio, recibió o cerró antes, usa lead_history antes de preguntarle.`]
+        : []),
       ...lookBeforeAskingFragment(knobs, input.move),
       'Ante cualquier pregunta que no sea un dato concreto de un inmueble (reglas del edificio, servicios, zona,',
       'costos, procesos, créditos, financiamiento, mantenimiento), llama primero a knowledge_search y espera su resultado',
@@ -396,7 +404,7 @@ export const REPLY_PROMPT = {
       '',
       'Los datos guardados del lead ya fueron confirmados: no los vuelvas a preguntar.',
       ...(cardHasUnavailable ? ['Nunca ofrezcas una vivienda marcada ya_no_disponible.'] : []),
-      ...(cardHasHomesOrPastVisits
+      ...(cardHasHomesOrPastVisits || hasLog
         ? ['Nunca digas que guardas registros ni que viste su actividad.']
         : []),
       '',

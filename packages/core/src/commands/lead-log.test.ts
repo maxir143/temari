@@ -114,8 +114,8 @@ describe('lead.log', () => {
         category: 'home_viewed',
         occurred_at: older,
         properties: [
-          { property_id: firstProperty, name: 'Casa Roble', active: true },
-          { property_id: secondProperty, name: 'Villa Sol', active: false },
+          { property_id: firstProperty, name: 'Casa Roble', place: null, active: true },
+          { property_id: secondProperty, name: 'Villa Sol', place: null, active: false },
         ],
         summary: 'Vio dos casas en el portal.',
         metadata: { source: 'portal' },
@@ -286,7 +286,7 @@ describe('lead.log', () => {
       log_id: logged.log_id,
       category: 'home_viewed',
       occurred_at: occurredAt,
-      properties: [{ property_id: propertyId, name: 'Casa Roble', active: true }],
+      properties: [{ property_id: propertyId, name: 'Casa Roble', place: null, active: true }],
       summary: 'Vio la casa antes de la fusión.',
       metadata: {},
     }]);

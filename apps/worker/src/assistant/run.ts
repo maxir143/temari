@@ -66,6 +66,12 @@ import { contactInInbound } from './contact.ts';
 import { leadLanguageOf, type LeadLanguage } from './language.ts';
 import { REPLY_PROMPT, type ReplyMove } from './prompts.ts';
 import { leadCard } from './lead-card.ts';
+import {
+  LEAD_HISTORY_DESCRIPTION,
+  leadHistoryInput,
+  readLeadHistory,
+  refersToHistory,
+} from './lead-history.ts';
 import { HOME_TOPIC_KEYS, tagLastMessage } from './hints.ts';
 import { readVisitMessage } from './visit-reading.ts';
 import { resolveVisitTime } from './visit-time.ts';
@@ -614,6 +620,15 @@ export async function runAssistant(
             ...(signal === undefined ? {} : { abortSignal: signal }),
           })
         : Promise.resolve(null);
+      const historyGatePromise = hintsActive
+        && decisionModel !== undefined
+        && context.log.length > 0
+        ? refersToHistory({
+            model: decisionModel,
+            messages: visibleMessages,
+            ...(signal === undefined ? {} : { abortSignal: signal }),
+          })
+        : Promise.resolve(null);
       const homesPromise = hintsActive
         && decisionModel !== undefined
         && context.lead.anchorPropertyId === null
@@ -635,12 +650,16 @@ export async function runAssistant(
         && lastLeadBody !== undefined
         ? findMentionedHomes(deps.db, job.accountId, [lastLeadBody], 3)
         : Promise.resolve(null);
-      const [hintResult, homesResult, namedResult] = await Promise.all([
+      const [hintResult, homesResult, namedResult, historyGateResult] = await Promise.all([
         hintPromise,
         homesPromise,
         namedHomePromise,
+        historyGatePromise,
       ]);
       if (hintResult !== null) await recordTokens(hintResult.usage);
+      if (historyGateResult !== null) await recordTokens(historyGateResult.usage);
+      const historyShown = historyGateResult?.refers === true;
+      console.log(JSON.stringify({ event: 'assistant_history_gate', shown: historyShown }));
       const hintTopics = hintResult?.topics ?? [];
       const homes = homesResult !== null
         && homesResult.homes.length > 0
@@ -1201,6 +1220,21 @@ export async function runAssistant(
           }
         }),
       }),
+      ...(historyShown
+        ? {
+            lead_history: tool({
+              description: LEAD_HISTORY_DESCRIPTION,
+              inputSchema: leadHistoryInput,
+              execute: guarded(async (input) => readLeadHistory({
+                db: deps.db,
+                ctx: readCtx,
+                leadId: job.leadId,
+                locale: deps.locale ?? renderLocale,
+                timeZone,
+              }, input)),
+            }),
+          }
+        : {}),
       list_messages: tool({
         description:
           'Lista los mensajes más recientes de esta conversación, del más nuevo al más viejo.',
@@ -1481,6 +1515,7 @@ export async function runAssistant(
           startedBy: context.startedBy,
           calls: context.calls,
           visits: context.visits,
+          ...(historyShown ? { log: context.log } : {}),
           ...(hints === undefined ? {} : { hints }),
         }),
       },
@@ -1518,6 +1553,7 @@ export async function runAssistant(
           propertyBrief: anchoredPropertyBrief,
           greeted: context.greeted,
           startedBy: context.startedBy,
+          ...(historyShown ? { log: context.log } : {}),
           ...(hints === undefined ? {} : { hints }),
           ...(movePrompt === undefined ? {} : { move: movePrompt }),
         }),

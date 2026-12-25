@@ -1,8 +1,8 @@
-import type { Actor, FirstContact, MediaLink, MessageMeta } from '@temari/contracts';
+import type { Actor, FirstContact, LeadLogCategory, MediaLink, MessageMeta } from '@temari/contracts';
 import { and, asc, desc, eq, gt, gte, inArray, lt, ne, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import {
-  accounts, activities, conversationMemories, conversations, leadContacts, leadInterests, leads,
+  accounts, activities, conversationMemories, conversations, leadContacts, leadInterests, leadLog, leads,
   messages, properties,
 } from '../db/schema.ts';
 import { withAccount, type Tx } from '../db/scope.ts';
@@ -88,6 +88,12 @@ export type AssistantContext = {
     propertyId: string | null;
     propertyName: string | null;
     result: 'held' | 'no_show' | 'cancelled' | 'unknown';
+  }>;
+  /** Lead log entries per category: count and newest date only, never their contents. */
+  log: Array<{
+    category: LeadLogCategory;
+    count: number;
+    newestAt: Date;
   }>;
 };
 
@@ -824,6 +830,25 @@ async function readContext(
         : 'unknown',
   }));
 
+  const logRows = await tx
+    .select({
+      category: leadLog.category,
+      count: sql<number>`count(*)::int`,
+      newestAt: sql<Date>`max(${leadLog.occurredAt})`,
+    })
+    .from(leadLog)
+    .where(and(
+      eq(leadLog.accountId, accountId),
+      eq(leadLog.leadId, leadId),
+    ))
+    .groupBy(leadLog.category)
+    .orderBy(desc(sql`max(${leadLog.occurredAt})`), asc(leadLog.category));
+  const log: AssistantContext['log'] = logRows.map((row) => ({
+    category: row.category,
+    count: row.count,
+    newestAt: new Date(row.newestAt),
+  }));
+
   const interestRows = await tx
     .select({
       propertyId: leadInterests.propertyId,
@@ -990,5 +1015,6 @@ async function readContext(
     visits,
     interests,
     pastVisits,
+    log,
   };
 }

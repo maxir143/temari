@@ -2743,6 +2743,393 @@ describe('runAssistant', () => {
       .toEqual(['mensaje nuevo']);
   });
 
+  it('leaves prompt, lead data and tools without lead_history when there are no log entries', async () => {
+    let system = '';
+    let leadData = '';
+    let toolNames: string[] = [];
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async (options) => {
+        const prompt = options.prompt as Array<{ role: string; content: unknown }>;
+        system = JSON.stringify(
+          prompt.filter((message) => message.role === 'system')
+            .map((message) => message.content),
+        );
+        leadData = prompt
+          .filter((message) => message.role === 'user')
+          .map((message) => typeof message.content === 'string'
+            ? message.content
+            : Array.isArray(message.content)
+              ? message.content.map((part) => (part as { text?: string }).text ?? '').join('')
+              : String(message.content))
+          .join('\n');
+        toolNames = (options.tools ?? []).map((entry) =>
+          (entry as { name?: string }).name ?? '');
+        return textStep('Hola, ¿en qué zona buscas?');
+      },
+    });
+
+    await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData));
+
+    expect(toolNames).not.toContain('lead_history');
+    expect(system).not.toContain('Hay historial del lead fuera del chat');
+    expect(system).not.toContain('Nunca digas que guardas registros ni que viste su actividad.');
+    expect(leadData).not.toContain('lead_history');
+  });
+
+  it('offers lead_history with log entries, local dates and cleaned text', async () => {
+    const activeHome = await addLogHome(seedData, {
+      name: 'Casa <Liria>', neighborhood: 'Roma Norte', city: 'Ciudad de México',
+    });
+    const inactiveHome = await addLogHome(seedData, {
+      name: 'Villa Vieja', neighborhood: 'Del Valle', city: 'Ciudad de México', active: false,
+    });
+
+    let system = '';
+    let toolNames: string[] = [];
+    let output: Record<string, unknown> | undefined;
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async (options) => {
+        const prompt = options.prompt as Array<{ role: string; content: unknown }>;
+        system = JSON.stringify(
+          prompt.filter((message) => message.role === 'system')
+            .map((message) => message.content),
+        );
+        toolNames = (options.tools ?? []).map((entry) =>
+          (entry as { name?: string }).name ?? '');
+        const seen = toolResultFromPrompt(prompt, 'lead_history');
+        if (!seen) return toolStep([toolCall('lead_history', {})]);
+        output = seen;
+        return textStep('Gracias.');
+      },
+    });
+    const decision = historyGateModel({ refers: true });
+
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2030-01-07T18:00:00.000Z'));
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      await addHistory(seedData, [inboundRow(new Date('2030-01-07T17:40:00.000Z'))]);
+      await logLead(seedData, {
+        category: 'home_viewed',
+        occurred_at: '2030-01-07T17:30:00.000Z',
+        property_ids: [activeHome, inactiveHome],
+        summary: 'Vio <script> en el portal.',
+      });
+      await runAssistant({
+        db: seedData.db, model, modelId: MODEL_ID, decisionModel: decision.model,
+      }, jobFor(seedData));
+      expect(log).toHaveBeenCalledWith(JSON.stringify({
+        event: 'assistant_history_gate', shown: true,
+      }));
+    } finally {
+      log.mockRestore();
+      vi.useRealTimers();
+    }
+
+    expect(decision.historyCalls()).toBe(1);
+    expect(toolNames).toContain('lead_history');
+    expect(system).toContain('Hay historial del lead fuera del chat (viviendas vistas): si se refiere a algo que vio, recibió o cerró antes, usa lead_history antes de preguntarle.');
+    expect(system).toContain('Nunca digas que guardas registros ni que viste su actividad.');
+    expect(output).toEqual({
+      ok: true,
+      entries: [{
+        fecha: expect.stringContaining('11:30'),
+        que: 'viviendas vistas',
+        viviendas: [
+          {
+            property_id: activeHome,
+            nombre: 'Casa \\u003cLiria>',
+            lugar: 'Roma Norte, Ciudad de México',
+            disponible: true,
+          },
+          {
+            property_id: inactiveHome,
+            nombre: 'Villa Vieja',
+            lugar: 'Del Valle, Ciudad de México',
+            disponible: false,
+          },
+        ],
+        detalle: 'Vio \\u003cscript> en el portal.',
+      }],
+    });
+    expect(JSON.stringify(output)).not.toContain('<script>');
+  });
+
+  it('filters lead_history by category and applies its default limit', async () => {
+    const base = Date.now() - 600_000;
+    const logSeven = async (seedData: Seed) => {
+      for (let index = 0; index < 7; index += 1) {
+        await logLead(seedData, {
+          category: index < 3 ? 'search' : 'email_sent',
+          occurred_at: new Date(base + index * 60_000).toISOString(),
+          summary: `Entrada ${index}`,
+        });
+      }
+    };
+
+    await logSeven(seedData);
+    await addHistory(seedData, [inboundRow(new Date(Date.now() - 30_000))]);
+    const defaultGate = historyGateModel({ refers: true });
+    const defaults = await toolOutput(
+      seedData, { name: 'lead_history', input: {} }, defaultGate.model,
+    );
+    expect((defaults?.entries as unknown[]).length).toBe(5);
+
+    const second = await seed();
+    await logSeven(second);
+    await addHistory(second, [inboundRow(new Date(Date.now() - 30_000))]);
+    const filterGate = historyGateModel({ refers: true });
+    const filtered = await toolOutput(second, {
+      name: 'lead_history',
+      input: { category: 'search', limit: 2 },
+    }, filterGate.model);
+    const filteredEntries = filtered?.entries as Array<{ que: string; detalle: string }>;
+    expect(filteredEntries).toHaveLength(2);
+    expect(filteredEntries.map((entry) => entry.que)).toEqual(['búsquedas', 'búsquedas']);
+    expect(filteredEntries.map((entry) => entry.detalle)).toEqual(['Entrada 2', 'Entrada 1']);
+  });
+
+  it('never returns another lead log entries through lead_history', async () => {
+    const otherLeadId = newId();
+    await seedData.db.insert(schema.leads).values({
+      id: otherLeadId, accountId: ACCOUNT, assistantState: 'active',
+    });
+    await logLead(seedData, {
+      category: 'search',
+      occurred_at: new Date(Date.now() - 120_000).toISOString(),
+      summary: 'Propio del lead.',
+    });
+    await logLead(seedData, {
+      leadId: otherLeadId,
+      category: 'search',
+      occurred_at: new Date(Date.now() - 60_000).toISOString(),
+      summary: 'SECRETO_DE_OTRO_LEAD',
+    });
+
+    await addHistory(seedData, [inboundRow(new Date(Date.now() - 30_000))]);
+    const gate = historyGateModel({ refers: true });
+    const output = await toolOutput(
+      seedData, { name: 'lead_history', input: {} }, gate.model,
+    );
+
+    expect(output).toEqual({
+      ok: true,
+      entries: [expect.objectContaining({ detalle: 'Propio del lead.' })],
+    });
+    expect(JSON.stringify(output)).not.toContain('SECRETO_DE_OTRO_LEAD');
+  });
+
+  it('skips email_opened when a click exists for the same homes', async () => {
+    const home = await addLogHome(seedData, { name: 'Casa Liria' });
+    await logLead(seedData, {
+      category: 'email_clicked',
+      occurred_at: new Date(Date.now() - 180_000).toISOString(),
+      property_ids: [home],
+      summary: 'Hizo clic en la ficha.',
+    });
+    await logLead(seedData, {
+      category: 'email_opened',
+      occurred_at: new Date(Date.now() - 120_000).toISOString(),
+      property_ids: [home],
+      summary: 'Abrió el correo de la ficha.',
+    });
+    await logLead(seedData, {
+      category: 'email_opened',
+      occurred_at: new Date(Date.now() - 60_000).toISOString(),
+      summary: 'Abrió un correo general.',
+    });
+
+    await addHistory(seedData, [inboundRow(new Date(Date.now() - 30_000))]);
+    const gate = historyGateModel({ refers: true });
+    const output = await toolOutput(
+      seedData, { name: 'lead_history', input: {} }, gate.model,
+    );
+    const entries = output?.entries as Array<{ que: string; detalle: string }>;
+
+    expect(entries).toHaveLength(2);
+    expect(entries.map((entry) => entry.que)).toEqual(['correos abiertos', 'clics en correos']);
+    expect(entries.map((entry) => entry.detalle))
+      .toEqual(['Abrió un correo general.', 'Hizo clic en la ficha.']);
+  });
+
+  it('does not count lead_history homes as seen homes', async () => {
+    const home = await addLogHome(seedData, { name: 'Casa Liria' });
+    await logLead(seedData, {
+      category: 'home_viewed',
+      occurred_at: new Date(Date.now() - 60_000).toISOString(),
+      property_ids: [home],
+      summary: 'Vio la ficha de Casa Liria.',
+    });
+    await addHistory(seedData, [{
+      direction: 'inbound',
+      body: '¿Qué tal es Casa Liria?',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 30_000),
+    }]);
+    const model = modelWith(
+      toolStep([toolCall('lead_history', {})]),
+      textStep('Casa Liria es una opción que ya viste.'),
+    );
+
+    const decision = historyGateModel({ refers: true });
+    const result = await runAssistant({
+      db: seedData.db, model, modelId: MODEL_ID, decisionModel: decision.model,
+    }, jobFor(seedData));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    expect(await seedData.db.select().from(schema.leadInterests)).toEqual([]);
+  });
+
+  it('keeps prompt, lead data and tools identical to a lead without log when the gate says false', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-17T16:00:00.000Z'));
+    try {
+      const baseline = await seed();
+      const withLog = await seed();
+      const at = new Date('2026-12-17T15:40:00.000Z');
+      await addHistory(baseline, [inboundRow(at)]);
+      await addHistory(withLog, [inboundRow(at)]);
+      await logLead(withLog, {
+        category: 'search',
+        occurred_at: '2026-12-17T15:00:00.000Z',
+        summary: 'SECRETO_DE_HISTORIAL',
+      });
+      const baseDecision = historyGateModel({ refers: false });
+      const logDecision = historyGateModel({ refers: false });
+      const baseCapture = captureRunPrompt();
+      const logCapture = captureRunPrompt();
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        await runAssistant({
+          db: baseline.db,
+          model: baseCapture.model,
+          modelId: MODEL_ID,
+          decisionModel: baseDecision.model,
+        }, jobFor(baseline));
+        await runAssistant({
+          db: withLog.db,
+          model: logCapture.model,
+          modelId: MODEL_ID,
+          decisionModel: logDecision.model,
+        }, jobFor(withLog));
+        expect(log).toHaveBeenCalledWith(JSON.stringify({
+          event: 'assistant_history_gate', shown: false,
+        }));
+        expect(JSON.stringify(log.mock.calls)).not.toContain('SECRETO_DE_HISTORIAL');
+      } finally {
+        log.mockRestore();
+      }
+
+      expect(logDecision.historyCalls()).toBe(1);
+      expect(logCapture.snapshot()).toEqual(baseCapture.snapshot());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps prompt, lead data and tools identical to a lead without log when the history gate fails', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-17T16:00:00.000Z'));
+    try {
+      const baseline = await seed();
+      const withLog = await seed();
+      const at = new Date('2026-12-17T15:40:00.000Z');
+      await addHistory(baseline, [inboundRow(at)]);
+      await addHistory(withLog, [inboundRow(at)]);
+      await logLead(withLog, {
+        category: 'email_sent',
+        occurred_at: '2026-12-17T15:00:00.000Z',
+        summary: 'SECRETO_DE_HISTORIAL',
+      });
+      const baseDecision = historyGateModel({ failHistory: true });
+      const logDecision = historyGateModel({ failHistory: true });
+      const baseCapture = captureRunPrompt();
+      const logCapture = captureRunPrompt();
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        await runAssistant({
+          db: baseline.db,
+          model: baseCapture.model,
+          modelId: MODEL_ID,
+          decisionModel: baseDecision.model,
+        }, jobFor(baseline));
+        await runAssistant({
+          db: withLog.db,
+          model: logCapture.model,
+          modelId: MODEL_ID,
+          decisionModel: logDecision.model,
+        }, jobFor(withLog));
+        expect(log).toHaveBeenCalledWith(JSON.stringify({
+          event: 'assistant_history_gate_failed',
+          reason: 'HistoryGateFailure',
+        }));
+        expect(log).toHaveBeenCalledWith(JSON.stringify({
+          event: 'assistant_history_gate', shown: false,
+        }));
+        expect(JSON.stringify(log.mock.calls)).not.toContain('SECRETO_DE_HISTORIAL');
+        expect(JSON.stringify(log.mock.calls)).not.toContain('SECRET_HISTORY_GATE_TEXT');
+      } finally {
+        log.mockRestore();
+      }
+
+      expect(logDecision.historyCalls()).toBe(1);
+      expect(logCapture.snapshot()).toEqual(baseCapture.snapshot());
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps prompt, lead data and tools identical to a lead without log without a decision model', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-17T16:00:00.000Z'));
+    try {
+      const baseline = await seed();
+      const withLog = await seed();
+      const at = new Date('2026-12-17T15:40:00.000Z');
+      await addHistory(baseline, [inboundRow(at)]);
+      await addHistory(withLog, [inboundRow(at)]);
+      await logLead(withLog, {
+        category: 'deal_won',
+        occurred_at: '2026-12-17T15:00:00.000Z',
+        summary: 'SECRETO_DE_HISTORIAL',
+      });
+      const baseCapture = captureRunPrompt();
+      const logCapture = captureRunPrompt();
+      await runAssistant({
+        db: baseline.db, model: baseCapture.model, modelId: MODEL_ID,
+      }, jobFor(baseline));
+      await runAssistant({
+        db: withLog.db, model: logCapture.model, modelId: MODEL_ID,
+      }, jobFor(withLog));
+
+      expect(logCapture.snapshot()).toEqual(baseCapture.snapshot());
+      expect(logCapture.snapshot().toolNames).not.toContain('lead_history');
+      expect(logCapture.snapshot().system).not.toContain('Hay historial del lead fuera del chat');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not call the history decision for a lead without log', async () => {
+    await addHistory(seedData, [inboundRow(new Date(Date.now() - 60_000))]);
+    const decision = historyGateModel({ refers: true });
+    const capture = captureRunPrompt();
+
+    await runAssistant({
+      db: seedData.db,
+      model: capture.model,
+      modelId: MODEL_ID,
+      decisionModel: decision.model,
+    }, jobFor(seedData));
+
+    expect(decision.historyCalls()).toBe(0);
+    expect(decision.totalCalls()).toBe(1);
+    expect(capture.snapshot().toolNames).not.toContain('lead_history');
+  });
+
   it('names the last inbound channel in the system prompt', async () => {
     await addHistory(seedData, [
       {
@@ -3641,7 +4028,7 @@ describe('runAssistant', () => {
       expect(REPLY_PROMPT.system({ ...input, purpose: 'reply' })).toBe(replyV27(now));
       expect(REPLY_PROMPT.system({ ...input, purpose: 'first_contact' })).toBe(replyV27(now));
       expect(REPLY_PROMPT.system(input)).not.toMatch(/Reglamento|art\. 50|\bUE\b/i);
-      expect(REPLY_PROMPT.version).toBe('reply.v30');
+      expect(REPLY_PROMPT.version).toBe('reply.v31');
     });
 
     it('reply.v29 replaces booking goal lines with one move instruction only when a move ran', () => {
@@ -9115,6 +9502,39 @@ function toolResultFromPrompt(prompt: unknown, toolName: string): Record<string,
   return undefined;
 }
 
+async function addLogHome(
+  seedData: Seed,
+  options: { name: string; neighborhood?: string; city?: string; active?: boolean },
+): Promise<string> {
+  const id = newId();
+  await seedData.db.insert(schema.properties).values({
+    id,
+    accountId: ACCOUNT,
+    kind: 'unit',
+    name: options.name,
+    active: options.active ?? true,
+    ...(options.neighborhood === undefined ? {} : { neighborhood: options.neighborhood }),
+    ...(options.city === undefined ? {} : { city: options.city }),
+  });
+  return id;
+}
+
+async function logLead(
+  seedData: Seed,
+  input: Record<string, unknown> & { leadId?: string },
+): Promise<void> {
+  const { leadId, ...fields } = input;
+  await executeCommand(seedData.db, 'lead.log', {
+    lead_id: leadId ?? seedData.leadId,
+    ...fields,
+  }, {
+    accountId: ACCOUNT,
+    actor: { type: 'api_key', id: 'test_broker' },
+    scopes: ['leads:write'],
+    correlationId: 'corr_test',
+  });
+}
+
 async function seedProperty(
   seedData: Seed,
   options: {
@@ -9160,7 +9580,11 @@ async function seedProperty(
 }
 
 /** Runs the assistant with a model that calls one tool, then handoff; returns that tool's output. */
-async function toolOutput(seedData: Seed, call: { name: string; input: object }) {
+async function toolOutput(
+  seedData: Seed,
+  call: { name: string; input: object },
+  decisionModel?: AssistantRunDeps['decisionModel'],
+) {
   let output: Record<string, unknown> | undefined;
   const model = new MockLanguageModelV4({
     modelId: MODEL_ID,
@@ -9171,8 +9595,119 @@ async function toolOutput(seedData: Seed, call: { name: string; input: object })
       return toolStep([toolCall('handoff', { reason: 'listo' })]);
     },
   });
-  await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData));
+  await runAssistant({
+    db: seedData.db,
+    model,
+    modelId: MODEL_ID,
+    ...(decisionModel === undefined ? {} : { decisionModel }),
+  }, jobFor(seedData));
   return output;
+}
+
+function inboundRow(createdAt: Date, body = '¿Te acuerdas de lo que me mostraste?') {
+  return {
+    direction: 'inbound' as const,
+    channel: 'email' as const,
+    body,
+    status: 'received',
+    sentBy: { type: 'system' as const, id: 'lead' },
+    createdAt,
+  };
+}
+
+function historyGateModel(options: {
+  refers?: boolean;
+  failHistory?: boolean;
+  topic?: Partial<Record<keyof typeof HINT_TOPICS, number>>;
+} = {}) {
+  const calls: Array<{ history: boolean }> = [];
+  const topicProbabilities = Object.fromEntries(Object.keys(HINT_TOPICS).map((key) => [
+    key,
+    options.topic?.[key as keyof typeof HINT_TOPICS] ?? (key === 'other' ? 1 : 0),
+  ]));
+  const model = new Experimental_DecisionMockModelV4({
+    doDecide: async (callOptions) => {
+      const questions = callOptions.questions as Record<string, unknown>;
+      const isHistory = Object.hasOwn(questions, 'history');
+      calls.push({ history: isHistory });
+      const answers: Record<string, {
+        type: 'choice';
+        choice: string;
+        probabilities: Record<string, number>;
+      }> = {};
+      if (isHistory) {
+        if (options.failHistory) {
+          const error = new Error('SECRET_HISTORY_GATE_TEXT');
+          error.name = 'HistoryGateFailure';
+          throw error;
+        }
+        const refers = options.refers === true;
+        const probability = refers ? 0.8 : 0.2;
+        answers.history = {
+          type: 'choice',
+          choice: refers ? 'refers' : 'does_not_refer',
+          probabilities: { refers: probability, does_not_refer: 1 - probability },
+        };
+        return {
+          answers,
+          usage: { inputTokens: 9, outputTokens: 2 },
+          warnings: [],
+        };
+      }
+      answers.topic = {
+        type: 'choice',
+        choice: 'other',
+        probabilities: topicProbabilities,
+      };
+      return {
+        answers,
+        usage: { inputTokens: 7, outputTokens: 3 },
+        warnings: [],
+      };
+    },
+  });
+  return {
+    model,
+    totalCalls: () => calls.length,
+    historyCalls: () => calls.filter((call) => call.history).length,
+  };
+}
+
+function captureRunPrompt() {
+  let prompt: unknown;
+  let toolNames: string[] = [];
+  const model = new MockLanguageModelV4({
+    modelId: MODEL_ID,
+    doGenerate: async (options) => {
+      prompt = options.prompt;
+      toolNames = (options.tools ?? [])
+        .map((entry) => (entry as { name?: string }).name ?? '')
+        .sort();
+      return textStep('Hola, ¿en qué zona buscas?');
+    },
+  });
+  return {
+    model,
+    snapshot: () => {
+      const messages = prompt as Array<{ role: string; content: unknown }>;
+      const textOf = (content: unknown): string => typeof content === 'string'
+        ? content
+        : Array.isArray(content)
+          ? content.map((part) => (part as { text?: string }).text ?? '').join('')
+          : '';
+      return {
+        system: messages
+          .filter((message) => message.role === 'system')
+          .map((message) => textOf(message.content))
+          .join('\n'),
+        leadData: messages
+          .filter((message) => message.role === 'user')
+          .map((message) => textOf(message.content))
+          .find((text) => text.includes('<lead_data>')) ?? '',
+        toolNames,
+      };
+    },
+  };
 }
 
 type OfferedSlot = { label: string; starts_at: string };

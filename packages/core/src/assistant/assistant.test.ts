@@ -211,6 +211,46 @@ describe('loadAssistantContext', () => {
     )).toBe(9);
   });
 
+  it('summarizes the lead log per category with count and newest date only', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const other = await seedLead(db, { leadPhone: '+525500000011', leadEmail: null });
+    const base = Date.now() - 60_000;
+    const log = (lead: string, input: Record<string, unknown>) => executeCommand(db, 'lead.log', {
+      lead_id: lead,
+      occurred_at: new Date(base).toISOString(),
+      ...input,
+    }, context(accountA, userActor));
+    await log(leadId, {
+      category: 'home_viewed',
+      occurred_at: new Date(base).toISOString(),
+      summary: 'SECRET_LOG_TEXT_PRIMERO',
+    });
+    await log(leadId, {
+      category: 'home_viewed',
+      occurred_at: new Date(base + 1000).toISOString(),
+      summary: 'SECRET_LOG_TEXT_SEGUNDO',
+    });
+    await log(leadId, {
+      category: 'search',
+      occurred_at: new Date(base + 2000).toISOString(),
+      summary: 'SECRET_LOG_TEXT_BUSQUEDA',
+    });
+    await log(other.leadId, {
+      category: 'email_clicked',
+      occurred_at: new Date(base + 9000).toISOString(),
+      summary: 'SECRET_LOG_TEXT_OTRO_LEAD',
+    });
+
+    const loaded = await loadAssistantContext(db, accountA, leadId);
+    expect(loaded!.log).toEqual([
+      { category: 'search', count: 1, newestAt: new Date(base + 2000) },
+      { category: 'home_viewed', count: 2, newestAt: new Date(base + 1000) },
+    ]);
+    expect(Object.keys(loaded!.log[0]!).sort()).toEqual(['category', 'count', 'newestAt']);
+    expect(JSON.stringify(loaded)).not.toContain('SECRET_LOG_TEXT');
+  });
+
   it('reads qualification, contacts and the last 20 messages oldest first', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);

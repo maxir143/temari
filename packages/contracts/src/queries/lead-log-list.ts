@@ -4,7 +4,7 @@ import { LeadLogCategory } from '../commands/lead.ts';
 
 export const leadLogList = {
   name: 'lead.log_list',
-  description: 'Call to read the entries recorded for a lead, newest first, optionally filtered by category. Each entry returns its linked properties with name and active; an unknown lead is not found.',
+  description: 'Call to read the entries recorded for a lead, newest first, optionally filtered by category. Each entry returns its linked properties with name, public place and active; an unknown lead is not found.',
   input: z.object({
     lead_id: z.uuid(),
     category: LeadLogCategory.optional(),
@@ -18,6 +18,7 @@ export const leadLogList = {
       properties: z.array(z.object({
         property_id: z.uuid(),
         name: z.string(),
+        place: z.string().nullable(),
         active: z.boolean(),
       })),
       summary: z.string().nullable(),

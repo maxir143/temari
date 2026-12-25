@@ -1,6 +1,8 @@
 import { leadLogList } from '@temari/contracts';
-import { and, desc, eq, inArray } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import { leadLog, leads, properties } from '../db/schema.ts';
+import { publicPlace } from '../assistant/hints.ts';
+import { effectivePlaceLateralSql } from '../inventory/property.ts';
 import { CommandError } from '../errors.ts';
 import type { QueryHandler } from './pipeline.ts';
 
@@ -34,8 +36,15 @@ export const leadLogListHandler: QueryHandler = async (tx, input, ctx) => {
 
   const propertyIds = [...new Set(rows.flatMap((row) => row.propertyIds))];
   const propertyRows = propertyIds.length === 0 ? [] : await tx
-    .select({ id: properties.id, name: properties.name, active: properties.active })
+    .select({
+      id: properties.id,
+      name: properties.name,
+      active: properties.active,
+      neighborhood: sql<string | null>`place.neighborhood`,
+      city: sql<string | null>`place.city`,
+    })
     .from(properties)
+    .leftJoinLateral(sql`${effectivePlaceLateralSql()} as place`, sql`true`)
     .where(and(
       eq(properties.accountId, ctx.accountId),
       inArray(properties.id, propertyIds),
@@ -50,7 +59,12 @@ export const leadLogListHandler: QueryHandler = async (tx, input, ctx) => {
       properties: row.propertyIds.flatMap((propertyId) => {
         const property = propertyById.get(propertyId);
         return property
-          ? [{ property_id: property.id, name: property.name, active: property.active }]
+          ? [{
+              property_id: property.id,
+              name: property.name,
+              place: publicPlace(property.neighborhood, property.city),
+              active: property.active,
+            }]
           : [];
       }),
       summary: row.summary,

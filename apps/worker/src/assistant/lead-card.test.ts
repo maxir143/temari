@@ -28,6 +28,7 @@ function context(overrides: Partial<AssistantContext> = {}): AssistantContext {
     visits: [],
     interests: [],
     pastVisits: [],
+    log: [],
     ...overrides,
   };
 }
