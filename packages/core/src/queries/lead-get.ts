@@ -1,7 +1,8 @@
 import { leadGet } from '@temari/contracts';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import {
-  activities, conversations, leadContacts, leadExternalRefs, leadInquiries, leads, properties,
+  activities, conversations, leadContacts, leadExternalRefs, leadInquiries, leadInterests, leads,
+  properties,
 } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { QueryHandler } from './pipeline.ts';
@@ -57,7 +58,7 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
     .limit(1);
   if (!lead) throw new CommandError('not_found', 'lead not found');
 
-  const [contacts, externalRefs, inquiries, appointments, calls, session] = await Promise.all([
+  const [contacts, externalRefs, inquiries, appointments, calls, interests, session] = await Promise.all([
     tx.select({
       id: leadContacts.id,
       kind: leadContacts.kind,
@@ -141,6 +142,26 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
       .orderBy(desc(activities.startsAt), desc(activities.id))
       .limit(20),
     tx.select({
+      propertyId: leadInterests.propertyId,
+      name: properties.name,
+      interestedAt: leadInterests.interestedAt,
+      offeredAt: leadInterests.offeredAt,
+    })
+      .from(leadInterests)
+      .innerJoin(properties, and(
+        eq(properties.id, leadInterests.propertyId),
+        eq(properties.accountId, ctx.accountId),
+      ))
+      .where(and(
+        eq(leadInterests.accountId, ctx.accountId),
+        eq(leadInterests.leadId, lead.id),
+      ))
+      .orderBy(
+        desc(sql`greatest(coalesce(${leadInterests.interestedAt}, '-infinity'::timestamptz), coalesce(${leadInterests.offeredAt}, '-infinity'::timestamptz))`),
+        desc(leadInterests.propertyId),
+      )
+      .limit(10),
+    tx.select({
       tags: conversations.tags,
       listening: conversations.listening,
       handoffNote: conversations.handoffNote,
@@ -209,6 +230,12 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
       note: appointment.note,
       ref_source: appointment.refSource,
       ref_id: appointment.refId,
+    })),
+    interests: interests.map((interest) => ({
+      property_id: interest.propertyId,
+      name: interest.name,
+      interested_at: interest.interestedAt?.toISOString() ?? null,
+      offered_at: interest.offeredAt?.toISOString() ?? null,
     })),
     calls: calls.map((call) => ({
       activity_id: call.id,

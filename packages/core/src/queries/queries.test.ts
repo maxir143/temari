@@ -13,6 +13,7 @@ import {
   conversations,
   leadContacts,
   leadInquiries,
+  leadInterests,
   leads,
   messages,
   outbox,
@@ -455,6 +456,56 @@ describe('query pipeline and lead queries', () => {
       ref_id: 'appointment-1',
     });
     expect(result.appointments[0]).not.toHaveProperty('metadata');
+  });
+
+  it('returns the 10 newest interests on lead.get with property name and both times', async () => {
+    const { leadId } = await seedListLead(db, people[4]!);
+    const base = Date.UTC(2026, 5, 1, 12);
+    const propertyIds: string[] = [];
+    for (let index = 0; index < 12; index += 1) {
+      const propertyId = newId();
+      propertyIds.push(propertyId);
+      await db.insert(properties).values({
+        id: propertyId,
+        accountId: accountA,
+        kind: 'house',
+        name: `Casa ${index}`,
+        active: true,
+      });
+    }
+    await db.insert(leadInterests).values(propertyIds.map((propertyId, index) => ({
+      accountId: accountA,
+      leadId,
+      propertyId,
+      interestedAt: index % 2 === 0 ? new Date(base + index * 1000) : null,
+      offeredAt: index % 2 === 0 ? null : new Date(base + index * 1000),
+    })));
+
+    const result = await executeQuery(db, 'lead.get', { lead_id: leadId }, queryCtx(accountA)) as {
+      interests: Array<{
+        property_id: string;
+        name: string;
+        interested_at: string | null;
+        offered_at: string | null;
+      }>;
+    };
+
+    expect(result.interests).toHaveLength(10);
+    expect(result.interests.map((interest) => interest.property_id)).toEqual(
+      propertyIds.slice(2).reverse(),
+    );
+    expect(result.interests[0]).toEqual({
+      property_id: propertyIds[11]!,
+      name: 'Casa 11',
+      interested_at: null,
+      offered_at: new Date(base + 11_000).toISOString(),
+    });
+    expect(result.interests[9]).toEqual({
+      property_id: propertyIds[2]!,
+      name: 'Casa 2',
+      interested_at: new Date(base + 2000).toISOString(),
+      offered_at: null,
+    });
   });
 
   it('returns logged calls on lead.get with duration and direction', async () => {

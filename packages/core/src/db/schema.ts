@@ -497,6 +497,29 @@ export const leadExternalRefs = pgTable(
   ],
 );
 
+/**
+ * A property linked to a lead because the lead showed interest in it or because it
+ * was offered to them. Both times can be set; visits stay in activities.
+ */
+export const leadInterests = pgTable('lead_interests', {
+  accountId: uuid('account_id').notNull().references(() => accounts.id),
+  leadId: uuid('lead_id').notNull().references(() => leads.id),
+  propertyId: uuid('property_id').notNull().references(() => properties.id),
+  interestedAt: timestamp('interested_at', { withTimezone: true }),
+  offeredAt: timestamp('offered_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  tenantIsolation(),
+  primaryKey({ columns: [t.accountId, t.leadId, t.propertyId] }),
+  check('lead_interests_time_check', sql`${t.interestedAt} is not null or ${t.offeredAt} is not null`),
+  index('lead_interests_account_lead_newest_idx').on(
+    t.accountId,
+    t.leadId,
+    sql`greatest(coalesce(${t.interestedAt}, '-infinity'::timestamptz), coalesce(${t.offeredAt}, '-infinity'::timestamptz)) desc`,
+  ),
+]);
+
 export const connections = pgTable(
   'connections',
   {

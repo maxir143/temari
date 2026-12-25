@@ -19,6 +19,7 @@ import {
   leadContacts,
   leadExternalRefs,
   leadInquiries,
+  leadInterests,
   leadMerges,
   leads,
   messages,
@@ -62,6 +63,9 @@ async function getLead(db: Db, leadId: string, ctx = context(accountA, userActor
     external_refs: Array<{ ref_source: string; ref_id: string }>;
     inquiries: Array<{ id: string }>;
     appointments: Array<{ id: string; status: string }>;
+    interests: Array<{
+      property_id: string; name: string; interested_at: string | null; offered_at: string | null;
+    }>;
   }>;
 }
 
@@ -599,6 +603,57 @@ describe('lead.merge', () => {
       ref_source: 'host',
       ref_id: 'merged-ref',
     });
+  });
+
+  it('moves interests and keeps the latest of each time on the same property', async () => {
+    const db = await freshDb();
+    const survivor = await seedLead(db, { leadPhone: '+525512345811', leadEmail: null });
+    const merged = await seedLead(db, { leadPhone: '+525512345812', leadEmail: null });
+    const sharedProperty = newId();
+    const movedProperty = newId();
+    await db.insert(properties).values([
+      { id: sharedProperty, accountId: accountA, kind: 'house', name: 'Compartida', active: true },
+      { id: movedProperty, accountId: accountA, kind: 'house', name: 'Movida', active: true },
+    ]);
+    const at = (hour: number) => new Date(Date.UTC(2026, 5, 1, hour));
+    await db.insert(leadInterests).values([
+      {
+        accountId: accountA, leadId: survivor.leadId, propertyId: sharedProperty,
+        interestedAt: at(1), offeredAt: at(5), createdAt: at(1), updatedAt: at(5),
+      },
+      {
+        accountId: accountA, leadId: merged.leadId, propertyId: sharedProperty,
+        interestedAt: at(4), offeredAt: at(2), createdAt: at(2), updatedAt: at(4),
+      },
+      {
+        accountId: accountA, leadId: merged.leadId, propertyId: movedProperty,
+        interestedAt: null, offeredAt: at(3), createdAt: at(3), updatedAt: at(3),
+      },
+    ]);
+
+    await merge(db, survivor.leadId, merged.leadId);
+
+    const interests = (await getLead(db, survivor.leadId)).interests;
+    expect(interests.map((interest) => ({
+      property_id: interest.property_id,
+      name: interest.name,
+      interested_at: interest.interested_at,
+      offered_at: interest.offered_at,
+    }))).toEqual([
+      {
+        property_id: sharedProperty,
+        name: 'Compartida',
+        interested_at: at(4).toISOString(),
+        offered_at: at(5).toISOString(),
+      },
+      {
+        property_id: movedProperty,
+        name: 'Movida',
+        interested_at: null,
+        offered_at: at(3).toISOString(),
+      },
+    ]);
+    expect(await db.select().from(leadInterests)).toHaveLength(2);
   });
 
   it('refuses merged metadata over 16 KB and writes nothing', async () => {

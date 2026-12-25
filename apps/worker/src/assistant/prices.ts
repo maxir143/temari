@@ -304,6 +304,34 @@ function hasPriceContext(text: string, amount: WrittenAmount): boolean {
   return PRICE_CONTEXT.test(sentenceAround(text, amount.start, amount.end));
 }
 
+/** True when the amount sits inside a question sentence of the reply. */
+function inQuestion(text: string, amount: WrittenAmount): boolean {
+  const isDigit = (char: string | undefined): boolean => char !== undefined && /\d/u.test(char);
+  let left = amount.start;
+  while (left > 0) {
+    const char = text[left - 1];
+    if (char === '\n' || char === '!' || char === '?' || char === ';') break;
+    if (char === '.' && !(isDigit(text[left - 2]) && isDigit(text[left]))) break;
+    left -= 1;
+  }
+  let right = amount.end;
+  let closesQuestion = false;
+  while (right < text.length) {
+    const char = text[right];
+    if (char === '\n' || char === '!' || char === ';') break;
+    if (char === '?') {
+      closesQuestion = true;
+      break;
+    }
+    if (char === '.' && !(isDigit(text[right - 1]) && isDigit(text[right + 1]))) break;
+    right += 1;
+  }
+  if (!closesQuestion) return false;
+  const before = text.slice(left, amount.start);
+  const segment = text.slice(left, right);
+  return before.includes('¿') || !segment.includes('¿');
+}
+
 function isReplyMoney(text: string, amount: WrittenAmount): boolean {
   if (amount.excluded || amount.percentAfter || amount.idLike || amount.idContext || amount.isYear) return false;
   if (amount.currency) return true;
@@ -414,12 +442,14 @@ export type PriceSources = {
   addTemariRead(value: unknown): void;
   addHostTool(value: unknown): void;
   addFreeText(value: unknown): void;
+  addLeadText(text: string): void;
   addQualifiedBudget(value: number, inboundTexts: readonly string[]): void;
   unbacked(text: string): MoneyAmount[];
 };
 
 export function createPriceSources(): PriceSources {
   const values: number[] = [];
+  const leadTexts: string[] = [];
 
   function addNumber(value: number): void {
     if (Number.isFinite(value)) values.push(value);
@@ -530,13 +560,20 @@ export function createPriceSources(): PriceSources {
     addFreeText(value: unknown): void {
       collectFreeText(value);
     },
+    addLeadText(text: string): void {
+      leadTexts.push(text);
+    },
     addQualifiedBudget(value: number, inboundTexts: readonly string[]): void {
       if (leadWroteAmount(inboundTexts, value)) addNumber(value);
     },
     unbacked(text: string): MoneyAmount[] {
-      const amounts = moneyAmounts(text);
+      const amounts = readAmounts(text).filter((amount) => isReplyMoney(text, amount));
       if (amounts.length === 0) return [];
-      return amounts.filter((amount) => !values.some((value) => roundsTo(value, amount)));
+      return amounts
+        .filter((amount) =>
+          !values.some((value) => roundsTo(value, amount))
+          && !(inQuestion(text, amount) && leadWroteAmount(leadTexts, amount.value)))
+        .map(({ value, precision, text: written }) => ({ value, precision, text: written }));
     },
   };
 }

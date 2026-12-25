@@ -26,6 +26,7 @@ import { propagateAttributes } from '@langfuse/tracing';
 import { generateText, hasToolCall, isStepCount, tool, type LanguageModel } from 'ai';
 import { z } from 'zod';
 import { LISTEN_PROMPT } from './prompts.ts';
+import { leadCard } from './lead-card.ts';
 import { leadLanguageOf } from './language.ts';
 import { formatSlot, type Slot } from './scheduling.ts';
 import {
@@ -221,6 +222,8 @@ export async function runListening(
     const renderLocale = localeForCountry(me.account.country);
     const locale = deps.locale ?? renderLocale;
     const timeZone = me.account.timezone;
+    const vocabulary = await executeQuery(deps.db, 'vocabulary.get', { locale: renderLocale }, readCtx) as
+      { entries: Array<{ key: string; label: string }> };
     const language = leadLanguageOf(context.messages);
     const anchoredPropertyBrief = context.lead.anchorPropertyId === null
       ? null
@@ -581,6 +584,11 @@ export async function runListening(
       : tools;
 
     const history = buildHistoryMessages(context, config.contextFrom, renderLocale, timeZone);
+    const card = leadCard(context, {
+      locale,
+      timeZone,
+      labels: vocabulary.entries,
+    });
     const messages = [
       {
         role: 'user' as const,
@@ -591,6 +599,7 @@ export async function runListening(
           presentation: '',
           agentName: context.lead.agentName ?? config.knobs.agent_name ?? null,
           qualification: context.lead.qualification,
+          card,
           memory: context.memory,
           locale,
           timeZone,

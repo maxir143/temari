@@ -5,7 +5,7 @@ import { LeadFields } from './lead-list.ts';
 
 export const leadGet = {
   name: 'lead.get',
-  description: 'Call to inspect one lead by id or by Ref. Includes contacts, refs, the 20 newest inquiries and logged calls, upcoming visits, listening state and the handoff note; opt_out_requested flags an open baja intent.',
+  description: 'Call to inspect one lead by id or by Ref. Includes contacts, refs, the 20 newest inquiries and logged calls, the 10 newest interests, upcoming visits, listening state and the handoff note; opt_out_requested flags an open baja intent.',
   input: z.object({
     lead_id: z.uuid().optional(),
     ref_source: RefSource.optional(),
@@ -61,6 +61,12 @@ export const leadGet = {
       note: z.string().nullable(),
       ref_source: z.string().nullable(),
       ref_id: z.string().nullable(),
+    })),
+    interests: z.array(z.object({
+      property_id: z.uuid(),
+      name: z.string(),
+      interested_at: z.iso.datetime().nullable(),
+      offered_at: z.iso.datetime().nullable(),
     })),
     calls: z.array(z.object({
       activity_id: z.uuid(),

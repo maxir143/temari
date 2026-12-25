@@ -102,6 +102,20 @@ export const leadContactSave = {
   }),
 } as const;
 
+export const leadInterestSave = {
+  name: 'lead.interest_save',
+  description: 'Call when a lead shows interest in a property or a property is offered to them. Sets the time for one kind and keeps the other; emits no event.',
+  input: z.object({
+    lead_id: z.uuid(),
+    property_id: z.uuid(),
+    kind: z.enum(['interested', 'offered']),
+  }),
+  output: z.object({
+    lead_id: z.uuid(),
+    property_id: z.uuid(),
+  }),
+} as const;
+
 export const leadMerge = {
   name: 'lead.merge',
   description: 'Call when a host discovers two leads are the same person. Folds merged_lead_id into lead_id, which survives, moves every contact, message, visit and ref, and keeps the old id resolvable to it. This cannot be undone.',

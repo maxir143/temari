@@ -1,0 +1,302 @@
+import type { AssistantContext } from '@temari/core';
+import { newestNotes } from './memory.ts';
+
+export type LeadCardLabel = { key: string; label: string };
+
+export type LeadCardOptions = {
+  locale: 'es-MX' | 'es-ES';
+  timeZone: string;
+  labels: readonly LeadCardLabel[];
+};
+
+export type LeadCardEstado =
+  | 'interesado'
+  | 'ofrecida'
+  | 'visita_agendada'
+  | 'visitada'
+  | 'no_asistio'
+  | 'visita_cancelada'
+  | 'ya_no_disponible';
+
+export type LeadCardVisitResult = 'visitada' | 'no_asistio' | 'visita_cancelada' | 'desconocido';
+
+export type LeadCard = {
+  contacto_guardado?: { nombre?: string; correo?: string; telefono?: string };
+  busca?: {
+    operacion?: string;
+    tipo?: string;
+    presupuesto?: string;
+    zona?: string;
+    recamaras?: string;
+    banos?: string;
+    momento?: string;
+  };
+  viviendas?: Array<{
+    property_id: string;
+    nombre?: string;
+    lugar?: string;
+    estado: LeadCardEstado;
+  }>;
+  visitas?: {
+    proximas?: Array<{ activity_id: string; fecha: string; vivienda?: string }>;
+    pasadas?: Array<{ fecha: string; vivienda?: string; resultado: LeadCardVisitResult }>;
+  };
+  notas?: string[];
+};
+
+const MAX_CARD_CHARS = 1_500;
+const MAX_HOMES = 5;
+const MAX_PAST_VISITS = 3;
+
+const VISIT_RESULT: Record<'held' | 'no_show' | 'cancelled' | 'unknown', LeadCardVisitResult> = {
+  held: 'visitada',
+  no_show: 'no_asistio',
+  cancelled: 'visita_cancelada',
+  unknown: 'desconocido',
+};
+
+function cleanText(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined;
+  const cleaned = value.replace(/[\p{C}\r\n]/gu, '').trim();
+  return cleaned === '' ? undefined : cleaned;
+}
+
+function amount(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function formatAmount(value: number): string {
+  return value.toLocaleString('es-MX');
+}
+
+function budgetText(
+  min: number | undefined,
+  max: number | undefined,
+  currency: string | undefined,
+): string | undefined {
+  if (min === undefined && max === undefined) return undefined;
+  const range = min !== undefined && max !== undefined
+    ? `${formatAmount(min)}–${formatAmount(max)}`
+    : max !== undefined
+      ? `hasta ${formatAmount(max)}`
+      : `desde ${formatAmount(min!)}`;
+  return currency === undefined ? range : `${range} ${currency}`;
+}
+
+function buildHomes(context: AssistantContext): NonNullable<LeadCard['viviendas']> {
+  type Home = {
+    property_id: string;
+    nombre?: string;
+    lugar?: string;
+    active?: boolean;
+    hasUpcoming: boolean;
+    pastStartsAt?: Date;
+    pastEstado?: LeadCardEstado;
+    interested: boolean;
+    offered: boolean;
+  };
+  const homes = new Map<string, Home>();
+  const touch = (
+    propertyId: string,
+    name: string | null | undefined,
+    place: string | null | undefined,
+  ): Home => {
+    let home = homes.get(propertyId);
+    if (home === undefined) {
+      home = { property_id: propertyId, hasUpcoming: false, interested: false, offered: false };
+      homes.set(propertyId, home);
+    }
+    const cleanedName = cleanText(name);
+    if (cleanedName !== undefined) home.nombre = cleanedName;
+    const cleanedPlace = cleanText(place);
+    if (cleanedPlace !== undefined) home.lugar = cleanedPlace;
+    return home;
+  };
+
+  for (const interest of context.interests) {
+    const home = touch(interest.property_id, interest.name, interest.place);
+    home.active = interest.active;
+    if (interest.interested) home.interested = true;
+    if (interest.offered) home.offered = true;
+  }
+  for (const visit of context.visits) {
+    if (visit.propertyId === null) continue;
+    touch(visit.propertyId, visit.propertyName, null).hasUpcoming = true;
+  }
+  for (const visit of context.pastVisits) {
+    if (visit.propertyId === null) continue;
+    const estado = visit.result === 'held'
+      ? 'visitada'
+      : visit.result === 'no_show'
+        ? 'no_asistio'
+        : visit.result === 'cancelled'
+          ? 'visita_cancelada'
+          : undefined;
+    if (estado === undefined) continue;
+    const home = touch(visit.propertyId, visit.propertyName, null);
+    if (home.pastStartsAt === undefined || visit.startsAt > home.pastStartsAt) {
+      home.pastStartsAt = visit.startsAt;
+      home.pastEstado = estado;
+    }
+  }
+
+  const estadoOf = (home: Home): LeadCardEstado | undefined => {
+    if (home.hasUpcoming) return 'visita_agendada';
+    if (home.active === false) return 'ya_no_disponible';
+    if (home.pastEstado !== undefined) return home.pastEstado;
+    if (home.offered) return 'ofrecida';
+    if (home.interested) return 'interesado';
+    return undefined;
+  };
+
+  const result: NonNullable<LeadCard['viviendas']> = [];
+  for (const home of homes.values()) {
+    const estado = estadoOf(home);
+    if (estado === undefined) continue;
+    result.push({
+      property_id: home.property_id,
+      ...(home.nombre === undefined ? {} : { nombre: home.nombre }),
+      ...(home.lugar === undefined ? {} : { lugar: home.lugar }),
+      estado,
+    });
+    if (result.length >= MAX_HOMES) break;
+  }
+  return result;
+}
+
+function trimToCap(card: LeadCard): LeadCard {
+  const size = (): number => JSON.stringify(card).length;
+  // Drop past visits first, oldest first, then the oldest homes.
+  while (size() > MAX_CARD_CHARS && (card.visitas?.pasadas?.length ?? 0) > 0) {
+    card.visitas!.pasadas!.pop();
+    if (card.visitas!.pasadas!.length === 0) delete card.visitas!.pasadas;
+  }
+  while (size() > MAX_CARD_CHARS && (card.viviendas?.length ?? 0) > 0) {
+    card.viviendas!.pop();
+    if (card.viviendas!.length === 0) delete card.viviendas;
+  }
+  if (card.visitas !== undefined && card.visitas.proximas === undefined && card.visitas.pasadas === undefined) {
+    delete card.visitas;
+  }
+  // Safety net for unusually large free-text or many upcoming visits: never exceed the cap.
+  while (size() > MAX_CARD_CHARS && (card.notas?.length ?? 0) > 0) {
+    card.notas!.shift();
+    if (card.notas!.length === 0) delete card.notas;
+  }
+  while (size() > MAX_CARD_CHARS && (card.visitas?.proximas?.length ?? 0) > 0) {
+    card.visitas!.proximas!.pop();
+    if (card.visitas!.proximas!.length === 0) delete card.visitas!.proximas;
+  }
+  if (card.visitas !== undefined && card.visitas.proximas === undefined && card.visitas.pasadas === undefined) {
+    delete card.visitas;
+  }
+  return card;
+}
+
+/**
+ * The read model of one lead, computed fresh from the owning tables for every
+ * reply: contacts, current search criteria, linked homes, visits and notes.
+ * Compact (at most 1,500 JSON characters), Spanish, pure.
+ */
+export function leadCard(context: AssistantContext, options: LeadCardOptions): LeadCard {
+  const labels = new Map(options.labels.map((entry) => [entry.key, entry.label]));
+  const label = (key: string): string | undefined => labels.get(key);
+  const qualification = context.lead.qualification;
+
+  const nombre = cleanText(context.lead.name);
+  const correo = cleanText(context.contacts.find((contact) => contact.kind === 'email')?.value);
+  const telefono = cleanText(context.contacts.find((contact) => contact.kind === 'phone')?.value);
+  const contactoGuardado = {
+    ...(nombre === undefined ? {} : { nombre }),
+    ...(correo === undefined ? {} : { correo }),
+    ...(telefono === undefined ? {} : { telefono }),
+  };
+
+  const operation = cleanText(qualification.operation);
+  const kind = cleanText(qualification.kind);
+  const subtype = cleanText(qualification.subtype);
+  const use = cleanText(qualification.use);
+  const propertyType = cleanText(qualification.property_type);
+  const subtypeLabel = subtype === undefined
+    ? undefined
+    : kind !== undefined
+      ? label(`subtype.${kind}.${subtype}`)
+      : (() => {
+          const matches = [...labels.entries()]
+            .filter(([key]) => key.startsWith('subtype.') && key.endsWith(`.${subtype}`));
+          return matches.length === 1 ? matches[0]![1] : undefined;
+        })();
+  const operacion = operation === undefined ? undefined : label(`operation.${operation}`) ?? operation;
+  const tipo = subtypeLabel
+    ?? (subtype !== undefined ? subtype : undefined)
+    ?? (kind === undefined ? undefined : label(`kind.${kind}`) ?? kind)
+    ?? (use === undefined ? undefined : label(`use.${use}`) ?? use)
+    ?? propertyType;
+  const min = amount(qualification.budget_min);
+  const max = amount(qualification.budget_max);
+  const currency = cleanText(qualification.currency);
+  const presupuesto = budgetText(min, max, currency);
+  const zona = cleanText(qualification.zone);
+  const bedrooms = amount(qualification.bedrooms_min);
+  const recamaras = bedrooms === undefined
+    ? undefined
+    : `${bedrooms} ${label('spec.bedrooms') ?? 'recámaras'}`;
+  const bathrooms = amount(qualification.bathrooms_min);
+  const banos = bathrooms === undefined
+    ? undefined
+    : `${bathrooms} ${label('spec.bathrooms') ?? 'baños'}`;
+  const momento = cleanText(qualification.timing);
+  const busca = {
+    ...(operacion === undefined ? {} : { operacion }),
+    ...(tipo === undefined ? {} : { tipo }),
+    ...(presupuesto === undefined ? {} : { presupuesto }),
+    ...(zona === undefined ? {} : { zona }),
+    ...(recamaras === undefined ? {} : { recamaras }),
+    ...(banos === undefined ? {} : { banos }),
+    ...(momento === undefined ? {} : { momento }),
+  };
+
+  const viviendas = buildHomes(context);
+
+  const formatUpcoming = new Intl.DateTimeFormat(options.locale, {
+    dateStyle: 'full',
+    timeStyle: 'short',
+    timeZone: options.timeZone,
+  });
+  const formatDateTime = new Intl.DateTimeFormat(options.locale, {
+    dateStyle: 'short',
+    timeStyle: 'short',
+    timeZone: options.timeZone,
+  });
+  const proximas = context.visits.map((visit) => ({
+    activity_id: visit.activityId,
+    fecha: formatUpcoming.format(visit.startsAt),
+    ...(cleanText(visit.propertyName) === undefined
+      ? {}
+      : { vivienda: cleanText(visit.propertyName)! }),
+  }));
+  const pasadas = context.pastVisits.slice(0, MAX_PAST_VISITS).map((visit) => ({
+    fecha: formatDateTime.format(visit.startsAt),
+    ...(cleanText(visit.propertyName) === undefined
+      ? {}
+      : { vivienda: cleanText(visit.propertyName)! }),
+    resultado: VISIT_RESULT[visit.result],
+  }));
+  const visitas = {
+    ...(proximas.length === 0 ? {} : { proximas }),
+    ...(pasadas.length === 0 ? {} : { pasadas }),
+  };
+
+  const notas = newestNotes(context)
+    .map((note) => cleanText(note))
+    .filter((note): note is string => note !== undefined);
+
+  const card: LeadCard = {
+    ...(Object.keys(contactoGuardado).length === 0 ? {} : { contacto_guardado: contactoGuardado }),
+    ...(Object.keys(busca).length === 0 ? {} : { busca }),
+    ...(viviendas.length === 0 ? {} : { viviendas }),
+    ...(Object.keys(visitas).length === 0 ? {} : { visitas }),
+    ...(notas.length === 0 ? {} : { notas }),
+  };
+  return trimToCap(card);
+}

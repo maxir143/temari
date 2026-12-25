@@ -1,9 +1,8 @@
 # Model
 ## 1. Legend
-How Temari's concepts relate and which state changes are legal. Terms: [glossary](glossary.md). Single-domain rules: [docs/domains/](domains/). This doc owns structure and cross-domain invariants. Solid = built: tables in [schema.ts](../packages/core/src/db/schema.ts), handlers in [commands/](../packages/core/src/commands/), commands in [catalog.ts](../packages/contracts/src/catalog.ts); dashed = planned with phase from [vision](vision.md). Phase 1: [Deal](glossary.md), deal stage, [Owner](glossary.md), lead assignment, MCP, per-account declarative mapping, activity on a deal, activity `call`/`notification` kinds; `paused` is a built state with no command setting it, and `assistant.ask`, send rate limits, commercial soft delete and Telegram are planned (§5). Mermaid ER entities cannot be dashed: planned entities carry `(planned P1)` in the relationship label and are listed in §5; single-domain rules are linked, never copied here.
+How Temari's concepts relate and which state changes are legal. Terms: [glossary](glossary.md). Single-domain rules: [docs/domains/](domains/). This doc owns structure and cross-domain invariants. Solid = built: tables in [schema.ts](../packages/core/src/db/schema.ts), handlers in [commands/](../packages/core/src/commands/), commands in [catalog.ts](../packages/contracts/src/catalog.ts); dashed = planned with phase from [vision](vision.md). Phase 1: [Deal](glossary.md), deal stage, [Owner](glossary.md), lead assignment, MCP, per-account declarative mapping, activity on a deal, activity `call`/`notification` kinds; `paused` is a built state with no command setting it, and `assistant.ask`, send rate limits, commercial soft delete and Telegram are planned (§5). Mermaid ER entities cannot be dashed: planned entities carry `(planned P1)` in the relationship label and are listed in §5; single-domain rules are linked, never copied here. shortcut: diagrams are hand-written; generate them from one transition config per state machine once every machine has one (D5).
 ## 2. Concept map
-Relations and cardinality only; columns live in the schema. [Deal](glossary.md) and [Owner](glossary.md) are target shapes, not tables.
-Lead, property, project, zone, activity, message and account carry `metadata`, `ref_source` and `ref_id`; a lead ref is not unique and `lead_external_refs` keeps every source; `lead_merges` maps each merged old id to its survivor (ids only, chains flattened).
+Relations and cardinality only; columns live in the schema. [Deal](glossary.md) and [Owner](glossary.md) are target shapes, not tables. Lead, property, project, zone, activity, message and account carry `metadata`, `ref_source` and `ref_id`; a lead ref is not unique and `lead_external_refs` keeps every source; `lead_merges` maps each merged old id to its survivor (ids only, chains flattened).
 ```mermaid
 erDiagram
   ACCOUNT["Account"]
@@ -28,6 +27,7 @@ erDiagram
   PROPERTY_SPEC["Spec / Amenity"]
   LEAD_EXTERNAL_REF["Lead external ref"]
   LEAD_MERGE["Lead merge"]
+  LEAD_INTEREST["Lead interest"]
   WEBHOOK_SUBSCRIPTION["Webhook subscription"]
   MCP_SERVER["Host MCP server"]
   ACCOUNT_SECRET["Account secret"]
@@ -46,6 +46,8 @@ erDiagram
   LEAD ||--o{ LEAD_INQUIRY : receives
   LEAD ||--o{ LEAD_EXTERNAL_REF : identified_by
   LEAD ||--o{ LEAD_MERGE : "old ids merge into"
+  LEAD ||--o{ LEAD_INTEREST : records
+  PROPERTY ||--o{ LEAD_INTEREST : "linked in"
   ACCOUNT ||--o{ CONNECTION : owns
   LEAD ||--o| CONVERSATION : has
   CONVERSATION ||--o{ MESSAGE : contains
@@ -195,6 +197,4 @@ stateDiagram-v2
 | Availability and appointments belong to the Account: one calendar, visit capacity (1–50, default 1) caps overlapping scheduled appointments including busy time (one place each), a visit may link one property, and moving a visit reruns the same checks excluding itself | A double-booked calendar breaks the promise made to the lead; blocking time must hold a place, visits must show which property they are for, and a moved visit must not collide with itself | [schema.ts](../packages/core/src/db/schema.ts), [availability-set.ts](../packages/core/src/commands/availability-set.ts), [appointment-book.ts](../packages/core/src/commands/appointment-book.ts), [appointment-update.ts](../packages/core/src/commands/appointment-update.ts), [slots.ts](../packages/core/src/assistant/slots.ts) |
 ## 5. Planned (not built)
 - Phase 1 — [Deal](glossary.md): no deal table; [Deal stage](glossary.md): target machine in §3.8, no transition config; [Owner](glossary.md): no owner table or property FK. Lead assignment: no assignee field or command on a lead; Activity on a [Deal](glossary.md): activities have no `deal_id` (only appointments may be account-level busy time with `lead_id` null); Activity `done`/complete outside appointments: CHECK allows `done`, no command sets it. Activity `call` and `notification` kinds: CHECK allows them, only `appointment` is written. Per-account declarative mapping (JSONata): adapters map in code today; MCP server: no surface. No transports ship: the host owns every channel and service and delivers `temari.message.delivery_requested.v1` itself; `channel`, `service` and `meta` are only tags ([Channel](glossary.md)).
-- Next milestone — Canonical [property shape](domains/properties.md), [vocabulary](domains/vocabulary.md) and projects are published in [contracts](../packages/contracts/src/property-shape.ts) and stored through their commands; zones and place search are built; geocoding is planned. Long-term memory across sessions: designed in [memory.md](domains/memory.md), no table and no command.
-- Phase 0 — Send rate limits: the 8-replies-per-24h stop is in the worker, not a send policy. Phase not set — `assistant.ask`: no read-only query command; Soft delete on commercial rows: webhook subscriptions have `deleted_at`, inventory rows do not.
-shortcut: diagrams are hand-written; generate them from one transition config per state machine once every machine has one (D5).
+- Next milestone — Canonical [property shape](domains/properties.md), [vocabulary](domains/vocabulary.md) and projects are published in [contracts](../packages/contracts/src/property-shape.ts) and stored through their commands; zones and place search are built; geocoding is planned. Long-term memory across sessions: designed in [memory.md](domains/memory.md), no table and no command. Phase 0 — Send rate limits: the 8-replies-per-24h stop is in the worker, not a send policy. Phase not set — `assistant.ask`: no read-only query command; Soft delete on commercial rows: webhook subscriptions have `deleted_at`, inventory rows do not.

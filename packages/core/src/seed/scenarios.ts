@@ -15,6 +15,7 @@ import {
   createZone,
   logCall,
   logMessage,
+  saveLeadInterest,
   setChatModel,
   setFirstContact,
   trashLead,
@@ -23,6 +24,7 @@ import {
   type ConversationHandle,
   type KnowledgeNoteHandle,
   type LeadHandle,
+  type LeadInterestHandle,
   type ProjectHandle,
   type PropertyHandle,
   type ZoneHandle,
@@ -39,6 +41,7 @@ export type SeedHandle = {
   zones: ZoneHandle[];
   /** Leads by stage, so a test can pick one without re-querying. */
   leads: { new: LeadHandle[]; contacted: LeadHandle[]; appointment: LeadHandle[]; trash: LeadHandle[] };
+  interests: LeadInterestHandle[];
   conversations: ConversationHandle[];
   knowledgeNotes: KnowledgeNoteHandle[];
 };
@@ -53,7 +56,7 @@ type Scenario = {
   run: (ctx: SeedContext, account: AccountHandle) => Promise<Omit<SeedHandle, 'scenario' | 'seed' | 'account'>>;
 };
 
-const empty = { projects: [], properties: [], zones: [], conversations: [], knowledgeNotes: [], leads: { new: [], contacted: [], appointment: [], trash: [] } };
+const empty = { projects: [], properties: [], zones: [], conversations: [], knowledgeNotes: [], interests: [], leads: { new: [], contacted: [], appointment: [], trash: [] } };
 
 /** A broker with inventory, leads in every stage and live conversations. */
 const mxBroker: Scenario = {
@@ -146,6 +149,10 @@ const mxBroker: Scenario = {
       durationSeconds: 240,
       note: 'Hablamos del presupuesto y quedamos en agendar una visita.',
     });
+    const interests = [
+      await saveLeadInterest(ctx, leads.contacted[0]!, properties[0]!, 'interested'),
+      await saveLeadInterest(ctx, leads.appointment[0]!, properties[1]!, 'offered'),
+    ];
     for (const lead of leads.trash) await trashLead(ctx, lead);
     const knowledgeNotes = [
       await createKnowledgeNote(ctx, {
@@ -175,7 +182,7 @@ const mxBroker: Scenario = {
         body: 'La compraventa se formaliza ante notario con el contrato firmado y el certificado de libertad de gravamen. El comprador tiene derecho a revisar el contrato antes de firmar, a recibir el reglamento de copropiedad y, en caso de incumplimiento, a solicitar la devolución de su apartado conforme a las cláusulas pactadas.',
       }),
     ];
-    return { projects: [project], properties, zones, leads, conversations, knowledgeNotes };
+    return { projects: [project], properties, zones, leads, interests, conversations, knowledgeNotes };
   },
 };
 

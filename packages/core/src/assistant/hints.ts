@@ -63,7 +63,7 @@ async function foldTexts(
   return row?.folds ?? [];
 }
 
-function publicPlace(neighborhood: string | null, city: string | null): string | null {
+export function publicPlace(neighborhood: string | null, city: string | null): string | null {
   const parts = [neighborhood, city]
     .map((part) => part?.trim() ?? '')
     .filter((part) => part !== '');

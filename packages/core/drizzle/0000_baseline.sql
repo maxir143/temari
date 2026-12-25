@@ -362,6 +362,19 @@ CREATE TABLE "lead_inquiries" (
 );
 --> statement-breakpoint
 ALTER TABLE "lead_inquiries" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
+CREATE TABLE "lead_interests" (
+	"account_id" uuid NOT NULL,
+	"lead_id" uuid NOT NULL,
+	"property_id" uuid NOT NULL,
+	"interested_at" timestamp with time zone,
+	"offered_at" timestamp with time zone,
+	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
+	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
+	CONSTRAINT "lead_interests_account_id_lead_id_property_id_pk" PRIMARY KEY("account_id","lead_id","property_id"),
+	CONSTRAINT "lead_interests_time_check" CHECK ("lead_interests"."interested_at" is not null or "lead_interests"."offered_at" is not null)
+);
+--> statement-breakpoint
+ALTER TABLE "lead_interests" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "lead_merges" (
 	"account_id" uuid NOT NULL,
 	"merged_lead_id" uuid NOT NULL,
@@ -685,6 +698,9 @@ ALTER TABLE "lead_external_refs" ADD CONSTRAINT "lead_external_refs_account_id_a
 ALTER TABLE "lead_external_refs" ADD CONSTRAINT "lead_external_refs_lead_id_leads_id_fk" FOREIGN KEY ("lead_id") REFERENCES "public"."leads"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "lead_inquiries" ADD CONSTRAINT "lead_inquiries_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "lead_inquiries" ADD CONSTRAINT "lead_inquiries_lead_id_leads_id_fk" FOREIGN KEY ("lead_id") REFERENCES "public"."leads"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "lead_interests" ADD CONSTRAINT "lead_interests_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "lead_interests" ADD CONSTRAINT "lead_interests_lead_id_leads_id_fk" FOREIGN KEY ("lead_id") REFERENCES "public"."leads"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "lead_interests" ADD CONSTRAINT "lead_interests_property_id_properties_id_fk" FOREIGN KEY ("property_id") REFERENCES "public"."properties"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "lead_merges" ADD CONSTRAINT "lead_merges_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "lead_merges" ADD CONSTRAINT "lead_merges_lead_id_leads_id_fk" FOREIGN KEY ("lead_id") REFERENCES "public"."leads"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "leads" ADD CONSTRAINT "leads_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
@@ -719,6 +735,7 @@ CREATE INDEX "knowledge_notes_account_updated_at_idx" ON "knowledge_notes" USING
 CREATE INDEX "lead_contacts_value_trgm_idx" ON "lead_contacts" USING gin ("value" gin_trgm_ops);--> statement-breakpoint
 CREATE INDEX "lead_external_refs_lead_id_idx" ON "lead_external_refs" USING btree ("lead_id");--> statement-breakpoint
 CREATE INDEX "lead_inquiries_lead_id_created_at_idx" ON "lead_inquiries" USING btree ("lead_id","created_at");--> statement-breakpoint
+CREATE INDEX "lead_interests_account_lead_newest_idx" ON "lead_interests" USING btree ("account_id","lead_id",greatest(coalesce("interested_at", '-infinity'::timestamptz), coalesce("offered_at", '-infinity'::timestamptz)) desc);--> statement-breakpoint
 CREATE INDEX "leads_account_updated_id_idx" ON "leads" USING btree ("account_id","updated_at","id");--> statement-breakpoint
 CREATE INDEX "leads_name_trgm_idx" ON "leads" USING gin ("name" gin_trgm_ops);--> statement-breakpoint
 CREATE INDEX "messages_conversation_created_idx" ON "messages" USING btree ("conversation_id","created_at");--> statement-breakpoint
@@ -746,6 +763,7 @@ CREATE POLICY "tenant_isolation" ON "knowledge_notes" AS PERMISSIVE FOR ALL TO "
 CREATE POLICY "tenant_isolation" ON "lead_contacts" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "lead_external_refs" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "lead_inquiries" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "lead_interests" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "lead_merges" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "leads" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "mcp_servers" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint

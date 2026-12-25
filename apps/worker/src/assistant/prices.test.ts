@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { leadWroteAmount, moneyAmounts, unbackedPrices } from './prices.ts';
+import { createPriceSources, leadWroteAmount, moneyAmounts, unbackedPrices } from './prices.ts';
 
 function values(text: string): number[] {
   return moneyAmounts(text).map((amount) => amount.value);
@@ -165,5 +165,21 @@ describe('ids, phones and bare numbers (ITER-3C)', () => {
     ['$5512345678', [5_512_345_678]],
   ])('still reads money in %s', (text, expected) => {
     expect(values(text)).toEqual(expected);
+  });
+});
+
+describe('lead-written amount inside a reply question (ITER-14)', () => {
+  it('backs a lead bare number only when the reply asks it as a question', () => {
+    const question = createPriceSources();
+    question.addLeadText('9');
+    expect(question.unbacked('¿Son 9 millones?')).toEqual([]);
+
+    const statement = createPriceSources();
+    statement.addLeadText('9');
+    expect(statement.unbacked('Son 9 millones.')).toHaveLength(1);
+
+    const unwritten = createPriceSources();
+    unwritten.addLeadText('Me interesa el departamento');
+    expect(unwritten.unbacked('¿Son 9 millones?')).toHaveLength(1);
   });
 });

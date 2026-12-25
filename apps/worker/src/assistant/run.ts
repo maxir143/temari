@@ -27,7 +27,6 @@ import {
   executeQuery,
   findMentionedHomes,
   findNewestMessageWithMedia,
-  loadAssistantContext,
   loadAssistantTurn,
   loadReplyWatch,
   loadLeadInboundTexts,
@@ -52,7 +51,6 @@ import {
   type Tool,
 } from 'ai';
 import { z } from 'zod';
-import { durableFacts } from './memory.ts';
 import { buildHistoryMessages, loadRunConfig, recordTokenUsage, unavailableStatus } from './shared.ts';
 import { type Slot } from './scheduling.ts';
 import {
@@ -67,6 +65,7 @@ import { createPriceSources, type PriceSources } from './prices.ts';
 import { contactInInbound } from './contact.ts';
 import { leadLanguageOf, type LeadLanguage } from './language.ts';
 import { REPLY_PROMPT, type ReplyMove } from './prompts.ts';
+import { leadCard } from './lead-card.ts';
 import { HOME_TOPIC_KEYS, tagLastMessage } from './hints.ts';
 import { readVisitMessage } from './visit-reading.ts';
 import { resolveVisitTime } from './visit-time.ts';
@@ -85,6 +84,10 @@ import {
 } from './thread.ts';
 
 type VocabEntry = { key: string; label: string };
+
+const INTEREST_TOPIC_KEYS: ReadonlySet<string> = new Set([
+  'interest_in_home', 'visit', 'price', 'feature', 'availability',
+]);
 
 export type AssistantRunDeps = {
   db: Db;
@@ -248,6 +251,9 @@ type Generation = {
   optOutPending: boolean;
   refusedReason: 'lead not active' | 'lease lost' | null;
   lastOffers: ReplyOffers | null;
+  seenHomes: Array<{ id: string; name: string }>;
+  namedHomeId: string | null;
+  bookedPropertyId: string | null;
 };
 
 export async function runAssistant(
@@ -452,31 +458,12 @@ export async function runAssistant(
       knobs: config.knobs,
     });
 
-    /**
-     * Compaction runs after every turn and reads the state persisted at the end of it,
-     * so a tool that changes a fact during the turn is captured. Safe to repeat: the
-     * command skips fragments already stored.
-     */
-    async function compact(): Promise<void> {
-      const state = await loadAssistantContext(deps.db, job.accountId, job.leadId);
-      // No session means nothing to append to; the reply above creates one on first contact.
-      if (!state || state.conversations.length === 0) return;
-      const fragments = durableFacts(state, vocabulary.entries);
-      if (fragments.length === 0) return;
-      await executeCommand(deps.db, 'conversation.remember', {
-        lead_id: job.leadId,
-        fragments,
-      }, assistantCtx, deps.handlers);
-    }
-
     // Dedupe belongs under the lease: an older event may answer the newest inbound,
     // but that inbound's own event must not produce a second reply.
     async function skipIfDone(nextTurn: AssistantTurn): Promise<AssistantRunResult | null> {
       const outbound = nextTurn.context.messages.filter((message) =>
         message.direction === 'outbound' && message.status !== 'failed' && !message.logged);
       if (job.purpose === 'first_contact' && outbound.length > 0) {
-        // Retryable: a first reply that committed before compaction still gets its facts stored.
-        await compact();
         // A retry after the reply committed but before its chain was scheduled recovers
         // the stored reply as the anchor; the schedule idempotency key dedupes the
         // original attempt.
@@ -489,9 +476,6 @@ export async function runAssistant(
         };
       }
       if (job.purpose === 'reply' && nextTurn.newestInbound && nextTurn.answered) {
-        // Retryable: a reply that committed before the compaction step still gets its
-        // facts stored on the next run, without sending a second reply.
-        await compact();
         // Only an assistant answer anchors the chain; a human answer must stop it.
         return {
           status: 'skipped',
@@ -596,12 +580,14 @@ export async function runAssistant(
       // Every money amount a source in this attempt gave backs a price in the reply or email.
       // A restart builds fresh sources from its reloaded turn; dropped tool results are gone.
       const priceSources = createPriceSources();
+      const seenHomes = new Map<string, string>();
       priceSources.addTemariRead(anchoredPropertyBrief);
       priceSources.addFreeText(context.lead.context);
       priceSources.addFreeText(context.lead.qualification);
       for (const fact of context.memory) priceSources.addFreeText(fact);
       for (const message of context.messages) {
         priceSources.addFreeText(message.body);
+        if (message.direction === 'inbound') priceSources.addLeadText(message.body);
         for (const attachment of message.attachments) priceSources.addFreeText(attachment.text);
       }
 
@@ -635,7 +621,19 @@ export async function runAssistant(
             3,
           )
         : Promise.resolve(null);
-      const [hintResult, homesResult] = await Promise.all([hintPromise, homesPromise]);
+      const lastLeadBody = newestInbound === null
+        ? undefined
+        : context.messages.find((message) => message.id === newestInbound.id)?.body;
+      const namedHomePromise = hintsActive
+        && decisionModel !== undefined
+        && lastLeadBody !== undefined
+        ? findMentionedHomes(deps.db, job.accountId, [lastLeadBody], 3)
+        : Promise.resolve(null);
+      const [hintResult, homesResult, namedResult] = await Promise.all([
+        hintPromise,
+        homesPromise,
+        namedHomePromise,
+      ]);
       if (hintResult !== null) await recordTokens(hintResult.usage);
       const hintTopics = hintResult?.topics ?? [];
       const homes = homesResult !== null
@@ -646,6 +644,16 @@ export async function runAssistant(
       const hints = hintTopics.length > 0
         ? { topics: hintTopics, ...(homes === null ? {} : { homes }) }
         : undefined;
+      let namedHomeId: string | null = null;
+      if (
+        namedResult !== null
+        && hintTopics.some((topic) => INTEREST_TOPIC_KEYS.has(topic.key))
+        && !hintTopics.some((topic) => topic.key === 'deny' || topic.key === 'not_interested')
+        && namedResult.found_by === 'name'
+        && namedResult.homes.length === 1
+      ) {
+        namedHomeId = namedResult.homes[0]!.id;
+      }
       const leadLanguage = leadLanguageOf(context.messages);
       const hostSession = optOutPending ? null : await hostSessionForRun();
 
@@ -662,6 +670,7 @@ export async function runAssistant(
       let discardReason: string | null = null;
       let bookedSlot: Slot | null = null;
       let bookedPropertyName: string | null = null;
+      let bookedPropertyId: string | null = null;
       let rescheduledSlot: Slot | null = null;
       let cancelledSlot: Slot | null = null;
       let fatal: unknown = null;
@@ -769,6 +778,36 @@ export async function runAssistant(
           }
           const result = await execute(input, options);
           add(result);
+          return result;
+        },
+      } as Tool;
+    }
+
+    /** Records the homes property_search and property_get of this run returned. */
+    function trackHomes(definition: Tool): Tool {
+      const execute = (definition as {
+        execute?: (input: unknown, options: unknown) => Promise<unknown>;
+      }).execute;
+      if (typeof execute !== 'function') return definition;
+      return {
+        ...definition,
+        execute: async (input: unknown, options: unknown) => {
+          const result = await execute(input, options);
+          const value = recordOf(result);
+          if (value !== null && value.ok === true) {
+            if (Array.isArray(value.items)) {
+              for (const item of value.items) {
+                const row = recordOf(item);
+                if (row !== null && typeof row.id === 'string' && typeof row.name === 'string') {
+                  seenHomes.set(row.id, row.name);
+                }
+              }
+            }
+            const property = recordOf(value.property);
+            if (property !== null && typeof property.id === 'string' && typeof property.name === 'string') {
+              seenHomes.set(property.id, property.name);
+            }
+          }
           return result;
         },
       } as Tool;
@@ -943,6 +982,7 @@ export async function runAssistant(
             bookedPropertyName = property_id === undefined
               ? (anchoredPropertyBrief as { name?: string } | null)?.name ?? null
               : propertyName;
+            bookedPropertyId = property_id ?? context.lead.anchorPropertyId ?? null;
           }
           return result;
         }),
@@ -1189,11 +1229,16 @@ export async function runAssistant(
           : definition,
       ]),
     ) as typeof allTools;
-    const offerTrackedTools = {
+    const homeTrackedTools = {
       ...sourcedTools,
-      find_slots: trackOffers(sourcedTools.find_slots),
-      book_appointment: trackOffers(sourcedTools.book_appointment),
-      reschedule_appointment: trackOffers(sourcedTools.reschedule_appointment),
+      property_search: trackHomes(sourcedTools.property_search),
+      property_get: trackHomes(sourcedTools.property_get),
+    } as typeof sourcedTools;
+    const offerTrackedTools = {
+      ...homeTrackedTools,
+      find_slots: trackOffers(homeTrackedTools.find_slots),
+      book_appointment: trackOffers(homeTrackedTools.book_appointment),
+      reschedule_appointment: trackOffers(homeTrackedTools.reschedule_appointment),
     } as typeof sourcedTools;
     // Code guard, not only a prompt rule: a non-booking goal cannot call the booking
     // tools, so the funnel's end state is real even if the model tries.
@@ -1401,6 +1446,11 @@ export async function runAssistant(
       ...(agentName === null ? {} : { 'agent.name': agentName }),
       'account.name': me.account.name,
     });
+    const card = leadCard(context, {
+      locale: deps.locale ?? renderLocale,
+      timeZone,
+      labels: vocabulary.entries,
+    });
     const messages: ModelMessage[] = [
       {
         role: 'user',
@@ -1411,6 +1461,7 @@ export async function runAssistant(
           presentation,
           agentName,
           qualification: context.lead.qualification,
+          card,
           memory: context.memory,
           locale: deps.locale ?? renderLocale,
           timeZone: me.account.timezone,
@@ -1513,7 +1564,54 @@ export async function runAssistant(
         optOutPending,
         refusedReason,
         lastOffers,
+        seenHomes: [...seenHomes.entries()].map(([id, name]) => ({ id, name })),
+        namedHomeId,
+        bookedPropertyId,
       };
+    }
+
+    /**
+     * Writes the lead's home interests in code after a reply is stored, never as a
+     * model tool. A failure is logged without message text and never breaks the reply.
+     */
+    async function saveInterests(
+      gen: Pick<Generation, 'seenHomes' | 'namedHomeId' | 'bookedPropertyId'>,
+      replyBody: string | null,
+    ): Promise<void> {
+      const saves: Array<{ property_id: string; kind: 'offered' | 'interested' }> = [];
+      if (replyBody !== null && replyBody.trim() !== '') {
+        const offered: string[] = [];
+        for (const home of gen.seenHomes) {
+          if (offered.length >= 5) break;
+          if (contactInInbound({ name: home.name }, [replyBody])) offered.push(home.id);
+        }
+        for (const propertyId of offered) {
+          saves.push({ property_id: propertyId, kind: 'offered' });
+        }
+      }
+      const interested = new Set<string>();
+      if (gen.bookedPropertyId !== null) interested.add(gen.bookedPropertyId);
+      if (gen.namedHomeId !== null) interested.add(gen.namedHomeId);
+      for (const propertyId of interested) {
+        saves.push({ property_id: propertyId, kind: 'interested' });
+      }
+      for (const save of saves) {
+        try {
+          await executeCommand(deps.db, 'lead.interest_save', {
+            lead_id: job.leadId,
+            property_id: save.property_id,
+            kind: save.kind,
+          }, assistantCtx, deps.handlers);
+        } catch (error) {
+          console.log(JSON.stringify({
+            event: 'assistant_interest_save_failed',
+            lead_id: job.leadId,
+            property_id: save.property_id,
+            kind: save.kind,
+            reason: error instanceof Error ? error.name : 'UnknownError',
+          }));
+        }
+      }
     }
 
     function keepsConfirmationInHandoff(gen: Pick<
@@ -1599,10 +1697,7 @@ export async function runAssistant(
         return { status: 'skipped', reason: gen.refusedReason };
       }
 
-      // A successful opt-out ends the turn, but the turn's facts still compact: a later
-      // inbound to an opted-out lead must not lose what this run learned.
       if (gen.optedOut) {
-        await compact();
         return { status: 'opted_out' };
       }
 
@@ -1793,7 +1888,6 @@ export async function runAssistant(
           }),
         });
         if (outcome.kind === 'stale') {
-          await compact();
           return { status: 'skipped', reason: 'stale follow-up' };
         }
         if (outcome.kind === 'restart') {
@@ -1804,8 +1898,8 @@ export async function runAssistant(
           continue;
         }
         if (outcome.result.status === 'skipped') return outcome.result;
+        await saveInterests(gen, confirmationReply?.body ?? null);
         if (discardReason !== null) await discardPending(gen);
-        await compact();
         return outcome.result;
       }
 
@@ -1890,7 +1984,6 @@ export async function runAssistant(
           }),
         });
         if (outcome.kind === 'stale') {
-          await compact();
           return { status: 'skipped', reason: 'stale follow-up' };
         }
         if (outcome.kind === 'restart') {
@@ -1901,6 +1994,7 @@ export async function runAssistant(
           continue;
         }
         if (outcome.result.status === 'skipped') return outcome.result;
+        await saveInterests(gen, finalReply?.body ?? null);
         if (discardReason !== null) await discardPending(gen);
         // Only a reply stores the session this fragment lands in.
         if (booked && !handedOff && replied) {
@@ -1909,7 +2003,6 @@ export async function runAssistant(
             fragments: ['visita agendada'],
           }, assistantCtx, deps.handlers);
         }
-        await compact();
         return outcome.result;
       }
 
@@ -1973,7 +2066,6 @@ export async function runAssistant(
               && error.message === 'message_anchor_changed'
               && job.purpose === 'follow_up'
             ) {
-              await compact();
               return { status: 'skipped', reason: 'stale follow-up' };
             }
             if (
@@ -2025,14 +2117,12 @@ export async function runAssistant(
         }
       }
 
+      await saveInterests(gen, replied && reply !== '' ? reply : null);
+
       if (discardReason !== null) {
         await discardPending(gen);
-        await compact();
         return { status: 'replied' };
       }
-
-      // Every replied turn compacts, from the state the turn left behind.
-      await compact();
 
       return { status: 'replied', ...(messageId === undefined ? {} : { messageId }) };
     }

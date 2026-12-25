@@ -2,9 +2,12 @@ import type { Actor, FirstContact, MediaLink, MessageMeta } from '@temari/contra
 import { and, asc, desc, eq, gt, gte, inArray, lt, ne, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import {
-  accounts, activities, conversationMemories, conversations, leadContacts, leads, messages, properties,
+  accounts, activities, conversationMemories, conversations, leadContacts, leadInterests, leads,
+  messages, properties,
 } from '../db/schema.ts';
 import { withAccount, type Tx } from '../db/scope.ts';
+import { effectivePlaceLateralSql } from '../inventory/property.ts';
+import { publicPlace } from './hints.ts';
 
 export type AssistantContact = { kind: string; value: string };
 export type AssistantConversation = {
@@ -67,7 +70,24 @@ export type AssistantContext = {
   visits: Array<{
     activityId: string;
     startsAt: Date;
+    propertyId: string | null;
     propertyName: string | null;
+  }>;
+  /** Newest five property interests by the later of the two times. */
+  interests: Array<{
+    property_id: string;
+    name: string;
+    place: string | null;
+    active: boolean;
+    interested: boolean;
+    offered: boolean;
+  }>;
+  /** Newest five past or cancelled visits with their result. */
+  pastVisits: Array<{
+    startsAt: Date;
+    propertyId: string | null;
+    propertyName: string | null;
+    result: 'held' | 'no_show' | 'cancelled' | 'unknown';
   }>;
 };
 
@@ -741,10 +761,12 @@ async function readContext(
         }]
       : []);
 
+  const now = new Date();
   const visitRows = await tx
     .select({
       activityId: activities.id,
       startsAt: activities.startsAt,
+      propertyId: activities.propertyId,
       propertyName: properties.name,
     })
     .from(activities)
@@ -757,13 +779,83 @@ async function readContext(
       eq(activities.leadId, leadId),
       eq(activities.kind, 'appointment'),
       eq(activities.status, 'scheduled'),
-      gt(activities.startsAt, new Date()),
+      gt(activities.startsAt, now),
     ))
     .orderBy(asc(activities.startsAt), asc(activities.id));
   const visits: AssistantContext['visits'] = visitRows.map((visit) => ({
     activityId: visit.activityId,
     startsAt: visit.startsAt,
+    propertyId: visit.propertyId ?? null,
     propertyName: visit.propertyName ?? null,
+  }));
+
+  const pastVisitRows = await tx
+    .select({
+      status: activities.status,
+      outcome: activities.outcome,
+      startsAt: activities.startsAt,
+      propertyId: activities.propertyId,
+      propertyName: properties.name,
+    })
+    .from(activities)
+    .leftJoin(properties, and(
+      eq(properties.id, activities.propertyId),
+      eq(properties.accountId, accountId),
+    ))
+    .where(and(
+      eq(activities.accountId, accountId),
+      eq(activities.leadId, leadId),
+      eq(activities.kind, 'appointment'),
+      or(
+        inArray(activities.status, ['done', 'cancelled']),
+        and(eq(activities.status, 'scheduled'), lt(activities.startsAt, now)),
+      ),
+    ))
+    .orderBy(desc(activities.startsAt), desc(activities.id))
+    .limit(5);
+  const pastVisits: AssistantContext['pastVisits'] = pastVisitRows.map((visit) => ({
+    startsAt: visit.startsAt,
+    propertyId: visit.propertyId ?? null,
+    propertyName: visit.propertyName ?? null,
+    result: visit.status === 'cancelled'
+      ? 'cancelled'
+      : visit.status === 'done'
+        ? (visit.outcome === 'held' || visit.outcome === 'no_show' ? visit.outcome : 'unknown')
+        : 'unknown',
+  }));
+
+  const interestRows = await tx
+    .select({
+      propertyId: leadInterests.propertyId,
+      name: properties.name,
+      neighborhood: sql<string | null>`place.neighborhood`,
+      city: sql<string | null>`place.city`,
+      active: properties.active,
+      interestedAt: leadInterests.interestedAt,
+      offeredAt: leadInterests.offeredAt,
+    })
+    .from(leadInterests)
+    .innerJoin(properties, and(
+      eq(properties.id, leadInterests.propertyId),
+      eq(properties.accountId, accountId),
+    ))
+    .leftJoinLateral(sql`${effectivePlaceLateralSql()} as place`, sql`true`)
+    .where(and(
+      eq(leadInterests.accountId, accountId),
+      eq(leadInterests.leadId, leadId),
+    ))
+    .orderBy(
+      desc(sql`greatest(coalesce(${leadInterests.interestedAt}, '-infinity'::timestamptz), coalesce(${leadInterests.offeredAt}, '-infinity'::timestamptz))`),
+      desc(leadInterests.propertyId),
+    )
+    .limit(5);
+  const interests: AssistantContext['interests'] = interestRows.map((interest) => ({
+    property_id: interest.propertyId,
+    name: interest.name,
+    place: publicPlace(interest.neighborhood, interest.city),
+    active: interest.active,
+    interested: interest.interestedAt !== null,
+    offered: interest.offeredAt !== null,
   }));
 
   const [contacts, conversationsForLead] = await Promise.all([
@@ -896,5 +988,7 @@ async function readContext(
     startedBy,
     calls,
     visits,
+    interests,
+    pastVisits,
   };
 }

@@ -264,6 +264,27 @@ export async function createLead(
   return { leadId: out.lead_id, name, phone, email };
 }
 
+export type LeadInterestHandle = {
+  leadId: string;
+  propertyId: string;
+  kind: 'interested' | 'offered';
+};
+
+/** Links a property to a lead as interested or offered through the command. */
+export async function saveLeadInterest(
+  ctx: SeedContext,
+  lead: LeadHandle,
+  property: PropertyHandle,
+  kind: 'interested' | 'offered' = 'interested',
+): Promise<LeadInterestHandle> {
+  await run(ctx, 'lead.interest_save', {
+    lead_id: lead.leadId,
+    property_id: property.propertyId,
+    kind,
+  });
+  return { leadId: lead.leadId, propertyId: property.propertyId, kind };
+}
+
 export type ConversationHandle = { leadId: string; conversationId: string; messageIds: string[] };
 
 /** One inbound message from the lead; with `reply`, an answer from the agent (new leads become contacted). */
