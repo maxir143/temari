@@ -1,5 +1,5 @@
 {
-  "id": "dfb0bfa9-659b-4ede-8876-6778f39ba6cd",
+  "id": "250e9d33-613a-4737-9cd1-3b896f54a4d6",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -2790,6 +2790,339 @@
         }
       },
       "checkConstraints": {},
+      "isRLSEnabled": false
+    },
+    "public.lead_interests": {
+      "name": "lead_interests",
+      "schema": "",
+      "columns": {
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lead_id": {
+          "name": "lead_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "property_id": {
+          "name": "property_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "interested_at": {
+          "name": "interested_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "offered_at": {
+          "name": "offered_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "lead_interests_account_lead_newest_idx": {
+          "name": "lead_interests_account_lead_newest_idx",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lead_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "greatest(coalesce(\"interested_at\", '-infinity'::timestamptz), coalesce(\"offered_at\", '-infinity'::timestamptz)) desc",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "lead_interests_account_id_accounts_id_fk": {
+          "name": "lead_interests_account_id_accounts_id_fk",
+          "tableFrom": "lead_interests",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lead_interests_lead_id_leads_id_fk": {
+          "name": "lead_interests_lead_id_leads_id_fk",
+          "tableFrom": "lead_interests",
+          "tableTo": "leads",
+          "columnsFrom": [
+            "lead_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lead_interests_property_id_properties_id_fk": {
+          "name": "lead_interests_property_id_properties_id_fk",
+          "tableFrom": "lead_interests",
+          "tableTo": "properties",
+          "columnsFrom": [
+            "property_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "lead_interests_account_id_lead_id_property_id_pk": {
+          "name": "lead_interests_account_id_lead_id_property_id_pk",
+          "columns": [
+            "account_id",
+            "lead_id",
+            "property_id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "tenant_isolation": {
+          "name": "tenant_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "temari_app"
+          ],
+          "using": "account_id = nullif(current_setting('app.account_id', true), '')::uuid",
+          "withCheck": "account_id = nullif(current_setting('app.account_id', true), '')::uuid"
+        }
+      },
+      "checkConstraints": {
+        "lead_interests_time_check": {
+          "name": "lead_interests_time_check",
+          "value": "\"lead_interests\".\"interested_at\" is not null or \"lead_interests\".\"offered_at\" is not null"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.lead_log": {
+      "name": "lead_log",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "lead_id": {
+          "name": "lead_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "category": {
+          "name": "category",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "occurred_at": {
+          "name": "occurred_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "property_ids": {
+          "name": "property_ids",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'"
+        },
+        "summary": {
+          "name": "summary",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "metadata": {
+          "name": "metadata",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::jsonb"
+        },
+        "ref_source": {
+          "name": "ref_source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ref_id": {
+          "name": "ref_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_by": {
+          "name": "created_by",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "lead_log_account_lead_occurred_idx": {
+          "name": "lead_log_account_lead_occurred_idx",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "lead_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "\"occurred_at\" desc",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "\"id\" desc",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "lead_log_account_id_accounts_id_fk": {
+          "name": "lead_log_account_id_accounts_id_fk",
+          "tableFrom": "lead_log",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "lead_log_lead_id_leads_id_fk": {
+          "name": "lead_log_lead_id_leads_id_fk",
+          "tableFrom": "lead_log",
+          "tableTo": "leads",
+          "columnsFrom": [
+            "lead_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "lead_log_account_ref_key": {
+          "name": "lead_log_account_ref_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "account_id",
+            "ref_source",
+            "ref_id"
+          ]
+        }
+      },
+      "policies": {
+        "tenant_isolation": {
+          "name": "tenant_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "temari_app"
+          ],
+          "using": "account_id = nullif(current_setting('app.account_id', true), '')::uuid",
+          "withCheck": "account_id = nullif(current_setting('app.account_id', true), '')::uuid"
+        }
+      },
+      "checkConstraints": {
+        "lead_log_category_check": {
+          "name": "lead_log_category_check",
+          "value": "\"lead_log\".\"category\" in ('home_viewed', 'search', 'email_sent', 'email_clicked', 'email_opened', 'deal_won', 'deal_lost')"
+        },
+        "lead_log_summary_check": {
+          "name": "lead_log_summary_check",
+          "value": "\"lead_log\".\"summary\" is null or char_length(\"lead_log\".\"summary\") <= 300"
+        },
+        "lead_log_ref_pair_check": {
+          "name": "lead_log_ref_pair_check",
+          "value": "(\"lead_log\".\"ref_source\" is null) = (\"lead_log\".\"ref_id\" is null)"
+        }
+      },
       "isRLSEnabled": false
     },
     "public.lead_merges": {

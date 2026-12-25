@@ -40,7 +40,9 @@ import { apikeyIssue, apikeyRevoke } from './commands/apikey.ts';
 import { connectionCreate, connectionDisable } from './commands/connection.ts';
 import { inboundLoad, inboundReplay, inboundTransform } from './commands/inbound.ts';
 import { leadOptIn, leadOptOut, leadOptOutResolve } from './commands/lead-opt-out.ts';
-import { leadContactSave, leadDiscard, leadIngest, leadMerge, leadReopen, leadTrash } from './commands/lead.ts';
+import {
+  leadContactSave, leadDiscard, leadIngest, leadInterestSave, leadLog, leadMerge, leadReopen, leadTrash,
+} from './commands/lead.ts';
 import { webhookCreate, webhookDelete, webhookFanout } from './commands/webhook.ts';
 import { mcpServerList } from './queries/mcp-server.ts';
 import { metadataGet } from './queries/metadata.ts';
@@ -63,6 +65,7 @@ import { connectionList } from './queries/connection.ts';
 import { laneList } from './queries/lane-list.ts';
 import { eventList } from './queries/event-list.ts';
 import { leadGet } from './queries/lead-get.ts';
+import { leadLogList } from './queries/lead-log-list.ts';
 import { appointmentList } from './queries/activity.ts';
 import { leadList } from './queries/lead-list.ts';
 import { leadMessages } from './queries/lead-messages.ts';
@@ -135,6 +138,8 @@ export const commands = {
   [apikeyRevoke.name]: apikeyRevoke,
   [leadIngest.name]: leadIngest,
   [leadContactSave.name]: leadContactSave,
+  [leadInterestSave.name]: leadInterestSave,
+  [leadLog.name]: leadLog,
   [csvMappingSave.name]: csvMappingSave,
   [csvMappingDelete.name]: csvMappingDelete,
   [csvFileUpload.name]: csvFileUpload,
@@ -209,6 +214,7 @@ export const queries = {
   [eventList.name]: eventList,
   [leadList.name]: leadList,
   [leadGet.name]: leadGet,
+  [leadLogList.name]: leadLogList,
   [appointmentList.name]: appointmentList,
   [leadMessages.name]: leadMessages,
   [webhookList.name]: webhookList,

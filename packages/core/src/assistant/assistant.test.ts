@@ -16,8 +16,10 @@ import {
   activities,
   agentAvailability,
   conversations,
+  leadInterests,
   leads,
   messages,
+  properties,
 } from '../db/schema.ts';
 import { newId } from '../ids.ts';
 import { executeCommand } from '../pipeline.ts';
@@ -209,6 +211,46 @@ describe('loadAssistantContext', () => {
     )).toBe(9);
   });
 
+  it('summarizes the lead log per category with count and newest date only', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const other = await seedLead(db, { leadPhone: '+525500000011', leadEmail: null });
+    const base = Date.now() - 60_000;
+    const log = (lead: string, input: Record<string, unknown>) => executeCommand(db, 'lead.log', {
+      lead_id: lead,
+      occurred_at: new Date(base).toISOString(),
+      ...input,
+    }, context(accountA, userActor));
+    await log(leadId, {
+      category: 'home_viewed',
+      occurred_at: new Date(base).toISOString(),
+      summary: 'SECRET_LOG_TEXT_PRIMERO',
+    });
+    await log(leadId, {
+      category: 'home_viewed',
+      occurred_at: new Date(base + 1000).toISOString(),
+      summary: 'SECRET_LOG_TEXT_SEGUNDO',
+    });
+    await log(leadId, {
+      category: 'search',
+      occurred_at: new Date(base + 2000).toISOString(),
+      summary: 'SECRET_LOG_TEXT_BUSQUEDA',
+    });
+    await log(other.leadId, {
+      category: 'email_clicked',
+      occurred_at: new Date(base + 9000).toISOString(),
+      summary: 'SECRET_LOG_TEXT_OTRO_LEAD',
+    });
+
+    const loaded = await loadAssistantContext(db, accountA, leadId);
+    expect(loaded!.log).toEqual([
+      { category: 'search', count: 1, newestAt: new Date(base + 2000) },
+      { category: 'home_viewed', count: 2, newestAt: new Date(base + 1000) },
+    ]);
+    expect(Object.keys(loaded!.log[0]!).sort()).toEqual(['category', 'count', 'newestAt']);
+    expect(JSON.stringify(loaded)).not.toContain('SECRET_LOG_TEXT');
+  });
+
   it('reads qualification, contacts and the last 20 messages oldest first', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);
@@ -283,6 +325,115 @@ describe('loadAssistantContext', () => {
       .toEqual(Array.from({ length: 20 }, (_, index) => `m${index + 5}`));
     expect(loaded!.messages[0]!.createdAt).toEqual(new Date(base + 5000));
     expect(await loadAssistantContext(db, accountB, leadId)).toBeNull();
+  });
+
+  it('orders and limits interests by the later time and never leaks a private address', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const base = Date.UTC(2030, 0, 1, 12);
+    const propertyIds: string[] = [];
+    for (let index = 0; index < 7; index += 1) {
+      const propertyId = newId();
+      propertyIds.push(propertyId);
+      await db.insert(properties).values({
+        id: propertyId,
+        accountId: accountA,
+        kind: 'house',
+        name: `Casa ${index}`,
+        active: index !== 6,
+        state: 'Ciudad de México',
+        city: 'Ciudad de México',
+        neighborhood: `Colonia ${index}`,
+        address: `Privada ${index}, departamento ${index}`,
+        addressIsPrivate: index === 6,
+      });
+    }
+    await db.insert(leadInterests).values(propertyIds.map((propertyId, index) => ({
+      accountId: accountA,
+      leadId,
+      propertyId,
+      interestedAt: index % 2 === 0 ? new Date(base + (index + 1) * 1000) : new Date(base + 500),
+      offeredAt: index % 2 === 0 ? new Date(base + 500) : new Date(base + (index + 1) * 1000),
+    })));
+
+    const loaded = await loadAssistantContext(db, accountA, leadId);
+    expect(loaded!.interests).toHaveLength(5);
+    expect(loaded!.interests.map((interest) => interest.property_id))
+      .toEqual(propertyIds.slice(2).reverse());
+    expect(loaded!.interests[0]).toEqual({
+      property_id: propertyIds[6]!,
+      name: 'Casa 6',
+      place: 'Colonia 6, Ciudad de México',
+      active: false,
+      interested: true,
+      offered: true,
+    });
+    expect(loaded!.interests[0]!.place).not.toContain('Privada 6');
+    expect(loaded!.interests[1]).toMatchObject({
+      property_id: propertyIds[5]!,
+      active: true,
+      interested: true,
+      offered: true,
+    });
+  });
+
+  it('reads the newest five past visit results and propertyId on upcoming visits', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const propertyA = newId();
+    const propertyB = newId();
+    await db.insert(properties).values([
+      { id: propertyA, accountId: accountA, kind: 'house', name: 'Casa A', active: true },
+      { id: propertyB, accountId: accountA, kind: 'house', name: 'Casa B', active: true },
+    ]);
+    const base = Date.now();
+    const day = 86_400_000;
+    const past = (daysAgo: number) => new Date(base - daysAgo * day);
+    const visit = (
+      startsAt: Date,
+      status: 'scheduled' | 'done' | 'cancelled',
+      outcome: 'held' | 'no_show' | null,
+      propertyId: string | null,
+    ) => ({
+      id: newId(),
+      accountId: accountA,
+      leadId,
+      propertyId,
+      kind: 'appointment' as const,
+      status,
+      outcome,
+      startsAt,
+      createdBy: userActor,
+    });
+    await db.insert(activities).values([
+      visit(past(7), 'done', 'held', propertyA),
+      visit(past(6), 'done', 'no_show', propertyB),
+      visit(past(5), 'cancelled', null, propertyA),
+      visit(past(4), 'scheduled', null, propertyB),
+      visit(past(3), 'done', 'held', propertyA),
+      visit(past(2), 'done', 'no_show', propertyB),
+      visit(new Date(base + day), 'scheduled', null, propertyA),
+    ]);
+
+    const loaded = await loadAssistantContext(db, accountA, leadId);
+    expect(loaded!.pastVisits.map((item) => ({
+      startsAt: item.startsAt.toISOString(),
+      propertyId: item.propertyId,
+      propertyName: item.propertyName,
+      result: item.result,
+    }))).toEqual([
+      { startsAt: past(2).toISOString(), propertyId: propertyB, propertyName: 'Casa B', result: 'no_show' },
+      { startsAt: past(3).toISOString(), propertyId: propertyA, propertyName: 'Casa A', result: 'held' },
+      { startsAt: past(4).toISOString(), propertyId: propertyB, propertyName: 'Casa B', result: 'unknown' },
+      { startsAt: past(5).toISOString(), propertyId: propertyA, propertyName: 'Casa A', result: 'cancelled' },
+      { startsAt: past(6).toISOString(), propertyId: propertyB, propertyName: 'Casa B', result: 'no_show' },
+    ]);
+    expect(loaded!.visits).toEqual([{
+      activityId: expect.any(String),
+      startsAt: new Date(base + day),
+      propertyId: propertyA,
+      propertyName: 'Casa A',
+    }]);
   });
 
   it('never reads another account lead or its conversations', async () => {

@@ -68,6 +68,7 @@ export * from './queries/lead-get.ts';
 export * from './queries/activity.ts';
 export * from './queries/lead-list.ts';
 export * from './queries/lead-messages.ts';
+export * from './queries/lead-log-list.ts';
 export * from './queries/webhook-list.ts';
 export * from './queries/usage.ts';
 export * from './queries/reference.ts';

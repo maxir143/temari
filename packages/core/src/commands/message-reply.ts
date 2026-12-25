@@ -1,4 +1,5 @@
 import {
+  MessageMeta,
   messageReply,
   type MessageCategory,
   type MessageChannel,
@@ -76,6 +77,13 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
     ? (automation?.category ?? 'reply')
     : null;
   const activityId = automation?.activityId ?? null;
+  const meta = MessageMeta.safeParse({
+    ...(parsed.reply_to_message_id ? { reply_to_message_id: parsed.reply_to_message_id } : {}),
+    ...(automation?.offeredTimes?.length ? { offered_times: automation.offeredTimes } : {}),
+  });
+  if (!meta.success) {
+    throw new CommandError('invalid_input', 'Invalid message meta', meta.error.issues);
+  }
 
   // The anchor recheck runs under the same lead lock as the store and before the
   // send gate, so its stable reasons replace gate errors that would retry for nothing.
@@ -186,9 +194,7 @@ export const messageReplyHandler: Handler = async (tx, input, ctx) => {
     service,
     body,
     attachments: parsed.attachments ?? [],
-    meta: parsed.reply_to_message_id
-      ? { reply_to_message_id: parsed.reply_to_message_id }
-      : {},
+    meta: meta.data,
     actor: ctx.actor,
     address: storedRoute?.address ?? null,
     transportRef: storedRoute?.transport_ref ?? null,

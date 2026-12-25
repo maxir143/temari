@@ -8,6 +8,8 @@ import {
   leadContacts,
   leadExternalRefs,
   leadInquiries,
+  leadInterests,
+  leadLog,
   leadMerges,
   leads,
   messages,
@@ -138,6 +140,57 @@ async function moveContacts(
         eq(leadContacts.leadId, survivorId),
         eq(leadContacts.kind, kind),
       ));
+  }
+}
+
+/** On the same property, keep the latest of each time; all other rows move as they are. */
+async function moveInterests(
+  tx: Tx,
+  accountId: string,
+  survivorId: string,
+  mergedId: string,
+  now: Date,
+): Promise<void> {
+  const rows = await tx
+    .select()
+    .from(leadInterests)
+    .where(and(
+      eq(leadInterests.accountId, accountId),
+      inArray(leadInterests.leadId, [survivorId, mergedId]),
+    ));
+  const mergedRows = rows.filter((row) => row.leadId === mergedId);
+  if (mergedRows.length === 0) return;
+  const survivorByProperty = new Map(
+    rows.filter((row) => row.leadId === survivorId).map((row) => [row.propertyId, row]),
+  );
+
+  await tx.delete(leadInterests)
+    .where(and(eq(leadInterests.accountId, accountId), eq(leadInterests.leadId, mergedId)));
+  for (const row of mergedRows) {
+    const existing = survivorByProperty.get(row.propertyId);
+    if (!existing) {
+      await tx.insert(leadInterests).values({
+        accountId,
+        leadId: survivorId,
+        propertyId: row.propertyId,
+        interestedAt: row.interestedAt,
+        offeredAt: row.offeredAt,
+        createdAt: row.createdAt,
+        updatedAt: now,
+      });
+      continue;
+    }
+    const interestedAt = laterDate(existing.interestedAt, row.interestedAt);
+    const offeredAt = laterDate(existing.offeredAt, row.offeredAt);
+    if (interestedAt !== existing.interestedAt || offeredAt !== existing.offeredAt) {
+      await tx.update(leadInterests)
+        .set({ interestedAt, offeredAt, updatedAt: now })
+        .where(and(
+          eq(leadInterests.accountId, accountId),
+          eq(leadInterests.leadId, survivorId),
+          eq(leadInterests.propertyId, row.propertyId),
+        ));
+    }
   }
 }
 
@@ -303,6 +356,7 @@ export const leadMergeHandler: Handler = async (tx, input, ctx) => {
   }
 
   await moveContacts(tx, accountId, survivorId, mergedId);
+  await moveInterests(tx, accountId, survivorId, mergedId, now);
   await tx.update(leadInquiries)
     .set({ leadId: survivorId })
     .where(and(eq(leadInquiries.accountId, accountId), eq(leadInquiries.leadId, mergedId)));
@@ -320,6 +374,9 @@ export const leadMergeHandler: Handler = async (tx, input, ctx) => {
   await tx.update(activities)
     .set({ leadId: survivorId })
     .where(and(eq(activities.accountId, accountId), eq(activities.leadId, mergedId)));
+  await tx.update(leadLog)
+    .set({ leadId: survivorId })
+    .where(and(eq(leadLog.accountId, accountId), eq(leadLog.leadId, mergedId)));
   await tx.update(inboundRecords)
     .set({ leadId: survivorId })
     .where(and(eq(inboundRecords.accountId, accountId), eq(inboundRecords.leadId, mergedId)));

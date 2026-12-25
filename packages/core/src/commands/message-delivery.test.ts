@@ -236,6 +236,70 @@ describe('message.reply on a channel session', () => {
     });
   });
 
+  it('stores offered_times next to reply_to_message_id on an assistant reply', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const inbound = await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body: 'Hola', channel: 'chat' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+    const offeredTimes = ['2026-12-28T17:00:00-06:00', '2026-12-28T18:30:00Z'];
+
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: '¿Te viene bien?', reply_to_message_id: inbound.message_id },
+      {
+        ...context(accountA, assistantActor),
+        automation: { category: 'reply', offeredTimes },
+      },
+    ) as { message_id: string };
+
+    expect((await stored(db, reply.message_id))?.meta).toEqual({
+      reply_to_message_id: inbound.message_id,
+      offered_times: offeredTimes,
+    });
+    await delivery(db, { message_id: reply.message_id, status: 'sent' });
+    const sent = await db.select().from(outbox).where(eq(outbox.type, 'temari.message.sent.v1'));
+    expect(sent[0]?.envelope.data).not.toHaveProperty('offered_times');
+  });
+
+  it('ignores offeredTimes on a human reply', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Respuesta humana' },
+      {
+        ...context(accountA, userActor),
+        automation: { category: 'reply', offeredTimes: ['2026-12-28T17:00:00-06:00'] },
+      },
+    ) as { message_id: string };
+
+    expect((await stored(db, reply.message_id))?.meta).toEqual({});
+  });
+
+  it('does not write offered_times on an assistant reply with no offered times', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+
+    const reply = await executeCommand(
+      db,
+      'message.reply',
+      { lead_id: leadId, body: 'Respuesta del asistente' },
+      {
+        ...context(accountA, assistantActor),
+        automation: { category: 'reply', offeredTimes: [] },
+      },
+    ) as { message_id: string };
+
+    expect((await stored(db, reply.message_id))?.meta).toEqual({});
+  });
+
   it('carries the stored category on sent and failed receipts', async () => {
     const db = await freshDb();
     const { leadId } = await seedLead(db);

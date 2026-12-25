@@ -1,5 +1,5 @@
 import {
-  Scope, type AssistantKnobs, type KnowledgeTopic, type MediaLink, type MessageChannel,
+  Scope, type AssistantKnobs, type KnowledgeTopic, type LeadLogCategory, type MediaLink, type MessageChannel,
   type PlaybookName, type SecretProvider,
 } from '@temari/contracts';
 import type { CommandName } from '@temari/contracts';
@@ -262,6 +262,65 @@ export async function createLead(
     ...refOverrides(overrides),
   });
   return { leadId: out.lead_id, name, phone, email };
+}
+
+export type LeadInterestHandle = {
+  leadId: string;
+  propertyId: string;
+  kind: 'interested' | 'offered';
+};
+
+/** Links a property to a lead as interested or offered through the command. */
+export async function saveLeadInterest(
+  ctx: SeedContext,
+  lead: LeadHandle,
+  property: PropertyHandle,
+  kind: 'interested' | 'offered' = 'interested',
+): Promise<LeadInterestHandle> {
+  await run(ctx, 'lead.interest_save', {
+    lead_id: lead.leadId,
+    property_id: property.propertyId,
+    kind,
+  });
+  return { leadId: lead.leadId, propertyId: property.propertyId, kind };
+}
+
+export type LeadLogHandle = {
+  logId: string;
+  leadId: string;
+  category: LeadLogCategory;
+  occurredAt: string;
+  propertyIds: string[];
+  summary: string;
+};
+
+/** One lead log entry through the command: stored context only, no event or lead change. */
+export async function logLeadEntry(
+  ctx: SeedContext,
+  lead: LeadHandle,
+  overrides: {
+    category?: LeadLogCategory;
+    occurredAt?: string;
+    propertyIds?: string[];
+    summary?: string;
+    metadata?: Record<string, unknown>;
+    ref_source?: string;
+    ref_id?: string;
+  } = {},
+): Promise<LeadLogHandle> {
+  const category = overrides.category ?? 'home_viewed';
+  const occurredAt = overrides.occurredAt ?? ctx.faker.date.recent({ days: 7 }).toISOString();
+  const propertyIds = overrides.propertyIds ?? [];
+  const summary = overrides.summary ?? ctx.faker.lorem.sentence();
+  const out = await run(ctx, 'lead.log', {
+    lead_id: lead.leadId,
+    category,
+    occurred_at: occurredAt,
+    ...(propertyIds.length === 0 ? {} : { property_ids: propertyIds }),
+    summary,
+    ...refOverrides(overrides),
+  });
+  return { logId: out.log_id, leadId: lead.leadId, category, occurredAt, propertyIds, summary };
 }
 
 export type ConversationHandle = { leadId: string; conversationId: string; messageIds: string[] };

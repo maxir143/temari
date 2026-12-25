@@ -75,6 +75,8 @@ export const MessageMeta = z.strictObject({
   thread_id: z.string().max(200).optional(),
   // Threading key for the assistant's reply dedupe.
   reply_to_message_id: z.uuid().optional(),
+  /** Times the assistant offered in this reply, in the order offered. */
+  offered_times: z.array(z.iso.datetime({ offset: true })).min(1).max(5).optional(),
   template_vars: z.record(z.string(), z.string()).optional(),
 });
 export type MessageMeta = z.infer<typeof MessageMeta>;

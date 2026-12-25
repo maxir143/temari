@@ -2,13 +2,14 @@ import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAI } from '@ai-sdk/openai';
 import { loadModelSlot, type Db, type SecretKey } from '@temari/core';
 import { type ModelSlot, type SecretProvider } from '@temari/contracts';
-import type { LanguageModel } from 'ai';
+import type { Experimental_DecisionModel, LanguageModel } from 'ai';
 
 export type AccountModel = {
   model: LanguageModel;
   modelId: string;
   slot: ModelSlot;
   provider: SecretProvider;
+  decisionModel?: Experimental_DecisionModel;
 };
 
 type Factory = (apiKey: string, baseUrl?: string) => (modelId: string) => LanguageModel;
@@ -57,11 +58,15 @@ export function createAssistantModelResolver(config: AssistantModelConfig) {
 
     const factory = factories[resolved.provider];
     if (!factory) return null;
+    const decisionModel = resolved.provider === 'openai' && !resolved.baseUrl
+      ? createOpenAI({ apiKey: resolved.apiKey }).decisionModel('gpt-6-luna')
+      : undefined;
     return {
       model: factory(resolved.apiKey, resolved.baseUrl)(resolved.modelId),
       modelId: resolved.modelId,
       slot: resolved.slot,
       provider: resolved.provider,
+      ...(decisionModel === undefined ? {} : { decisionModel }),
     };
   };
 }

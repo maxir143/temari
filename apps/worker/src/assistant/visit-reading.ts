@@ -1,0 +1,137 @@
+import { generateText, Output, type LanguageModel } from 'ai';
+import { z } from 'zod';
+
+/** Flat reading of the last lead message: copies words, never computes a date. */
+export const VisitReading = z.object({
+  intent: z.enum([
+    'wants_visit',
+    'proposes_time',
+    'accepts_offer',
+    'declines_offer',
+    'asks_times',
+    'change_visit',
+    'cancel_visit',
+    'mentions_booked',
+    'none',
+  ]),
+  mode: z.enum(['visit', 'call', 'unknown']),
+  day_kind: z.enum([
+    'none',
+    'today',
+    'tomorrow',
+    'day_after_tomorrow',
+    'weekday',
+    'date',
+    'this_week',
+    'next_week',
+    'weekend',
+  ]),
+  weekday: z.enum([
+    'monday',
+    'tuesday',
+    'wednesday',
+    'thursday',
+    'friday',
+    'saturday',
+    'sunday',
+  ]).nullable(),
+  next_weekday_said: z.boolean(),
+  day_number: z.number().int().min(1).max(31).nullable(),
+  day_number_to: z.number().int().min(1).max(31).nullable(),
+  month: z.number().int().min(1).max(12).nullable(),
+  day_limit: z.enum(['exact', 'from', 'after']),
+  hour: z.number().int().min(0).max(23).nullable(),
+  hour_to: z.number().int().min(0).max(23).nullable(),
+  minute: z.number().int().min(0).max(59).nullable(),
+  meridiem: z.enum(['am', 'pm', 'none']),
+  day_part: z.enum(['morning', 'afternoon', 'evening', 'none']),
+  time_is_limit: z.enum(['exact', 'from', 'until']),
+  offer_index: z.number().int().min(1).nullable(),
+  several_times: z.boolean(),
+  other_timezone: z.boolean(),
+});
+
+export type VisitReading = z.infer<typeof VisitReading>;
+
+export type VisitMessage = {
+  direction: string;
+  body: string;
+};
+
+export type ReadVisitMessageResult = {
+  reading: VisitReading;
+  usage: { inputTokens?: number; outputTokens?: number };
+};
+
+const SYSTEM = [
+  'Copy only what the last lead message says into a flat reading of a visit request.',
+  'Use the chat only to know what the message refers to.',
+  'Never compute a date.',
+  'Use null or "none" when a field is absent.',
+  'The hour is as written, and a meridiem only when it is written.',
+  'A number right after a weekday, with no am/pm, colon or "at", is the day of the month, not an hour.',
+  'Use offer_index only for an ordinal or a position word; a number near "at" or given with "about", "around", "tipo", "como a las" or "sobre las" is an hour and offer_index stays null.',
+  'A single named weekday is day_kind weekday, never weekend.',
+  'intent mentions_booked means the lead confirms, reminds or reports a visit already agreed, without asking to move or cancel it.',
+  'mode call covers a phone call, a video call, an online meeting, a "talk", or being contacted at a time.',
+  'several_times means the message gives more than one possible day or hour.',
+  'hour_to and day_number_to are the end of a range ("between X and Y").',
+  'day_limit is from for an open day limit like "from Thursday on", and after for "after the 20th"; otherwise exact.',
+  'When a weekday and an "after <date>" come together, put the weekday in weekday, the date in day_number and month, and day_limit after.',
+  'other_timezone means the lead names another city, country or zone for the hour.',
+].join(' ');
+
+function buildPrompt(messages: readonly VisitMessage[], lastLead: VisitMessage): string {
+  const lines = messages.slice(-12).map((message) =>
+    `${message.direction === 'inbound' ? 'lead' : 'asistente'}: ${message.body}`);
+  return [
+    ...lines,
+    '',
+    'last lead message:',
+    lastLead.body,
+  ].join('\n');
+}
+
+/**
+ * One structured generateText call copies the visit time words from the last lead message.
+ * Any error or the 6s timeout returns null and never throws.
+ */
+export async function readVisitMessage({
+  model,
+  messages,
+  abortSignal,
+}: {
+  model: LanguageModel;
+  messages: readonly VisitMessage[];
+  abortSignal?: AbortSignal;
+}): Promise<ReadVisitMessageResult | null> {
+  const lastLead = [...messages].reverse().find((message) => message.direction === 'inbound');
+  if (!lastLead) return null;
+
+  const timeout = AbortSignal.timeout(6000);
+  const signal = abortSignal === undefined
+    ? timeout
+    : AbortSignal.any([abortSignal, timeout]);
+
+  try {
+    const result = await generateText({
+      model,
+      system: SYSTEM,
+      prompt: buildPrompt(messages, lastLead),
+      output: Output.object({ schema: VisitReading }),
+      maxRetries: 0,
+      abortSignal: signal,
+    });
+    const usage = {
+      ...(result.usage.inputTokens === undefined ? {} : { inputTokens: result.usage.inputTokens }),
+      ...(result.usage.outputTokens === undefined ? {} : { outputTokens: result.usage.outputTokens }),
+    };
+    return { reading: result.output, usage };
+  } catch (error) {
+    console.log(JSON.stringify({
+      event: 'assistant_visit_reading_failed',
+      reason: error instanceof Error ? error.name : 'UnknownError',
+    }));
+    return null;
+  }
+}

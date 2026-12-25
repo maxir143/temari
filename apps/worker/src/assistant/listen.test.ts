@@ -476,8 +476,17 @@ describe('runListening', () => {
     expect(await outbound(seeded.db)).toEqual([]);
   });
 
-  it('offers exactly the documented tools even when the goal knob is qualify_only', async () => {
+  it('offers exactly the documented tools even with log entries and goal knob qualify_only', async () => {
     const seeded = await seed({ goal: 'qualify_only' });
+    await seeded.db.insert(schema.leadLog).values({
+      id: newId(),
+      accountId: ACCOUNT,
+      leadId: seeded.leadId,
+      category: 'search',
+      occurredAt: new Date(),
+      summary: 'Buscó una casa en el portal.',
+      createdBy: { type: 'system', id: 'test' },
+    });
     let toolNames: string[] = [];
     const model = new MockLanguageModelV4({
       modelId: MODEL_ID,

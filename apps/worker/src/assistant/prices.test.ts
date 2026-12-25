@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { moneyAmounts, unbackedPrices } from './prices.ts';
+import { createPriceSources, leadWroteAmount, moneyAmounts, unbackedPrices } from './prices.ts';
 
 function values(text: string): number[] {
   return moneyAmounts(text).map((amount) => amount.value);
@@ -66,6 +66,23 @@ describe('unbacked prices (docs/domains/assistant.md)', () => {
 
   it('ignores non-money numbers in the text', () => {
     expect(unbackedPrices('180 m², 3 recámaras, 10:00 y 3.5%.', [])).toEqual([]);
+  });
+});
+
+describe('lead-written budget amounts (ITER-4)', () => {
+  it('matches a standalone number and its thousands or millions shorthand', () => {
+    expect(leadWroteAmount(['350 me parece bien'], 350)).toBe(true);
+    expect(leadWroteAmount(['350 me parece bien'], 350_000)).toBe(true);
+    expect(leadWroteAmount(['350 me parece bien'], 350_000_000)).toBe(true);
+    expect(leadWroteAmount(['350.000 €'], 350_000)).toBe(true);
+    expect(leadWroteAmount(['350.000 €'], 350)).toBe(false);
+    expect(leadWroteAmount(['2.5 millones'], 2_500_000)).toBe(true);
+  });
+
+  it('does not match a number the lead did not write or a non-standalone number', () => {
+    expect(leadWroteAmount(['¿Tienen opciones disponibles?'], 2_000_000)).toBe(false);
+    expect(leadWroteAmount(['folio 350'], 350)).toBe(false);
+    expect(leadWroteAmount(['180 m²'], 180)).toBe(false);
   });
 });
 
@@ -148,5 +165,21 @@ describe('ids, phones and bare numbers (ITER-3C)', () => {
     ['$5512345678', [5_512_345_678]],
   ])('still reads money in %s', (text, expected) => {
     expect(values(text)).toEqual(expected);
+  });
+});
+
+describe('lead-written amount inside a reply question (ITER-14)', () => {
+  it('backs a lead bare number only when the reply asks it as a question', () => {
+    const question = createPriceSources();
+    question.addLeadText('9');
+    expect(question.unbacked('¿Son 9 millones?')).toEqual([]);
+
+    const statement = createPriceSources();
+    statement.addLeadText('9');
+    expect(statement.unbacked('Son 9 millones.')).toHaveLength(1);
+
+    const unwritten = createPriceSources();
+    unwritten.addLeadText('Me interesa el departamento');
+    expect(unwritten.unbacked('¿Son 9 millones?')).toHaveLength(1);
   });
 });

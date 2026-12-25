@@ -102,6 +102,53 @@ export const leadContactSave = {
   }),
 } as const;
 
+export const leadInterestSave = {
+  name: 'lead.interest_save',
+  description: 'Call when a lead shows interest in a property or a property is offered to them. Sets the time for one kind and keeps the other; emits no event.',
+  input: z.object({
+    lead_id: z.uuid(),
+    property_id: z.uuid(),
+    kind: z.enum(['interested', 'offered']),
+  }),
+  output: z.object({
+    lead_id: z.uuid(),
+    property_id: z.uuid(),
+  }),
+} as const;
+
+export const LeadLogCategory = z.enum([
+  'home_viewed',
+  'search',
+  'email_sent',
+  'email_clicked',
+  'email_opened',
+  'deal_won',
+  'deal_lost',
+]);
+export type LeadLogCategory = z.infer<typeof LeadLogCategory>;
+
+export const leadLog = {
+  name: 'lead.log',
+  description: 'Call to record one host-reported action on a lead, such as a home view, search, email event or closed deal. Stores context only; no event, reply or lead change, and a repeated ref returns the stored entry.',
+  input: withRefPair(z.object({
+    lead_id: z.uuid(),
+    category: LeadLogCategory,
+    occurred_at: z.iso.datetime({ offset: true }),
+    property_ids: z.array(z.uuid())
+      .max(20)
+      .refine((ids) => new Set(ids).size === ids.length, { message: 'property_ids must be unique' })
+      .optional(),
+    summary: z.string().trim().min(1).max(300).optional(),
+    metadata: MetadataPatch.optional(),
+    ref_source: RefSource.optional(),
+    ref_id: RefId.optional(),
+  })).refine(
+    (value) => (value.property_ids?.length ?? 0) > 0 || value.summary !== undefined,
+    { message: 'at least one of property_ids or summary is required', path: ['summary'] },
+  ),
+  output: z.object({ log_id: z.uuid(), created: z.boolean() }),
+} as const;
+
 export const leadMerge = {
   name: 'lead.merge',
   description: 'Call when a host discovers two leads are the same person. Folds merged_lead_id into lead_id, which survives, moves every contact, message, visit and ref, and keeps the old id resolvable to it. This cannot be undone.',
