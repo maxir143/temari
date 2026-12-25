@@ -55,6 +55,11 @@ describe('seed scenarios', () => {
     const messages = await executeQuery(db, 'lead.messages', { lead_id: contacted.leadId }, ctx) as { messages: unknown[] };
     expect(messages.messages).toHaveLength(2);
 
+    const leadLog = await executeQuery(db, 'lead.log_list', { lead_id: contacted.leadId }, ctx) as {
+      items: unknown[];
+    };
+    expect(leadLog.items).toHaveLength(3);
+
     const knowledge = await executeQuery(db, 'knowledge.list', {}, ctx) as {
       notes: Array<{ topic: string }>;
     };

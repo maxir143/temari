@@ -14,6 +14,7 @@ import {
   createProperty,
   createZone,
   logCall,
+  logLeadEntry,
   logMessage,
   saveLeadInterest,
   setChatModel,
@@ -25,6 +26,7 @@ import {
   type KnowledgeNoteHandle,
   type LeadHandle,
   type LeadInterestHandle,
+  type LeadLogHandle,
   type ProjectHandle,
   type PropertyHandle,
   type ZoneHandle,
@@ -42,6 +44,7 @@ export type SeedHandle = {
   /** Leads by stage, so a test can pick one without re-querying. */
   leads: { new: LeadHandle[]; contacted: LeadHandle[]; appointment: LeadHandle[]; trash: LeadHandle[] };
   interests: LeadInterestHandle[];
+  leadLogs: LeadLogHandle[];
   conversations: ConversationHandle[];
   knowledgeNotes: KnowledgeNoteHandle[];
 };
@@ -56,7 +59,7 @@ type Scenario = {
   run: (ctx: SeedContext, account: AccountHandle) => Promise<Omit<SeedHandle, 'scenario' | 'seed' | 'account'>>;
 };
 
-const empty = { projects: [], properties: [], zones: [], conversations: [], knowledgeNotes: [], interests: [], leads: { new: [], contacted: [], appointment: [], trash: [] } };
+const empty = { projects: [], properties: [], zones: [], conversations: [], knowledgeNotes: [], interests: [], leadLogs: [], leads: { new: [], contacted: [], appointment: [], trash: [] } };
 
 /** A broker with inventory, leads in every stage and live conversations. */
 const mxBroker: Scenario = {
@@ -153,6 +156,21 @@ const mxBroker: Scenario = {
       await saveLeadInterest(ctx, leads.contacted[0]!, properties[0]!, 'interested'),
       await saveLeadInterest(ctx, leads.appointment[0]!, properties[1]!, 'offered'),
     ];
+    const leadLogs = [
+      await logLeadEntry(ctx, leads.contacted[0]!, {
+        category: 'home_viewed',
+        propertyIds: [properties[0]!.propertyId],
+        summary: 'Vio la ficha del departamento en Roma Norte en el portal.',
+      }),
+      await logLeadEntry(ctx, leads.contacted[0]!, {
+        category: 'search',
+        summary: 'Buscó departamentos de dos recámaras en Del Valle.',
+      }),
+      await logLeadEntry(ctx, leads.contacted[0]!, {
+        category: 'email_clicked',
+        summary: 'Hizo clic en la ficha del departamento que le enviamos por correo.',
+      }),
+    ];
     for (const lead of leads.trash) await trashLead(ctx, lead);
     const knowledgeNotes = [
       await createKnowledgeNote(ctx, {
@@ -182,7 +200,7 @@ const mxBroker: Scenario = {
         body: 'La compraventa se formaliza ante notario con el contrato firmado y el certificado de libertad de gravamen. El comprador tiene derecho a revisar el contrato antes de firmar, a recibir el reglamento de copropiedad y, en caso de incumplimiento, a solicitar la devolución de su apartado conforme a las cláusulas pactadas.',
       }),
     ];
-    return { projects: [project], properties, zones, leads, interests, conversations, knowledgeNotes };
+    return { projects: [project], properties, zones, leads, interests, leadLogs, conversations, knowledgeNotes };
   },
 };
 

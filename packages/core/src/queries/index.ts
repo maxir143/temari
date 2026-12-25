@@ -12,6 +12,7 @@ import { eventListHandler } from './event-list.ts';
 import { importRecordsHandler } from './import-records.ts';
 import { laneListHandler } from './lane-list.ts';
 import { leadGetHandler } from './lead-get.ts';
+import { leadLogListHandler } from './lead-log-list.ts';
 import { leadListHandler } from './lead-list.ts';
 import { leadMessagesHandler } from './lead-messages.ts';
 import { modelSlotListHandler } from './model-slot.ts';
@@ -59,6 +60,7 @@ export const defaultQueryHandlers = {
   'event.list': eventListHandler,
   'lead.list': leadListHandler,
   'lead.get': leadGetHandler,
+  'lead.log_list': leadLogListHandler,
   'appointment.list': appointmentListHandler,
   'lead.messages': leadMessagesHandler,
   'webhook.list': webhookListHandler,

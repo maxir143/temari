@@ -5,7 +5,6 @@ How Temari's concepts relate and which state changes are legal. Terms: [glossary
 Relations and cardinality only; columns live in the schema. [Deal](glossary.md) and [Owner](glossary.md) are target shapes, not tables. Lead, property, project, zone, activity, message and account carry `metadata`, `ref_source` and `ref_id`; a lead ref is not unique and `lead_external_refs` keeps every source; `lead_merges` maps each merged old id to its survivor (ids only, chains flattened).
 ```mermaid
 erDiagram
-  ACCOUNT["Account"]
   API_KEY["API key"]
   LEAD["Lead"]
   LEAD_CONTACT["Lead contact"]
@@ -47,6 +46,7 @@ erDiagram
   LEAD ||--o{ LEAD_EXTERNAL_REF : identified_by
   LEAD ||--o{ LEAD_MERGE : "old ids merge into"
   LEAD ||--o{ LEAD_INTEREST : records
+  LEAD ||--o{ LEAD_LOG : records
   PROPERTY ||--o{ LEAD_INTEREST : "linked in"
   ACCOUNT ||--o{ CONNECTION : owns
   LEAD ||--o| CONVERSATION : has

@@ -1,5 +1,5 @@
 import type {
-  Actor, AssistantKnobs, ConversationMeta, ConversationTag, CsvFileTestSummary, CsvMapping, EventEnvelope, MediaLink,
+  Actor, AssistantKnobs, ConversationMeta, ConversationTag, CsvFileTestSummary, CsvMapping, EventEnvelope, LeadLogCategory, MediaLink,
   MessageCategory, MessageMeta, SecretMetadata, ZoneMember, qualificationFields,
 } from '@temari/contracts';
 import type { z } from 'zod';
@@ -517,6 +517,40 @@ export const leadInterests = pgTable('lead_interests', {
     t.accountId,
     t.leadId,
     sql`greatest(coalesce(${t.interestedAt}, '-infinity'::timestamptz), coalesce(${t.offeredAt}, '-infinity'::timestamptz)) desc`,
+  ),
+]);
+
+/**
+ * One host-reported lead action (home view, search, email signal, closed deal).
+ * Stored context only: visits, calls and messages keep their own tables.
+ */
+export const leadLog = pgTable('lead_log', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id').notNull().references(() => accounts.id),
+  leadId: uuid('lead_id').notNull().references(() => leads.id),
+  category: text('category').$type<LeadLogCategory>().notNull(),
+  occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull(),
+  propertyIds: uuid('property_ids').array().notNull().default([]),
+  summary: text('summary'),
+  metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+  refSource: text('ref_source'),
+  refId: text('ref_id'),
+  createdBy: jsonb('created_by').$type<Actor>().notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  tenantIsolation(),
+  check(
+    'lead_log_category_check',
+    sql`${t.category} in ('home_viewed', 'search', 'email_sent', 'email_clicked', 'email_opened', 'deal_won', 'deal_lost')`,
+  ),
+  check('lead_log_summary_check', sql`${t.summary} is null or char_length(${t.summary}) <= 300`),
+  check('lead_log_ref_pair_check', sql`(${t.refSource} is null) = (${t.refId} is null)`),
+  unique('lead_log_account_ref_key').on(t.accountId, t.refSource, t.refId),
+  index('lead_log_account_lead_occurred_idx').on(
+    t.accountId,
+    t.leadId,
+    sql`${t.occurredAt} desc`,
+    sql`${t.id} desc`,
   ),
 ]);
 

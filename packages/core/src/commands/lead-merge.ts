@@ -9,6 +9,7 @@ import {
   leadExternalRefs,
   leadInquiries,
   leadInterests,
+  leadLog,
   leadMerges,
   leads,
   messages,
@@ -373,6 +374,9 @@ export const leadMergeHandler: Handler = async (tx, input, ctx) => {
   await tx.update(activities)
     .set({ leadId: survivorId })
     .where(and(eq(activities.accountId, accountId), eq(activities.leadId, mergedId)));
+  await tx.update(leadLog)
+    .set({ leadId: survivorId })
+    .where(and(eq(leadLog.accountId, accountId), eq(leadLog.leadId, mergedId)));
   await tx.update(inboundRecords)
     .set({ leadId: survivorId })
     .where(and(eq(inboundRecords.accountId, accountId), eq(inboundRecords.leadId, mergedId)));

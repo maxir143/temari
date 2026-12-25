@@ -47,6 +47,7 @@ describe('query routes', () => {
       const bodies: Record<string, unknown> = {
         'lead.get': { lead_id: leadId },
         'lead.messages': { lead_id: leadId },
+        'lead.log_list': { lead_id: leadId },
         'secret.get': { secret_id: leadId },
         'property.get': { property_id: leadId },
         'property.brief': { property_id: leadId },
