@@ -33,6 +33,12 @@ export const findSlotsInput = z.object({
 
 type FindSlotsInput = z.infer<typeof findSlotsInput>;
 
+/** Code-only hour bounds; never part of the model's find_slots schema. */
+type FindSlotsOptions = FindSlotsInput & {
+  from_hour?: number;
+  until_hour?: number;
+};
+
 type OfferPayload = {
   slots?: Array<{ label: string; starts_at: string }>;
   ranges?: Array<{ label: string; day: string }>;
@@ -97,6 +103,15 @@ export function createVisitHelpers(input: {
     return localInstant(`${day}T00:00`, timeZone);
   }
 
+  function localHourOf(instant: Date): number {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone,
+      hour: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(instant);
+    return Number(parts.find((part) => part.type === 'hour')?.value);
+  }
+
   /**
    * One/three offers need distinct start times, so widen the search until every
    * offer exists or the search runs out of rows.
@@ -105,18 +120,26 @@ export function createVisitHelpers(input: {
     search: { from: Date; days: number; until?: Date; durationMinutes: number },
     day: string | undefined,
     wanted: number,
+    inHours: (slot: OpenSlot) => boolean,
   ): Promise<OpenSlot[]> {
     for (let limit = 10; ; limit = Math.min(limit * 5, 500)) {
       const slots = await findOpenSlots(db, accountId, { ...search, limit });
-      const times = new Set(slots
-        .filter((slot) => day === undefined || localDay(slot.startsAt.getTime(), timeZone) === day)
-        .map((slot) => slot.startsAt.getTime()));
-      if (times.size >= wanted || slots.length < limit || limit === 500) return slots;
+      const matching = slots.filter((slot) =>
+        (day === undefined || localDay(slot.startsAt.getTime(), timeZone) === day)
+        && inHours(slot));
+      const times = new Set(matching.map((slot) => slot.startsAt.getTime()));
+      if (times.size >= wanted || slots.length < limit || limit === 500) return matching;
     }
   }
 
   /** `find_slots` tool output in the configured offers mode. */
-  async function findSlots({ days, day }: FindSlotsInput): Promise<OfferPayload> {
+  async function findSlots({ days, day, from_hour, until_hour }: FindSlotsOptions): Promise<OfferPayload> {
+    const inHours = (slot: OpenSlot): boolean => {
+      if (from_hour === undefined && until_hour === undefined) return true;
+      const hour = localHourOf(slot.startsAt);
+      return (from_hour === undefined || hour >= from_hour)
+        && (until_hour === undefined || hour < until_hour);
+    };
     // A day-scoped search must reach that day: core applies the row limit
     // before the day filter, so earlier days would otherwise starve it. The
     // window ends at the next local midnight, so a 25-hour DST day keeps its
@@ -135,10 +158,10 @@ export function createVisitHelpers(input: {
     }
     const scopedDay = windowed ? undefined : day;
     const slots = rangeOffers()
-      ? await findOpenSlots(db, accountId, {
+      ? (await findOpenSlots(db, accountId, {
           from, days: days ?? 7, durationMinutes: 60, limit: 500,
           ...(until ? { until } : {}),
-        })
+        })).filter(inHours)
       : await offerSlots(
           {
             from, days: windowed ? days : day ? 2 : days ?? 7, durationMinutes: 60,
@@ -146,6 +169,7 @@ export function createVisitHelpers(input: {
           },
           scopedDay,
           knobs.offers === 'one' ? 1 : 3,
+          inHours,
         );
     return offersPayload(slots, scopedDay);
   }

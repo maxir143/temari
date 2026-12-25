@@ -66,8 +66,17 @@ import { unbackedClaims } from './claims.ts';
 import { createPriceSources, type PriceSources } from './prices.ts';
 import { contactInInbound } from './contact.ts';
 import { leadLanguageOf, type LeadLanguage } from './language.ts';
-import { REPLY_PROMPT } from './prompts.ts';
+import { REPLY_PROMPT, type ReplyMove } from './prompts.ts';
 import { HOME_TOPIC_KEYS, tagLastMessage } from './hints.ts';
+import { readVisitMessage } from './visit-reading.ts';
+import { resolveVisitTime } from './visit-time.ts';
+import {
+  knownDayOf,
+  nextVisitMove,
+  offeredTimesFromReply,
+  type ReplyOffers,
+  type VisitMoveHome,
+} from './visit-move.ts';
 import {
   listMessages,
   listMessagesInput,
@@ -124,6 +133,56 @@ type CommandResult =
  * only the last segment so the model can pass the key it saw before validation. */
 function lastKeySegment(value: unknown): unknown {
   return typeof value === 'string' ? value.slice(value.lastIndexOf('.') + 1) : value;
+}
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown> : null;
+}
+
+/** The slots or ranges of a find_slots payload or not_available options. */
+function extractOfferPayload(value: unknown): ReplyOffers | null {
+  const record = recordOf(value);
+  if (record === null) return null;
+  const slots = Array.isArray(record.slots) ? record.slots : undefined;
+  const ranges = Array.isArray(record.ranges) ? record.ranges : undefined;
+  if (slots === undefined && ranges === undefined) return null;
+  return {
+    ...(slots === undefined ? {} : { slots: slots as NonNullable<ReplyOffers['slots']> }),
+    ...(ranges === undefined ? {} : { ranges: ranges as NonNullable<ReplyOffers['ranges']> }),
+  };
+}
+
+function isEmptyOfferResult(result: unknown): boolean {
+  const record = recordOf(result);
+  if (record === null || record.ok !== true) return false;
+  const slots = Array.isArray(record.slots) ? record.slots : [];
+  const ranges = Array.isArray(record.ranges) ? record.ranges : [];
+  return slots.length === 0 && ranges.length === 0;
+}
+
+/** One assistant tool-call message plus its tool result, after the stored history. */
+function codeMoveMessages(
+  toolCallId: string,
+  toolName: string,
+  input: Record<string, unknown>,
+  result: unknown,
+): ModelMessage[] {
+  return [
+    {
+      role: 'assistant',
+      content: [{ type: 'tool-call', toolCallId, toolName, input }],
+    },
+    {
+      role: 'tool',
+      content: [{
+        type: 'tool-result',
+        toolCallId,
+        toolName,
+        output: { type: 'json', value: result as never },
+      }],
+    },
+  ];
 }
 
 const qualifyToolFields = z.object({
@@ -188,6 +247,7 @@ type Generation = {
   cancelledSlot: Slot | null;
   optOutPending: boolean;
   refusedReason: 'lead not active' | 'lease lost' | null;
+  lastOffers: ReplyOffers | null;
 };
 
 export async function runAssistant(
@@ -606,6 +666,7 @@ export async function runAssistant(
       let cancelledSlot: Slot | null = null;
       let fatal: unknown = null;
       let refusedReason: 'lead not active' | 'lease lost' | null = null;
+      let lastOffers: ReplyOffers | null = null;
 
       /**
        * A run that has not acted must do nothing more once the lead is not active or
@@ -675,6 +736,21 @@ export async function runAssistant(
       };
     }
 
+    /** The last find_slots result or not_available options this attempt returned. */
+    function recordOffers(result: unknown): void {
+      const value = recordOf(result);
+      if (value === null) return;
+      const payload = extractOfferPayload(value);
+      if (payload !== null) {
+        lastOffers = payload;
+        return;
+      }
+      if (value.ok === false && value.error === 'not_available') {
+        const options = extractOfferPayload(value.options);
+        if (options !== null) lastOffers = options;
+      }
+    }
+
     /** Records a read or host tool result as a price source for the rest of the attempt. */
     function trackSource(
       definition: Tool,
@@ -693,6 +769,22 @@ export async function runAssistant(
           }
           const result = await execute(input, options);
           add(result);
+          return result;
+        },
+      } as Tool;
+    }
+
+    /** Keeps the last offered times for both model calls and code moves. */
+    function trackOffers(definition: Tool): Tool {
+      const execute = (definition as {
+        execute?: (input: unknown, options: unknown) => Promise<unknown>;
+      }).execute;
+      if (typeof execute !== 'function') return definition;
+      return {
+        ...definition,
+        execute: async (input: unknown, options: unknown) => {
+          const result = await execute(input, options);
+          recordOffers(result);
           return result;
         },
       } as Tool;
@@ -1097,6 +1189,12 @@ export async function runAssistant(
           : definition,
       ]),
     ) as typeof allTools;
+    const offerTrackedTools = {
+      ...sourcedTools,
+      find_slots: trackOffers(sourcedTools.find_slots),
+      book_appointment: trackOffers(sourcedTools.book_appointment),
+      reschedule_appointment: trackOffers(sourcedTools.reschedule_appointment),
+    } as typeof sourcedTools;
     // Code guard, not only a prompt rule: a non-booking goal cannot call the booking
     // tools, so the funnel's end state is real even if the model tries.
     const {
@@ -1105,8 +1203,8 @@ export async function runAssistant(
       reschedule_appointment: _reschedule,
       cancel_appointment: _cancel,
       ...nonBookingTools
-    } = sourcedTools;
-    const goalTools = config.knobs.goal === 'book_visit' ? sourcedTools : nonBookingTools;
+    } = offerTrackedTools;
+    const goalTools = config.knobs.goal === 'book_visit' ? offerTrackedTools : nonBookingTools;
     // A listing-scoped conversation cannot offer inventory it cannot search.
     const { property_search: _search, ...listingScopeTools } = goalTools;
     const scopedTools = config.knobs.offer_scope === 'listing' ? listingScopeTools : goalTools;
@@ -1128,8 +1226,168 @@ export async function runAssistant(
           ]),
         ) as Record<string, Tool>;
     const tools = optOutPending
-      ? { opt_out: sourcedTools.opt_out, handoff: sourcedTools.handoff }
+      ? { opt_out: offerTrackedTools.opt_out, handoff: offerTrackedTools.handoff }
       : { ...trackedHostTools, ...scopedTools };
+
+    function executeOf(definition: Tool): (input: unknown, options: unknown) => Promise<unknown> {
+      const execute = (definition as {
+        execute?: (input: unknown, options: unknown) => Promise<unknown>;
+      }).execute;
+      if (typeof execute !== 'function') throw new Error('tool has no execute');
+      return execute;
+    }
+
+    let movePrompt: ReplyMove | undefined;
+    let moveRan = false;
+    let codeMessages: ModelMessage[] = [];
+    const newestOutbound = [...visibleMessages]
+      .reverse()
+      .find((message) => message.direction === 'outbound');
+    const moveTopics = hintTopics.some((topic) =>
+      topic.key === 'visit' || topic.key === 'proposed_time')
+      || (hintTopics.some((topic) => topic.key === 'confirm')
+        && (newestOutbound?.meta.offered_times?.length ?? 0) > 0);
+    const moveEligible = job.purpose === 'reply'
+      && decisionModel !== undefined
+      && !optOutPending
+      && config.knobs.goal === 'book_visit'
+      && context.visits.length === 0
+      && moveTopics;
+    if (moveEligible) {
+      const readingResult = await readVisitMessage({
+        model: deps.model,
+        messages: visibleMessages,
+        ...(signal === undefined ? {} : { abortSignal: signal }),
+      });
+      if (readingResult !== null) {
+        await recordTokens(readingResult.usage);
+        const home: VisitMoveHome | null = context.lead.anchorPropertyId !== null
+          ? { id: context.lead.anchorPropertyId, anchored: true }
+          : homesResult !== null
+              && homesResult.found_by === 'name'
+              && homesResult.homes.length === 1
+            ? { id: homesResult.homes[0]!.id, anchored: false }
+            : null;
+        const offered = (newestOutbound?.meta.offered_times ?? [])
+          .map((starts_at) => ({ starts_at }));
+        const resolved = resolveVisitTime(readingResult.reading, {
+          now: now(),
+          timeZone,
+          offered,
+        });
+        const move = nextVisitMove({ reading: readingResult.reading, resolved, home });
+        if (
+          resolved.kind === 'exact'
+          && home === null
+          && readingResult.reading.intent !== 'change_visit'
+          && readingResult.reading.intent !== 'cancel_visit'
+        ) {
+          const snapped = await visits.snapVisit(resolved.requested_at, 60);
+          if (!snapped.ok && !(await refuseIfTakenOver())) {
+            console.log(JSON.stringify({
+              event: 'assistant_visit_move',
+              move: 'offer',
+              resolved: resolved.kind,
+            }));
+            moveRan = true;
+            lastOffers = snapped.options;
+            const toolCallId = 'code-book';
+            const input: Record<string, unknown> = { requested_at: resolved.requested_at };
+            const result = { ok: false, error: 'not_available', options: snapped.options };
+            codeMessages = codeMoveMessages(toolCallId, 'book_appointment', input, result);
+            movePrompt = { kind: 'options' };
+          }
+        } else if (move !== null) {
+          console.log(JSON.stringify({
+            event: 'assistant_visit_move',
+            move: move.move,
+            resolved: resolved.kind,
+          }));
+          moveRan = true;
+          if (move.move === 'ask') {
+            const ask = move.ask;
+            if (ask === 'which_day' || ask === 'which_time' || ask === 'which_hour') {
+              const input: Record<string, unknown> = {};
+              if (ask === 'which_hour') {
+                const day = knownDayOf({
+                  reading: readingResult.reading,
+                  offered,
+                  now: now(),
+                  timeZone,
+                });
+                if (day !== undefined) input.day = day;
+              }
+              const toolCallId = 'code-find_slots';
+              const result = await executeOf(offerTrackedTools.find_slots)(
+                input,
+                { toolCallId, messages: [] },
+              );
+              codeMessages = codeMoveMessages(toolCallId, 'find_slots', input, result);
+              const hasTimes = recordOf(result)?.ok === true && !isEmptyOfferResult(result);
+              movePrompt = hasTimes
+                ? { kind: 'ask', ask, freeTimes: true }
+                : { kind: 'ask', ask };
+            } else {
+              movePrompt = { kind: 'ask', ask };
+            }
+          } else if (move.move === 'book') {
+            const toolCallId = 'code-book';
+            const input: Record<string, unknown> = {
+              requested_at: move.requested_at,
+              ...(move.property_id === undefined ? {} : { property_id: move.property_id }),
+            };
+            const result = await executeOf(offerTrackedTools.book_appointment)(
+              input,
+              { toolCallId, messages: [] },
+            );
+            codeMessages = codeMoveMessages(toolCallId, 'book_appointment', input, result);
+            const resultRecord = recordOf(result);
+            if (booked) {
+              movePrompt = { kind: 'booked' };
+            } else if (
+              resultRecord?.error === 'not_available'
+              && recordOf(resultRecord.options) !== null
+            ) {
+              movePrompt = { kind: 'options' };
+            } else {
+              movePrompt = { kind: 'failed' };
+            }
+          } else {
+            const toolCallId = 'code-find_slots';
+            const baseInput: Record<string, unknown> = {
+              ...(move.day === undefined ? {} : { day: move.day }),
+              ...(move.days === undefined ? {} : { days: move.days }),
+            };
+            const hourInput: Record<string, unknown> = {
+              ...baseInput,
+              ...(move.from_hour === undefined ? {} : { from_hour: move.from_hour }),
+              ...(move.until_hour === undefined ? {} : { until_hour: move.until_hour }),
+            };
+            const hasHours = move.from_hour !== undefined || move.until_hour !== undefined;
+            const findSlots = executeOf(offerTrackedTools.find_slots);
+            let callInput = hourInput;
+            let result = await findSlots(hourInput, { toolCallId, messages: [] });
+            let hourRangeFull = false;
+            if (hasHours && isEmptyOfferResult(result)) {
+              callInput = baseInput;
+              result = await findSlots(baseInput, { toolCallId, messages: [] });
+              hourRangeFull = true;
+            }
+            codeMessages = codeMoveMessages(toolCallId, 'find_slots', callInput, result);
+            const resultRecord = recordOf(result);
+            movePrompt = resultRecord?.ok === false
+              ? { kind: 'failed' }
+              : { kind: 'options', ...(hourRangeFull ? { hourRangeFull: true } : {}) };
+          }
+        }
+      }
+    }
+    const turnTools = moveRan
+      ? Object.fromEntries(
+          Object.entries(tools)
+            .filter(([name]) => name !== 'find_slots' && name !== 'book_appointment'),
+        ) as Record<string, Tool>
+      : tools;
 
     // The cutover is a view for the model only: dedupe and the reply budget above read
     // the full stored thread, never contextFrom.
@@ -1170,6 +1428,7 @@ export async function runAssistant(
         }),
       },
       ...history,
+      ...codeMessages,
     ];
 
     let modelReply = '';
@@ -1203,9 +1462,10 @@ export async function runAssistant(
           greeted: context.greeted,
           startedBy: context.startedBy,
           ...(hints === undefined ? {} : { hints }),
+          ...(movePrompt === undefined ? {} : { move: movePrompt }),
         }),
         messages,
-        tools,
+        tools: turnTools,
         abortSignal: AbortSignal.timeout(60_000),
         // The outbox owns retries; an SDK retry loop would outlive the lease.
         maxRetries: 0,
@@ -1252,6 +1512,7 @@ export async function runAssistant(
         cancelledSlot,
         optOutPending,
         refusedReason,
+        lastOffers,
       };
     }
 
@@ -1381,6 +1642,7 @@ export async function runAssistant(
         rescheduledSlot,
         cancelledSlot,
         optOutPending,
+        lastOffers,
       } = gen;
       const burstDeadline = newestInbound === null
         ? 0
@@ -1552,6 +1814,9 @@ export async function runAssistant(
         .filter(function (line) { return line !== ''; })
         .join('\n\n');
       const reply = actionReply;
+      const offeredTimes = booked || lastOffers === null
+        ? []
+        : offeredTimesFromReply({ reply, offers: lastOffers, timeZone });
       const hasSharedLinks = sharedLinks.length > 0;
       const replied = (reply !== '' || hasSharedLinks) && !optOutPending;
       const repliedWithoutFixedLine = (actionReply !== '' || hasSharedLinks) && !optOutPending;
@@ -1692,6 +1957,7 @@ export async function runAssistant(
               automation: {
                 category: job.purpose,
                 ...(job.activityId === undefined ? {} : { activityId: job.activityId }),
+                ...(offeredTimes.length > 0 ? { offeredTimes } : {}),
               },
             }, deps.handlers) as { message_id?: string; withheld?: true };
             if (stored.withheld) {

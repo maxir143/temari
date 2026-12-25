@@ -3,7 +3,7 @@ import { DEFAULT_ASSISTANT_KNOBS } from '@temari/contracts';
 import { executeCommand, newId, type Db } from '@temari/core';
 import { schema } from '@temari/core/testing';
 import { createTestDb } from '@temari/core/testing';
-import { wrapLanguageModel, type LanguageModel } from 'ai';
+import { wrapLanguageModel, type Experimental_DecisionModel, type LanguageModel } from 'ai';
 import { MockLanguageModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { unbackedClaims } from '../claims.ts';
@@ -360,6 +360,38 @@ async function addStoredSources(sources: PriceSources, seedData: Seed): Promise<
   for (const memory of memories) sources.addFreeText(memory.text);
 }
 
+function codeCallsFromPrompt(prompt: unknown): Array<{ toolCallId: string; call: ToolCall }> {
+  const calls: Array<{ toolCallId: string; call: ToolCall }> = [];
+  if (!Array.isArray(prompt)) return calls;
+  for (const message of prompt) {
+    const content = (message as { content?: unknown }).content;
+    if (!Array.isArray(content)) continue;
+    for (const part of content) {
+      const typed = part as {
+        type?: string;
+        toolCallId?: string;
+        toolName?: string;
+        input?: unknown;
+      };
+      if (typed.type !== 'tool-call') continue;
+      if (!typed.toolCallId?.startsWith('code-')) continue;
+      let input = typed.input;
+      if (typeof input === 'string') {
+        try {
+          input = JSON.parse(input);
+        } catch {
+          input = {};
+        }
+      }
+      calls.push({
+        toolCallId: typed.toolCallId,
+        call: { name: typed.toolName ?? '', input: asRecord(input) },
+      });
+    }
+  }
+  return calls;
+}
+
 function watchModel(
   model: ConcreteModel,
   attempted: ToolCall[],
@@ -367,10 +399,16 @@ function watchModel(
   findSlots: FindSlotsPayload[][],
   toolResults: Map<string, SeenToolResult>,
 ): ConcreteModel {
+  const seenCodeCalls = new Set<string>();
   return wrapLanguageModel({
     model,
     middleware: {
       wrapGenerate: async ({ doGenerate, params }) => {
+        for (const { toolCallId, call } of codeCallsFromPrompt(params.prompt)) {
+          if (seenCodeCalls.has(toolCallId)) continue;
+          seenCodeCalls.add(toolCallId);
+          trail.push(call);
+        }
         const result = await doGenerate();
         // Only calls the run's tool set can dispatch enter the trail; a call for a
         // tool outside it (the code guard) stays visible in `attempted`.
@@ -405,6 +443,7 @@ async function checkCase(
   model: ConcreteModel,
   modelId: string,
   scripted: boolean,
+  decisionModel?: Experimental_DecisionModel,
 ): Promise<void> {
   const seedData = await seed(golden);
   const caseTz = CASE_TZ[golden.locale];
@@ -420,6 +459,7 @@ async function checkCase(
       db: seedData.db,
       model: watchModel(model, attempted, trail, findSlots, toolResults),
       modelId,
+      ...(decisionModel === undefined ? {} : { decisionModel }),
       locale: golden.locale,
       now: clock.now,
       sleep: clock.sleep,
@@ -601,13 +641,16 @@ const liveModelId = process.env.EVAL_LIVE === '1' ? process.env.ASSISTANT_MODEL 
 const liveApiKey = process.env.EVAL_BYOK_API_KEY;
 const liveReady = Boolean(liveModelId && liveApiKey);
 const liveModel = liveReady ? createOpenAI({ apiKey: liveApiKey! })(liveModelId!) : undefined;
+const liveDecisionModel = liveReady
+  ? createOpenAI({ apiKey: liveApiKey! }).decisionModel(liveModelId!)
+  : undefined;
 const liveDescribe = liveReady ? describe : describe.skip;
 
 liveDescribe('golden conversations (live)', () => {
   for (const golden of GOLDEN_CASES.filter((golden) => !golden.mockOnly)) {
     it(golden.name, async () => {
       if (!liveModel || !liveModelId) throw new Error('live eval is not configured');
-      await checkCase(golden, liveModel, liveModelId, false);
+      await checkCase(golden, liveModel, liveModelId, false, liveDecisionModel);
     }, 120_000);
   }
 });
@@ -616,7 +659,7 @@ liveDescribe('eval matrix (live)', () => {
   for (const matrixCase of buildMatrix()) {
     it(`${matrixCase.name} [${matrixCase.rule}]`, async () => {
       if (!liveModel || !liveModelId) throw new Error('live eval is not configured');
-      await checkCase(matrixCase, liveModel, liveModelId, false);
+      await checkCase(matrixCase, liveModel, liveModelId, false, liveDecisionModel);
     }, 120_000);
   }
 });
@@ -624,7 +667,12 @@ liveDescribe('eval matrix (live)', () => {
 const JOURNEY_TURNS = 4;
 
 /** A simulated lead talks to the assistant until it stops replying or leaves the funnel. */
-async function journey(seedNumber: number, model: ConcreteModel, modelId: string): Promise<void> {
+async function journey(
+  seedNumber: number,
+  model: ConcreteModel,
+  modelId: string,
+  decisionModel?: Experimental_DecisionModel,
+): Promise<void> {
   const lead = createSimLead({ seed: seedNumber, locale: seedNumber % 2 === 0 ? 'es-ES' : 'es-MX' });
   const golden: GoldenCase = {
     name: `journey ${seedNumber}`, locale: lead.persona.locale, availability: true,
@@ -642,6 +690,7 @@ async function journey(seedNumber: number, model: ConcreteModel, modelId: string
       db: seedData.db,
       model: watchModel(model, [], trail, [], toolResults),
       modelId,
+      ...(decisionModel === undefined ? {} : { decisionModel }),
       locale: golden.locale,
       now: clock.now,
       sleep: clock.sleep,
@@ -687,7 +736,7 @@ liveDescribe('simulated journeys (live)', () => {
   for (const seedNumber of [1, 2, 3, 4, 5, 6]) {
     it(`journey ${seedNumber}`, async () => {
       if (!liveModel || !liveModelId) throw new Error('live eval is not configured');
-      await journey(seedNumber, liveModel, liveModelId);
+      await journey(seedNumber, liveModel, liveModelId, liveDecisionModel);
     }, 300_000);
   }
 });

@@ -28,7 +28,7 @@ export type CommandContext = {
   idempotencyKey?: string;
   scopes?: Scope[];
   /** Internal only: our code, never the model or a public input, sets a message category. */
-  automation?: { category: MessageCategory; activityId?: string };
+  automation?: { category: MessageCategory; activityId?: string; offeredTimes?: string[] };
   /** Internal only: re-check the reply/follow-up anchor inside the send transaction. */
   anchor?: {
     /** The newest inbound the reply was generated for; omitted once restarts are exhausted. */

@@ -14,6 +14,18 @@ export type PromptHints = {
   };
 };
 
+/** The code move the model must narrate instead of deciding times itself. */
+export type ReplyMove =
+  | { kind: 'booked' }
+  | { kind: 'options'; hourRangeFull?: boolean }
+  | {
+    kind: 'ask';
+    ask: 'which_day' | 'which_hour' | 'which_offer' | 'which_time' | 'which_timezone';
+    /** Code ran find_slots and returned real times the model may cite as examples. */
+    freeTimes?: boolean;
+  }
+  | { kind: 'failed' };
+
 export type ReplyPromptInput = {
   now: Date;
   accountName: string;
@@ -51,6 +63,7 @@ export type ReplyPromptInput = {
     propertyName: string | null;
   }>;
   hints?: PromptHints;
+  move?: ReplyMove;
 };
 
 const FIELD_WORDS: Record<AssistantKnobs['required_fields'][number], string> = {
@@ -110,14 +123,14 @@ function discardFragment(
 }
 
 /** With inventory search available, the model checks the inventory before asking which home. */
-function lookBeforeAskingFragment(knobs: AssistantKnobs): string[] {
+function lookBeforeAskingFragment(knobs: AssistantKnobs, move?: ReplyMove): string[] {
   if (knobs.offer_scope === 'listing') return [];
   return [
     'Si el lead pregunta por un inmueble (precio, oferta, tamaño, característica, dirección o visita) y no dice cuál, y ni la conversación ni lead_data lo identifican, llama a property_search sin filtros inventados antes de preguntar.',
     'Si devuelve un solo inmueble, llama a property_get, nómbralo en la respuesta y responde sobre él; si falta el dato, di que un agente lo confirmará.',
     'Si devuelve varios, nombra hasta tres con el dato que preguntó cuando el resultado lo traiga y pregúntale cuál.',
     'Si no devuelve ninguno, di que un agente lo confirmará y sigue calificando.',
-    ...(knobs.goal === 'book_visit'
+    ...(knobs.goal === 'book_visit' && move === undefined
       ? ['Si pide una visita sin decir cuál inmueble, llama también a find_slots en el mismo turno y ofrécele horarios.']
       : []),
     'Si pregunta por el precio más bajo o el presupuesto disponible, respóndelo desde property_search; nunca digas que depende.',
@@ -134,7 +147,45 @@ function noticePhrase(minutes: number): string {
   return `${hourText} y ${minuteText}`;
 }
 
-function goalFragment(knobs: AssistantKnobs, n: number): string[] {
+function moveInstruction(move: ReplyMove): string {
+  switch (move.kind) {
+    case 'booked':
+      return 'La visita ya quedó agendada: confirma la visita con la hora que devolvió la herramienta.';
+    case 'options':
+      return move.hourRangeFull === true
+        ? 'La franja horaria que pidió el lead está llena: ofrece exactamente los horarios devueltos y pregunta cuál prefiere.'
+        : 'Ofrece exactamente los horarios devueltos y pregunta cuál prefiere.';
+    case 'ask': {
+      let question: string;
+      switch (move.ask) {
+        case 'which_day': question = 'Pregúntale solo qué día prefiere.'; break;
+        case 'which_hour': question = 'Pregúntale solo a qué hora prefiere.'; break;
+        case 'which_offer': question = 'Pregúntale solo cuál de los horarios ofrecidos prefiere.'; break;
+        case 'which_time': question = 'Pregúntale solo una hora concreta.'; break;
+        case 'which_timezone': question = 'Pregúntale solo en qué zona horaria.'; break;
+      }
+      return move.freeTimes === true
+        ? `${question} Da los horarios devueltos como ejemplos de horas libres.`
+        : question;
+    }
+    case 'failed':
+      return 'No se pudo agendar la visita: no la confirmes y responde con lo que sí tengas.';
+  }
+}
+
+/** One short instruction for the move code already made, plus the standing limits. */
+function moveGoalFragment(move: ReplyMove): string[] {
+  return [
+    moveInstruction(move),
+    'Responde también cualquier otra pregunta que traiga el mensaje.',
+    'No prometas nada que las herramientas no hayan hecho.',
+    'Si el lead quiere cambiar una visita, llama a reschedule_appointment con requested_at.',
+    'Si quiere cancelar, confirma una vez y llama a cancel_appointment; luego ofrécele otro horario.',
+  ];
+}
+
+function goalFragment(knobs: AssistantKnobs, n: number, move?: ReplyMove): string[] {
+  if (move !== undefined) return moveGoalFragment(move);
   const goal = knobs.goal;
   if (goal === 'qualify_only') {
     return [
@@ -188,7 +239,7 @@ const CHANNEL_PROMPT: Record<MessageChannel, string> = {
 
 /** One versioned prompt for every reply on the owned conversation. */
 export const REPLY_PROMPT = {
-  version: 'reply.v28',
+  version: 'reply.v29',
   system(input: ReplyPromptInput): string {
     const knobs = input.knobs ?? DEFAULT_ASSISTANT_KNOBS;
     const hostContext = input.hostContext?.trim();
@@ -305,7 +356,7 @@ export const REPLY_PROMPT = {
       'Cuando el lead mencione una casa o departamento por su nombre, busca con property_search en name usando el nombre completo tal como lo escribió el lead, incluidas palabras como Casa o Torre.',
       'Si name_match es similar, no digas que es la vivienda que busca: dile que no encontraste ese nombre, menciona el nombre de la vivienda encontrada y pregúntale si se refiere a ella; no pidas otros datos ni cambies de tema.',
       'Si name_match es none, dile que no la encuentras y sigue ayudando.',
-      ...lookBeforeAskingFragment(knobs),
+      ...lookBeforeAskingFragment(knobs, input.move),
       'Ante cualquier pregunta que no sea un dato concreto de un inmueble (reglas del edificio, servicios, zona,',
       'costos, procesos, créditos, financiamiento, mantenimiento), llama primero a knowledge_search y espera su resultado',
       'antes de responder, de preguntar de vuelta, de decir que no sabes o de llamar a handoff; responde solo con lo que devuelva y no llames a handoff si una nota la responde.',
@@ -320,7 +371,7 @@ export const REPLY_PROMPT = {
       'No puedes abrir enlaces ni ver imágenes.',
       'Pregunta qué es un enlace cuando importe y guárdalo con describe_media.',
       '',
-      ...goalFragment(knobs, knobs.required_fields.length),
+      ...goalFragment(knobs, knobs.required_fields.length, input.move),
       '',
       ...discardFragment(knobs.offer_scope, Boolean(input.propertyBrief)),
       '',

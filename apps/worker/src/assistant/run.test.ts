@@ -9,6 +9,7 @@ import { Experimental_DecisionMockModelV4, MockLanguageModelV4 } from 'ai/test';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { HINT_TOPICS } from './hints.ts';
+import type { VisitReading } from './visit-reading.ts';
 import { REPLY_PROMPT } from './prompts.ts';
 import { runAssistant as runAssistantActual, type AssistantRunDeps, type AssistantRunJob } from './run.ts';
 
@@ -3515,7 +3516,64 @@ describe('runAssistant', () => {
       expect(REPLY_PROMPT.system({ ...input, purpose: 'reply' })).toBe(replyV27(now));
       expect(REPLY_PROMPT.system({ ...input, purpose: 'first_contact' })).toBe(replyV27(now));
       expect(REPLY_PROMPT.system(input)).not.toMatch(/Reglamento|art\. 50|\bUE\b/i);
-      expect(REPLY_PROMPT.version).toBe('reply.v28');
+      expect(REPLY_PROMPT.version).toBe('reply.v29');
+    });
+
+    it('reply.v29 replaces booking goal lines with one move instruction only when a move ran', () => {
+      const fixed = new Date('2026-06-15T23:30:00Z');
+      const input = {
+        now: fixed,
+        accountName: 'Ponce Angulo Hermanos',
+        leadName: 'Ana',
+        presentation: 'asistente virtual de Ponce Angulo Hermanos',
+        agentName: null,
+        qualification: {},
+        locale: 'es-MX' as const,
+        timeZone: 'America/Mexico_City',
+      };
+      const withoutMove = REPLY_PROMPT.system(input);
+      expect(withoutMove).toContain('llama a find_slots.');
+      expect(withoutMove).toContain('llama a book_appointment con requested_at;');
+      expect(withoutMove).not.toContain('Responde también cualquier otra pregunta que traiga el mensaje.');
+
+      const booked = REPLY_PROMPT.system({ ...input, move: { kind: 'booked' } });
+      expect(booked).toContain('La visita ya quedó agendada: confirma la visita con la hora que devolvió la herramienta.');
+      expect(booked).toContain('Responde también cualquier otra pregunta que traiga el mensaje.');
+      expect(booked).toContain('No prometas nada que las herramientas no hayan hecho.');
+      expect(booked).not.toContain('llama a find_slots');
+      expect(booked).not.toContain('book_appointment');
+      expect(booked).not.toContain('llama también a find_slots en el mismo turno');
+      expect(booked).toContain('Si el lead quiere cambiar una visita, llama a reschedule_appointment con requested_at.');
+
+      const options = REPLY_PROMPT.system({ ...input, move: { kind: 'options' } });
+      expect(options).toContain('Ofrece exactamente los horarios devueltos y pregunta cuál prefiere.');
+      expect(options).not.toContain('La franja horaria que pidió el lead está llena');
+      const full = REPLY_PROMPT.system({
+        ...input,
+        move: { kind: 'options', hourRangeFull: true },
+      });
+      expect(full).toContain('La franja horaria que pidió el lead está llena');
+
+      const asks = [
+        ['which_day', 'Pregúntale solo qué día prefiere.'],
+        ['which_hour', 'Pregúntale solo a qué hora prefiere.'],
+        ['which_offer', 'Pregúntale solo cuál de los horarios ofrecidos prefiere.'],
+        ['which_time', 'Pregúntale solo una hora concreta.'],
+        ['which_timezone', 'Pregúntale solo en qué zona horaria.'],
+      ] as const;
+      for (const [ask, expected] of asks) {
+        const text = REPLY_PROMPT.system({ ...input, move: { kind: 'ask', ask } });
+        expect(text).toContain(expected);
+        expect(text).toContain('No prometas nada que las herramientas no hayan hecho.');
+        expect(text).not.toContain('Da los horarios devueltos como ejemplos de horas libres.');
+      }
+      const withExamples = REPLY_PROMPT.system({
+        ...input,
+        move: { kind: 'ask', ask: 'which_day', freeTimes: true },
+      });
+      expect(withExamples).toContain(
+        'Pregúntale solo qué día prefiere. Da los horarios devueltos como ejemplos de horas libres.',
+      );
     });
 
     it('reply.v27 appends the follow-up block only for the follow_up purpose', () => {
@@ -7980,6 +8038,621 @@ describe('decision hints', () => {
     const leadData = leadDataOf(assistant.prompt());
     expect(leadData).toContain('"encontradas_por":"ninguna"');
     expect(leadData).not.toContain('"encontradas_por":"nombre"');
+  });
+
+  describe('code visit move', () => {
+    function visitReading(overrides: Partial<VisitReading> = {}): VisitReading {
+      return {
+        intent: 'wants_visit',
+        mode: 'visit',
+        day_kind: 'none',
+        weekday: null,
+        next_weekday_said: false,
+        day_number: null,
+        day_number_to: null,
+        month: null,
+        day_limit: 'exact',
+        hour: null,
+        hour_to: null,
+        minute: null,
+        meridiem: 'none',
+        day_part: 'none',
+        time_is_limit: 'exact',
+        offer_index: null,
+        several_times: false,
+        other_timezone: false,
+        ...overrides,
+      };
+    }
+
+    type ModelStep = ReturnType<typeof textStep> | ReturnType<typeof toolStep>;
+
+    function moveAssistant(options: {
+      reading: VisitReading | null;
+      beforeReading?: () => Promise<void> | void;
+      reply?: (prompt: unknown) => ModelStep;
+    }) {
+      const calls: Array<{ prompt: unknown; toolNames: string[] }> = [];
+      let readingCalls = 0;
+      const model = new MockLanguageModelV4({
+        modelId: MODEL_ID,
+        doGenerate: async (request) => {
+          if (JSON.stringify(request.prompt).includes('Copy only what the last lead message says')) {
+            readingCalls += 1;
+            await options.beforeReading?.();
+            if (options.reading === null) throw new Error('no reading');
+            return {
+              content: [{ type: 'text' as const, text: JSON.stringify(options.reading) }],
+              finishReason: { unified: 'stop' as const, raw: 'stop' },
+              usage: {
+                inputTokens: { total: 21, noCache: 21, cacheRead: 0, cacheWrite: 0 },
+                outputTokens: { total: 7, text: 7, reasoning: 0 },
+              },
+              warnings: [],
+            };
+          }
+          calls.push({
+            prompt: request.prompt,
+            toolNames: (request.tools ?? []).map((entry) =>
+              (entry as { name?: string }).name ?? ''),
+          });
+          return options.reply?.(request.prompt) ?? textStep('Listo, te espero.');
+        },
+      });
+      return {
+        model,
+        readingCalls: () => readingCalls,
+        calls: () => calls,
+        lastCall: () => calls[calls.length - 1]!,
+      };
+    }
+
+    function findSlotsOffersFromPrompt(prompt: unknown): Array<{ label: string; starts_at: string }> {
+      if (!Array.isArray(prompt)) return [];
+      for (const message of prompt) {
+        const content = (message as { content?: unknown }).content;
+        if (!Array.isArray(content)) continue;
+        for (const part of content) {
+          const typed = part as {
+            type?: string;
+            toolName?: string;
+            output?: { value?: { slots?: Array<{ label: string; starts_at: string }> } };
+          };
+          if (typed.type !== 'tool-result' || typed.toolName !== 'find_slots') continue;
+          const slots = typed.output?.value?.slots;
+          if (Array.isArray(slots) && slots.length > 0) return slots;
+        }
+      }
+      return [];
+    }
+
+    function moveLogs(log: { mock: { calls: unknown[][] } }): string[] {
+      return log.mock.calls
+        .map((args) => String(args[0]))
+        .filter((line) => line.includes('assistant_visit_move'));
+    }
+
+    it('books an exact time with a known home once and removes booking tools', async () => {
+      const seeded = await seed({ agent: true });
+      const homeId = await seedHome(seeded);
+      await seeded.db.update(schema.leads)
+        .set({ anchorPropertyId: homeId })
+        .where(eq(schema.leads.id, seeded.leadId));
+      await inboundEmail(seeded, 'Quiero visitar mañana a las 10');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'proposes_time', day_kind: 'tomorrow', hour: 10 }),
+      });
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        const result = await runAssistant({
+          db: seeded.db,
+          model: assistant.model,
+          modelId: MODEL_ID,
+          decisionModel: decision.model,
+        }, jobFor(seeded));
+
+        expect(result).toEqual({ status: 'handed_off' });
+        expect(assistant.readingCalls()).toBe(1);
+        const activities = await seeded.db.select().from(schema.activities);
+        expect(activities).toHaveLength(1);
+        expect(activities[0]).toMatchObject({
+          kind: 'appointment', status: 'scheduled', propertyId: homeId,
+        });
+        expect(localRequested(activities[0]!.startsAt.toISOString()).endsWith('T10:00')).toBe(true);
+        const call = assistant.lastCall();
+        expect(call.toolNames).not.toContain('find_slots');
+        expect(call.toolNames).not.toContain('book_appointment');
+        expect(systemOf(call.prompt)).toContain('La visita ya quedó agendada: confirma la visita con la hora que devolvió la herramienta.');
+        expect(JSON.stringify(call.prompt)).toContain('code-book');
+        expect(moveLogs(log)).toContain(JSON.stringify({
+          event: 'assistant_visit_move', move: 'book', resolved: 'exact',
+        }));
+        expect(JSON.stringify(log.mock.calls)).not.toContain('Quiero visitar mañana');
+      } finally {
+        log.mockRestore();
+      }
+    });
+
+    it('a free exact time without a known home makes no move', async () => {
+      const seeded = await seed({ agent: true });
+      await inboundEmail(seeded, 'Quiero visitar mañana a las 10');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'proposes_time', day_kind: 'tomorrow', hour: 10 }),
+      });
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        const result = await runAssistant({
+          db: seeded.db,
+          model: assistant.model,
+          modelId: MODEL_ID,
+          decisionModel: decision.model,
+        }, jobFor(seeded));
+
+        expect(result).toMatchObject({ status: 'replied' });
+        expect(assistant.readingCalls()).toBe(1);
+        expect(await seeded.db.select().from(schema.activities)).toEqual([]);
+        const call = assistant.lastCall();
+        expect(call.toolNames).toContain('find_slots');
+        expect(call.toolNames).toContain('book_appointment');
+        expect(systemOf(call.prompt)).toContain('llama a find_slots.');
+        expect(systemOf(call.prompt)).not.toContain('La visita ya quedó agendada');
+        expect(JSON.stringify(call.prompt)).not.toContain('code-');
+        expect(moveLogs(log)).toEqual([]);
+      } finally {
+        log.mockRestore();
+      }
+    });
+
+    it('a taken exact time without a known home offers options and books nothing', async () => {
+      const seeded = await seed({ agent: true });
+      // 19:00-22:00 UTC = 13:00-16:00 local: mañana a las 10 no cabe, pero hay opciones.
+      await seeded.db.update(schema.agentAvailability).set({
+        startMinute: 1140, endMinute: 1320,
+      });
+      await inboundEmail(seeded, 'Quiero visitar mañana a las 10');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      let optionSlots: Array<{ label: string; starts_at: string }> = [];
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'proposes_time', day_kind: 'tomorrow', hour: 10 }),
+        reply: (prompt) => {
+          const output = toolResultFromPrompt(prompt, 'book_appointment');
+          expect(output).toMatchObject({ ok: false, error: 'not_available' });
+          optionSlots = (output?.options as { slots?: Array<{ label: string; starts_at: string }> })
+            ?.slots ?? [];
+          expect(optionSlots.length).toBeGreaterThan(0);
+          return textStep(`Ese horario no está libre; te puedo ofrecer ${optionSlots[0]!.label}.`);
+        },
+      });
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        const result = await runAssistant({
+          db: seeded.db,
+          model: assistant.model,
+          modelId: MODEL_ID,
+          decisionModel: decision.model,
+        }, jobFor(seeded));
+
+        expect(result).toMatchObject({ status: 'replied' });
+        expect(await seeded.db.select().from(schema.activities)).toEqual([]);
+        const call = assistant.lastCall();
+        expect(call.toolNames).not.toContain('find_slots');
+        expect(call.toolNames).not.toContain('book_appointment');
+        expect(systemOf(call.prompt)).toContain(
+          'Ofrece exactamente los horarios devueltos y pregunta cuál prefiere.',
+        );
+        expect(JSON.stringify(call.prompt)).toContain('code-book');
+        expect(JSON.stringify(call.prompt)).not.toContain('code-find_slots');
+        const outbound = (await seeded.db.select().from(schema.messages))
+          .filter((message) => message.direction === 'outbound');
+        expect(outbound[0]?.meta.offered_times).toEqual([optionSlots[0]!.starts_at]);
+        expect(moveLogs(log)).toContain(JSON.stringify({
+          event: 'assistant_visit_move', move: 'offer', resolved: 'exact',
+        }));
+        expect(JSON.stringify(log.mock.calls)).not.toContain('Quiero visitar mañana');
+      } finally {
+        log.mockRestore();
+      }
+    });
+
+    it('a which_day question carries real slots and stores them when the reply names them', async () => {
+      const seeded = await seed({ agent: true });
+      await inboundEmail(seeded, 'Quiero visitar a las 10');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      let offered: Array<{ label: string; starts_at: string }> = [];
+      const assistant = moveAssistant({
+        reading: visitReading({
+          intent: 'proposes_time', day_kind: 'none', hour: 10, meridiem: 'am',
+        }),
+        reply: (prompt) => {
+          offered = findSlotsOffersFromPrompt(prompt);
+          expect(offered.length).toBeGreaterThan(1);
+          return textStep(
+            `Te puedo ofrecer ${offered.slice(0, 2).map((slot) => slot.label).join(' o ')}. ¿Qué día prefieres?`,
+          );
+        },
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect(await seeded.db.select().from(schema.activities)).toEqual([]);
+      const call = assistant.lastCall();
+      expect(call.toolNames).not.toContain('find_slots');
+      expect(call.toolNames).not.toContain('book_appointment');
+      expect(systemOf(call.prompt)).toContain(
+        'Pregúntale solo qué día prefiere. Da los horarios devueltos como ejemplos de horas libres.',
+      );
+      expect(JSON.stringify(call.prompt)).toContain('code-find_slots');
+      const outbound = (await seeded.db.select().from(schema.messages))
+        .filter((message) => message.direction === 'outbound');
+      expect(outbound[0]?.meta.offered_times).toEqual(
+        offered.slice(0, 2).map((slot) => slot.starts_at),
+      );
+    });
+
+    it('which_offer runs no search', async () => {
+      const seeded = await seed({ agent: true });
+      const offeredAt = '2030-01-07T16:00:00.000Z';
+      const otherAt = '2030-01-07T18:00:00.000Z';
+      await addHistory(seeded, [
+        {
+          direction: 'outbound', channel: 'email',
+          body: 'Te ofrezco el 7 de enero a las 10:00 o a las 12:00.',
+          status: 'sent', sentBy: { type: 'assistant', id: 'assistant' },
+          createdAt: new Date(Date.now() - 120_000),
+          meta: { offered_times: [offeredAt, otherAt] },
+        },
+        {
+          direction: 'inbound', channel: 'email', body: '¿Cuál de las dos me ofreces?',
+          status: 'received', sentBy: { type: 'system', id: 'lead' },
+          createdAt: new Date(Date.now() - 60_000),
+        },
+      ]);
+      const decision = decisionModel(topicDistribution({ confirm: 0.85, other: 0.15 }));
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'accepts_offer' }),
+        reply: () => textStep('¿Cuál de los dos horarios prefieres?'),
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect(await seeded.db.select().from(schema.activities)).toEqual([]);
+      expect(assistant.readingCalls()).toBe(1);
+      const call = assistant.lastCall();
+      expect(call.toolNames).not.toContain('find_slots');
+      expect(call.toolNames).not.toContain('book_appointment');
+      expect(systemOf(call.prompt)).toContain(
+        'Pregúntale solo cuál de los horarios ofrecidos prefiere.',
+      );
+      expect(systemOf(call.prompt)).not.toContain('Da los horarios devueltos');
+      expect(JSON.stringify(call.prompt)).not.toContain('code-');
+    });
+
+    it('offers on a bare visit wish and never books', async () => {
+      const seeded = await seed({ agent: true });
+      await inboundEmail(seeded, 'Quiero ver la casa');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'wants_visit' }),
+        reply: () => textStep('Te comparto los horarios disponibles.'),
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect(await seeded.db.select().from(schema.activities)).toEqual([]);
+      const call = assistant.lastCall();
+      expect(call.toolNames).not.toContain('find_slots');
+      expect(call.toolNames).not.toContain('book_appointment');
+      expect(systemOf(call.prompt)).toContain('Ofrece exactamente los horarios devueltos y pregunta cuál prefiere.');
+      expect(JSON.stringify(call.prompt)).toContain('code-find_slots');
+      const outbound = await seeded.db.select().from(schema.messages);
+      const stored = outbound.filter((message) => message.direction === 'outbound')
+        .find((message) => message.body.includes('Te comparto los horarios'));
+      expect(stored?.meta).not.toHaveProperty('offered_times');
+    });
+
+    it('accepting one of the stored times books that time', async () => {
+      const seeded = await seed({ agent: true });
+      const homeId = await seedHome(seeded);
+      await seeded.db.update(schema.leads)
+        .set({ anchorPropertyId: homeId })
+        .where(eq(schema.leads.id, seeded.leadId));
+      const offeredAt = '2030-01-07T16:00:00.000Z';
+      const otherAt = '2030-01-07T18:00:00.000Z';
+      await addHistory(seeded, [
+        {
+          direction: 'outbound', channel: 'email',
+          body: 'Te ofrezco el 7 de enero a las 10:00 o a las 12:00.',
+          status: 'sent', sentBy: { type: 'assistant', id: 'assistant' },
+          createdAt: new Date(Date.now() - 120_000),
+          meta: { offered_times: [offeredAt, otherAt] },
+        },
+        {
+          direction: 'inbound', channel: 'email', body: 'Sí, la primera.',
+          status: 'received', sentBy: { type: 'system', id: 'lead' },
+          createdAt: new Date(Date.now() - 60_000),
+        },
+      ]);
+      const decision = decisionModel(topicDistribution({ confirm: 0.85, other: 0.15 }));
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'accepts_offer', offer_index: 1 }),
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toEqual({ status: 'handed_off' });
+      const activities = await seeded.db.select().from(schema.activities);
+      expect(activities).toHaveLength(1);
+      expect(activities[0]).toMatchObject({
+        kind: 'appointment', status: 'scheduled', propertyId: homeId,
+        startsAt: new Date(offeredAt),
+      });
+      expect(assistant.lastCall().toolNames).not.toContain('book_appointment');
+    });
+
+    it('unclear asks and books nothing', async () => {
+      const seeded = await seed({ agent: true });
+      await inboundEmail(seeded, 'Quiero ir a las 10 hora de Madrid');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      const assistant = moveAssistant({
+        reading: visitReading({
+          intent: 'proposes_time', day_kind: 'none', hour: 10, other_timezone: true,
+        }),
+        reply: () => textStep('¿En qué zona horaria te encuentras?'),
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect(await seeded.db.select().from(schema.activities)).toEqual([]);
+      const call = assistant.lastCall();
+      expect(call.toolNames).not.toContain('find_slots');
+      expect(call.toolNames).not.toContain('book_appointment');
+      expect(systemOf(call.prompt)).toContain('Pregúntale solo en qué zona horaria.');
+      expect(JSON.stringify(call.prompt)).not.toContain('code-');
+      expect(assistant.readingCalls()).toBe(1);
+    });
+
+    it('an existing upcoming visit leaves tools and prompt as today', async () => {
+      const seeded = await seed({ agent: true });
+      await seedVisit(seeded, { startsAt: new Date(Date.now() + 86_400_000) });
+      await inboundEmail(seeded, 'Quiero visitar mañana a las 10');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'proposes_time', day_kind: 'tomorrow', hour: 10 }),
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect(assistant.readingCalls()).toBe(0);
+      const call = assistant.lastCall();
+      expect(call.toolNames).toContain('find_slots');
+      expect(call.toolNames).toContain('book_appointment');
+      expect(systemOf(call.prompt)).toContain('llama a find_slots.');
+      expect(systemOf(call.prompt)).not.toContain('La visita ya quedó agendada');
+    });
+
+    it('a null reading leaves tools and prompt as today', async () => {
+      const seeded = await seed({ agent: true });
+      await inboundEmail(seeded, 'Quiero visitar mañana a las 10');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      const assistant = moveAssistant({ reading: null });
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        const result = await runAssistant({
+          db: seeded.db,
+          model: assistant.model,
+          modelId: MODEL_ID,
+          decisionModel: decision.model,
+        }, jobFor(seeded));
+
+        expect(result).toMatchObject({ status: 'replied' });
+        expect(assistant.readingCalls()).toBe(1);
+        const call = assistant.lastCall();
+        expect(call.toolNames).toContain('find_slots');
+        expect(call.toolNames).toContain('book_appointment');
+        expect(systemOf(call.prompt)).toContain('llama a find_slots.');
+        expect(systemOf(call.prompt)).not.toContain('La visita ya quedó agendada');
+        expect(await seeded.db.select().from(schema.activities)).toEqual([]);
+      } finally {
+        log.mockRestore();
+      }
+    });
+
+    it('no decision model leaves tools and prompt as today', async () => {
+      const seeded = await seed({ agent: true });
+      await inboundEmail(seeded, 'Quiero visitar mañana a las 10');
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'proposes_time', day_kind: 'tomorrow', hour: 10 }),
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect(assistant.readingCalls()).toBe(0);
+      const call = assistant.lastCall();
+      expect(call.toolNames).toContain('find_slots');
+      expect(call.toolNames).toContain('book_appointment');
+      expect(systemOf(call.prompt)).toContain('llama a find_slots.');
+      expect(await seeded.db.select().from(schema.activities)).toEqual([]);
+    });
+
+    it('a take-over between reading and booking books nothing', async () => {
+      const seeded = await seed({ agent: true });
+      const homeId = await seedHome(seeded);
+      await seeded.db.update(schema.leads)
+        .set({ anchorPropertyId: homeId })
+        .where(eq(schema.leads.id, seeded.leadId));
+      await inboundEmail(seeded, 'Quiero visitar mañana a las 10');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'proposes_time', day_kind: 'tomorrow', hour: 10 }),
+        beforeReading: async () => {
+          await seeded.db.update(schema.leads)
+            .set({ assistantState: 'paused' })
+            .where(eq(schema.leads.id, seeded.leadId));
+        },
+      });
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        const result = await runAssistant({
+          db: seeded.db,
+          model: assistant.model,
+          modelId: MODEL_ID,
+          decisionModel: decision.model,
+        }, jobFor(seeded));
+
+        expect(result).toEqual({ status: 'skipped', reason: 'lead not active' });
+        expect(assistant.readingCalls()).toBe(1);
+        expect(await seeded.db.select().from(schema.activities)).toEqual([]);
+      } finally {
+        log.mockRestore();
+      }
+    });
+
+    it('stores offered times on the reply', async () => {
+      const seeded = await seed({ agent: true });
+      await inboundEmail(seeded, 'Quiero ver la casa');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      let offered: Array<{ label: string; starts_at: string }> = [];
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'wants_visit' }),
+        reply: (prompt) => {
+          offered = findSlotsOffersFromPrompt(prompt);
+          expect(offered.length).toBeGreaterThan(0);
+          return textStep(`Te puedo ofrecer ${offered.slice(0, 2).map((slot) => slot.label).join(' o ')}. ¿Cuál prefieres?`);
+        },
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      const outbound = (await seeded.db.select().from(schema.messages))
+        .filter((message) => message.direction === 'outbound');
+      expect(outbound).toHaveLength(1);
+      expect(outbound[0]?.meta.offered_times).toEqual(
+        offered.slice(0, 2).map((slot) => slot.starts_at),
+      );
+    });
+
+    it('offers slots at the exact hour across a range of days', async () => {
+      const seeded = await seed({ agent: true });
+      await inboundEmail(seeded, 'La próxima semana a las diez me queda bien');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      let offered: Array<{ label: string; starts_at: string }> = [];
+      const assistant = moveAssistant({
+        reading: visitReading({
+          intent: 'proposes_time',
+          day_kind: 'next_week',
+          hour: 10,
+          meridiem: 'am',
+        }),
+        reply: (prompt) => {
+          offered = findSlotsOffersFromPrompt(prompt);
+          return textStep('Te comparto los horarios disponibles.');
+        },
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect(offered.length).toBeGreaterThan(0);
+      for (const slot of offered) {
+        expect(localRequested(slot.starts_at).endsWith('T10:00')).toBe(true);
+      }
+      expect(systemOf(assistant.lastCall().prompt))
+        .not.toContain('La franja horaria que pidió el lead está llena');
+    });
+
+    it('passes the run abort signal to the visit reader', async () => {
+      const seeded = await seed({ agent: true });
+      await inboundEmail(seeded, 'Quiero ver la casa');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      const abort = new AbortController();
+      let readingSignal: AbortSignal | undefined;
+      const value = visitReading({ intent: 'wants_visit' });
+      const model = new MockLanguageModelV4({
+        modelId: MODEL_ID,
+        doGenerate: async (request) => {
+          if (JSON.stringify(request.prompt).includes('Copy only what the last lead message says')) {
+            readingSignal = request.abortSignal as AbortSignal | undefined;
+            return {
+              content: [{ type: 'text' as const, text: JSON.stringify(value) }],
+              finishReason: { unified: 'stop' as const, raw: 'stop' },
+              usage: {
+                inputTokens: { total: 21, noCache: 21, cacheRead: 0, cacheWrite: 0 },
+                outputTokens: { total: 7, text: 7, reasoning: 0 },
+              },
+              warnings: [],
+            };
+          }
+          return textStep('Te comparto los horarios disponibles.');
+        },
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+        signal: abort.signal,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect(readingSignal).toBeDefined();
+      expect(readingSignal?.aborted).toBe(false);
+      abort.abort();
+      expect(readingSignal?.aborted).toBe(true);
+    });
   });
 });
 

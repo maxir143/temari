@@ -5,6 +5,7 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 ## Rules
 
 - **Every assistant action is a core command with actor `assistant`** — the API, panel, MCP clients and the model share one write path and one authorization check.
+- **When the hint topics point at a visit, code resolves the visit reading and may book, offer or ask before the model writes the reply; `offered_times` travel on the stored reply (see [visits-by-code](visits-by-code.md))** — visit moves and their offer memory live in one documented place.
 - **Claim, release and `token_usage.record` use actor `system`** — internal plumbing has no lead-write scope and must not impersonate the model.
 - **One [Assistant run](../glossary.md) holds one fenced per-lead lease** — two inbound messages within seconds must not produce two replies, and a busy claim retries through the outbox instead of waiting.
 - **The lease is not a database row lock** — a row lock held through a model call would block the run's own commands, which each update the lead in their own transaction.
