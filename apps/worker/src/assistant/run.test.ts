@@ -50,6 +50,7 @@ function runAssistant(deps: AssistantRunDeps, job: AssistantRunJob) {
 }
 const LEAD_EMAIL = 'ana@example.com';
 const HANDOFF_LINE = 'Un agente te escribirá por aquí.';
+const DISCARD_LINE = 'Gracias por avisarme. Si más adelante buscas algo, aquí estamos.';
 const MODEL_ID = 'mock-model';
 
 type Seed = {
@@ -442,6 +443,126 @@ describe('runAssistant', () => {
         to: 'discarded',
         reason: 'el inmueble no es para el lead',
       });
+    await assertLeaseReleased(seedData);
+  });
+
+  it('sends the fixed closing line before discarding when the model wrote no text', async () => {
+    const [inboundId] = await addHistory(seedData, [{
+      direction: 'inbound',
+      body: 'No me interesa este departamento, gracias.',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    const model = modelWith(toolStep([toolCall('discard', {
+      reason: 'el inmueble no es para el lead',
+    })]));
+
+    const result = await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData));
+
+    expect(result).toEqual({ status: 'replied' });
+    expect(await leadState(seedData)).toMatchObject({
+      stage: 'discarded', assistantState: 'active',
+    });
+    const outbound = (await seedData.db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound');
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]).toMatchObject({
+      body: DISCARD_LINE,
+      category: 'reply',
+      status: 'queued',
+      meta: { reply_to_message_id: inboundId },
+    });
+    await assertLeaseReleased(seedData);
+  });
+
+  it('sends the English closing line for an English lead when discarding without text', async () => {
+    await addHistory(seedData, [{
+      direction: 'inbound',
+      body: 'No, thank you. I am not interested in this apartment.',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    const model = modelWith(toolStep([toolCall('discard', {
+      reason: 'the property is not for the lead',
+    })]));
+
+    const result = await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData));
+
+    expect(result).toEqual({ status: 'replied' });
+    const outbound = (await seedData.db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound');
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]?.body).toBe(
+      'Thanks for letting me know. If you look for something later, we are here.',
+    );
+    expect(await leadState(seedData)).toMatchObject({
+      stage: 'discarded', assistantState: 'active',
+    });
+    await assertLeaseReleased(seedData);
+  });
+
+  it('sends only the model text when a discard run already has a closing reply', async () => {
+    await addHistory(seedData, [{
+      direction: 'inbound',
+      body: 'No me interesa este departamento, gracias.',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    const model = modelWithTextAndTools('Gracias por tu tiempo.', [
+      toolCall('discard', { reason: 'el inmueble no es para el lead' }),
+    ]);
+
+    const result = await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData));
+
+    expect(result).toEqual({ status: 'replied' });
+    const outbound = (await seedData.db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound');
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]?.body).toBe('Gracias por tu tiempo.');
+    expect(await leadState(seedData)).toMatchObject({
+      stage: 'discarded', assistantState: 'active',
+    });
+    await assertLeaseReleased(seedData);
+  });
+
+  it('sends nothing when the model tries to discard after a human takeover', async () => {
+    await addHistory(seedData, [{
+      direction: 'inbound',
+      body: 'No me interesa este departamento, gracias.',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    let humanId: string | null = null;
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async () => {
+        const sent = await executeCommand(seedData.db, 'message.reply', {
+          lead_id: seedData.leadId,
+          body: 'Te atiendo yo',
+        }, {
+          accountId: ACCOUNT,
+          actor: { type: 'api_key', id: 'broker' },
+          scopes: ['leads:write'],
+          correlationId: 'human_send',
+        }) as { message_id: string };
+        humanId = sent.message_id;
+        return toolStep([toolCall('discard', {
+          reason: 'el inmueble no es para el lead',
+        })]);
+      },
+    });
+
+    const result = await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData));
+
+    expect(result).toEqual({ status: 'skipped', reason: 'lead not active' });
+    expect((await leadState(seedData)).assistantState).toBe('handoff');
+    const outbound = (await seedData.db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound');
+    expect(outbound.map((message) => message.id)).toEqual([humanId]);
     await assertLeaseReleased(seedData);
   });
 

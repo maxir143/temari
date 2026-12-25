@@ -202,6 +202,12 @@ function fixedHandoffLine(language: LeadLanguage): string {
     : 'Un agente te escribirá por aquí.';
 }
 
+function fixedDiscardLine(language: LeadLanguage): string {
+  return language === 'en'
+    ? 'Thanks for letting me know. If you look for something later, we are here.'
+    : 'Gracias por avisarme. Si más adelante buscas algo, aquí estamos.';
+}
+
 /** Chat holds a ready reply at least 5s after the newest inbound the run read. */
 const REPLY_HOLD_MS = 5_000;
 /** A burst restarts at most twice, before 30s from the oldest unanswered inbound. */
@@ -1907,7 +1913,16 @@ export async function runAssistant(
       const actionReply = [modelReply, ...confirmations]
         .filter(function (line) { return line !== ''; })
         .join('\n\n');
-      const reply = actionReply;
+      // A discard closes the thread; with no model text, code still sends a goodbye first.
+      const reply = job.purpose === 'reply'
+        && discardReason !== null
+        && !handedOff
+        && !optedOut
+        && !optOutPending
+        && actionReply === ''
+        && sharedLinks.length === 0
+        ? fixedDiscardLine(language)
+        : actionReply;
       const offeredTimes = booked || lastOffers === null
         ? []
         : offeredTimesFromReply({ reply, offers: lastOffers, timeZone });
