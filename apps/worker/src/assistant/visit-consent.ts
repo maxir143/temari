@@ -143,15 +143,49 @@ function namesPlannedDate(text: string, planned: Date, timeZone: string): boolea
   return datesOf(text).some((date) => date.day === target.day && date.month === target.month);
 }
 
+/** Local calendar day of the instant, as a day count, so two days can be subtracted. */
+function localDayOf(date: Date, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone, year: 'numeric', month: 'numeric', day: 'numeric' })
+    .formatToParts(date);
+  const value = (type: string) => Number(parts.find((part) => part.type === type)?.value);
+  return Date.UTC(value('year'), value('month') - 1, value('day')) / 86_400_000;
+}
+
+/** Days after the send day the normalized text names: hoy 0, mañana 1, pasado mañana 2. "la mañana" is a part of the day. */
+function relativeDaysNamed(text: string): Set<number> {
+  const days = new Set<number>();
+  const rest = text.replace(/\bpasado manana\b|\bday after tomorrow\b/g, () => {
+    days.add(2);
+    return ' ';
+  });
+  if (/\b(hoy|today)\b/.test(rest)) days.add(0);
+  if (/\btomorrow\b/.test(rest)) days.add(1);
+  for (const match of rest.matchAll(/\b(\w+) manana\b|\bmanana\b/g)) {
+    if (match[1] !== 'la' && match[1] !== 'esta') days.add(1);
+  }
+  return days;
+}
+
 /**
  * True when one earlier lead message names an hour and the planned day: a date that
- * must equal the planned one, or a weekday when the message names no date.
+ * must equal the planned one, or a weekday when the message names no date. A message
+ * with no date and no weekday counts when it names one relative day, counted from the
+ * day it was sent; a message without a send time does not count.
  */
-function askedForVisit(bodies: readonly string[], planned: Date, timeZone: string): boolean {
-  return bodies.some((body) => {
+function askedForVisit(
+  messages: readonly { body: string; createdAt?: Date }[],
+  planned: Date,
+  timeZone: string,
+): boolean {
+  return messages.some(({ body, createdAt }) => {
     if (!HOUR_PATTERN.test(normalizeWord(body))) return false;
     if (datesOf(body).length > 0) return namesPlannedDate(body, planned, timeZone);
-    return weekdaysNamed(body).has(weekdayOf(planned, timeZone));
+    const named = weekdaysNamed(body);
+    if (named.size > 0) return named.has(weekdayOf(planned, timeZone));
+    if (createdAt === undefined) return false;
+    const days = relativeDaysNamed(normalizeWord(body));
+    return days.size === 1
+      && days.has(localDayOf(planned, timeZone) - localDayOf(createdAt, timeZone));
   });
 }
 
@@ -200,7 +234,7 @@ export async function leadAgreedToVisit({
   abortSignal,
 }: {
   model: Experimental_DecisionModel;
-  messages: readonly { direction: string; body: string }[];
+  messages: readonly { direction: string; body: string; createdAt?: Date }[];
   action: VisitConsentAction;
   now: Date;
   abortSignal?: AbortSignal;
@@ -236,8 +270,7 @@ export async function leadAgreedToVisit({
   const askedEarlier = planned !== null && askedForVisit(
     messages.slice(confirmationIndex + 1, lastLeadIndex)
       .filter((message) => message.direction === 'inbound')
-      .slice(-3)
-      .map((message) => message.body),
+      .slice(-3),
     planned,
     action.timeZone,
   );
