@@ -40,6 +40,7 @@ import {
 } from '@temari/core';
 import { propagateAttributes } from '@langfuse/tracing';
 import { RetryableError } from '@temari/adapters';
+import { isDeepStrictEqual } from 'node:util';
 import {
   generateText,
   hasToolCall,
@@ -151,6 +152,21 @@ function lastKeySegment(value: unknown): unknown {
 function recordOf(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown> : null;
+}
+
+/** Keeps the first of each home: rows equal in every field but id are one home, and a repeat takes a place from another home. */
+function distinctHomes(items: unknown[], limit: number): unknown[] {
+  const withoutId = (item: unknown) => {
+    const copy: Record<string, unknown> = { ...recordOf(item) };
+    delete copy.id;
+    return copy;
+  };
+  const kept: unknown[] = [];
+  for (const item of items) {
+    const rest = withoutId(item);
+    if (!kept.some((other) => isDeepStrictEqual(withoutId(other), rest))) kept.push(item);
+  }
+  return kept.slice(0, limit);
 }
 
 /** The slots or ranges of a find_slots payload or not_available options. */
@@ -932,6 +948,22 @@ export async function runAssistant(
       return {};
     }
 
+    const card = leadCard(context, {
+      locale: deps.locale ?? renderLocale,
+      timeZone,
+      labels: vocabulary.entries,
+    });
+    /** Homes on record: the card's homes still available, then homes this run returned. */
+    function homesOnRecord(): Array<{ property_id: string; name: string }> {
+      const homes = new Map<string, string>();
+      for (const home of card.viviendas ?? []) {
+        if (home.estado === 'ya_no_disponible') continue;
+        homes.set(home.property_id, home.nombre ?? seenHomes.get(home.property_id) ?? '');
+      }
+      for (const [id, name] of seenHomes) if (!homes.has(id)) homes.set(id, name);
+      return [...homes].slice(0, 5).map(([property_id, name]) => ({ property_id, name }));
+    }
+
     const allTools = {
       qualify: tool({
         description: 'Guarda los datos de calificación que el lead ha confirmado.',
@@ -977,26 +1009,37 @@ export async function runAssistant(
           'Busca inmuebles disponibles del corredor. Pon en locations la zona, ciudad o colonia que mencionó el lead, una por elemento, tal como lo dijo el lead; si da la sección, inclúyela (por ejemplo "Polanco V Sección"). Si el lead menciona una casa o departamento por su nombre, pon en name el nombre completo tal como lo escribió el lead, incluidas palabras como Casa o Torre; el resultado trae name_match (exact, similar o none). Si name_match es similar, di que no encontraste ese nombre, nombra la vivienda encontrada y pregúntale si es la que busca, sin presentarla como la vivienda pedida ni pedir otros datos. Si filters_ignored es true, la vivienda existe pero no cumple los demás filtros enviados: dile al lead lo que realmente es (por ejemplo, es de venta y no está en renta), nunca que no existe. Los resultados traen etiquetas (labels), el lugar (estado, ciudad, colonia) que puedes compartir aunque la dirección sea privada, y locations con lo que se resolvió. Si no hay coincidencias, closest trae las viviendas más cercanas y differs dice qué no coincide (recámaras, precio o ubicación); no son coincidencias.',
         inputSchema: propertySearchToolInput,
         execute: guarded(async (input) => {
+          // Brokers store one home twice: search wider, then drop the repeats before the cut.
+          const searchLimit = Math.min(input.limit * 2, 10);
           // Core builds the labels; the worker forwards the output unchanged.
-          const result = await runQuery('property.search', input);
+          const result = await runQuery('property.search', { ...input, limit: searchLimit });
           if (!result.ok) return result;
           const output = result.output as {
             items: unknown[];
             locations?: unknown[];
             name_match?: 'exact' | 'similar' | 'none';
           };
+          const items = distinctHomes(output.items, input.limit);
           const hasOtherFilter = Object.entries(input as Record<string, unknown>).some(
             ([key, value]) => key !== 'name' && key !== 'limit' && value !== undefined,
           );
           if (input.name === undefined || output.name_match === 'exact' || !hasOtherFilter) {
-            return { ok: true, ...output, ...await closestHomes(input, output) };
+            return { ok: true, ...output, items, ...await closestHomes(input, { items }) };
           }
           // A guessed filter must not hide the named home or offer a similar name in its place.
-          const retry = await runQuery('property.search', { name: input.name, limit: input.limit });
+          const retry = await runQuery('property.search', { name: input.name, limit: searchLimit });
           if (!retry.ok) return retry;
-          const retryOutput = retry.output as { name_match?: 'exact' | 'similar' | 'none' };
-          if (retryOutput.name_match !== 'exact') return { ok: true, ...output };
-          return { ok: true, ...retryOutput, filters_ignored: true };
+          const retryOutput = retry.output as {
+            items: unknown[];
+            name_match?: 'exact' | 'similar' | 'none';
+          };
+          if (retryOutput.name_match !== 'exact') return { ok: true, ...output, items };
+          return {
+            ok: true,
+            ...retryOutput,
+            items: distinctHomes(retryOutput.items, input.limit),
+            filters_ignored: true,
+          };
         }),
       }),
       property_get: tool({
@@ -1066,6 +1109,11 @@ export async function runAssistant(
           property_id: z.uuid().optional(),
         }),
         execute: guarded(async ({ requested_at, property_id }) => {
+          // A visit needs a home to go to; a lead who saw several has not chosen one yet.
+          if (property_id === undefined && context.lead.anchorPropertyId === null) {
+            const homes = homesOnRecord();
+            if (homes.length > 0) return { ok: false, error: 'which_home', homes };
+          }
           let propertyName: string | null = null;
           if (property_id !== undefined) {
             const property = await runQuery('property.brief', { property_id });
@@ -1604,11 +1652,6 @@ export async function runAssistant(
     const presentation = renderTemplate(presentationTemplate, {
       ...(agentName === null ? {} : { 'agent.name': agentName }),
       'account.name': me.account.name,
-    });
-    const card = leadCard(context, {
-      locale: deps.locale ?? renderLocale,
-      timeZone,
-      labels: vocabulary.entries,
     });
     const messages: ModelMessage[] = [
       {

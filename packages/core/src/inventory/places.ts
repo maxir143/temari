@@ -4,7 +4,7 @@ import { foldSql } from '../db/fold.ts';
 import { accounts, zones } from '../db/schema.ts';
 import type { Tx } from '../pipeline.ts';
 import {
-  containsAllWords, hasDigitWord, isCdmxWords, placeWords, sameSectionNumbers,
+  containsAllWords, hasDigitWord, isCdmxWords, isDigitWord, placeWords, sameSectionNumbers,
   sameWords, startsWithWords, stripWordPrefix, stripWordSuffix,
 } from './place-words.ts';
 import { effectivePlaceLateralSql } from './property.ts';
@@ -38,7 +38,16 @@ type ZoneEntry = {
   memberFolds: ZoneMemberFolds[];
 };
 
-type LocationResolution = LocationMatch & { places: PlaceEntry[] };
+/** Internal: how a text matched. Only the `zona` retry reads it; the contract never sees it. */
+type MatchRoute = { via: 'prefix'; words: readonly string[] } | { via: 'similar' };
+
+type LocationResolution = LocationMatch & { places: PlaceEntry[]; route?: MatchRoute };
+
+const SIMILAR: MatchRoute = { via: 'similar' };
+
+function routed(hit: LocationResolution, route: MatchRoute): LocationResolution {
+  return { ...hit, route };
+}
 
 /**
  * Shared source: DISTINCT effective places of the account's active properties,
@@ -335,7 +344,7 @@ function refusedCandidate(
 
 function resolveWithParents(
   places: readonly PlaceEntry[], textWords: readonly string[],
-): { level: PlaceKey; rows: PlaceEntry[] } | null {
+): { level: PlaceKey; rows: PlaceEntry[]; prefix: boolean } | null {
   if (textWords.length === 0) return null;
   const levels: readonly PlaceKey[] = ['neighborhood', 'city'];
   const sameHits = new Map<PlaceKey, PlaceEntry[]>();
@@ -371,17 +380,17 @@ function resolveWithParents(
   }
   for (const level of levels) {
     const rows = sameHits.get(level);
-    if (rows) return { level, rows };
+    if (rows) return { level, rows, prefix: false };
   }
   for (const level of levels) {
     const rows = startHits.get(level);
-    if (rows) return { level, rows };
+    if (rows) return { level, rows, prefix: true };
   }
   return null;
 }
 
-/** Resolve every text against the distinct places and zones in a fixed number of SQL statements. */
-export async function resolveLocations(
+/** One pass: resolve every text against the distinct places and zones in a fixed number of SQL statements. */
+async function resolveTexts(
   tx: Tx,
   accountId: string,
   texts: readonly string[],
@@ -485,9 +494,10 @@ export async function resolveLocations(
 
     const parentHit = resolveWithParents(places, textWords);
     if (parentHit) {
-      return parentHit.level === 'neighborhood'
+      const hit = parentHit.level === 'neighborhood'
         ? neighborhoodHit(parentHit.rows, text, textWords, places)
         : placeHit(parentHit.rows, parentHit.level, text);
+      return parentHit.prefix ? routed(hit, { via: 'prefix', words: textWords }) : hit;
     }
 
     if (textWords.length > 0) {
@@ -496,7 +506,9 @@ export async function resolveLocations(
           const nameFold = foldedNameOf(place, level);
           return nameFold !== null && startsWithWords(placeWords(nameFold), textWords);
         });
-        if (rows.length > 0) return placeHit(rows, level, text);
+        if (rows.length > 0) {
+          return routed(placeHit(rows, level, text), { via: 'prefix', words: textWords });
+        }
       }
     }
 
@@ -516,10 +528,10 @@ export async function resolveLocations(
       const folded = bestFolded[0]!;
       const zone = zoneRows.find((item) =>
         item.nameFold === folded || item.aliasFolds.includes(folded));
-      if (zone) return zoneHit(zone, text, places);
+      if (zone) return routed(zoneHit(zone, text, places), SIMILAR);
       for (const level of PLACE_LEVELS) {
         const rows = places.filter((place) => foldedNameOf(place, level) === folded);
-        if (rows.length > 0) return placeHit(rows, level, text);
+        if (rows.length > 0) return routed(placeHit(rows, level, text), SIMILAR);
       }
     }
 
@@ -547,6 +559,89 @@ export async function resolveLocations(
       .slice(0, 3)
       .map((item) => item.label);
     return { text, matched: 'none' as const, names: [], suggestions, places: [] };
+  });
+}
+
+const ZONA_PREFIX = /^\s*zona\s+(?!de\s)(\S.*)$/i;
+const MAX_SLASH_PARTS = 4;
+
+/** Sub-texts an unmatched text is retried with: the text without a leading `zona`, or its `/` parts. */
+function retrySubTexts(text: string): { kind: 'zona' | 'parts'; texts: string[] } | null {
+  const zona = ZONA_PREFIX.exec(text);
+  if (zona) return { kind: 'zona', texts: [zona[1]!] };
+  if (!text.includes('/')) return null;
+  const parts = text.split('/').map((part) => part.trim()).filter((part) => part.length > 0);
+  return parts.length >= 2 && parts.length <= MAX_SLASH_PARTS ? { kind: 'parts', texts: parts } : null;
+}
+
+function neighborhoodParentWords(place: PlaceEntry): string[][] {
+  return [place.cityFold, place.stateFold]
+    .filter((fold): fold is string => fold !== null)
+    .map((fold) => placeWords(fold))
+    .filter((words) => words.length > 0);
+}
+
+/**
+ * A longer neighborhood name ("Rosa Castilla" for "Zona Rosa") and a similar name are refused.
+ * The extra words are counted after a trailing city/state is stripped, as the resolver does.
+ */
+function zonaRetryAccepted(hit: LocationResolution): boolean {
+  if (hit.matched === 'none') return false;
+  if (!hit.route) return true;
+  if (hit.route.via !== 'prefix' || hit.matched !== 'neighborhood') return false;
+  const { words } = hit.route;
+  const extras: string[][] = [];
+  for (const place of hit.places) {
+    const nameWords = placeWords(place.neighborhoodFold ?? '');
+    const rest = stripWordSuffix(words, neighborhoodParentWords(place));
+    if (!startsWithWords(nameWords, rest)) return false;
+    extras.push(nameWords.slice(rest.length));
+  }
+  if (new Set(hit.places.map((place) => place.neighborhoodFold)).size >= 2) return true;
+  return extras.every((extra) => extra.every(isDigitWord));
+}
+
+/** Resolve every text; unmatched texts with a `zona` prefix or `/` get one retry batch. */
+export async function resolveLocations(
+  tx: Tx,
+  accountId: string,
+  texts: readonly string[],
+  places: readonly PlaceEntry[],
+  zoneRows: readonly ZoneEntry[],
+): Promise<LocationResolution[]> {
+  const direct = await resolveTexts(tx, accountId, texts, places, zoneRows);
+  const retries = new Map<number, { kind: 'zona' | 'parts'; start: number; count: number }>();
+  const retryTexts: string[] = [];
+  direct.forEach((hit, index) => {
+    if (hit.matched !== 'none') return;
+    const sub = retrySubTexts(hit.text);
+    if (!sub) return;
+    retries.set(index, { kind: sub.kind, start: retryTexts.length, count: sub.texts.length });
+    retryTexts.push(...sub.texts);
+  });
+  if (retryTexts.length === 0) return direct;
+
+  // Recursion ends: each retry text is strictly shorter than the text it came from.
+  const retried = await resolveLocations(tx, accountId, retryTexts, places, zoneRows);
+  return direct.map((hit, index) => {
+    const retry = retries.get(index);
+    if (!retry) return hit;
+    const subs = retried.slice(retry.start, retry.start + retry.count);
+    if (retry.kind === 'zona') {
+      const sub = subs[0]!;
+      return zonaRetryAccepted(sub) ? { ...sub, text: hit.text } : hit;
+    }
+    // Union only parts that matched at one level; a mixed-level union cannot be one `matched`.
+    const matched = subs.filter((sub) => sub.matched !== 'none');
+    const level = matched[0]?.matched;
+    if (level === undefined || matched.some((sub) => sub.matched !== level)) return hit;
+    return {
+      text: hit.text,
+      matched: level,
+      names: [...new Set(matched.flatMap((sub) => sub.names))].sort(),
+      suggestions: [],
+      places: uniquePlaces(matched.flatMap((sub) => sub.places)),
+    };
   });
 }
 
