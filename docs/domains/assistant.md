@@ -125,7 +125,7 @@ Terms are defined in [glossary](../glossary.md). The assistant moves time to fir
 - **Removing a secret still bound to a slot is refused** — an explicit rebind is better than silently stopping an assistant.
 - **CI evals use a mock model; a live run needs `EVAL_LIVE=1`** — prompt or model changes must be reproducible in CI and never spend money or call a vendor by accident.
 
-- **A topic the assistant asked in 2 of its newest 3 outbound messages, each answered by the lead before the next outbound, is not asked a third time; the reply offers something concrete instead** — a third identical question makes the lead feel unheard, and the lead's newest message may still answer it.
+- **A topic the assistant asked in 2 of its newest 3 outbound messages, each answered by the lead before the next outbound, is not asked a third time; the reply offers something concrete instead; a chat reply also loses its final question when that question repeats one of the 2 newest outbound questions the lead answered since (same open topic, at least 70% of its words shared) and at least 4 words remain; never a place question (after a dead end it is the only way forward) and never one after a comma (it is part of the sentence, and removing it breaks the sentence)** — a third identical question makes the lead feel unheard, and the lead's newest message may still answer it; the lead just read that question and wrote something else, and asking again reads as not listening, which the prompt fact alone did not stop.
 
 ## Assistant config
 

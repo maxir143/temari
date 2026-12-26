@@ -65,7 +65,7 @@ import { unbackedClaims } from './claims.ts';
 import { createPriceSources, type PriceSources } from './prices.ts';
 import { contactInInbound } from './contact.ts';
 import { leadLanguageOf, type LeadLanguage } from './language.ts';
-import { topicsAskedTwice } from './asked-topics.ts';
+import { dropRepeatedQuestion, topicsAskedTwice } from './asked-topics.ts';
 import { REPLY_PROMPT, type ReplyMove } from './prompts.ts';
 import { leadCard } from './lead-card.ts';
 import {
@@ -1742,6 +1742,10 @@ export async function runAssistant(
       if (status === null) throw error;
       handedOff = true;
       if (handoffReason === null) handoffReason = `model unavailable: ${status}`;
+    }
+    // The lead just read a question and wrote something else: asking it again reads as not listening.
+    if (job.purpose === 'reply' && replyChannel === 'chat' && !booked && !rescheduled && !cancelled && !handedOff) {
+      modelReply = dropRepeatedQuestion(modelReply, visibleMessages);
     }
 
       if (fatal !== null) throw fatal;

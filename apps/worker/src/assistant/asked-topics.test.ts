@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { topicsAskedTwice, type AskedMessage } from './asked-topics.ts';
+import { dropRepeatedQuestion, topicsAskedTwice, type AskedMessage } from './asked-topics.ts';
 
 const out = (body: string): AskedMessage => ({ direction: 'outbound', body });
 const inn = (body: string): AskedMessage => ({ direction: 'inbound', body });
@@ -79,5 +79,67 @@ describe('topicsAskedTwice', () => {
       out('¿Es compra o renta?'),
       inn('renta'),
     ])).toEqual(['operacion']);
+  });
+});
+
+describe('dropRepeatedQuestion', () => {
+  it('removes a budget question the lead already answered and ends the text with a period', () => {
+    expect(dropRepeatedQuestion(
+      'Perfecto, tengo opciones en Roma. ¿Cuál es tu presupuesto?',
+      [out('¿Cuál es tu presupuesto?'), inn('hasta 3 millones')],
+    )).toBe('Perfecto, tengo opciones en Roma.');
+  });
+
+  it('keeps the question when three other outbound messages came after it', () => {
+    const reply = 'Perfecto, tengo opciones en Roma. ¿Cuál es tu presupuesto?';
+    expect(dropRepeatedQuestion(reply, [
+      out('¿Cuál es tu presupuesto?'),
+      inn('hasta 3 millones'),
+      out('Gracias.'),
+      out('Te comparto dos fichas.'),
+      out('Quedo atento.'),
+      inn('ok'),
+    ])).toBe(reply);
+  });
+
+  it('keeps a reply that is only a greeting and the question', () => {
+    const reply = 'Hola, ¿cuál es tu presupuesto?';
+    expect(dropRepeatedQuestion(reply, [out('¿Cuál es tu presupuesto?'), inn('hola')])).toBe(reply);
+  });
+
+  it('keeps a reworded question with few shared words', () => {
+    const reply = 'Perfecto, tengo opciones en Roma. ¿Hasta cuánto puedes pagar, en tu presupuesto mensual?';
+    expect(dropRepeatedQuestion(reply, [out('¿Cuál es tu presupuesto?'), inn('hasta 3 millones')])).toBe(reply);
+  });
+
+  it('keeps a repeated question about the visit hour', () => {
+    const reply = 'Perfecto, te espero. ¿Te viene bien a las 12:30 para ver el departamento?';
+    expect(dropRepeatedQuestion(reply, [
+      out('¿Te viene bien a las 12:30 para ver el departamento?'),
+      inn('sí'),
+    ])).toBe(reply);
+  });
+
+  it('keeps a repeated question about a day or a visit', () => {
+    const reply = 'Perfecto, tengo opciones. ¿El martes te funciona para revisar tu presupuesto?';
+    expect(dropRepeatedQuestion(reply, [
+      out('¿El martes te funciona para revisar tu presupuesto?'),
+      inn('no puedo'),
+    ])).toBe(reply);
+  });
+
+  it('keeps a question that follows a comma, because it is part of the sentence', () => {
+    const reply = 'Para seguir buscando en esas opciones, ¿cuál es tu presupuesto?';
+    expect(dropRepeatedQuestion(reply, [out('¿Cuál es tu presupuesto?'), inn('hasta 3 millones')])).toBe(reply);
+  });
+
+  it('keeps a repeated place question after a dead end', () => {
+    const reply = 'No encontré nada con ese nombre. ¿En qué zona buscas?';
+    expect(dropRepeatedQuestion(reply, [out('¿En qué zona buscas?'), inn('no sé')])).toBe(reply);
+  });
+
+  it('keeps a question in the middle of the reply', () => {
+    const reply = '¿Cuál es tu presupuesto? Te comento después de las opciones de Roma.';
+    expect(dropRepeatedQuestion(reply, [out('¿Cuál es tu presupuesto?'), inn('hasta 3 millones')])).toBe(reply);
   });
 });

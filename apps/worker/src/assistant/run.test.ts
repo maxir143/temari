@@ -390,6 +390,50 @@ describe('runAssistant', () => {
     expect(close).toHaveBeenCalledTimes(1);
   });
 
+  it('stores a chat reply without the question the lead already answered', async () => {
+    await addHistory(seedData, [
+      {
+        direction: 'outbound',
+        body: '¿Cuál es tu presupuesto?',
+        status: 'sent',
+        channel: 'chat',
+        sentBy: { type: 'assistant', id: 'assistant' },
+        createdAt: new Date(Date.now() - 120_000),
+      },
+      {
+        direction: 'inbound',
+        body: 'hasta 3 millones',
+        status: 'received',
+        channel: 'chat',
+        sentBy: { type: 'system', id: 'lead' },
+        createdAt: new Date(Date.now() - 60_000),
+      },
+    ]);
+    const model = modelWith(textStep('Perfecto, tengo opciones en Roma. ¿Cuál es tu presupuesto?'));
+
+    const result = await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    const stored = (await seedData.db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound' && message.status === 'queued');
+    expect(stored).toHaveLength(1);
+    expect(stored[0]!.body).toBe('Perfecto, tengo opciones en Roma.');
+    await assertLeaseReleased(seedData);
+  });
+
+  it('keeps the question in a first contact reply', async () => {
+    const reply = 'Perfecto, tengo opciones en Roma. ¿Cuál es tu presupuesto?';
+
+    const result = await runAssistant({
+      db: seedData.db, model: modelWith(textStep(reply)), modelId: MODEL_ID,
+    }, { ...jobFor(seedData), purpose: 'first_contact' });
+
+    expect(result).toMatchObject({ status: 'replied' });
+    const stored = (await seedData.db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound' && message.status === 'queued');
+    expect(stored[0]!.body).toBe(reply);
+  });
+
   it('hands off when the model calls handoff', async () => {
     await addHistory(seedData, [{
       direction: 'inbound',
