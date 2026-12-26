@@ -194,4 +194,31 @@ describe('openSearch', () => {
   it('gives null for a name', () => {
     expect(openSearch({ name: 'Casa Lirio', limit: 5 }, { currency: 'MXN' })).toBeNull();
   });
+
+  it('adds only the account currency to an operation filter', () => {
+    expect(openSearch({ operation: 'sale', limit: 5 }, { currency: 'MXN' })).toEqual({
+      operation: 'sale', limit: 5, currency: 'MXN',
+    });
+  });
+
+  it('gives the saved currency over the account currency for an operation filter', () => {
+    expect(openSearch({ operation: 'sale', limit: 5 }, { qualification: { currency: 'EUR' }, currency: 'MXN' }))
+      .toEqual({ operation: 'sale', limit: 5, currency: 'EUR' });
+  });
+
+  it('gives null for an operation filter when neither currency is known', () => {
+    expect(openSearch({ operation: 'sale', limit: 5 }, {})).toBeNull();
+  });
+
+  it('gives null for a project, a place or a currency in the input', () => {
+    const currency = { currency: 'MXN' };
+    const inputs: SearchInput[] = [
+      { operation: 'sale', project_id: '018f0000-0000-7000-8000-000000000001', limit: 5 },
+      { operation: 'sale', locations: ['Roma Norte'], limit: 5 },
+      { operation: 'sale', currency: 'EUR', limit: 5 },
+    ];
+    for (const input of inputs) {
+      expect(openSearch(input, currency)).toBeNull();
+    }
+  });
 });

@@ -51,15 +51,26 @@ function completed(input: SearchInput, qualification: Qualification): SearchInpu
   return base;
 }
 
+/** Filters that already name a place or a currency: an open search adds nothing to them. */
+const PLACE_FILTERS: ReadonlyArray<keyof SearchInput> = ['locations', 'name', 'project_id', 'currency'];
+
 /**
- * The search an input with no filter (only `limit`) runs first: the lead's saved qualification, the account
- * currency and residential homes when nothing else names a kind. Null when the input has any filter.
+ * The search run first for an empty input (only `limit`): the lead's saved qualification, the account
+ * currency and residential homes when nothing else names a kind. An input with only an operation or kind
+ * keeps its filters and gets the currency only: a filter with no place says nothing about the country,
+ * the currency does. Null for a place or currency filter, and when no currency is known for other filters.
  */
 export function openSearch(
   input: SearchInput,
   options: { qualification?: Qualification; currency?: string | undefined },
 ): SearchInput | null {
-  if (Object.entries(input).some(([key, value]) => key !== 'limit' && value !== undefined)) return null;
+  const filters = (Object.keys(input) as Array<keyof SearchInput>)
+    .filter((key) => key !== 'limit' && input[key] !== undefined);
+  if (filters.some((key) => PLACE_FILTERS.includes(key))) return null;
+  if (filters.length > 0) {
+    const currency = options.qualification?.currency ?? options.currency;
+    return currency === undefined ? null : { ...input, currency };
+  }
   const search = completed(input, options.qualification ?? {});
   if (search.currency === undefined && options.currency !== undefined) search.currency = options.currency;
   if (options.qualification?.use !== undefined) search.use = options.qualification.use;

@@ -10270,6 +10270,34 @@ describe('property_search closest homes', () => {
       .filter((message) => message.direction === 'outbound');
     expect(outbound[0]?.body).toContain('$25,000 MXN');
   });
+
+  it('a sale filter offers only the account currency home, not a newer home in another currency', async () => {
+    const mxn = await seedProperty(seedData);
+    await setSale(mxn, 'MXN', new Date('2026-01-01T00:00:00Z'));
+    const eur = await seedProperty(seedData);
+    await setSale(eur, 'EUR', new Date('2026-06-01T00:00:00Z'));
+    await seedData.db.update(schema.properties).set({ name: 'Casa Roma' }).where(eq(schema.properties.id, eur));
+
+    const output = await toolOutput(seedData, { name: 'property_search', input: { operation: 'sale', limit: 5 } });
+
+    expect(output?.items).toEqual([expect.objectContaining({ name: 'Depto Polanco' })]);
+  });
+
+  it('a sale filter still returns a home in another currency when it is the only one', async () => {
+    const eur = await seedProperty(seedData);
+    await setSale(eur, 'EUR', new Date('2026-06-01T00:00:00Z'));
+
+    const output = await toolOutput(seedData, { name: 'property_search', input: { operation: 'sale', limit: 5 } });
+
+    expect(output?.items).toEqual([expect.objectContaining({ name: 'Depto Polanco' })]);
+  });
+
+  async function setSale(propertyId: string, currency: string, updatedAt: Date) {
+    await seedData.db.update(schema.propertyOperations)
+      .set({ type: 'sale', rentalPeriod: null, currency, price: '3000000' })
+      .where(eq(schema.propertyOperations.propertyId, propertyId));
+    await seedData.db.update(schema.properties).set({ updatedAt }).where(eq(schema.properties.id, propertyId));
+  }
 });
 
 describe('property_search and vocabulary_search inputs', () => {
