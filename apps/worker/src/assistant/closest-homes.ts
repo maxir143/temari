@@ -52,6 +52,22 @@ function completed(input: SearchInput, qualification: Qualification): SearchInpu
 }
 
 /**
+ * The search an input with no filter (only `limit`) runs first: the lead's saved qualification, the account
+ * currency and residential homes when nothing else names a kind. Null when the input has any filter.
+ */
+export function openSearch(
+  input: SearchInput,
+  options: { qualification?: Qualification; currency?: string | undefined },
+): SearchInput | null {
+  if (Object.entries(input).some(([key, value]) => key !== 'limit' && value !== undefined)) return null;
+  const search = completed(input, options.qualification ?? {});
+  if (search.currency === undefined && options.currency !== undefined) search.currency = options.currency;
+  if (options.qualification?.use !== undefined) search.use = options.qualification.use;
+  else if (search.kind === undefined && search.subtype === undefined) search.use = 'residential';
+  return search;
+}
+
+/**
  * Searches that drop or widen filters of an empty search, in the order to try them.
  * `currency` is the account currency, used by the location step when neither the input nor the lead gives one.
  */

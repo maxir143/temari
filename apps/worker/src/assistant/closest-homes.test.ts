@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nearestHomes, relaxedSearches, type SearchInput } from './closest-homes.ts';
+import { nearestHomes, openSearch, relaxedSearches, type SearchInput } from './closest-homes.ts';
 
 const FULL: SearchInput = {
   operation: 'rental',
@@ -166,5 +166,32 @@ describe('relaxedSearches', () => {
 
   it('returns nothing for a name search', () => {
     expect(relaxedSearches({ name: 'Casa Lirio', limit: 5 }, {})).toEqual([]);
+  });
+});
+
+describe('openSearch', () => {
+  it('gives the account currency and residential homes when only limit is sent', () => {
+    expect(openSearch({ limit: 5 }, { currency: 'MXN' })).toEqual({ limit: 5, currency: 'MXN', use: 'residential' });
+  });
+
+  it('lets the saved qualification win over the defaults', () => {
+    const search = openSearch(
+      { limit: 5 },
+      { qualification: { operation: 'rental', budget_max: 18000, currency: 'MXN', kind: 'unit' }, currency: 'USD' },
+    );
+
+    expect(search).toEqual({ limit: 5, operation: 'rental', price_max: 18000, currency: 'MXN', kind: 'unit' });
+  });
+
+  it('gives the saved use over residential when the qualification has only a use', () => {
+    expect(openSearch({ limit: 5 }, { qualification: { use: 'commercial' } })).toEqual({ limit: 5, use: 'commercial' });
+  });
+
+  it('gives null for any filter', () => {
+    expect(openSearch({ locations: ['Roma Norte'], limit: 5 }, { currency: 'MXN' })).toBeNull();
+  });
+
+  it('gives null for a name', () => {
+    expect(openSearch({ name: 'Casa Lirio', limit: 5 }, { currency: 'MXN' })).toBeNull();
   });
 });

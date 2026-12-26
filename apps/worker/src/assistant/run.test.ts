@@ -10209,6 +10209,46 @@ describe('property_search closest homes', () => {
     expect(output).not.toHaveProperty('closest');
   });
 
+  it('a call with no filter returns only the home in the account currency and residential use', async () => {
+    await seedProperty(seedData);
+    const eurId = await seedProperty(seedData);
+    await seedData.db.update(schema.propertyOperations)
+      .set({ currency: 'EUR' }).where(eq(schema.propertyOperations.propertyId, eurId));
+    await seedData.db.update(schema.properties)
+      .set({ name: 'Piso Chamberí' }).where(eq(schema.properties.id, eurId));
+    const officeId = await seedProperty(seedData);
+    await seedData.db.update(schema.properties)
+      .set({ name: 'Oficina Reforma', use: 'commercial', subtype: 'office' }).where(eq(schema.properties.id, officeId));
+
+    const output = await toolOutput(seedData, { name: 'property_search', input: { limit: 5 } });
+
+    expect(output?.items).toEqual([expect.objectContaining({ name: 'Depto Polanco' })]);
+  });
+
+  it('a call with no filter still returns the offices when there is no residential home', async () => {
+    const officeId = await seedProperty(seedData);
+    await seedData.db.update(schema.properties)
+      .set({ name: 'Oficina Reforma', use: 'commercial', subtype: 'office' }).where(eq(schema.properties.id, officeId));
+
+    const output = await toolOutput(seedData, { name: 'property_search', input: { limit: 5 } });
+
+    expect(output?.items).toEqual([expect.objectContaining({ name: 'Oficina Reforma' })]);
+  });
+
+  it('a call with an operation filter keeps the search as sent', async () => {
+    await seedProperty(seedData);
+    const officeId = await seedProperty(seedData);
+    await seedData.db.update(schema.properties)
+      .set({ name: 'Oficina Reforma', use: 'commercial', subtype: 'office' }).where(eq(schema.properties.id, officeId));
+
+    const output = await toolOutput(seedData, { name: 'property_search', input: { operation: 'rental', limit: 5 } });
+
+    expect(output?.items).toEqual([
+      expect.objectContaining({ name: 'Oficina Reforma' }),
+      expect.objectContaining({ name: 'Depto Polanco' }),
+    ]);
+  });
+
   it('accepts a reply that quotes a price from closest', async () => {
     await seedProperty(seedData);
     await addHistory(seedData, [{

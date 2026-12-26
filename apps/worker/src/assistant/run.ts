@@ -77,7 +77,7 @@ import {
 import { HOME_TOPIC_KEYS, tagLastMessage } from './hints.ts';
 import { readVisitMessage } from './visit-reading.ts';
 import { leadAgreedToVisit, type VisitConsentAction } from './visit-consent.ts';
-import { CLOSEST_NOTE, currencyOfCountry, nearestHomes, relaxedSearches, type SearchInput } from './closest-homes.ts';
+import { CLOSEST_NOTE, currencyOfCountry, nearestHomes, openSearch, relaxedSearches, type SearchInput } from './closest-homes.ts';
 import { resolveVisitTime } from './visit-time.ts';
 import {
   knownDayOf,
@@ -1011,6 +1011,14 @@ export async function runAssistant(
         execute: guarded(async (input) => {
           // Brokers store one home twice: search wider, then drop the repeats before the cut.
           const searchLimit = Math.min(input.limit * 2, 10);
+          // An empty search means "what do you have": the lead's own search first, so an office or another country's home is not offered.
+          const open = openSearch(input, { qualification: context.lead.qualification, currency: accountCurrency });
+          if (open !== null) {
+            const opened = await runQuery('property.search', { ...open, limit: searchLimit });
+            const openedOutput = opened.ok ? opened.output as { items: unknown[] } : null;
+            const openedItems = openedOutput === null ? [] : distinctHomes(openedOutput.items, input.limit);
+            if (openedItems.length > 0) return { ok: true, ...openedOutput, items: openedItems };
+          }
           // Core builds the labels; the worker forwards the output unchanged.
           const result = await runQuery('property.search', { ...input, limit: searchLimit });
           if (!result.ok) return result;
