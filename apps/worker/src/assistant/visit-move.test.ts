@@ -3,6 +3,7 @@ import type { VisitReading } from './visit-reading.ts';
 import type { VisitTimeResult } from './visit-time.ts';
 import {
   knownDayOf,
+  lastOfferedDay,
   nextVisitMove,
   offeredTimesFromReply,
   type VisitMoveHome,
@@ -78,10 +79,14 @@ describe('nextVisitMove', () => {
 
   it('asks the single unclear question', () => {
     for (const ask of [
-      'which_day', 'which_hour', 'which_offer', 'which_time', 'which_timezone',
+      'which_day', 'which_hour', 'which_offer', 'which_time',
     ] as const) {
       expect(move({}, { kind: 'unclear', ask })).toEqual({ move: 'ask', ask });
     }
+  });
+
+  it('leaves an other-timezone hour to the free agent', () => {
+    expect(move({}, { kind: 'unclear', ask: 'which_timezone' })).toBeNull();
   });
 
   it('returns null for a call, a booked mention, none, change or cancel', () => {
@@ -196,5 +201,59 @@ describe('offeredTimesFromReply', () => {
       },
       timeZone: ZONE,
     })).toEqual(['2026-12-16T17:00:00.000Z']);
+  });
+});
+
+describe('lastOfferedDay', () => {
+  const NOW = new Date('2026-12-14T12:00:00Z');
+  const ZONE = 'America/Mexico_City';
+  const DAY_16 = '2026-12-16T16:00:00.000Z';
+  const DAY_16_LATER = '2026-12-16T18:00:00.000Z';
+  const DAY_18 = '2026-12-18T16:00:00.000Z';
+  const outbound = (offered_times: string[]) => ({
+    direction: 'outbound', meta: { offered_times },
+  });
+  const inbound = { direction: 'inbound', meta: {} };
+
+  it('returns the one future day the newest offer shares', () => {
+    expect(lastOfferedDay({
+      messages: [inbound, outbound([DAY_16, DAY_16_LATER])],
+      now: NOW,
+      timeZone: ZONE,
+    })).toBe('2026-12-16');
+  });
+
+  it('returns undefined when the newest offer spans two days', () => {
+    expect(lastOfferedDay({
+      messages: [outbound([DAY_16, DAY_18])],
+      now: NOW,
+      timeZone: ZONE,
+    })).toBeUndefined();
+  });
+
+  it('returns undefined for an offer on today or a past day', () => {
+    expect(lastOfferedDay({
+      messages: [outbound(['2026-12-14T18:00:00.000Z'])],
+      now: NOW,
+      timeZone: ZONE,
+    })).toBeUndefined();
+    expect(lastOfferedDay({
+      messages: [outbound(['2026-12-10T18:00:00.000Z'])],
+      now: NOW,
+      timeZone: ZONE,
+    })).toBeUndefined();
+  });
+
+  it('uses the newest offer and never an older one', () => {
+    expect(lastOfferedDay({
+      messages: [outbound([DAY_16]), inbound, outbound([DAY_18])],
+      now: NOW,
+      timeZone: ZONE,
+    })).toBe('2026-12-18');
+    expect(lastOfferedDay({
+      messages: [outbound([DAY_16]), inbound, outbound(['2026-12-14T18:00:00.000Z'])],
+      now: NOW,
+      timeZone: ZONE,
+    })).toBeUndefined();
   });
 });

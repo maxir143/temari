@@ -99,6 +99,7 @@ stateDiagram-v2
     appointment --> discarded : lead.discard · assistant|api_key|operator · reason required
     trash --> new : lead.reopen · api_key|operator · stage was trash
     discarded --> new : lead.reopen · api_key|operator · stage was discarded
+    discarded --> new : message.receive · last discard was assistant, assistant active, no opt-out pending or requested
 ```
 ### 3.1b Activity status — [activities](domains/activities.md)
 `scheduled → done · appointment.outcome · api_key|operator · kind appointment, lead present, starts_at <= now, outcome held|no_show`; `scheduled → scheduled · appointment.update · api_key|operator|assistant · kind appointment, scheduled, by id or ref, at least one change; a new time or length reruns booking checks excluding itself, force api_key|operator only, assistant active|handoff only`; `scheduled → cancelled · appointment.cancel · api_key|operator|assistant · kind appointment, scheduled, by id or ref, assistant active|handoff only`; `done` requires an outcome and a `no_show` on a `handoff` lead resumes it to `active` (§3.2). Busy time is an appointment with no lead, booked with `force` by api_key|operator, counts against capacity and moves no stage; an appointment may link an optional property. Updating emits `temari.appointment.updated.v1` with `previous_starts_at`; moving a visit reschedules its reminders for the new time.

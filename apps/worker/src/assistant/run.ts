@@ -52,7 +52,7 @@ import {
 } from 'ai';
 import { z } from 'zod';
 import { buildHistoryMessages, loadRunConfig, recordTokenUsage, unavailableStatus } from './shared.ts';
-import { type Slot } from './scheduling.ts';
+import { formatSlot, type Slot } from './scheduling.ts';
 import {
   bookedConfirmation,
   cancelledConfirmation,
@@ -64,6 +64,7 @@ import { unbackedClaims } from './claims.ts';
 import { createPriceSources, type PriceSources } from './prices.ts';
 import { contactInInbound } from './contact.ts';
 import { leadLanguageOf, type LeadLanguage } from './language.ts';
+import { topicsAskedTwice } from './asked-topics.ts';
 import { REPLY_PROMPT, type ReplyMove } from './prompts.ts';
 import { leadCard } from './lead-card.ts';
 import {
@@ -74,9 +75,12 @@ import {
 } from './lead-history.ts';
 import { HOME_TOPIC_KEYS, tagLastMessage } from './hints.ts';
 import { readVisitMessage } from './visit-reading.ts';
+import { leadAgreedToVisit, type VisitConsentAction } from './visit-consent.ts';
+import { CLOSEST_NOTE, currencyOfCountry, nearestHomes, relaxedSearches, type SearchInput } from './closest-homes.ts';
 import { resolveVisitTime } from './visit-time.ts';
 import {
   knownDayOf,
+  lastOfferedDay,
   nextVisitMove,
   offeredTimesFromReply,
   type ReplyOffers,
@@ -202,6 +206,17 @@ const qualifyToolFields = z.object({
   use: z.preprocess(lastKeySegment, qualificationFields.shape.use),
 });
 
+/** property_search tool input: a full key in these fields would silently match nothing. */
+const propertySearchToolInput = z.preprocess((value) => {
+  const record = recordOf(value);
+  if (record === null) return value;
+  const copy: Record<string, unknown> = { ...record };
+  for (const field of ['operation', 'kind', 'subtype', 'use']) {
+    if (record[field] !== undefined) copy[field] = lastKeySegment(record[field]);
+  }
+  return copy;
+}, propertySearch.input);
+
 function fixedHandoffLine(language: LeadLanguage): string {
   return language === 'en'
     ? 'An agent will write to you here.'
@@ -213,6 +228,17 @@ function fixedDiscardLine(language: LeadLanguage): string {
     ? 'Thanks for letting me know. If you look for something later, we are here.'
     : 'Gracias por avisarme. Si más adelante buscas algo, aquí estamos.';
 }
+
+/** A visit write the lead has not agreed to: nothing is written, the model asks again. */
+const NEEDS_CONFIRMATION = {
+  ok: false,
+  error: 'needs_confirmation',
+  message: 'El lead todavía no ha aceptado esta acción con esa fecha y hora.',
+} as const;
+const NEEDS_CONFIRMATION_DAY = {
+  ...NEEDS_CONFIRMATION,
+  hint: 'El lead nombró otro día de la semana; vuelve a leer su último mensaje.',
+} as const;
 
 /** Chat holds a ready reply at least 5s after the newest inbound the run read. */
 const REPLY_HOLD_MS = 5_000;
@@ -344,6 +370,7 @@ export async function runAssistant(
     const me = await executeQuery(deps.db, 'account.me', {}, readCtx) as
       { account: { name: string; country: string; timezone: string } };
     const renderLocale = localeForCountry(me.account.country);
+    const accountCurrency = currencyOfCountry(me.account.country);
     const vocabulary = await executeQuery(deps.db, 'vocabulary.get', { locale: renderLocale }, readCtx) as
       { entries: VocabEntry[] };
     const timeZone = me.account.timezone;
@@ -640,6 +667,7 @@ export async function runAssistant(
               .map((message) => message.body)
               .reverse(),
             3,
+            accountCurrency,
           )
         : Promise.resolve(null);
       const lastLeadBody = newestInbound === null
@@ -722,6 +750,35 @@ export async function runAssistant(
           refusedReason = 'lead not active';
         }
         return refusedReason !== null;
+      }
+
+      /**
+       * A visit write needs the lead's yes in the newest messages. Returns the refusal
+       * the tool gives, or null when the lead agreed. Without a decision model nothing
+       * is checked; an error or a no answer counts as not agreed.
+       */
+      async function visitRefusal(action: VisitConsentAction, slot?: Slot) {
+        if (decisionModel === undefined) return null;
+        const result = await leadAgreedToVisit({
+          model: decisionModel,
+          messages: visibleMessages,
+          action,
+          now: now(),
+          ...(signal === undefined ? {} : { abortSignal: signal }),
+        });
+        if (result !== null) await recordTokens(result.usage);
+        const agreed = result?.agreed === true;
+        console.log(JSON.stringify({
+          event: 'assistant_visit_consent',
+          action: action.kind,
+          agreed,
+        }));
+        if (agreed) return null;
+        const refusal = result?.weekdayClash === true ? NEEDS_CONFIRMATION_DAY : NEEDS_CONFIRMATION;
+        if (slot === undefined) return refusal;
+        // The free slot the write would take, which can differ from the hour the lead asked for.
+        const slotLocale = leadLanguageOf(visibleMessages) === 'en' ? 'en-US' : renderLocale;
+        return { ...refusal, slot: formatSlot(slot, slotLocale, action.timeZone) };
       }
 
     async function runCommand(
@@ -820,12 +877,15 @@ export async function runAssistant(
           const result = await execute(input, options);
           const value = recordOf(result);
           if (value !== null && value.ok === true) {
-            if (Array.isArray(value.items)) {
-              for (const item of value.items) {
-                const row = recordOf(item);
-                if (row !== null && typeof row.id === 'string' && typeof row.name === 'string') {
-                  seenHomes.set(row.id, row.name);
-                }
+            const closest = recordOf(value.closest);
+            const listed = [
+              ...(Array.isArray(value.items) ? value.items : []),
+              ...(closest !== null && Array.isArray(closest.items) ? closest.items : []),
+            ];
+            for (const item of listed) {
+              const row = recordOf(item);
+              if (row !== null && typeof row.id === 'string' && typeof row.name === 'string') {
+                seenHomes.set(row.id, row.name);
               }
             }
             const property = recordOf(value.property);
@@ -852,6 +912,24 @@ export async function runAssistant(
           return result;
         },
       } as Tool;
+    }
+
+    /** Nearest homes for an empty inventory search: the first relaxed search with items, or none. */
+    async function closestHomes(
+      input: SearchInput,
+      output: { items: unknown[] },
+    ): Promise<{ closest?: { differs: string[]; items: unknown[]; note: string } }> {
+      if (output.items.length > 0 || input.name !== undefined || config.knobs.offer_scope !== 'inventory') return {};
+      const options = { qualification: context.lead.qualification, currency: accountCurrency };
+      for (const relaxed of relaxedSearches(input, options)) {
+        const result = await runQuery('property.search', relaxed.input);
+        if (!result.ok) continue;
+        const items = nearestHomes((result.output as { items: unknown[] }).items);
+        if (items.length === 0) continue;
+        console.log(JSON.stringify({ event: 'assistant_search_closest', differs: relaxed.differs }));
+        return { closest: { differs: relaxed.differs, items, note: CLOSEST_NOTE } };
+      }
+      return {};
     }
 
     const allTools = {
@@ -896,8 +974,8 @@ export async function runAssistant(
       }),
       property_search: tool({
         description:
-          'Busca inmuebles disponibles del corredor. Pon en locations la zona, ciudad o colonia que mencionó el lead, una por elemento, tal como lo dijo el lead; si da la sección, inclúyela (por ejemplo "Polanco V Sección"). Si el lead menciona una casa o departamento por su nombre, pon en name el nombre completo tal como lo escribió el lead, incluidas palabras como Casa o Torre; el resultado trae name_match (exact, similar o none). Si name_match es similar, di que no encontraste ese nombre, nombra la vivienda encontrada y pregúntale si es la que busca, sin presentarla como la vivienda pedida ni pedir otros datos. Si filters_ignored es true, la vivienda existe pero no cumple los demás filtros enviados: dile al lead lo que realmente es (por ejemplo, es de venta y no está en renta), nunca que no existe. Los resultados traen etiquetas (labels), el lugar (estado, ciudad, colonia) que puedes compartir aunque la dirección sea privada, y locations con lo que se resolvió.',
-        inputSchema: propertySearch.input,
+          'Busca inmuebles disponibles del corredor. Pon en locations la zona, ciudad o colonia que mencionó el lead, una por elemento, tal como lo dijo el lead; si da la sección, inclúyela (por ejemplo "Polanco V Sección"). Si el lead menciona una casa o departamento por su nombre, pon en name el nombre completo tal como lo escribió el lead, incluidas palabras como Casa o Torre; el resultado trae name_match (exact, similar o none). Si name_match es similar, di que no encontraste ese nombre, nombra la vivienda encontrada y pregúntale si es la que busca, sin presentarla como la vivienda pedida ni pedir otros datos. Si filters_ignored es true, la vivienda existe pero no cumple los demás filtros enviados: dile al lead lo que realmente es (por ejemplo, es de venta y no está en renta), nunca que no existe. Los resultados traen etiquetas (labels), el lugar (estado, ciudad, colonia) que puedes compartir aunque la dirección sea privada, y locations con lo que se resolvió. Si no hay coincidencias, closest trae las viviendas más cercanas y differs dice qué no coincide (recámaras, precio o ubicación); no son coincidencias.',
+        inputSchema: propertySearchToolInput,
         execute: guarded(async (input) => {
           // Core builds the labels; the worker forwards the output unchanged.
           const result = await runQuery('property.search', input);
@@ -910,10 +988,10 @@ export async function runAssistant(
           const hasOtherFilter = Object.entries(input as Record<string, unknown>).some(
             ([key, value]) => key !== 'name' && key !== 'limit' && value !== undefined,
           );
-          if (input.name === undefined || output.name_match !== 'none' || !hasOtherFilter) {
-            return { ok: true, ...output };
+          if (input.name === undefined || output.name_match === 'exact' || !hasOtherFilter) {
+            return { ok: true, ...output, ...await closestHomes(input, output) };
           }
-          // A guessed filter must not turn an existing home into "not found".
+          // A guessed filter must not hide the named home or offer a similar name in its place.
           const retry = await runQuery('property.search', { name: input.name, limit: input.limit });
           if (!retry.ok) return retry;
           const retryOutput = retry.output as { name_match?: 'exact' | 'similar' | 'none' };
@@ -943,7 +1021,10 @@ export async function runAssistant(
             locale: string;
             matches: Array<{ key: string; label: string }>;
           };
-          if (output.matches.length > 0) return { ok: true, ...output };
+          // value is the key's last segment, the word the model sends back in a qualify or search input.
+          const withValue = (matches: Array<{ key: string; label: string }>) =>
+            matches.map((match) => ({ ...match, value: lastKeySegment(match.key) }));
+          if (output.matches.length > 0) return { ok: true, ...output, matches: withValue(output.matches) };
           // A phrase like "depa departamento" matches nothing whole; retry each
           // word (up to 6) and merge by key, capped at ten like the query.
           const merged = new Map<string, { key: string; label: string }>();
@@ -958,7 +1039,7 @@ export async function runAssistant(
           return {
             ok: true,
             locale: output.locale,
-            matches: [...merged.values()].slice(0, 10),
+            matches: withValue([...merged.values()].slice(0, 10)),
           };
         }),
       }),
@@ -993,6 +1074,8 @@ export async function runAssistant(
           }
           const snapped = await visits.snapVisit(requested_at, 60);
           if (!snapped.ok) return snapped;
+          const refusal = await visitRefusal({ kind: 'book', timeZone, startsAt: snapped.startsAt }, snapped);
+          if (refusal !== null) return refusal;
           if (await refuseIfTakenOver()) return { ok: false, error: 'not_active' };
           const result = await runCommand('appointment.book', {
             lead_id: job.leadId,
@@ -1027,6 +1110,18 @@ export async function runAssistant(
           );
           const snapped = await visits.snapVisit(requested_at, durationMinutes, activity_id);
           if (!snapped.ok) return snapped;
+          if (snapped.startsAt.getTime() === visit.startsAt.getTime()) {
+            return {
+              ok: false,
+              error: 'same_time',
+              message: 'La visita ya está a esa hora; no hay nada que cambiar.',
+            };
+          }
+          const refusal = await visitRefusal(
+            { kind: 'move', timeZone, to: snapped.startsAt },
+            snapped,
+          );
+          if (refusal !== null) return refusal;
           if (await refuseIfTakenOver()) return { ok: false, error: 'not_active' };
           const result = await runCommand('appointment.update', {
             activity_id,
@@ -1050,6 +1145,8 @@ export async function runAssistant(
         execute: guarded(async ({ activity_id }) => {
           const visit = await visits.ownUpcomingVisit(activity_id);
           if (!visit) return { ok: false, error: 'unknown_appointment' };
+          const refusal = await visitRefusal({ kind: 'cancel', timeZone });
+          if (refusal !== null) return refusal;
           if (await refuseIfTakenOver()) return { ok: false, error: 'not_active' };
           const result = await runCommand('appointment.cancel', { activity_id });
           if (result.ok) {
@@ -1323,6 +1420,7 @@ export async function runAssistant(
     }
 
     let movePrompt: ReplyMove | undefined;
+    let otherTimezone = false;
     let moveRan = false;
     let codeMessages: ModelMessage[] = [];
     const newestOutbound = [...visibleMessages]
@@ -1361,6 +1459,7 @@ export async function runAssistant(
           offered,
         });
         const move = nextVisitMove({ reading: readingResult.reading, resolved, home });
+        if (resolved.kind === 'unclear' && resolved.ask === 'which_timezone') otherTimezone = true;
         if (
           resolved.kind === 'exact'
           && home === null
@@ -1392,21 +1491,31 @@ export async function runAssistant(
           if (move.move === 'ask') {
             const ask = move.ask;
             if (ask === 'which_day' || ask === 'which_time' || ask === 'which_hour') {
-              const input: Record<string, unknown> = {};
-              if (ask === 'which_hour') {
-                const day = knownDayOf({
+              const known = ask === 'which_day'
+                ? undefined
+                : knownDayOf({
                   reading: readingResult.reading,
                   offered,
                   now: now(),
                   timeZone,
                 });
-                if (day !== undefined) input.day = day;
-              }
+              const lastDay = known === undefined
+                ? lastOfferedDay({ messages: visibleMessages, now: now(), timeZone })
+                : undefined;
+              const day = known ?? lastDay;
+              let input: Record<string, unknown> = day === undefined ? {} : { day };
               const toolCallId = 'code-find_slots';
-              const result = await executeOf(offerTrackedTools.find_slots)(
+              let result = await executeOf(offerTrackedTools.find_slots)(
                 input,
                 { toolCallId, messages: [] },
               );
+              if (lastDay !== undefined && isEmptyOfferResult(result)) {
+                input = {};
+                result = await executeOf(offerTrackedTools.find_slots)(
+                  input,
+                  { toolCallId, messages: [] },
+                );
+              }
               codeMessages = codeMoveMessages(toolCallId, 'find_slots', input, result);
               const hasTimes = recordOf(result)?.ok === true && !isEmptyOfferResult(result);
               movePrompt = hasTimes
@@ -1434,13 +1543,19 @@ export async function runAssistant(
               && recordOf(resultRecord.options) !== null
             ) {
               movePrompt = { kind: 'options' };
+            } else if (resultRecord?.error === 'needs_confirmation') {
+              movePrompt = { kind: 'ask', ask: 'which_time' };
             } else {
               movePrompt = { kind: 'failed' };
             }
           } else {
             const toolCallId = 'code-find_slots';
+            const lastDay = move.day === undefined
+              ? lastOfferedDay({ messages: visibleMessages, now: now(), timeZone })
+              : undefined;
+            const day = move.day ?? lastDay;
             const baseInput: Record<string, unknown> = {
-              ...(move.day === undefined ? {} : { day: move.day }),
+              ...(day === undefined ? {} : { day }),
               ...(move.days === undefined ? {} : { days: move.days }),
             };
             const hourInput: Record<string, unknown> = {
@@ -1457,6 +1572,10 @@ export async function runAssistant(
               callInput = baseInput;
               result = await findSlots(baseInput, { toolCallId, messages: [] });
               hourRangeFull = true;
+            }
+            if (lastDay !== undefined && isEmptyOfferResult(result)) {
+              callInput = {};
+              result = await findSlots(callInput, { toolCallId, messages: [] });
             }
             codeMessages = codeMoveMessages(toolCallId, 'find_slots', callInput, result);
             const resultRecord = recordOf(result);
@@ -1556,6 +1675,8 @@ export async function runAssistant(
           ...(historyShown ? { log: context.log } : {}),
           ...(hints === undefined ? {} : { hints }),
           ...(movePrompt === undefined ? {} : { move: movePrompt }),
+          ...(otherTimezone ? { otherTimezone: true } : {}),
+          ...(job.purpose === 'reply' ? { askedTwice: topicsAskedTwice(visibleMessages) } : {}),
         }),
         messages,
         tools: turnTools,

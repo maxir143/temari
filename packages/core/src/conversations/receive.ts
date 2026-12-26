@@ -1,9 +1,10 @@
 import { messageReceive, type ChannelRoute, type MessageChannel } from '@temari/contracts';
-import { and, eq } from 'drizzle-orm';
-import { accounts, conversations, leads, messages } from '../db/schema.ts';
+import { and, desc, eq } from 'drizzle-orm';
+import { accounts, conversations, leads, messages, outbox } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { cleanMetadata } from '../metadata.ts';
 import { newId } from '../ids.ts';
+import { moveLeadStage } from '../leads/stage.ts';
 import type { CommandContext, EmittedEvent, Tx } from '../pipeline.ts';
 import { channelContactKind, normalizeContactAddress } from './address.ts';
 import { loadOrCreateSession } from './conversation.ts';
@@ -23,6 +24,23 @@ const ACTOR_TYPES = ['api_key', 'operator', 'system'];
  * execute `lead.opt_out`, so the session carries the pending request instead.
  */
 const OPT_OUT_INTENT = /\b(baja|bajas|no me escriban|no molestar|no contactar|stop|unsubscribe)\b/iu;
+
+/** True when the newest stage move of the lead was an assistant discard. */
+async function discardedByAssistant(tx: Tx, accountId: string, leadId: string): Promise<boolean> {
+  const [last] = await tx
+    .select({ envelope: outbox.envelope })
+    .from(outbox)
+    .where(and(
+      eq(outbox.accountId, accountId),
+      eq(outbox.type, 'temari.lead.stage_changed.v1'),
+      eq(outbox.subject, `lead/${leadId}`),
+    ))
+    .orderBy(desc(outbox.createdAt), desc(outbox.id))
+    .limit(1);
+  if (!last) return false;
+  const data = last.envelope.data as { to?: unknown };
+  return data.to === 'discarded' && last.envelope.temariactor.type === 'assistant';
+}
 
 /** Email and voice normalize like contacts; chat keeps its address exactly as sent. */
 async function normalizeAddress(
@@ -54,6 +72,7 @@ export async function receiveMessage(
     .select({
       id: leads.id,
       stage: leads.stage,
+      assistantState: leads.assistantState,
       refSource: leads.refSource,
       refId: leads.refId,
     })
@@ -186,6 +205,22 @@ export async function receiveMessage(
         message_id: messageId,
       },
     });
+  }
+
+  // Owner rule: a lead always gets an answer unless a person took over or asked to stop.
+  if (
+    lead.stage === 'discarded'
+    && lead.assistantState === 'active'
+    && !requestedOut
+    && session.optOutRequestedAt === null
+    && await discardedByAssistant(tx, accountId, lead.id)
+  ) {
+    events.push(...await moveLeadStage(tx, {
+      accountId,
+      leadId: lead.id,
+      from: 'discarded',
+      to: 'new',
+    }));
   }
 
   return {

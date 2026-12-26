@@ -1,7 +1,7 @@
 import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { accountA, accountB, freshDb } from '../conversations/test-support.ts';
-import { properties } from '../db/schema.ts';
+import { properties, propertyOperations } from '../db/schema.ts';
 import type { Db } from '../db/client.ts';
 import { newId } from '../ids.ts';
 import { executeCommand } from '../pipeline.ts';
@@ -186,5 +186,135 @@ describe('findMentionedHomes', () => {
     expect(result.homes.map((home) => home.id)).toEqual([homeB, homeA, fresh]);
     const defaultLimit = await findMentionedHomes(db, accountA, ['sin coincidencias']);
     expect(defaultLimit.homes).toHaveLength(3);
+  });
+
+  const setUpdated = (id: string, iso: string) =>
+    db.update(properties).set({ updatedAt: new Date(iso) }).where(eqId(id));
+  const setUse = (id: string, use: string | null) =>
+    db.update(properties).set({ use }).where(eqId(id));
+
+  it('returns none with homes only when offices were updated last', async () => {
+    const third = await addHome(db, accountA, { name: 'Casa Tercera', city: 'Puebla' });
+    await setUpdated(homeB, '2026-01-03T00:00:00Z');
+    await setUpdated(homeA, '2026-01-02T00:00:00Z');
+    await setUpdated(third, '2026-01-01T00:00:00Z');
+    for (const [name, day] of [['Oficina Uno', 4], ['Oficina Dos', 5], ['Oficina Tres', 6]] as const) {
+      const office = await addHome(db, accountA, { name, city: 'Ciudad de México' });
+      await setUse(office, 'commercial');
+      await setUpdated(office, `2026-01-0${day}T00:00:00Z`);
+    }
+
+    const result = await findMentionedHomes(db, accountA, ['quiero informes']);
+    expect(result.found_by).toBe('none');
+    expect(result.homes.map((home) => home.id)).toEqual([homeB, homeA, third]);
+  });
+
+  it('returns offices when only offices exist', async () => {
+    await setUse(homeA, 'commercial');
+    await setUse(homeB, 'commercial');
+
+    const result = await findMentionedHomes(db, accountA, ['quiero informes']);
+    expect(result.found_by).toBe('none');
+    expect(result.homes.map((home) => home.id).sort()).toEqual([homeA, homeB].sort());
+  });
+
+  it('takes one home per city first, then the newer homes of a city', async () => {
+    const newer = await addHome(db, accountA, { name: 'Casa Nueva Uno', city: 'Ciudad de México' });
+    const newest = await addHome(db, accountA, { name: 'Casa Nueva Dos', city: 'Ciudad de México' });
+    const guadalajara = await addHome(db, accountA, { name: 'Casa Gdl', city: 'Guadalajara' });
+    const puebla = await addHome(db, accountA, { name: 'Casa Pue', city: 'Puebla' });
+    const monterrey = await addHome(db, accountA, { name: 'Casa Mty', city: 'Monterrey' });
+    await setUpdated(newest, '2026-02-05T00:00:00Z');
+    await setUpdated(newer, '2026-02-04T00:00:00Z');
+    await setUpdated(homeB, '2026-02-03T00:00:00Z');
+    await setUpdated(homeA, '2026-02-02T00:00:00Z');
+    await setUpdated(guadalajara, '2026-01-03T00:00:00Z');
+    await setUpdated(puebla, '2026-01-02T00:00:00Z');
+    await setUpdated(monterrey, '2026-01-01T00:00:00Z');
+
+    const result = await findMentionedHomes(db, accountA, ['quiero informes']);
+    expect(result.found_by).toBe('none');
+    expect(result.homes.map((home) => home.id)).toEqual([newest, guadalajara, puebla]);
+  });
+
+  it('never repeats a name and place in the fill, even with a bigger limit', async () => {
+    const dupOne = await addHome(db, accountA, { name: 'Casa Dup', neighborhood: 'Roma', city: 'Ciudad de México' });
+    const dupTwo = await addHome(db, accountA, { name: 'Casa Dup', neighborhood: 'Roma', city: 'Ciudad de México' });
+    await setUpdated(dupTwo, '2026-03-02T00:00:00Z');
+    await setUpdated(dupOne, '2026-03-01T00:00:00Z');
+
+    const result = await findMentionedHomes(db, accountA, ['sin coincidencias'], 4);
+    expect(result.homes).toHaveLength(3);
+    const keys = result.homes.map((home) => `${home.name}|${home.place}`);
+    expect(new Set(keys).size).toBe(3);
+  });
+
+  it('ranks a home with no use between residential and commercial', async () => {
+    await db.update(properties).set({ active: false }).where(eqId(homeA));
+    await db.update(properties).set({ active: false }).where(eqId(homeB));
+    const residential = await addHome(db, accountA, { name: 'Casa Puebla', city: 'Puebla' });
+    const noUse = await addHome(db, accountA, { name: 'Casa Monterrey', city: 'Monterrey' });
+    const commercial = await addHome(db, accountA, { name: 'Local Guadalajara', city: 'Guadalajara' });
+    await setUse(noUse, null);
+    await setUse(commercial, 'commercial');
+    await setUpdated(commercial, '2026-04-03T00:00:00Z');
+    await setUpdated(noUse, '2026-04-02T00:00:00Z');
+    await setUpdated(residential, '2026-04-01T00:00:00Z');
+
+    const result = await findMentionedHomes(db, accountA, ['quiero informes'], 2);
+    expect(result.found_by).toBe('none');
+    expect(result.homes.map((home) => home.id)).toEqual([residential, noUse]);
+  });
+
+  it('keeps a picked office behind every picked home', async () => {
+    const office = await addHome(db, accountA, { name: 'Oficina Sur', city: 'Puebla' });
+    await setUse(office, 'commercial');
+    await setUpdated(office, '2026-07-03T00:00:00Z');
+    await setUpdated(homeB, '2026-07-02T00:00:00Z');
+    await setUpdated(homeA, '2026-07-01T00:00:00Z');
+
+    const result = await findMentionedHomes(db, accountA, ['quiero informes']);
+    expect(result.homes.map((home) => home.id)).toEqual([homeB, homeA, office]);
+  });
+
+  const setCurrency = (id: string, currency: string) =>
+    db.insert(propertyOperations).values({
+      id: newId(), accountId: accountA, propertyId: id, type: 'sale',
+      price: '1000000', priceOnRequest: false, currency,
+    });
+
+  it('lists homes in the account currency first, although others are newer', async () => {
+    const foreign = await addHome(db, accountA, { name: 'Casa Miami', city: 'Miami' });
+    await setCurrency(foreign, 'USD');
+    await setCurrency(homeB, 'USD');
+    await setCurrency(homeA, 'MXN');
+    await setUpdated(foreign, '2026-05-03T00:00:00Z');
+    await setUpdated(homeB, '2026-05-02T00:00:00Z');
+    await setUpdated(homeA, '2026-05-01T00:00:00Z');
+
+    const result = await findMentionedHomes(db, accountA, ['quiero informes'], 3, 'MXN');
+    expect(result.found_by).toBe('none');
+    expect(result.homes.map((home) => home.id)).toEqual([homeA, foreign, homeB]);
+  });
+
+  it('returns foreign-currency homes when none is in the account currency', async () => {
+    await setCurrency(homeA, 'USD');
+    await setCurrency(homeB, 'USD');
+
+    const result = await findMentionedHomes(db, accountA, ['quiero informes'], 3, 'MXN');
+    expect(result.found_by).toBe('none');
+    expect(result.homes.map((home) => home.id).sort()).toEqual([homeA, homeB].sort());
+  });
+
+  it('keeps an office in the account currency after a home in another currency', async () => {
+    const office = await addHome(db, accountA, { name: 'Oficina Centro', city: 'Puebla' });
+    await setUse(office, 'commercial');
+    await setCurrency(office, 'MXN');
+    await setCurrency(homeA, 'USD');
+    await setCurrency(homeB, 'USD');
+    await setUpdated(office, '2026-06-03T00:00:00Z');
+
+    const result = await findMentionedHomes(db, accountA, ['quiero informes'], 3, 'MXN');
+    expect(result.homes.map((home) => home.id)[2]).toBe(office);
   });
 });

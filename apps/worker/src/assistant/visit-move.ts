@@ -56,7 +56,8 @@ export function nextVisitMove({
         ? { move: 'offer' }
         : null;
     case 'unclear':
-      return { move: 'ask', ask: resolved.ask };
+      // A time from another zone goes to the free agent, which books the converted hour.
+      return resolved.ask === 'which_timezone' ? null : { move: 'ask', ask: resolved.ask };
     case 'call':
     case 'booked_mention':
     case 'none':
@@ -102,6 +103,33 @@ export function knownDayOf({
   }
   const [only] = [...offeredDays];
   return offeredDays.size === 1 ? only : undefined;
+}
+
+/**
+ * The future local day of the newest outbound offer: the one day its valid
+ * times share. Older offers are never read, so a later chat can reuse the day.
+ */
+export function lastOfferedDay({
+  messages,
+  now,
+  timeZone,
+}: {
+  messages: readonly { direction: string; meta: { offered_times?: readonly string[] } }[];
+  now: Date;
+  timeZone: string;
+}): string | undefined {
+  for (const message of [...messages].reverse()) {
+    if (message.direction !== 'outbound') continue;
+    const days = new Set<string>();
+    for (const starts_at of message.meta.offered_times ?? []) {
+      const ms = Date.parse(starts_at);
+      if (Number.isFinite(ms)) days.add(localDay(ms, timeZone));
+    }
+    if (days.size === 0) continue;
+    const [day] = [...days];
+    return days.size === 1 && day! > localDay(now.getTime(), timeZone) ? day : undefined;
+  }
+  return undefined;
 }
 
 function localHourOf(ms: number, timeZone: string): number {

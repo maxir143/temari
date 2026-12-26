@@ -2516,6 +2516,32 @@ describe('runAssistant', () => {
     expect(output).not.toHaveProperty('filters_ignored');
   });
 
+  it('property_search returns the named home for sale over a similar name for rent, with filters_ignored', async () => {
+    const saleId = await seedProperty(seedData);
+    await seedData.db.update(schema.propertyOperations)
+      .set({ type: 'sale', rentalPeriod: null }).where(eq(schema.propertyOperations.propertyId, saleId));
+    const similarId = await seedProperty(seedData);
+    await seedData.db.update(schema.properties)
+      .set({ name: 'Casa Polanco' }).where(eq(schema.properties.id, similarId));
+    const output = await toolOutput(seedData, {
+      name: 'property_search', input: { name: 'Depto Polanco', operation: 'rental', limit: 5 },
+    });
+    expect(output).toMatchObject({ name_match: 'exact', filters_ignored: true });
+    expect(output?.items).toEqual([expect.objectContaining({ name: 'Depto Polanco' })]);
+  });
+
+  it('property_search returns the filtered similar name without filters_ignored when no exact name exists', async () => {
+    const similarId = await seedProperty(seedData);
+    await seedData.db.update(schema.properties)
+      .set({ name: 'Casa Polanco' }).where(eq(schema.properties.id, similarId));
+    const output = await toolOutput(seedData, {
+      name: 'property_search', input: { name: 'Depto Polanco', operation: 'rental' },
+    });
+    expect(output).toMatchObject({ name_match: 'similar' });
+    expect(output?.items).toEqual([expect.objectContaining({ name: 'Casa Polanco' })]);
+    expect(output).not.toHaveProperty('filters_ignored');
+  });
+
   it('property_search tool returns locations with the resolved place', async () => {
     await seedProperty(seedData, { private: true });
     const output = await toolOutput(seedData, {
@@ -4088,6 +4114,32 @@ describe('runAssistant', () => {
       );
     });
 
+    it('adds the other-timezone sentence only with its flag and the ask fact to every ask', () => {
+      const fixed = new Date('2026-06-15T23:30:00Z');
+      const input = {
+        now: fixed,
+        accountName: 'Ponce Angulo Hermanos',
+        leadName: 'Ana',
+        presentation: 'asistente virtual de Ponce Angulo Hermanos',
+        agentName: null,
+        qualification: {},
+        locale: 'es-MX' as const,
+        timeZone: 'America/Mexico_City',
+      };
+      const sentence = 'El lead dio la hora de otro lugar: conviértela a America/Mexico_City, agenda con book_appointment esa hora convertida y dile ambas horas.';
+      expect(REPLY_PROMPT.system({ ...input, otherTimezone: true })).toContain(sentence);
+      expect(REPLY_PROMPT.system({ ...input, otherTimezone: false })).toBe(REPLY_PROMPT.system(input));
+      expect(REPLY_PROMPT.system(input)).not.toContain('El lead dio la hora de otro lugar');
+
+      const fact = 'La visita se agenda en esta conversación en cuanto responda; no hace falta pasarla a un agente.';
+      const text = REPLY_PROMPT.system({ ...input, move: { kind: 'ask', ask: 'which_day' } });
+      expect(text).toContain(`Pregúntale solo qué día prefiere. ${fact}`);
+      expect(REPLY_PROMPT.system({
+        ...input,
+        move: { kind: 'ask', ask: 'which_hour', freeTimes: true },
+      })).toContain(fact);
+    });
+
     it('reply.v27 appends the follow-up block only for the follow_up purpose', () => {
       const fixed = new Date('2026-06-15T23:30:00Z');
       const now = new Intl.DateTimeFormat('es-MX', {
@@ -5464,6 +5516,191 @@ describe('runAssistant', () => {
     const [activity] = await booking.db.select().from(schema.activities)
       .where(eq(schema.activities.id, activityId));
     expect(activity?.startsAt).toEqual(new Date('2030-01-07T18:30:00.000Z'));
+  });
+
+  it('books when the lead agreed to the planned visit', async () => {
+    const booking = await seed({ agent: true });
+    await addHistory(booking, [inboundRow(new Date(Date.now() - 60_000), 'Sí, el lunes a las 10 me funciona')]);
+    const consent = consentModel();
+    const model = modelWith(
+      toolStep([toolCall('book_appointment', { requested_at: '2030-01-07T10:00' })]),
+      textStep('Listo, te espero.'),
+    );
+
+    const result = await runAssistant({
+      db: booking.db, model, modelId: MODEL_ID, decisionModel: consent.model,
+    }, jobFor(booking));
+
+    expect(result).toEqual({ status: 'handed_off' });
+    const [activity] = await booking.db.select().from(schema.activities);
+    expect(activity).toMatchObject({ kind: 'appointment', status: 'scheduled' });
+    expect(consent.calls()).toBe(1);
+  });
+
+  it('writes nothing and returns needs_confirmation when the lead has not agreed', async () => {
+    const booking = await seed({ agent: true });
+    await addHistory(booking, [inboundRow(new Date(Date.now() - 60_000), 'Déjame pensarlo')]);
+    const output = await toolOutput(booking, {
+      name: 'book_appointment', input: { requested_at: '2030-01-07T10:00' },
+    }, consentModel({ does: 'no_decision' }).model);
+
+    expect(output).toMatchObject({ ok: false, error: 'needs_confirmation' });
+    expect(await booking.db.select().from(schema.activities)).toEqual([]);
+  });
+
+  it('writes nothing and returns needs_confirmation when the consent check fails', async () => {
+    const booking = await seed({ agent: true });
+    await addHistory(booking, [inboundRow(new Date(Date.now() - 60_000), 'Sí, el lunes a las 10 me funciona')]);
+    const output = await toolOutput(booking, {
+      name: 'book_appointment', input: { requested_at: '2030-01-07T10:00' },
+    }, consentModel({ fail: true }).model);
+
+    expect(output).toMatchObject({ ok: false, error: 'needs_confirmation' });
+    expect(await booking.db.select().from(schema.activities)).toEqual([]);
+  });
+
+  it('books without a consent check when no decision model is wired', async () => {
+    const booking = await seed({ agent: true });
+    const model = modelWith(
+      toolStep([toolCall('book_appointment', { requested_at: '2030-01-07T10:00' })]),
+      textStep('Listo, te espero.'),
+    );
+
+    const result = await runAssistant({ db: booking.db, model, modelId: MODEL_ID }, jobFor(booking));
+
+    expect(result).toEqual({ status: 'handed_off' });
+    expect(await booking.db.select().from(schema.activities)).toHaveLength(1);
+  });
+
+  it('keeps the visit when the lead has not agreed to the move', async () => {
+    const booking = await seed({ agent: true });
+    await booking.db.update(schema.agentAvailability).set({ startMinute: 1035, endMinute: 1215 });
+    const activityId = await seedVisit(booking, {
+      startsAt: new Date('2030-01-07T17:15:00.000Z'),
+    });
+    await addHistory(booking, [inboundRow(new Date(Date.now() - 60_000), 'Mejor no, gracias')]);
+    const output = await toolOutput(booking, {
+      name: 'reschedule_appointment',
+      input: { activity_id: activityId, requested_at: '2030-01-07T13:30' },
+    }, consentModel({ does: 'no_decision' }).model);
+
+    expect(output).toMatchObject({ ok: false, error: 'needs_confirmation' });
+    const [activity] = await booking.db.select().from(schema.activities)
+      .where(eq(schema.activities.id, activityId));
+    expect(activity?.startsAt).toEqual(new Date('2030-01-07T17:15:00.000Z'));
+  });
+
+  it('returns the free slot when a refused booking was snapped from the requested hour', async () => {
+    const booking = await seed({ agent: true });
+    await booking.db.update(schema.agentAvailability).set({ startMinute: 1035, endMinute: 1215 });
+    const output = await toolOutput(booking, {
+      name: 'book_appointment', input: { requested_at: '2030-01-07T13:30' },
+    }, consentModel({ does: 'no_decision' }).model);
+
+    expect(output).toMatchObject({ ok: false, error: 'needs_confirmation' });
+    expect(String((output as { slot?: string }).slot)).toContain('13:15');
+    expect(await booking.db.select().from(schema.activities)).toEqual([]);
+  });
+
+  it('writes nothing when a move goes to the visit\'s own time', async () => {
+    const booking = await seed({ agent: true });
+    await booking.db.update(schema.agentAvailability).set({ startMinute: 1035, endMinute: 1215 });
+    const activityId = await seedVisit(booking, {
+      startsAt: new Date('2030-01-07T17:15:00.000Z'),
+    });
+    await addHistory(booking, [inboundRow(new Date(Date.now() - 60_000), 'Sí, a las 11 está bien')]);
+    const consent = consentModel();
+    const output = await toolOutput(booking, {
+      name: 'reschedule_appointment',
+      input: { activity_id: activityId, requested_at: '2030-01-07T11:15' },
+    }, consent.model);
+
+    expect(output).toMatchObject({ ok: false, error: 'same_time' });
+    expect(output).not.toHaveProperty('slot');
+    expect(consent.calls()).toBe(0);
+    const [activity] = await booking.db.select().from(schema.activities)
+      .where(eq(schema.activities.id, activityId));
+    expect(activity?.startsAt).toEqual(new Date('2030-01-07T17:15:00.000Z'));
+  });
+
+  it('cancels the visit when the lead agreed to cancel', async () => {
+    const booking = await seed({ agent: true });
+    const activityId = await seedVisit(booking, {
+      startsAt: new Date('2030-01-07T17:15:00.000Z'),
+    });
+    await addHistory(booking, [inboundRow(new Date(Date.now() - 60_000), 'Sí, por favor cancélala')]);
+    const consent = consentModel();
+    const model = modelWith(
+      toolStep([toolCall('cancel_appointment', { activity_id: activityId })]),
+      textStep('Listo, quedó cancelada.'),
+    );
+
+    const result = await runAssistant({
+      db: booking.db, model, modelId: MODEL_ID, decisionModel: consent.model,
+    }, jobFor(booking));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    const [activity] = await booking.db.select().from(schema.activities)
+      .where(eq(schema.activities.id, activityId));
+    expect(activity?.status).toBe('cancelled');
+    expect(consent.calls()).toBe(1);
+  });
+
+  it('refuses a booking whose named weekday differs from the planned day, without a consent call', async () => {
+    const booking = await seed({ agent: true });
+    await addHistory(booking, [inboundRow(new Date(Date.now() - 60_000), 'Mejor el viernez a las 10, por favor')]);
+    const consent = consentModel();
+    const output = await toolOutput(booking, {
+      name: 'book_appointment', input: { requested_at: '2030-01-07T10:00' },
+    }, consent.model);
+
+    expect(output).toMatchObject({ ok: false, error: 'needs_confirmation' });
+    expect(String((output as { hint?: unknown }).hint)).toContain('otro día de la semana');
+    expect(consent.calls()).toBe(0);
+    expect(await booking.db.select().from(schema.activities)).toEqual([]);
+  });
+
+  it('refuses a booking when the lead chose no hour', async () => {
+    const booking = await seed({ agent: true });
+    await addHistory(booking, [inboundRow(new Date(Date.now() - 60_000), 'Sí, el lunes me funciona')]);
+    const output = await toolOutput(booking, {
+      name: 'book_appointment', input: { requested_at: '2030-01-07T10:00' },
+    }, consentModel({ hour: 'no' }).model);
+
+    expect(output).toMatchObject({ ok: false, error: 'needs_confirmation' });
+    expect(await booking.db.select().from(schema.activities)).toEqual([]);
+  });
+
+  it('refuses a visit booking when the lead asked for a call instead', async () => {
+    const booking = await seed({ agent: true });
+    await addHistory(booking, [inboundRow(new Date(Date.now() - 60_000), 'Mejor llámame por teléfono el lunes a las 10')]);
+    const output = await toolOutput(booking, {
+      name: 'book_appointment', input: { requested_at: '2030-01-07T10:00' },
+    }, consentModel({ does: 'call_instead' }).model);
+
+    expect(output).toMatchObject({ ok: false, error: 'needs_confirmation' });
+    expect(await booking.db.select().from(schema.activities)).toEqual([]);
+  });
+
+  it('cancels the visit without an hour from the lead', async () => {
+    const booking = await seed({ agent: true });
+    const activityId = await seedVisit(booking, {
+      startsAt: new Date('2030-01-07T17:15:00.000Z'),
+    });
+    await addHistory(booking, [inboundRow(new Date(Date.now() - 60_000), 'Sí, cancélala')]);
+    const model = modelWith(
+      toolStep([toolCall('cancel_appointment', { activity_id: activityId })]),
+      textStep('Listo, quedó cancelada.'),
+    );
+
+    const result = await runAssistant({
+      db: booking.db, model, modelId: MODEL_ID, decisionModel: consentModel({ hour: 'no' }).model,
+    }, jobFor(booking));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    const [activity] = await booking.db.select().from(schema.activities)
+      .where(eq(schema.activities.id, activityId));
+    expect(activity?.status).toBe('cancelled');
   });
 
   it('reschedules a 120-minute visit at its real length and returns options that fit it', async () => {
@@ -8086,6 +8323,10 @@ describe('decision hints', () => {
     let calls = 0;
     const model = new Experimental_DecisionMockModelV4({
       doDecide: async (callOptions) => {
+        // The visit consent check answers agreed unless a test asks for its own model.
+        if (Object.hasOwn(callOptions.questions as object, 'does')) {
+          return consentAnswer({ does: 'accepts', hour: 'yes' });
+        }
         calls += 1;
         options.onCall?.(callOptions.state);
         const choice = Object.entries(probabilities)
@@ -8235,6 +8476,35 @@ describe('decision hints', () => {
     });
     expect(leadData).not.toContain('Calle Secreta');
     expect(systemOf(prompt)).toContain('La lectura del último mensaje es una estimación');
+  });
+
+  it('passes the account currency to the mentioned-homes lookup', async () => {
+    const seeded = await seed({ country: 'ES', timezone: 'Europe/Madrid' });
+    await seedHome(seeded);
+    await inboundEmail(seeded, 'Quiero información');
+    const decision = decisionModel(topicDistribution({ interest_in_home: 0.8, other: 0.2 }));
+    const calls: unknown[][] = [];
+    mentionedHomesHook.run = async (...args) => {
+      calls.push(args);
+      return { found_by: 'none', homes: [] };
+    };
+    try {
+      const result = await runAssistant({
+        db: seeded.db,
+        model: captureAssistantModel().model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      // Only the viviendas_posibles lookup carries the currency; the named-home lookup does not.
+      const withCurrency = calls.filter((args) => args[4] !== undefined);
+      expect(withCurrency).toHaveLength(1);
+      expect(withCurrency[0]![3]).toBe(3);
+      expect(withCurrency[0]![4]).toBe('EUR');
+    } finally {
+      mentionedHomesHook.run = null;
+    }
   });
 
   it('finds the home named in an earlier assistant message when the lead asks without naming one', async () => {
@@ -8671,6 +8941,57 @@ describe('decision hints', () => {
         .filter((line) => line.includes('assistant_visit_move'));
     }
 
+    it('asks for the time and books nothing when the lead has not agreed to the coded visit', async () => {
+      const seeded = await seed({ agent: true });
+      const homeId = await seedHome(seeded);
+      await seeded.db.update(schema.leads)
+        .set({ anchorPropertyId: homeId })
+        .where(eq(schema.leads.id, seeded.leadId));
+      await inboundEmail(seeded, 'Quiero visitar mañana a las 10');
+      const decision = new Experimental_DecisionMockModelV4({
+        doDecide: async (callOptions) => {
+          if (Object.hasOwn(callOptions.questions as object, 'does')) {
+            return consentAnswer({ does: 'no_decision', hour: 'yes' });
+          }
+          return {
+            answers: {
+              topic: {
+                type: 'choice' as const,
+                choice: 'visit',
+                probabilities: Object.fromEntries(Object.keys(HINT_TOPICS).map((key) => [
+                  key,
+                  key === 'visit' ? 0.85 : key === 'other' ? 0.15 : 0,
+                ])),
+              },
+            },
+            usage: { inputTokens: 7, outputTokens: 3 },
+            warnings: [],
+          };
+        },
+      });
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'proposes_time', day_kind: 'tomorrow', hour: 10 }),
+      });
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        const result = await runAssistant({
+          db: seeded.db,
+          model: assistant.model,
+          modelId: MODEL_ID,
+          decisionModel: decision,
+        }, jobFor(seeded));
+
+        expect(result).toMatchObject({ status: 'replied' });
+        expect(await seeded.db.select().from(schema.activities)).toEqual([]);
+        const call = assistant.lastCall();
+        expect(JSON.stringify(call.prompt)).toContain('needs_confirmation');
+        expect(systemOf(call.prompt)).toContain('Pregúntale solo una hora concreta.');
+        expect(call.toolNames).not.toContain('book_appointment');
+      } finally {
+        log.mockRestore();
+      }
+    });
+
     it('books an exact time with a known home once and removes booking tools', async () => {
       const seeded = await seed({ agent: true });
       const homeId = await seedHome(seeded);
@@ -8880,6 +9201,103 @@ describe('decision hints', () => {
       expect(JSON.stringify(call.prompt)).not.toContain('code-');
     });
 
+    it('an open visit wish offers the day of the newest earlier offer', async () => {
+      const seeded = await seed({ agent: true });
+      // 2030-01-07 is a Monday; 16:00Z is 10:00 in Mexico City.
+      await addHistory(seeded, [
+        {
+          direction: 'outbound', channel: 'email',
+          body: 'Te ofrezco el 7 de enero a las 10:00.',
+          status: 'sent', sentBy: { type: 'assistant', id: 'assistant' },
+          createdAt: new Date(Date.now() - 120_000),
+          meta: { offered_times: ['2030-01-07T16:00:00.000Z'] },
+        },
+        {
+          direction: 'inbound', channel: 'email', body: 'Quiero visitar la casa',
+          status: 'received', sentBy: { type: 'system', id: 'lead' },
+          createdAt: new Date(Date.now() - 60_000),
+        },
+      ]);
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'wants_visit' }),
+        reply: () => textStep('Te comparto los horarios de ese día.'),
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect(JSON.stringify(assistant.lastCall().prompt))
+        .toContain('"input":{"day":"2030-01-07"}');
+    });
+
+    it('a day with no free time falls back to the default window once', async () => {
+      const seeded = await seed({ agent: true });
+      // Availability is UTC by weekday: local Monday also spans the UTC Monday and
+      // early Tuesday rows, so both are removed and the offered day has no free time.
+      await seeded.db.delete(schema.agentAvailability)
+        .where(eq(schema.agentAvailability.weekday, 1));
+      await seeded.db.delete(schema.agentAvailability)
+        .where(eq(schema.agentAvailability.weekday, 2));
+      await addHistory(seeded, [
+        {
+          direction: 'outbound', channel: 'email',
+          body: 'Te ofrezco el 7 de enero a las 10:00.',
+          status: 'sent', sentBy: { type: 'assistant', id: 'assistant' },
+          createdAt: new Date(Date.now() - 120_000),
+          meta: { offered_times: ['2030-01-07T16:00:00.000Z'] },
+        },
+        {
+          direction: 'inbound', channel: 'email', body: 'Quiero visitar la casa',
+          status: 'received', sentBy: { type: 'system', id: 'lead' },
+          createdAt: new Date(Date.now() - 60_000),
+        },
+      ]);
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'wants_visit' }),
+        reply: () => textStep('Te comparto los horarios disponibles.'),
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      const prompt = JSON.stringify(assistant.lastCall().prompt);
+      expect(prompt).not.toContain('"input":{"day":"2030-01-07"}');
+      expect(prompt).toContain('"input":{}');
+      expect(prompt).toContain('code-find_slots');
+    });
+
+    it('an open visit wish with no earlier offer searches the default window', async () => {
+      const seeded = await seed({ agent: true });
+      await inboundEmail(seeded, 'Quiero ver la casa');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'wants_visit' }),
+        reply: () => textStep('Te comparto los horarios disponibles.'),
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect(JSON.stringify(assistant.lastCall().prompt)).toContain('"input":{}');
+    });
+
     it('offers on a bare visit wish and never books', async () => {
       const seeded = await seed({ agent: true });
       await inboundEmail(seeded, 'Quiero ver la casa');
@@ -8974,9 +9392,11 @@ describe('decision hints', () => {
       expect(result).toMatchObject({ status: 'replied' });
       expect(await seeded.db.select().from(schema.activities)).toEqual([]);
       const call = assistant.lastCall();
-      expect(call.toolNames).not.toContain('find_slots');
-      expect(call.toolNames).not.toContain('book_appointment');
-      expect(systemOf(call.prompt)).toContain('Pregúntale solo en qué zona horaria.');
+      expect(call.toolNames).toContain('find_slots');
+      expect(call.toolNames).toContain('book_appointment');
+      expect(systemOf(call.prompt)).toContain(
+        'El lead dio la hora de otro lugar: conviértela a America/Mexico_City, agenda con book_appointment esa hora convertida y dile ambas horas.',
+      );
       expect(JSON.stringify(call.prompt)).not.toContain('code-');
       expect(assistant.readingCalls()).toBe(1);
     });
@@ -9488,6 +9908,172 @@ async function seedVisit(
   return activityId;
 }
 
+describe('property_search closest homes', () => {
+  let seedData: Seed;
+
+  beforeEach(async () => {
+    seedData = await seed();
+  });
+
+  it('returns the nearest home as closest with differs price when the price limit hides it', async () => {
+    await seedProperty(seedData);
+    const output = await toolOutput(seedData, {
+      name: 'property_search', input: { operation: 'rental', price_max: 20000 },
+    });
+    expect(output?.items).toEqual([]);
+    expect(output?.closest).toMatchObject({
+      differs: ['price'],
+      items: [expect.objectContaining({ name: 'Depto Polanco' })],
+    });
+  });
+
+  it('gives closest with differs location when the place a lead named resolves to nothing', async () => {
+    await seedProperty(seedData);
+    const output = await toolOutput(seedData, {
+      name: 'property_search',
+      input: { operation: 'rental', kind: 'unit', currency: 'MXN', locations: ['Atlantis Norte'] },
+    });
+    expect(output?.items).toEqual([]);
+    expect(output?.closest).toMatchObject({
+      differs: ['location'],
+      items: [expect.objectContaining({ name: 'Depto Polanco' })],
+    });
+  });
+
+  it('lists a home with the same name, place and price once', async () => {
+    await seedProperty(seedData, { id: '018f0000-0000-7000-8000-0000000000b1' });
+    await seedProperty(seedData, { id: '018f0000-0000-7000-8000-0000000000b2' });
+    const output = await toolOutput(seedData, {
+      name: 'property_search', input: { operation: 'rental', price_max: 20000 },
+    });
+    expect(output?.closest).toMatchObject({ differs: ['price'] });
+    expect((output?.closest as { items: unknown[] }).items).toHaveLength(1);
+  });
+
+  it('adds a note to closest that says the search is already widened', async () => {
+    await seedProperty(seedData);
+    const output = await toolOutput(seedData, {
+      name: 'property_search', input: { operation: 'rental', price_max: 20000 },
+    });
+    expect(output?.closest).toMatchObject({
+      note: expect.stringContaining('no hace falta pedir permiso para ampliarla'),
+    });
+  });
+
+  it('gives no closest for a place with no operation, so no rent is shown for a purchase', async () => {
+    await seedProperty(seedData);
+    const output = await toolOutput(seedData, {
+      name: 'property_search', input: { kind: 'unit', currency: 'MXN', price_max: 20000, locations: ['Atlantis Norte'] },
+    });
+    expect(output?.items).toEqual([]);
+    expect(output).not.toHaveProperty('closest');
+  });
+
+  it('completes a bare place search from the saved qualification', async () => {
+    await seedProperty(seedData);
+    await seedData.db.update(schema.leads).set({
+      qualification: { operation: 'rental', kind: 'unit', currency: 'MXN' },
+    });
+    const output = await toolOutput(seedData, {
+      name: 'property_search', input: { locations: ['Atlantis Norte'] },
+    });
+    expect(output?.closest).toMatchObject({
+      differs: ['location'],
+      items: [expect.objectContaining({ name: 'Depto Polanco' })],
+    });
+  });
+
+  it('gives no closest for a place search with no operation known', async () => {
+    await seedProperty(seedData);
+    const output = await toolOutput(seedData, {
+      name: 'property_search', input: { kind: 'unit', currency: 'MXN', locations: ['Atlantis Norte'] },
+    });
+    expect(output?.items).toEqual([]);
+    expect(output).not.toHaveProperty('closest');
+  });
+
+  it('uses the input price over the saved budget', async () => {
+    await seedProperty(seedData);
+    await seedData.db.update(schema.leads).set({ qualification: { budget_max: 1000 } });
+    const output = await toolOutput(seedData, {
+      name: 'property_search', input: { operation: 'rental', price_max: 20000 },
+    });
+    expect(output?.closest).toMatchObject({ differs: ['price'] });
+  });
+
+  it('gives no closest when no relaxed search finds a home', async () => {
+    await seedProperty(seedData);
+    const output = await toolOutput(seedData, {
+      name: 'property_search', input: { operation: 'rental', price_max: 1000 },
+    });
+    expect(output?.items).toEqual([]);
+    expect(output).not.toHaveProperty('closest');
+  });
+
+  it('leaves a search with results unchanged', async () => {
+    await seedProperty(seedData);
+    const output = await toolOutput(seedData, {
+      name: 'property_search', input: { operation: 'rental' },
+    });
+    expect(output?.items).toEqual([expect.objectContaining({ name: 'Depto Polanco' })]);
+    expect(output).not.toHaveProperty('closest');
+  });
+
+  it('accepts a reply that quotes a price from closest', async () => {
+    await seedProperty(seedData);
+    await addHistory(seedData, [{
+      direction: 'inbound',
+      body: '¿Cuánto cuesta un departamento en renta?',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    const model = modelWith(
+      toolStep([toolCall('property_search', { operation: 'rental', price_max: 20000 })]),
+      textStep('La opción más cercana cuesta $25,000 MXN al mes.'),
+    );
+
+    const result = await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    const outbound = (await seedData.db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound');
+    expect(outbound[0]?.body).toContain('$25,000 MXN');
+  });
+});
+
+describe('property_search and vocabulary_search inputs', () => {
+  let seedData: Seed;
+
+  beforeEach(async () => {
+    seedData = await seed();
+  });
+
+  it('property_search takes a full vocabulary key for operation, kind, subtype and use', async () => {
+    await seedProperty(seedData);
+    const output = await toolOutput(seedData, {
+      name: 'property_search',
+      input: {
+        operation: 'operation.rental',
+        kind: 'kind.unit',
+        subtype: 'subtype.unit.apartment',
+        use: 'use.residential',
+      },
+    });
+    expect(output?.items).toEqual([expect.objectContaining({ name: 'Depto Polanco' })]);
+  });
+
+  it('vocabulary_search returns each match with its bare value', async () => {
+    const output = await toolOutput(seedData, {
+      name: 'vocabulary_search', input: { text: 'depa' },
+    });
+    expect(output).toMatchObject({
+      ok: true,
+      matches: [{ key: 'subtype.unit.apartment', label: 'departamento', value: 'apartment' }],
+    });
+  });
+});
+
 function toolResultFromPrompt(prompt: unknown, toolName: string): Record<string, unknown> | undefined {
   if (!Array.isArray(prompt)) return undefined;
   for (const message of prompt) {
@@ -9673,6 +10259,58 @@ function historyGateModel(options: {
   };
 }
 
+const CONSENT_DOES = ['gives_time', 'accepts', 'asks_action', 'call_instead', 'declines', 'no_decision'] as const;
+
+/** The two consent answers: `does` names the option that wins, `hour` yes or no. */
+function consentAnswer(options: { does: (typeof CONSENT_DOES)[number]; hour: 'yes' | 'no' }) {
+  const does = Object.fromEntries(CONSENT_DOES.map((key) => [key, key === options.does ? 1 : 0]));
+  return {
+    answers: {
+      does: { type: 'choice' as const, choice: options.does, probabilities: does },
+      hour: {
+        type: 'choice' as const,
+        choice: options.hour,
+        probabilities: { yes: options.hour === 'yes' ? 1 : 0, no: options.hour === 'no' ? 1 : 0 },
+      },
+    },
+    usage: { inputTokens: 5, outputTokens: 2 },
+    warnings: [],
+  };
+}
+
+function consentModel(options: {
+  does?: (typeof CONSENT_DOES)[number];
+  hour?: 'yes' | 'no';
+  fail?: boolean;
+} = {}) {
+  let calls = 0;
+  const model = new Experimental_DecisionMockModelV4({
+    doDecide: async (callOptions) => {
+      const questions = callOptions.questions as Record<string, unknown>;
+      if (!Object.hasOwn(questions, 'does')) {
+        return {
+          answers: {
+            topic: {
+              type: 'choice' as const,
+              choice: 'other',
+              probabilities: Object.fromEntries(Object.keys(HINT_TOPICS).map((key) => [
+                key,
+                key === 'other' ? 1 : 0,
+              ])),
+            },
+          },
+          usage: { inputTokens: 7, outputTokens: 3 },
+          warnings: [],
+        };
+      }
+      calls += 1;
+      if (options.fail === true) throw new Error('consent unavailable');
+      return consentAnswer({ does: options.does ?? 'accepts', hour: options.hour ?? 'yes' });
+    },
+  });
+  return { model, calls: () => calls };
+}
+
 function captureRunPrompt() {
   let prompt: unknown;
   let toolNames: string[] = [];
@@ -9739,3 +10377,40 @@ function localRequested(iso: string, timeZone = 'America/Mexico_City'): string {
   const get = (type: string) => parts.find((part) => part.type === type)?.value ?? '';
   return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`;
 }
+
+describe('REPLY_PROMPT asked-twice rule', () => {
+  const input = {
+    now: new Date('2026-06-15T23:30:00Z'),
+    accountName: 'Ponce Angulo Hermanos',
+    leadName: 'Ana',
+    presentation: 'asistente virtual de Ponce Angulo Hermanos',
+    agentName: null,
+    qualification: {},
+    locale: 'es-MX' as const,
+    timeZone: 'America/Mexico_City',
+  };
+  const SUGGESTIONS_ASK = 'Di que no encuentras ese nombre, ofrécele las sugerencias si las hay y pregúntale si es alguna de ellas; si no hay sugerencias, pídele la ciudad, alcaldía, colonia o barrio.';
+  const SUGGESTIONS_ONLY = 'Di que no encuentras ese nombre, ofrécele las sugerencias si las hay y pregúntale si es alguna de ellas.';
+
+  it('is byte-identical to the prompt without askedTwice when the list is empty', () => {
+    expect(REPLY_PROMPT.system({ ...input, askedTwice: [] })).toBe(REPLY_PROMPT.system(input));
+  });
+
+  it('tells the model not to ask a topic asked twice and offers something concrete', () => {
+    const system = REPLY_PROMPT.system({ ...input, askedTwice: ['presupuesto'] });
+    expect(system).toContain('Ya preguntaste el presupuesto dos veces: no lo vuelvas a preguntar en este mensaje;');
+    expect(system).toContain('ofrécele algo concreto que sí tengas');
+    expect(system).toContain(SUGGESTIONS_ASK);
+  });
+
+  it('joins several topics in plain Spanish', () => {
+    const system = REPLY_PROMPT.system({ ...input, askedTwice: ['lugar', 'plazo'] });
+    expect(system).toContain('Ya preguntaste la zona o ciudad y para cuándo lo busca dos veces:');
+  });
+
+  it('drops the request for city, alcaldia, colonia or barrio when place was asked twice', () => {
+    const system = REPLY_PROMPT.system({ ...input, askedTwice: ['lugar'] });
+    expect(system).toContain(SUGGESTIONS_ONLY);
+    expect(system).not.toContain(SUGGESTIONS_ASK);
+  });
+});
