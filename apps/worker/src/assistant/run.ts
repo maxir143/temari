@@ -667,6 +667,7 @@ export async function runAssistant(
               .map((message) => message.body)
               .reverse(),
             3,
+            accountCurrency,
           )
         : Promise.resolve(null);
       const lastLeadBody = newestInbound === null
@@ -987,10 +988,10 @@ export async function runAssistant(
           const hasOtherFilter = Object.entries(input as Record<string, unknown>).some(
             ([key, value]) => key !== 'name' && key !== 'limit' && value !== undefined,
           );
-          if (input.name === undefined || output.name_match !== 'none' || !hasOtherFilter) {
+          if (input.name === undefined || output.name_match === 'exact' || !hasOtherFilter) {
             return { ok: true, ...output, ...await closestHomes(input, output) };
           }
-          // A guessed filter must not turn an existing home into "not found".
+          // A guessed filter must not hide the named home or offer a similar name in its place.
           const retry = await runQuery('property.search', { name: input.name, limit: input.limit });
           if (!retry.ok) return retry;
           const retryOutput = retry.output as { name_match?: 'exact' | 'similar' | 'none' };

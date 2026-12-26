@@ -2516,6 +2516,32 @@ describe('runAssistant', () => {
     expect(output).not.toHaveProperty('filters_ignored');
   });
 
+  it('property_search returns the named home for sale over a similar name for rent, with filters_ignored', async () => {
+    const saleId = await seedProperty(seedData);
+    await seedData.db.update(schema.propertyOperations)
+      .set({ type: 'sale', rentalPeriod: null }).where(eq(schema.propertyOperations.propertyId, saleId));
+    const similarId = await seedProperty(seedData);
+    await seedData.db.update(schema.properties)
+      .set({ name: 'Casa Polanco' }).where(eq(schema.properties.id, similarId));
+    const output = await toolOutput(seedData, {
+      name: 'property_search', input: { name: 'Depto Polanco', operation: 'rental', limit: 5 },
+    });
+    expect(output).toMatchObject({ name_match: 'exact', filters_ignored: true });
+    expect(output?.items).toEqual([expect.objectContaining({ name: 'Depto Polanco' })]);
+  });
+
+  it('property_search returns the filtered similar name without filters_ignored when no exact name exists', async () => {
+    const similarId = await seedProperty(seedData);
+    await seedData.db.update(schema.properties)
+      .set({ name: 'Casa Polanco' }).where(eq(schema.properties.id, similarId));
+    const output = await toolOutput(seedData, {
+      name: 'property_search', input: { name: 'Depto Polanco', operation: 'rental' },
+    });
+    expect(output).toMatchObject({ name_match: 'similar' });
+    expect(output?.items).toEqual([expect.objectContaining({ name: 'Casa Polanco' })]);
+    expect(output).not.toHaveProperty('filters_ignored');
+  });
+
   it('property_search tool returns locations with the resolved place', async () => {
     await seedProperty(seedData, { private: true });
     const output = await toolOutput(seedData, {
@@ -8450,6 +8476,35 @@ describe('decision hints', () => {
     });
     expect(leadData).not.toContain('Calle Secreta');
     expect(systemOf(prompt)).toContain('La lectura del último mensaje es una estimación');
+  });
+
+  it('passes the account currency to the mentioned-homes lookup', async () => {
+    const seeded = await seed({ country: 'ES', timezone: 'Europe/Madrid' });
+    await seedHome(seeded);
+    await inboundEmail(seeded, 'Quiero información');
+    const decision = decisionModel(topicDistribution({ interest_in_home: 0.8, other: 0.2 }));
+    const calls: unknown[][] = [];
+    mentionedHomesHook.run = async (...args) => {
+      calls.push(args);
+      return { found_by: 'none', homes: [] };
+    };
+    try {
+      const result = await runAssistant({
+        db: seeded.db,
+        model: captureAssistantModel().model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      // Only the viviendas_posibles lookup carries the currency; the named-home lookup does not.
+      const withCurrency = calls.filter((args) => args[4] !== undefined);
+      expect(withCurrency).toHaveLength(1);
+      expect(withCurrency[0]![3]).toBe(3);
+      expect(withCurrency[0]![4]).toBe('EUR');
+    } finally {
+      mentionedHomesHook.run = null;
+    }
   });
 
   it('finds the home named in an earlier assistant message when the lead asks without naming one', async () => {

@@ -301,6 +301,40 @@ describe('leadAgreedToVisit', () => {
     expect(doDecide).not.toHaveBeenCalled();
   });
 
+  it('does not book a visit on a day and hour after a call request far back in the chat', async () => {
+    const doDecide = vi.fn();
+
+    const result = await leadAgreedToVisit({
+      model: new Experimental_DecisionMockModelV4({ doDecide }),
+      messages: [
+        { direction: 'inbound', body: 'una videollamada' },
+        { direction: 'outbound', body: '¿Qué día le queda bien?' },
+        { direction: 'inbound', body: 'el lunes' },
+        { direction: 'inbound', body: 'a las 10' },
+      ],
+      action: BOOK,
+      now: NOW,
+    });
+
+    expect(result).toEqual({ agreed: false, weekdayClash: false, usage: {} });
+    expect(doDecide).not.toHaveBeenCalled();
+  });
+
+  it('sends a yes to a presencial visit offer after a call request to the model', async () => {
+    const result = await leadAgreedToVisit({
+      model: decisionModel('accepts', 'yes'),
+      messages: [
+        { direction: 'inbound', body: 'una videollamada' },
+        { direction: 'outbound', body: '¿Visita presencial el lunes a las 10?' },
+        { direction: 'inbound', body: 'sí' },
+      ],
+      action: BOOK,
+      now: NOW,
+    });
+
+    expect(result).toMatchObject({ agreed: true, weekdayClash: false });
+  });
+
   it('sends a time to the model when one message names both a virtual meeting and a visit', async () => {
     const onState = vi.fn();
 

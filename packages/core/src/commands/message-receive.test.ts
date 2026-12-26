@@ -1,10 +1,13 @@
-import { eq } from 'drizzle-orm';
+import { asc, eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import {
   accountA,
   accountB,
+  apiKeyActor,
+  assistantActor,
   context,
   freshDb,
+  operatorActor,
   seedLead,
   systemActor,
   userActor,
@@ -565,5 +568,134 @@ describe('message.receive reply_until', () => {
       context(accountA, userActor),
     )).rejects.toMatchObject({ code: 'invalid_input' });
     expect(await db.select().from(messages)).toEqual([]);
+  });
+});
+
+describe('message.receive reopens an assistant discard', () => {
+  async function stageMoves(db: Db, leadId: string) {
+    const rows = await db.select().from(outbox)
+      .where(eq(outbox.type, 'temari.lead.stage_changed.v1'))
+      .orderBy(asc(outbox.createdAt));
+    return rows
+      .filter((row) => row.subject === `lead/${leadId}`)
+      .map((row) => {
+        const data = row.envelope.data as { from: string; to: string };
+        return { from: data.from, to: data.to };
+      });
+  }
+
+  async function currentStage(db: Db, leadId: string) {
+    const [lead] = await db.select({ stage: leads.stage }).from(leads)
+      .where(eq(leads.id, leadId));
+    return lead?.stage;
+  }
+
+  it('moves an assistant-discarded lead to new on its next inbound', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await executeCommand(db, 'lead.discard', { lead_id: leadId, reason: 'no encaja' },
+      context(accountA, assistantActor));
+
+    const received = await executeCommand(
+      db, 'message.receive', { lead_id: leadId, body: 'Sigo interesado' },
+      context(accountA, userActor),
+    ) as { message_id: string };
+
+    expect(await currentStage(db, leadId)).toBe('new');
+    expect(await stageMoves(db, leadId)).toEqual([
+      { from: 'new', to: 'discarded' },
+      { from: 'discarded', to: 'new' },
+    ]);
+    const received_events = await db.select().from(outbox)
+      .where(eq(outbox.type, 'temari.message.received.v1'));
+    expect(received_events).toHaveLength(1);
+    expect(received_events[0]?.envelope.data).toMatchObject({ message_id: received.message_id });
+  });
+
+  it.each([
+    ['operator', operatorActor],
+    ['api_key', apiKeyActor],
+  ])('keeps a lead discarded by %s', async (_name, actor) => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await executeCommand(db, 'lead.discard', { lead_id: leadId, reason: 'no encaja' }, context(accountA, actor));
+
+    await executeCommand(
+      db, 'message.receive', { lead_id: leadId, body: 'Sigo interesado' },
+      context(accountA, userActor),
+    );
+
+    expect(await currentStage(db, leadId)).toBe('discarded');
+    expect(await stageMoves(db, leadId)).toEqual([{ from: 'new', to: 'discarded' }]);
+  });
+
+  it('keeps a lead discarded when a person reopened and discarded it again', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await executeCommand(db, 'lead.discard', { lead_id: leadId, reason: 'no encaja' },
+      context(accountA, assistantActor));
+    await executeCommand(db, 'lead.reopen', { lead_id: leadId, reason: 'no encaja' }, context(accountA, userActor));
+    await executeCommand(db, 'lead.discard', { lead_id: leadId, reason: 'no encaja' },
+      context(accountA, operatorActor));
+
+    await executeCommand(
+      db, 'message.receive', { lead_id: leadId, body: 'Sigo interesado' },
+      context(accountA, userActor),
+    );
+
+    expect(await currentStage(db, leadId)).toBe('discarded');
+  });
+
+  it('keeps an assistant-discarded lead closed when the inbound asks to stop', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await executeCommand(db, 'lead.discard', { lead_id: leadId, reason: 'no encaja' },
+      context(accountA, assistantActor));
+
+    await executeCommand(
+      db, 'message.receive', { lead_id: leadId, body: 'baja' },
+      context(accountA, userActor),
+    );
+
+    expect(await currentStage(db, leadId)).toBe('discarded');
+    const [session] = await db.select({ optOutRequestedAt: conversations.optOutRequestedAt })
+      .from(conversations);
+    expect(session?.optOutRequestedAt).not.toBeNull();
+  });
+
+  it('keeps an assistant-discarded lead closed when a person took over', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db, { assistantState: 'handoff' });
+    await executeCommand(db, 'lead.discard', { lead_id: leadId, reason: 'no encaja' },
+      context(accountA, assistantActor));
+
+    await executeCommand(
+      db, 'message.receive', { lead_id: leadId, body: 'Sigo interesado' },
+      context(accountA, userActor),
+    );
+
+    expect(await currentStage(db, leadId)).toBe('discarded');
+  });
+
+  it('stores and moves once when the same inbound ref is sent twice', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    await executeCommand(db, 'lead.discard', { lead_id: leadId, reason: 'no encaja' },
+      context(accountA, assistantActor));
+
+    const input = {
+      lead_id: leadId,
+      body: 'Sigo interesado',
+      ref_source: 'host-app',
+      ref_id: 'host-1',
+    };
+    await executeCommand(db, 'message.receive', input, context(accountA, userActor));
+    await executeCommand(db, 'message.receive', input, context(accountA, userActor));
+
+    expect(await db.select().from(messages)).toHaveLength(1);
+    expect(await stageMoves(db, leadId)).toEqual([
+      { from: 'new', to: 'discarded' },
+      { from: 'discarded', to: 'new' },
+    ]);
   });
 });

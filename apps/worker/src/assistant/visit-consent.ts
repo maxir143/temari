@@ -209,10 +209,19 @@ export async function leadAgreedToVisit({
   if (!lastLead) return null;
 
   const planned = plannedAt(action);
-  const inbound = messages.filter((message) => message.direction === 'inbound');
+  const lastLeadIndex = messages.lastIndexOf(lastLead);
+  const priorOutbound = messages.slice(0, lastLeadIndex).reverse()
+    .find((message) => message.direction === 'outbound');
+  const confirmed = priorOutbound !== undefined && isConfirmation(priorOutbound.body);
+  // Earlier asks the newest code-written confirmation already answered do not count.
+  const confirmationIndex = messages.findLastIndex((message) =>
+    message.direction === 'outbound' && isConfirmation(message.body));
   if (planned !== null) {
-    const decider = inbound.slice(-2).reverse()
-      .find((message) => mentions(message.body, CALL_WORDS) || mentions(message.body, VISIT_WORDS));
+    // The newest call or visit word since the confirmation decides; a call request stays in force until the lead names a visit.
+    const decider = messages.filter((message, index) =>
+      (message.direction === 'inbound' && index > confirmationIndex)
+      || (message === priorOutbound && mentions(message.body, VISIT_WORDS) && !mentions(message.body, CALL_WORDS)))
+      .findLast((message) => mentions(message.body, CALL_WORDS) || mentions(message.body, VISIT_WORDS));
     if (decider && mentions(decider.body, CALL_WORDS) && !mentions(decider.body, VISIT_WORDS)) {
       return { agreed: false, weekdayClash: false, usage: {} };
     }
@@ -224,13 +233,6 @@ export async function leadAgreedToVisit({
       return { agreed: false, weekdayClash: true, usage: {} };
     }
   }
-  const lastLeadIndex = messages.lastIndexOf(lastLead);
-  const priorOutbound = messages.slice(0, lastLeadIndex).reverse()
-    .find((message) => message.direction === 'outbound');
-  const confirmed = priorOutbound !== undefined && isConfirmation(priorOutbound.body);
-  // Earlier asks the newest code-written confirmation already answered do not count.
-  const confirmationIndex = messages.findLastIndex((message) =>
-    message.direction === 'outbound' && isConfirmation(message.body));
   const askedEarlier = planned !== null && askedForVisit(
     messages.slice(confirmationIndex + 1, lastLeadIndex)
       .filter((message) => message.direction === 'inbound')
