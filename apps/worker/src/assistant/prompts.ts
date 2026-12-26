@@ -6,6 +6,7 @@ import {
   type MessageChannel,
   type RequiredField,
 } from '@temari/contracts';
+import type { AskedTopic } from './asked-topics.ts';
 import type { LeadLanguage } from './language.ts';
 import type { LeadCard } from './lead-card.ts';
 import { spanishLogCategories } from './lead-history.ts';
@@ -70,7 +71,24 @@ export type ReplyPromptInput = {
   card?: LeadCard;
   log?: Array<{ category: LeadLogCategory }>;
   move?: ReplyMove;
+  /** The lead gave an hour in another time zone; code did not book it. */
+  otherTimezone?: boolean;
+  /** Topics the assistant already asked twice (reply purpose only). */
+  askedTwice?: AskedTopic[];
 };
+
+const ASKED_WORDS: Record<AskedTopic, string> = {
+  lugar: 'la zona o ciudad',
+  presupuesto: 'el presupuesto',
+  operacion: 'si compra o renta',
+  plazo: 'para cuándo lo busca',
+};
+
+function askedTwiceLine(topics: AskedTopic[]): string {
+  const words = topics.map((topic) => ASKED_WORDS[topic]);
+  const list = words.length === 1 ? words[0]! : `${words.slice(0, -1).join(', ')} y ${words.at(-1)}`;
+  return `Ya preguntaste ${list} dos veces: no lo vuelvas a preguntar en este mensaje; si el último mensaje del lead lo responde, úsalo; si no, responde a lo que dijo y ofrécele algo concreto que sí tengas (un inmueble que devolvió una herramienta, o que un agente lo revise con él).`;
+}
 
 const FIELD_WORDS: Record<RequiredField, string> = {
   budget: 'presupuesto',
@@ -170,9 +188,10 @@ function moveInstruction(move: ReplyMove): string {
         case 'which_time': question = 'Pregúntale solo una hora concreta.'; break;
         case 'which_timezone': question = 'Pregúntale solo en qué zona horaria.'; break;
       }
-      return move.freeTimes === true
+      const asked = move.freeTimes === true
         ? `${question} Da los horarios devueltos como ejemplos de horas libres.`
         : question;
+      return `${asked} La visita se agenda en esta conversación en cuanto responda; no hace falta pasarla a un agente.`;
     }
     case 'failed':
       return 'No se pudo agendar la visita: no la confirmes y responde con lo que sí tengas.';
@@ -252,6 +271,7 @@ export const REPLY_PROMPT = {
     const cardHasUnavailable = cardHomes.some((home) => home.estado === 'ya_no_disponible');
     const cardHasHomesOrPastVisits = cardHomes.length > 0
       || (input.card?.visitas?.pasadas?.length ?? 0) > 0;
+    const askedTwice = input.askedTwice ?? [];
     const logCategories = (input.log ?? []).map((entry) => entry.category);
     const hasLog = logCategories.length > 0;
     const hostContext = input.hostContext?.trim();
@@ -362,7 +382,9 @@ export const REPLY_PROMPT = {
       'Cuando el lead mencione un lugar (zona, ciudad o colonia), busca con property_search en locations enviando el lugar tal como lo dijo el lead; si da la sección, inclúyela (por ejemplo "Polanco V Sección").',
       'Si locations devuelve matched none, ese nombre de lugar no tiene inmuebles registrados; no prueba que no haya nada en la zona: nunca digas "no hay nada ahí" ni "no tenemos nada en <lugar>".',
       'Si locations devuelve matched none y no llegan inmuebles, busca una vez más con ese texto en name antes de decir que no lo encuentras; si así aparece una vivienda, preséntala por su nombre, nunca como prueba de que está en ese lugar.',
-      'Di que no encuentras ese nombre, ofrécele las sugerencias si las hay y pregúntale si es alguna de ellas; si no hay sugerencias, pídele la ciudad, alcaldía, colonia o barrio.',
+      askedTwice.includes('lugar')
+        ? 'Di que no encuentras ese nombre, ofrécele las sugerencias si las hay y pregúntale si es alguna de ellas.'
+        : 'Di que no encuentras ese nombre, ofrécele las sugerencias si las hay y pregúntale si es alguna de ellas; si no hay sugerencias, pídele la ciudad, alcaldía, colonia o barrio.',
       'No muestres inmuebles de una sugerencia como si estuvieran en el lugar que pidió el lead.',
       'Si names trae varias ciudades, pregúntale cuál; varias colonias de una misma ciudad son parte de lo que pidió el lead: no preguntes, muestra los inmuebles.',
       'Cuando el lead mencione una casa o departamento por su nombre, busca con property_search en name usando el nombre completo tal como lo escribió el lead, incluidas palabras como Casa o Torre.',
@@ -387,6 +409,9 @@ export const REPLY_PROMPT = {
       'Pregunta qué es un enlace cuando importe y guárdalo con describe_media.',
       '',
       ...goalFragment(knobs, knobs.required_fields.length, input.move),
+      ...(input.otherTimezone === true
+        ? [`El lead dio la hora de otro lugar: conviértela a ${input.timeZone}, agenda con book_appointment esa hora convertida y dile ambas horas.`]
+        : []),
       '',
       ...discardFragment(knobs.offer_scope, Boolean(input.propertyBrief)),
       '',
@@ -407,6 +432,7 @@ export const REPLY_PROMPT = {
       ...(cardHasHomesOrPastVisits || hasLog
         ? ['Nunca digas que guardas registros ni que viste su actividad.']
         : []),
+      ...(askedTwice.length > 0 ? [askedTwiceLine(askedTwice)] : []),
       '',
       input.optOutPending
         ? 'Hay una solicitud de baja pendiente: usa opt_out solo ante una confirmación clara; si no es clara, usa handoff. Nunca envíes un mensaje.'
