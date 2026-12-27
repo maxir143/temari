@@ -269,9 +269,10 @@ export async function findMentionedHomes(
 
 /**
  * The homes to refuse a booking of targetId for: the homes the newest text that names a home names by the
- * name rule, unless that text names the target itself (then []). A shorter matched name is dropped only
- * where its words sit solely inside a longer matched name. Texts naming no home by the rule are skipped.
- * One home read.
+ * name rule (a strong name anywhere, a weak one only when the text is just that name), unless that text names
+ * the target by the rule (then []). A weak name of the target in a longer text allows it only when no home is
+ * named by the rule in that text; otherwise that text refuses those homes. A shorter matched name is dropped
+ * only where its words sit solely inside a longer matched name. Texts naming no home are skipped. One home read.
  */
 export async function findNamedHomes(
   db: Db,
@@ -297,10 +298,11 @@ export async function findNamedHomes(
         return occurrences(textWords, home.nameWords).some((start) =>
           !spans.some((span) => span.from <= start && start + home.nameWords.length <= span.to));
       });
-      if (named.some((home) => home.id === targetId)) return [];
       const byRule = named.filter((home) =>
         isStrongName(home.nameWords) || sameWords(textWords, home.nameWords));
+      if (byRule.some((home) => home.id === targetId)) return [];
       if (byRule.length > 0) return byRule.map(toMentionedHome);
+      if (named.some((home) => home.id === targetId)) return [];
     }
     return [];
   });

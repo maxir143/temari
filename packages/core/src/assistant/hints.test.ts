@@ -452,6 +452,25 @@ describe('findNamedHomes', () => {
       .toEqual([]);
   });
 
+  it('refuses a weak target named in a text that names a strong home too', async () => {
+    const weak = await addHome(db, accountA, { name: 'A2', neighborhood: 'Polanco', city: 'Ciudad de México' });
+    expect((await findNamedHomes(db, accountA, ['Quiero ver Casa Roble, no la A2'], weak)).map((home) => home.id))
+      .toEqual([roble]);
+    expect((await findNamedHomes(db, accountA, ['I want to see Casa Roble, not A2'], weak)).map((home) => home.id))
+      .toEqual([roble]);
+  });
+
+  it('allows a weak target when the newest text that names a home names only it', async () => {
+    const weak = await addHome(db, accountA, { name: 'A2', neighborhood: 'Polanco', city: 'Ciudad de México' });
+    expect(await findNamedHomes(db, accountA, ['Mejor la A2 el viernes', 'Me interesa Casa Roble'], weak)).toEqual([]);
+  });
+
+  it('refuses a weak target in a text that asks which home when a strong home is named too', async () => {
+    const weak = await addHome(db, accountA, { name: 'A2', neighborhood: 'Polanco', city: 'Ciudad de México' });
+    expect((await findNamedHomes(db, accountA, ['No Casa Roble, mejor la A2'], weak)).map((home) => home.id))
+      .toEqual([roble]);
+  });
+
   it('does not let a price with the digits of a short unit name count as that home', async () => {
     await addHome(db, accountA, { name: '412', neighborhood: 'Polanco', city: 'Ciudad de México' });
     const named = await findNamedHomes(db, accountA, ['Pagó $2,412 de anticipo', 'Me interesa Casa Roble'], other);
