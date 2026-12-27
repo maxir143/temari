@@ -26,7 +26,7 @@ export type ReplyMove =
   | {
     kind: 'ask';
     ask: 'which_day' | 'which_hour' | 'which_offer' | 'which_time' | 'which_timezone';
-    /** Code ran find_slots and returned real times the model may cite as examples. */
+    /** Code ran find_slots and returned free times the model may cite; other days are unchecked. */
     freeTimes?: boolean;
   }
   | { kind: 'failed' };
@@ -68,6 +68,8 @@ export type ReplyPromptInput = {
     propertyName: string | null;
   }>;
   hints?: PromptHints;
+  /** The last lead message only thanks or says goodbye (see courtesy.ts). */
+  courtesy?: boolean;
   card?: LeadCard;
   log?: Array<{ category: LeadLogCategory }>;
   move?: ReplyMove;
@@ -189,7 +191,7 @@ function moveInstruction(move: ReplyMove): string {
         case 'which_timezone': question = 'Pregúntale solo en qué zona horaria.'; break;
       }
       const asked = move.freeTimes === true
-        ? `${question} Da los horarios devueltos como ejemplos de horas libres.`
+        ? `${question} Da los horarios devueltos: son horas libres; cualquier otro día u hora se consulta cuando el lead lo diga.`
         : question;
       return `${asked} La visita se agenda en esta conversación en cuanto responda; no hace falta pasarla a un agente.`;
     }
@@ -232,7 +234,7 @@ function goalFragment(knobs: AssistantKnobs, n: number, move?: ReplyMove): strin
   return [
     `Cuando ${qualifiedPhrase(n)} o el lead pida una visita, llama a find_slots.`,
     offersFragment(knobs.offers),
-    'Los horarios de find_slots son solo ejemplos de horas libres cuando more_available es true:',
+    'Los horarios de find_slots están libres y hay más horas libres cuando more_available es true:',
     'nunca digas que una hora no está disponible porque no aparece en la lista;',
     'si el lead nombra una hora exacta, llama a book_appointment con requested_at;',
     'solo su respuesta not_available significa que la hora está ocupada.',
@@ -491,6 +493,9 @@ function renderLeadData(input: ReplyPromptInput): string {
         },
       }).replace(/</g, '\\u003c'));
     }
+  }
+  if (input.courtesy === true) {
+    hintLines.push('El último mensaje del lead solo agradece o se despide; no trae pregunta ni dato nuevo.');
   }
   const parts = [facts];
   if (hintLines.length > 0) {

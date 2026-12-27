@@ -4034,7 +4034,7 @@ describe('runAssistant', () => {
         '',
         'Cuando estén calificados los cuatro datos o el lead pida una visita, llama a find_slots.',
         'Ofrece como máximo 3 horarios en tu mensaje.',
-        'Los horarios de find_slots son solo ejemplos de horas libres cuando more_available es true:',
+        'Los horarios de find_slots están libres y hay más horas libres cuando more_available es true:',
         'nunca digas que una hora no está disponible porque no aparece en la lista;',
         'si el lead nombra una hora exacta, llama a book_appointment con requested_at;',
         'solo su respuesta not_available significa que la hora está ocupada.',
@@ -4375,14 +4375,14 @@ describe('runAssistant', () => {
         const text = REPLY_PROMPT.system({ ...input, move: { kind: 'ask', ask } });
         expect(text).toContain(expected);
         expect(text).toContain('No prometas nada que las herramientas no hayan hecho.');
-        expect(text).not.toContain('Da los horarios devueltos como ejemplos de horas libres.');
+        expect(text).not.toContain('Da los horarios devueltos: son horas libres; cualquier otro día u hora se consulta cuando el lead lo diga.');
       }
       const withExamples = REPLY_PROMPT.system({
         ...input,
         move: { kind: 'ask', ask: 'which_day', freeTimes: true },
       });
       expect(withExamples).toContain(
-        'Pregúntale solo qué día prefiere. Da los horarios devueltos como ejemplos de horas libres.',
+        'Pregúntale solo qué día prefiere. Da los horarios devueltos: son horas libres; cualquier otro día u hora se consulta cuando el lead lo diga.',
       );
     });
 
@@ -9932,7 +9932,7 @@ describe('decision hints', () => {
       expect(call.toolNames).not.toContain('find_slots');
       expect(call.toolNames).not.toContain('book_appointment');
       expect(systemOf(call.prompt)).toContain(
-        'Pregúntale solo qué día prefiere. Da los horarios devueltos como ejemplos de horas libres.',
+        'Pregúntale solo qué día prefiere. Da los horarios devueltos: son horas libres; cualquier otro día u hora se consulta cuando el lead lo diga.',
       );
       expect(JSON.stringify(call.prompt)).toContain('code-find_slots');
       const outbound = (await seeded.db.select().from(schema.messages))
@@ -11748,5 +11748,70 @@ describe('REPLY_PROMPT asked-twice rule', () => {
     const system = REPLY_PROMPT.system({ ...input, askedTwice: ['lugar'] });
     expect(system).toContain(SUGGESTIONS_ONLY);
     expect(system).not.toContain(SUGGESTIONS_ASK);
+  });
+});
+
+describe('courtesy-only reply', () => {
+  const READ_TOOLS = ['find_slots', 'property_search', 'property_get', 'knowledge_search'];
+  const COURTESY_FACT = 'El último mensaje del lead solo agradece o se despide; no trae pregunta ni dato nuevo.';
+
+  async function replyTo(lastOutbound: string, inbound: string) {
+    const lead = await seed();
+    await addHistory(lead, [
+      {
+        direction: 'outbound',
+        body: lastOutbound,
+        status: 'sent',
+        channel: 'chat',
+        sentBy: { type: 'assistant', id: 'assistant' },
+        createdAt: new Date(Date.now() - 120_000),
+      },
+      {
+        direction: 'inbound',
+        body: inbound,
+        status: 'received',
+        channel: 'chat',
+        sentBy: { type: 'system', id: 'lead' },
+        createdAt: new Date(Date.now() - 60_000),
+      },
+    ]);
+    let toolNames: string[] = [];
+    let leadData = '';
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async (options) => {
+        toolNames = (options.tools ?? []).map((entry) => (entry as { name?: string }).name ?? '');
+        const user = (options.prompt as Array<{ role: string; content: unknown }>)
+          .find((message) => message.role === 'user' && JSON.stringify(message.content).includes('<lead_data>'));
+        leadData = Array.isArray(user?.content)
+          ? user.content.map((part) => (part as { text?: string }).text ?? '').join('')
+          : String(user?.content ?? '');
+        return textStep('De nada.');
+      },
+    });
+    await runAssistant({ db: lead.db, model, modelId: MODEL_ID }, jobFor(lead));
+    return { toolNames, leadData };
+  }
+
+  it.each([
+    ['Gracias'],
+    ['Thanks!'],
+  ])('drops read tools and states the courtesy fact for %s', async (inbound) => {
+    const { toolNames, leadData } = await replyTo('Tenemos opciones en Polanco.', inbound);
+
+    for (const name of READ_TOOLS) expect(toolNames).not.toContain(name);
+    expect(toolNames).toContain('handoff');
+    expect(leadData).toContain(COURTESY_FACT);
+  });
+
+  it.each([
+    ['Ok, gracias', '¿Te interesa agendar una visita?'],
+    ['No, gracias', 'Tenemos opciones en Polanco.'],
+    ['Gracias, ¿cuánto cuesta?', 'Tenemos opciones en Polanco.'],
+  ])('keeps read tools and omits the courtesy fact for %s', async (inbound, lastOutbound) => {
+    const { toolNames, leadData } = await replyTo(lastOutbound, inbound);
+
+    expect(toolNames).toContain('property_search');
+    expect(leadData).not.toContain(COURTESY_FACT);
   });
 });

@@ -80,6 +80,7 @@ import {
   refersToHistory,
 } from './lead-history.ts';
 import { HOME_TOPIC_KEYS, tagLastMessage } from './hints.ts';
+import { onlyCourtesy } from './courtesy.ts';
 import { readVisitMessage } from './visit-reading.ts';
 import { leadAgreedToVisit, type VisitConsentAction } from './visit-consent.ts';
 import { CLOSEST_NOTE, currencyOfCountry, needsMainUse, nearestHomes, openSearch, relaxedSearches, type SearchInput } from './closest-homes.ts';
@@ -1090,7 +1091,7 @@ export async function runAssistant(
       }),
       find_slots: tool({
         description:
-          'Devuelve horarios libres para ofrecer una visita, en el modo de ofertas configurado. Para una semana o varios días usa day = primer día y days = cuántos (por ejemplo "la próxima semana" = day del lunes, days 7). Cuando more_available es true, los horarios devueltos son solo ejemplos de horas libres: una hora que no aparece en la lista no está ocupada por eso; si el lead nombra una hora exacta, pásala a book_appointment y solo su not_available significa que la hora está ocupada.',
+          'Devuelve horarios libres para ofrecer una visita, en el modo de ofertas configurado. Para una semana o varios días usa day = primer día y days = cuántos (por ejemplo "la próxima semana" = day del lunes, days 7). Cuando more_available es true, los horarios devueltos están libres y hay más horas libres además de esas: una hora que no aparece en la lista no está ocupada por eso; si el lead nombra una hora exacta, pásala a book_appointment y solo su not_available significa que la hora está ocupada.',
         inputSchema: findSlotsInput,
         execute: guarded(async (input) => ({ ok: true, ...await visits.findSlots(input) })),
       }),
@@ -1771,12 +1772,26 @@ export async function runAssistant(
         }
       }
     }
+    // A last message that only thanks or says goodbye gets no inventory or host reads.
+    const courtesyOnly = hintsActive && !moveRan && onlyCourtesy(
+      visibleMessages
+        .slice(visibleMessages.findLastIndex((message) => message.direction === 'outbound') + 1)
+        .map((message) => message.body),
+      newestOutbound?.body ?? null,
+    );
+    if (courtesyOnly) console.log(JSON.stringify({ event: 'assistant_only_courtesy' }));
+    const courtesyReads = new Set(['find_slots', 'property_search', 'property_get', 'knowledge_search']);
     const turnTools = moveRan
       ? Object.fromEntries(
           Object.entries(tools)
             .filter(([name]) => name !== 'find_slots' && name !== 'book_appointment'),
         ) as Record<string, Tool>
-      : tools;
+      : courtesyOnly
+        ? Object.fromEntries(
+            Object.entries(tools)
+              .filter(([name]) => !courtesyReads.has(name) && hostSession?.readOnly?.has(name) !== true),
+          ) as Record<string, Tool>
+        : tools;
 
     // The cutover is a view for the model only: dedupe and the reply budget above read
     // the full stored thread, never contextFrom.
@@ -1816,6 +1831,7 @@ export async function runAssistant(
           visits: context.visits,
           ...(historyShown ? { log: context.log } : {}),
           ...(hints === undefined ? {} : { hints }),
+          ...(courtesyOnly ? { courtesy: true } : {}),
         }),
       },
       ...history,
