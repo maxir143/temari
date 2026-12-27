@@ -5,6 +5,7 @@ import { accounts, properties, propertyOperations } from '../db/schema.ts';
 import { withAccount, type Tx } from '../db/scope.ts';
 import { placeWords } from '../inventory/place-words.ts';
 import { effectivePlaceLateralSql } from '../inventory/property.ts';
+import { topUse } from './main-use.ts';
 
 export type MentionedHome = {
   id: string;
@@ -77,6 +78,38 @@ function containsWordSequence(haystack: readonly string[], needle: readonly stri
   return false;
 }
 
+/** Folded determiners that make a following one-word place a common noun ("una lista"). */
+const DETERMINERS = new Set([
+  'un', 'una', 'unos', 'unas', 'algun', 'alguna', 'otro', 'otra', 'mi', 'tu', 'su',
+  'a', 'an', 'my', 'your', 'another', 'some',
+]);
+
+/** Folded words of a text; excused when a determiner sits right before, with only spaces between. */
+function rawWords(folded: string): { word: string; excused: boolean }[] {
+  const words: { word: string; excused: boolean }[] = [];
+  let end = 0;
+  for (const match of folded.matchAll(/[\p{L}\p{N}]+/gu)) {
+    const start = match.index!;
+    const previous = words[words.length - 1];
+    const gap = folded.slice(end, start);
+    words.push({
+      word: match[0],
+      excused: previous !== undefined && DETERMINERS.has(previous.word) && /^ +$/.test(gap),
+    });
+    end = start + match[0].length;
+  }
+  return words;
+}
+
+/** A place counts in a text, unless its one word only ever follows a determiner there. */
+function namesPlace(folded: string, textWords: readonly string[], place: readonly string[]): boolean {
+  if (!containsWordSequence(textWords, place)) return false;
+  if (place.length > 1) return true;
+  const words = rawWords(folded);
+  const starts = occurrences(words.map((word) => word.word), place);
+  return starts.length === 0 || starts.some((start) => !words[start]!.excused);
+}
+
 async function foldTexts(
   tx: Tx,
   accountId: string,
@@ -101,17 +134,23 @@ export function publicPlace(neighborhood: string | null, city: string | null): s
   return parts.length > 0 ? parts.join(', ') : null;
 }
 
-function useRank(use: string | null): number {
-  if (use === 'residential') return 0;
+/** Main use first, then no use, then other uses; with no main use, residential stands in for it. */
+function useRank(use: string | null, mainUse: string | null): number {
+  if (use === (mainUse ?? 'residential')) return 0;
   return use === null ? 1 : 2;
 }
 
 /**
- * Fallback for a lead who named no home: per use rank (residential, no use, other), homes in
+ * Fallback for a lead who named no home: per use rank (main use, no use, other), homes in
  * the account currency first, one home per city first, then the rest, never a repeat of a
  * name and place already taken. Returns the picks sorted by group, search order inside a group.
  */
 function spreadHomes(homes: HomeRow[], limit: number): HomeRow[] {
+  const counts = new Map<string, number>();
+  for (const home of homes) {
+    if (home.use !== null) counts.set(home.use, (counts.get(home.use) ?? 0) + 1);
+  }
+  const mainUse = topUse([...counts].map(([use, count]) => ({ use, homes: count })));
   const picks: HomeRow[] = [];
   const keys = new Set<string>();
   const take = (home: HomeRow) => {
@@ -121,7 +160,7 @@ function spreadHomes(homes: HomeRow[], limit: number): HomeRow[] {
   for (const rank of [0, 1, 2]) {
     for (const inCurrency of [true, false]) {
       const group = homes.filter((home) =>
-        useRank(home.use) === rank && home.inCurrency === inCurrency);
+        useRank(home.use, mainUse) === rank && home.inCurrency === inCurrency);
       const cities = new Set<string>();
       const rest: HomeRow[] = [];
       for (const home of group) {
@@ -140,7 +179,7 @@ function spreadHomes(homes: HomeRow[], limit: number): HomeRow[] {
     }
   }
   // Group order first (use rank, then account currency), search order inside a group.
-  const group = (home: HomeRow) => useRank(home.use) * 2 + (home.inCurrency ? 0 : 1);
+  const group = (home: HomeRow) => useRank(home.use, mainUse) * 2 + (home.inCurrency ? 0 : 1);
   return picks.sort((a, b) =>
     group(a) - group(b) || homes.indexOf(a) - homes.indexOf(b));
 }
@@ -213,12 +252,12 @@ export async function findMentionedHomes(
       }
       const byNeighborhood = homes.filter((home) =>
         usableWords(home.neighborhoodWords)
-        && containsWordSequence(textWords, home.neighborhoodWords));
+        && namesPlace(textFold, textWords, home.neighborhoodWords));
       if (byNeighborhood.length > 0) {
         return { found_by: 'place', homes: byNeighborhood.slice(0, capped).map(toMentionedHome) };
       }
       const byCity = homes.filter((home) =>
-        usableWords(home.cityWords) && containsWordSequence(textWords, home.cityWords));
+        usableWords(home.cityWords) && namesPlace(textFold, textWords, home.cityWords));
       if (byCity.length > 0) {
         return { found_by: 'place', homes: byCity.slice(0, capped).map(toMentionedHome) };
       }

@@ -317,6 +317,82 @@ describe('findMentionedHomes', () => {
     const result = await findMentionedHomes(db, accountA, ['quiero informes'], 3, 'MXN');
     expect(result.homes.map((home) => home.id)[2]).toBe(office);
   });
+  it('ranks the main use first when offices are most of the account', async () => {
+    await setUse(homeA, 'commercial');
+    await setUse(homeB, 'commercial');
+    const bodega = await addHome(db, accountA, { name: 'Bodega Norte', city: 'Puebla' });
+    await setUse(bodega, 'commercial');
+    const local = await addHome(db, accountA, { name: 'Local Centro', city: 'Guadalajara' });
+    await setUse(local, 'commercial');
+    const casaSur = await addHome(db, accountA, { name: 'Casa Sur', city: 'Querétaro' });
+    await setUpdated(casaSur, '2026-08-05T00:00:00Z');
+    await setUpdated(bodega, '2026-08-04T00:00:00Z');
+    await setUpdated(local, '2026-08-03T00:00:00Z');
+    await setUpdated(homeB, '2026-08-02T00:00:00Z');
+    await setUpdated(homeA, '2026-08-01T00:00:00Z');
+
+    const result = await findMentionedHomes(db, accountA, ['quiero informes'], 3);
+    expect(result.homes.map((home) => home.id)).toEqual([bodega, local, homeB]);
+  });
+
+  it('keeps the account currency first among main-use homes', async () => {
+    await setUse(homeA, 'commercial');
+    await setUse(homeB, 'commercial');
+    const bodega = await addHome(db, accountA, { name: 'Bodega Norte', city: 'Puebla' });
+    await setUse(bodega, 'commercial');
+    const local = await addHome(db, accountA, { name: 'Local Centro', city: 'Guadalajara' });
+    await setUse(local, 'commercial');
+    await setCurrency(bodega, 'USD');
+    await setCurrency(local, 'MXN');
+    await setCurrency(homeB, 'MXN');
+    await setUpdated(bodega, '2026-08-04T00:00:00Z');
+    await setUpdated(local, '2026-08-03T00:00:00Z');
+    await setUpdated(homeB, '2026-08-02T00:00:00Z');
+    await setUpdated(homeA, '2026-08-01T00:00:00Z');
+
+    const result = await findMentionedHomes(db, accountA, ['quiero informes'], 3, 'MXN');
+    expect(result.homes.map((home) => home.id)).toEqual([local, homeB, bodega]);
+  });
+
+  it('keeps residential first on a tie, whatever the currency', async () => {
+    await setUse(homeB, 'commercial');
+    await setCurrency(homeA, 'USD');
+    await setCurrency(homeB, 'MXN');
+    await setUpdated(homeB, '2026-08-02T00:00:00Z');
+    await setUpdated(homeA, '2026-08-01T00:00:00Z');
+
+    const result = await findMentionedHomes(db, accountA, ['quiero informes'], 3, 'MXN');
+    expect(result.homes.map((home) => home.id)).toEqual([homeA, homeB]);
+  });
+
+  it('does not count inactive homes toward the main use', async () => {
+    const local = await addHome(db, accountA, { name: 'Local Sur', city: 'Puebla' });
+    await setUse(local, 'commercial');
+    for (const name of ['Local Cerrado Uno', 'Local Cerrado Dos', 'Local Cerrado Tres']) {
+      const closed = await addHome(db, accountA, { name, active: false, city: 'Monterrey' });
+      await setUse(closed, 'commercial');
+      await setUpdated(closed, '2026-09-10T00:00:00Z');
+    }
+    await setUpdated(homeB, '2026-09-02T00:00:00Z');
+    await setUpdated(homeA, '2026-09-01T00:00:00Z');
+    await setUpdated(local, '2026-08-30T00:00:00Z');
+
+    const result = await findMentionedHomes(db, accountA, ['quiero informes'], 3);
+    expect(result.homes.map((home) => home.id)).toEqual([homeB, homeA, local]);
+  });
+
+  it('a one-word place right after a determiner is a common noun, not the place', async () => {
+    const lista = await addHome(db, accountA, { name: 'Depto Sereno', neighborhood: 'Lista', city: 'Toluca' });
+    expect((await findMentionedHomes(db, accountA, ['¿me das una lista de las unidades?'])).found_by).toBe('none');
+    expect((await findMentionedHomes(db, accountA, ['show me another lista of homes'])).found_by).toBe('none');
+    expect((await findMentionedHomes(db, accountA, ['en Lista'])).homes.map((home) => home.id)).toEqual([lista]);
+    expect((await findMentionedHomes(db, accountA, ['a, Lista, b'])).homes.map((home) => home.id)).toEqual([lista]);
+    expect((await findMentionedHomes(db, accountA, ['la Lista'])).homes.map((home) => home.id)).toEqual([lista]);
+    expect((await findMentionedHomes(db, accountA, ['Lista'])).homes.map((home) => home.id)).toEqual([lista]);
+    expect((await findMentionedHomes(db, accountA, ['una lista de unidades y en Lista']))
+      .homes.map((home) => home.id)).toEqual([lista]);
+  });
+
   it('hints the unit-number home the lead just named, not an older home', async () => {
     const unit = await addHome(db, accountA, { name: '1204', neighborhood: 'Polanco', city: 'Ciudad de México' });
     const result = await findMentionedHomes(db, accountA, ['Quiero la 1204', 'Me interesa Casa Roble']);
