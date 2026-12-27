@@ -116,6 +116,34 @@ export const leadInterestSave = {
   }),
 } as const;
 
+export const leadQuestionSave = {
+  name: 'lead.question_save',
+  description: 'Call when you told the lead a person will confirm a fact you do not have. Saves the open question once per lead, property and wording; repeats return the stored id and emit nothing.',
+  input: z.object({
+    lead_id: z.uuid(),
+    message_id: z.uuid(),
+    property_id: z.uuid().nullable().optional(),
+    missing: z.string().trim().min(1).max(500),
+  }),
+  output: z.object({
+    question_id: z.uuid(),
+    status: z.enum(['saved', 'repeated']),
+  }),
+} as const;
+
+export const leadQuestionAnswer = {
+  name: 'lead.question_answer',
+  description: 'Call when a person answers an open question the assistant saved. Stores the answer for the assistant and sends nothing to the lead; a second answer replaces the first.',
+  input: z.object({
+    question_id: z.uuid(),
+    answer: z.string().trim().min(1).max(1000),
+  }),
+  output: z.object({
+    question_id: z.uuid(),
+    status: z.enum(['saved', 'unchanged']),
+  }),
+} as const;
+
 export const LeadLogCategory = z.enum([
   'home_viewed',
   'search',

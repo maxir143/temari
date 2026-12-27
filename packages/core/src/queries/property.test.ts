@@ -359,6 +359,28 @@ describe('property.search name', () => {
     expect(result.items.map((item) => item.name)).toEqual(['Casa Roblé']);
   });
 
+  it.each([
+    ['Calle Uno 117, 4º Derecha', 'Calle Uno 117, 4.º Derecha'],
+    ['Edificio Sur 3ºB', 'Edificio Sur 3.º B'],
+    ['Edificio Sur 3ºB', 'Edificio Sur 3.ºB'],
+    ['Piso 3º2', 'Piso 3.º 2.ª'],
+    ['Torre Mar Piso (D)', 'Torre Mar Piso, D'],
+    ['Torre Mar 1 - 5', 'Torre Mar 1 5'],
+  ])('finds the home "%s" when the lead writes "%s"', async (name, search) => {
+    await home(name);
+    const result = await executeQuery(db, 'property.search',
+      { name: search }, context(accountA)) as NameSearchOut;
+    expect(result.name_match).toBe('exact');
+    expect(result.items.map((item) => item.name)).toEqual([name]);
+  });
+
+  it('an amount does not find a home with the same digits', async () => {
+    await home('Casa Azul 412');
+    const result = await executeQuery(db, 'property.search',
+      { name: '$2,412' }, context(accountA)) as NameSearchOut;
+    expect(result.name_match).not.toBe('exact');
+  });
+
   it('matches part of a longer name', async () => {
     await home('Residencial Casa Roble');
     const result = await executeQuery(db, 'property.search',

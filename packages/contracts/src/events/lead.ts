@@ -44,6 +44,35 @@ export const leadContactSavedV1 = {
   }),
 } as const;
 
+export const leadQuestionSavedV1 = {
+  type: 'temari.lead.question_saved.v1',
+  label: 'Pregunta del lead sin respuesta',
+  group: 'Leads',
+  data: z.object({
+    lead_id: z.uuid(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
+    question_id: z.uuid(),
+    conversation_id: z.uuid(),
+    message_id: z.uuid(),
+    property_id: z.uuid().nullable(),
+    missing: z.string().min(1).max(500),
+  }),
+} as const;
+
+export const leadQuestionAnsweredV1 = {
+  type: 'temari.lead.question_answered.v1',
+  label: 'Pregunta del lead respondida',
+  group: 'Leads',
+  data: z.object({
+    lead_id: z.uuid(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
+    question_id: z.uuid(),
+    property_id: z.uuid().nullable(),
+  }),
+} as const;
+
 export const leadOptOutRequestedV1 = {
   type: 'temari.lead.opt_out_requested.v1',
   label: 'Solicitud de baja',

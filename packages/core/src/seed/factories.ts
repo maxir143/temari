@@ -285,6 +285,23 @@ export async function saveLeadInterest(
   return { leadId: lead.leadId, propertyId: property.propertyId, kind };
 }
 
+export type LeadQuestionHandle = { questionId: string; leadId: string };
+
+/** Open question on an inbound message of the lead, through the command. */
+export async function askLeadQuestion(
+  ctx: SeedContext,
+  lead: LeadHandle,
+  options: { messageId: string; property: PropertyHandle | null; missing: string },
+): Promise<LeadQuestionHandle> {
+  const out = await run(ctx, 'lead.question_save', {
+    lead_id: lead.leadId,
+    message_id: options.messageId,
+    property_id: options.property?.propertyId ?? null,
+    missing: options.missing,
+  });
+  return { questionId: out.question_id as string, leadId: lead.leadId };
+}
+
 export type LeadLogHandle = {
   logId: string;
   leadId: string;

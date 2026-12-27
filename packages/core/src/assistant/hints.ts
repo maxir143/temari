@@ -7,6 +7,9 @@ import { placeWords } from '../inventory/place-words.ts';
 import { effectivePlaceLateralSql } from '../inventory/property.ts';
 import { topUse } from './main-use.ts';
 
+/** Words of a folded name or text; an ordinal mark (º, ª, with an optional dot) is one space before placeWords sees it. */
+const wordsOf = (folded: string) => placeWords(folded.replace(/\s*\.?\s*[ºª]\s*/g, ' '));
+
 export type MentionedHome = {
   id: string;
   name: string;
@@ -213,9 +216,9 @@ async function readHomes(tx: Tx, accountId: string, currency?: string): Promise<
     place: publicPlace(row.neighborhood, row.city),
     use: row.use,
     inCurrency: row.inCurrency,
-    nameWords: placeWords(row.nameFold),
-    neighborhoodWords: row.neighborhoodFold === null ? [] : placeWords(row.neighborhoodFold),
-    cityWords: row.cityFold === null ? [] : placeWords(row.cityFold),
+    nameWords: wordsOf(row.nameFold),
+    neighborhoodWords: row.neighborhoodFold === null ? [] : wordsOf(row.neighborhoodFold),
+    cityWords: row.cityFold === null ? [] : wordsOf(row.cityFold),
     city: row.cityFold ?? '',
     key: [row.nameFold, row.neighborhoodFold ?? '', row.cityFold ?? ''].join('|'),
   }));
@@ -243,7 +246,7 @@ export async function findMentionedHomes(
 
     const textFolds = await foldTexts(tx, accountId, texts);
     for (const textFold of textFolds) {
-      const textWords = placeWords(textFold);
+      const textWords = wordsOf(textFold);
       if (textWords.length === 0) continue;
 
       const byName = homes.filter((home) => countsByName(home, textWords));
@@ -284,7 +287,7 @@ export async function findNamedHomes(
     const homes = await readHomes(tx, accountId);
     const textFolds = await foldTexts(tx, accountId, texts);
     for (const textFold of textFolds) {
-      const textWords = placeWords(textFold);
+      const textWords = wordsOf(textFold);
       if (textWords.length === 0) continue;
       const matched = homes.filter((home) =>
         home.nameWords.length > 0 && containsWordSequence(textWords, home.nameWords));

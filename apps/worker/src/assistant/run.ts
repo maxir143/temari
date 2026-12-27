@@ -66,7 +66,8 @@ import {
 } from './visits.ts';
 import { unbackedClaims } from './claims.ts';
 import { createPriceSources, type PriceSources } from './prices.ts';
-import { contactInInbound } from './contact.ts';
+import { contactInInbound, homeNameIn } from './contact.ts';
+import { missingFact } from './missing-fact.ts';
 import { leadLanguageOf, type LeadLanguage } from './language.ts';
 import { dropRepeatedNotFound, dropRepeatedQuestion, topicsAskedTwice } from './asked-topics.ts';
 import { REPLY_PROMPT, type ReplyMove } from './prompts.ts';
@@ -680,6 +681,7 @@ export async function runAssistant(
       priceSources.addFreeText(context.lead.context);
       priceSources.addFreeText(context.lead.qualification);
       for (const fact of context.memory) priceSources.addFreeText(fact);
+      for (const answer of context.answers) priceSources.addFreeText(answer.answer);
       for (const message of context.messages) {
         priceSources.addFreeText(message.body);
         if (message.direction === 'inbound') priceSources.addLeadText(message.body);
@@ -1895,7 +1897,7 @@ export async function runAssistant(
         const offered: string[] = [];
         for (const home of gen.seenHomes) {
           if (offered.length >= 5) break;
-          if (contactInInbound({ name: home.name }, [replyBody])) offered.push(home.id);
+          if (homeNameIn(home.name, replyBody)) offered.push(home.id);
         }
         for (const propertyId of offered) {
           saves.push({ property_id: propertyId, kind: 'offered' });
@@ -1923,6 +1925,53 @@ export async function runAssistant(
             reason: error instanceof Error ? error.name : 'UnknownError',
           }));
         }
+      }
+    }
+
+    /**
+     * Stores the open question a plain reply leaves for a person to confirm, in code, after the reply is
+     * stored. Only the plain-reply path calls it: a handoff, unbacked claim or booking already signals a person.
+     */
+    async function saveOpenQuestion(
+      gen: Pick<Generation, 'context' | 'newestInbound' | 'seenHomes' | 'namedHomeId' | 'optedOut' | 'discardReason'>,
+      replyBody: string | null,
+    ): Promise<void> {
+      if (job.purpose !== 'reply' || replyBody === null || gen.newestInbound === null) return;
+      if (gen.optedOut || gen.discardReason !== null) return;
+      const newest = gen.newestInbound;
+      const leadText = gen.context.messages.find((message) => message.id === newest.id)?.body ?? '';
+      const missing = missingFact(replyBody, leadText);
+      if (missing === null) return;
+      const namedIn = (text: string) =>
+        gen.seenHomes.filter((home) => homeNameIn(home.name, text));
+      const named = namedIn(missing);
+      // A statement that names no home is judged by the whole reply.
+      const namedInReply = named.length === 0 ? namedIn(replyBody) : [];
+      const propertyId = named.length === 1
+        ? named[0]!.id
+        : named.length > 1
+          ? null
+          : namedInReply.length === 1
+            ? namedInReply[0]!.id
+            : namedInReply.length > 1
+              ? null
+              : gen.namedHomeId ?? gen.context.lead.anchorPropertyId ?? null;
+      try {
+        const result = await executeCommand(deps.db, 'lead.question_save', {
+          lead_id: job.leadId,
+          message_id: newest.id,
+          missing,
+          property_id: propertyId,
+        }, assistantCtx, deps.handlers) as { status: string };
+        if (result.status === 'saved') {
+          console.log(JSON.stringify({ event: 'assistant_question_saved', lead_id: job.leadId }));
+        }
+      } catch (error) {
+        console.log(JSON.stringify({
+          event: 'assistant_question_save_failed',
+          lead_id: job.leadId,
+          reason: error instanceof Error ? error.name : 'UnknownError',
+        }));
       }
     }
 
@@ -2439,6 +2488,7 @@ export async function runAssistant(
       }
 
       await saveInterests(gen, replied && reply !== '' ? reply : null);
+      await saveOpenQuestion(gen, replied && reply !== '' ? reply : null);
 
       if (discardReason !== null) {
         await discardPending(gen);

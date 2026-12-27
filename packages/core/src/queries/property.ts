@@ -5,7 +5,7 @@ import {
 } from '@temari/contracts';
 import { and, desc, eq, inArray, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
-import { foldSql } from '../db/fold.ts';
+import { foldSql, foldWordsSql } from '../db/fold.ts';
 import { properties, propertyOperations, propertySpecs } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import {
@@ -338,7 +338,12 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
     rows = await runRows();
   } else {
     const query = foldSql(parsed.name);
-    const exact = await runRows(sql`strpos(${foldSql(properties.name)}, ${query}) > 0`);
+    let exact = await runRows(sql`strpos(${foldSql(properties.name)}, ${query}) > 0`);
+    // the home-name rule (punctuation, ordinal marks) only when the plain text finds nothing and is long enough
+    const ruled = foldWordsSql(parsed.name);
+    if (exact.length === 0) {
+      exact = await runRows(sql`char_length(${ruled}) >= 4 and strpos(${foldWordsSql(properties.name)}, ${ruled}) > 0`);
+    }
     if (exact.length > 0) {
       rows = exact;
       nameMatch = 'exact';

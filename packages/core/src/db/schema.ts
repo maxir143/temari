@@ -554,6 +554,32 @@ export const leadLog = pgTable('lead_log', {
   ),
 ]);
 
+/**
+ * An open question: the assistant told the lead a person will confirm a fact it does not
+ * have. `lead.question_save` writes it; `lead.question_answer` sets the answer and time.
+ */
+export const leadQuestions = pgTable('lead_questions', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id').notNull().references(() => accounts.id),
+  leadId: uuid('lead_id').notNull().references(() => leads.id),
+  conversationId: uuid('conversation_id').notNull().references(() => conversations.id),
+  messageId: uuid('message_id').notNull().references(() => messages.id),
+  propertyId: uuid('property_id').references(() => properties.id),
+  missing: text('missing').notNull(),
+  answer: text('answer'),
+  answeredAt: timestamp('answered_at', { withTimezone: true }),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  tenantIsolation(),
+  check('lead_questions_missing_check', sql`char_length(${t.missing}) between 1 and 500`),
+  check('lead_questions_answer_check', sql`(${t.answer} is null) = (${t.answeredAt} is null)`),
+  index('lead_questions_account_lead_created_idx').on(
+    t.accountId,
+    t.leadId,
+    sql`${t.createdAt} desc`,
+  ),
+]);
+
 export const connections = pgTable(
   'connections',
   {

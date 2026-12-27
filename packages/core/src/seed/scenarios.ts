@@ -16,6 +16,7 @@ import {
   logCall,
   logLeadEntry,
   logMessage,
+  askLeadQuestion,
   saveLeadInterest,
   setChatModel,
   setFirstContact,
@@ -156,6 +157,11 @@ const mxBroker: Scenario = {
       await saveLeadInterest(ctx, leads.contacted[0]!, properties[0]!, 'interested'),
       await saveLeadInterest(ctx, leads.appointment[0]!, properties[1]!, 'offered'),
     ];
+    await askLeadQuestion(ctx, leads.contacted[0]!, {
+      messageId: conversations[0]!.messageIds[0]!,
+      property: properties[0]!,
+      missing: 'Fecha de entrega y si acepta crédito hipotecario',
+    });
     const leadLogs = [
       await logLeadEntry(ctx, leads.contacted[0]!, {
         category: 'home_viewed',

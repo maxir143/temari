@@ -11,6 +11,7 @@ import {
   leadInterests,
   leadLog,
   leadMerges,
+  leadQuestions,
   leads,
   messages,
 } from '../db/schema.ts';
@@ -377,6 +378,9 @@ export const leadMergeHandler: Handler = async (tx, input, ctx) => {
   await tx.update(leadLog)
     .set({ leadId: survivorId })
     .where(and(eq(leadLog.accountId, accountId), eq(leadLog.leadId, mergedId)));
+  await tx.update(leadQuestions)
+    .set({ leadId: survivorId })
+    .where(and(eq(leadQuestions.accountId, accountId), eq(leadQuestions.leadId, mergedId)));
   await tx.update(inboundRecords)
     .set({ leadId: survivorId })
     .where(and(eq(inboundRecords.accountId, accountId), eq(inboundRecords.leadId, mergedId)));

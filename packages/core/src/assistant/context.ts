@@ -1,9 +1,9 @@
 import type { Actor, FirstContact, LeadLogCategory, MediaLink, MessageMeta } from '@temari/contracts';
-import { and, asc, desc, eq, gt, gte, inArray, lt, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import {
-  accounts, activities, conversationMemories, conversations, leadContacts, leadInterests, leadLog, leads,
-  messages, properties,
+  accounts, activities, conversationMemories, conversations, leadContacts, leadInterests, leadLog, leadQuestions,
+  leads, messages, properties,
 } from '../db/schema.ts';
 import { withAccount, type Tx } from '../db/scope.ts';
 import { effectivePlaceLateralSql } from '../inventory/property.ts';
@@ -94,6 +94,12 @@ export type AssistantContext = {
     category: LeadLogCategory;
     count: number;
     newestAt: Date;
+  }>;
+  /** Five newest answered open questions, newest answer first: text only, no ids. */
+  answers: Array<{
+    missing: string;
+    answer: string;
+    propertyName: string | null;
   }>;
 };
 
@@ -874,6 +880,30 @@ async function readContext(
       desc(leadInterests.propertyId),
     )
     .limit(5);
+  const answerRows = await tx
+    .select({
+      missing: leadQuestions.missing,
+      answer: leadQuestions.answer,
+      propertyName: properties.name,
+    })
+    .from(leadQuestions)
+    .leftJoin(properties, and(
+      eq(properties.id, leadQuestions.propertyId),
+      eq(properties.accountId, accountId),
+    ))
+    .where(and(
+      eq(leadQuestions.accountId, accountId),
+      eq(leadQuestions.leadId, leadId),
+      isNotNull(leadQuestions.answeredAt),
+    ))
+    .orderBy(desc(leadQuestions.answeredAt), desc(leadQuestions.id))
+    .limit(5);
+  const answers: AssistantContext['answers'] = answerRows.map((row) => ({
+    missing: row.missing,
+    answer: row.answer ?? '',
+    propertyName: row.propertyName ?? null,
+  }));
+
   const interests: AssistantContext['interests'] = interestRows.map((interest) => ({
     property_id: interest.propertyId,
     name: interest.name,
@@ -1016,5 +1046,6 @@ async function readContext(
     interests,
     pastVisits,
     log,
+    answers,
   };
 }

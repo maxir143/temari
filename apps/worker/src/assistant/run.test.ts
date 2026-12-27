@@ -10542,6 +10542,250 @@ describe('decision hints', () => {
       }
     });
 
+    it('saves an open question for the anchored home when a plain reply leaves a fact to confirm', async () => {
+      const seeded = await seed();
+      const home = await seedHome(seeded, { name: 'Casa Lirio' });
+      await seeded.db.update(schema.leads).set({ anchorPropertyId: home })
+        .where(eq(schema.leads.id, seeded.leadId));
+      const [inbound] = await inboundEmail(seeded, 'Quiero saber la dirección exacta del desarrollo');
+      const model = modelWith(textStep('No tengo la dirección exacta; un agente podrá confirmarla.'));
+
+      const result = await runAssistant({
+        db: seeded.db, model, modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      const questions = await seeded.db.select().from(schema.leadQuestions);
+      expect(questions).toHaveLength(1);
+      expect(questions[0]).toMatchObject({
+        leadId: seeded.leadId,
+        propertyId: home,
+        messageId: inbound,
+      });
+      expect(questions[0]?.missing).toContain('dirección exacta');
+    });
+
+    it('saves an open question with no home when two homes are named in the fact', async () => {
+      const seeded = await seed();
+      await seedHome(seeded, { name: 'Casa Lirio' });
+      await seedHome(seeded, { name: 'Casa Roble' });
+      await inboundEmail(seeded, 'Hola, ¿qué casas tienen?');
+      const model = modelWith(
+        toolStep([toolCall('property_search', {})]),
+        textStep('Casa Lirio y Casa Roble no tienen la dirección exacta; un agente podrá confirmarla.'),
+      );
+
+      const result = await runAssistant({
+        db: seeded.db, model, modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      const questions = await seeded.db.select().from(schema.leadQuestions);
+      expect(questions).toHaveLength(1);
+      expect(questions[0]?.propertyId).toBeNull();
+    });
+
+    it('saves an open question from an English reply', async () => {
+      const seeded = await seed();
+      await inboundEmail(seeded, 'Hi, what is the exact address?');
+      const model = modelWith(
+        textStep('I do not have the exact address; an agent will confirm it.'),
+      );
+
+      const result = await runAssistant({
+        db: seeded.db, model, modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      const questions = await seeded.db.select().from(schema.leadQuestions);
+      expect(questions).toHaveLength(1);
+      expect(questions[0]?.missing).toContain('exact address');
+    });
+
+    it('saves the one home the whole reply names when the fact names none', async () => {
+      const seeded = await seed();
+      const lirio = await seedHome(seeded, { name: 'Casa Lirio' });
+      await seedHome(seeded, { name: 'Casa Roble' });
+      // The lead names Casa Roble, so a name-matched fallback would wrongly pick it.
+      await inboundEmail(seeded, '¿Casa Roble tiene cajón de estacionamiento?');
+      const model = modelWith(
+        toolStep([toolCall('property_get', { property_id: lirio })]),
+        textStep('Casa Lirio tiene cajón. Un agente confirmará el número exacto de cajones.'),
+      );
+
+      const result = await runAssistant({
+        db: seeded.db, model, modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      const questions = await seeded.db.select().from(schema.leadQuestions);
+      expect(questions).toHaveLength(1);
+      expect(questions[0]?.missing).not.toContain('Casa Lirio');
+      expect(questions[0]?.propertyId).toBe(lirio);
+    });
+
+    it('saves no home for an open question when the whole reply names two homes', async () => {
+      const seeded = await seed();
+      const lirio = await seedHome(seeded, { name: 'Casa Lirio' });
+      const roble = await seedHome(seeded, { name: 'Casa Roble' });
+      await inboundEmail(seeded, '¿Casa Roble tiene cajón de estacionamiento?');
+      const model = modelWith(
+        toolStep([toolCall('property_get', { property_id: lirio }), toolCall('property_get', { property_id: roble })]),
+        textStep('Casa Lirio tiene cajón. Casa Roble también. Un agente confirmará el número exacto.'),
+      );
+
+      const result = await runAssistant({
+        db: seeded.db, model, modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      const questions = await seeded.db.select().from(schema.leadQuestions);
+      expect(questions).toHaveLength(1);
+      expect(questions[0]?.propertyId).toBeNull();
+    });
+
+    it('does not drop a reply price that an answered question gives', async () => {
+      const seeded = await seed();
+      const [inbound] = await inboundEmail(seeded, '¿Cuánto es la renta mensual?');
+      const [message] = await seeded.db.select({ conversationId: schema.messages.conversationId })
+        .from(schema.messages)
+        .where(eq(schema.messages.id, inbound!));
+      await seeded.db.insert(schema.leadQuestions).values({
+        id: newId(),
+        accountId: ACCOUNT,
+        leadId: seeded.leadId,
+        conversationId: message!.conversationId,
+        messageId: inbound!,
+        propertyId: null,
+        missing: 'Monto exacto de la renta mensual',
+        answer: 'La renta mensual es de 1,200 pesos.',
+        answeredAt: new Date(),
+      });
+      const model = modelWith(textStep('La renta mensual es de $1,200 MXN; un agente lo confirmó.'));
+
+      const result = await runAssistant({
+        db: seeded.db, model, modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      const outbound = (await seeded.db.select().from(schema.messages))
+        .filter((message) => message.direction === 'outbound');
+      expect(outbound).toHaveLength(1);
+      expect(outbound[0]?.body).toContain('1,200');
+    });
+
+    it('saves no open question on a plain reply, an offer, a booking or a handoff', async () => {
+      const plain = await seed();
+      await inboundEmail(plain, 'Hola, ¿qué tal?');
+      const plainResult = await runAssistant({
+        db: plain.db,
+        model: modelWith(textStep('Claro, con gusto te comparto la información.')),
+        modelId: MODEL_ID,
+      }, jobFor(plain));
+      expect(plainResult).toMatchObject({ status: 'replied' });
+      expect(await plain.db.select().from(schema.leadQuestions)).toEqual([]);
+
+      const offer = await seed();
+      await inboundEmail(offer, 'Hola, ¿qué tal?');
+      const offerResult = await runAssistant({
+        db: offer.db,
+        model: modelWith(textStep('No tengo el precio exacto, ¿te lo confirmo?')),
+        modelId: MODEL_ID,
+      }, jobFor(offer));
+      expect(offerResult).toMatchObject({ status: 'replied' });
+      expect(await offer.db.select().from(schema.leadQuestions)).toEqual([]);
+
+      const booked = await seed({ agent: true });
+      const home = await seedHome(booked, { name: 'Casa Lirio' });
+      await inboundEmail(booked, 'Quiero ver Casa Lirio el lunes');
+      await runAssistant({
+        db: booked.db,
+        model: modelWith(
+          toolStep([toolCall('book_appointment', { requested_at: '2030-01-07T10:00', property_id: home })]),
+          textStep('Listo, te espero el lunes; un agente podrá confirmarla.'),
+        ),
+        modelId: MODEL_ID,
+      }, jobFor(booked));
+      expect(await booked.db.select().from(schema.leadQuestions)).toEqual([]);
+
+      const handed = await seed({ agent: true });
+      await inboundEmail(handed, 'Quiero saber la dirección exacta');
+      const handedResult = await runAssistant({
+        db: handed.db,
+        model: modelWith(
+          toolStep([toolCall('handoff', { reason: 'lead asked for a fact', note: 'address' })]),
+          textStep('No tengo la dirección exacta; un agente podrá confirmarla.'),
+        ),
+        modelId: MODEL_ID,
+      }, jobFor(handed));
+      expect(handedResult).toEqual({ status: 'handed_off' });
+      expect(await handed.db.select().from(schema.leadQuestions)).toEqual([]);
+    });
+
+    it('keeps the reply when saving an open question fails, logging no message text', async () => {
+      const seeded = await seed();
+      await inboundEmail(seeded, 'Quiero saber la dirección exacta del desarrollo');
+      const handlers = {
+        ...createDefaultHandlers({ secretsKey: process.env.SECRETS_KEY ?? '' }),
+        'lead.question_save': async () => { throw new Error('question save down'); },
+      };
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        const result = await runAssistant({
+          db: seeded.db,
+          model: modelWith(textStep('No tengo la dirección exacta; un agente podrá confirmarla.')),
+          modelId: MODEL_ID,
+          handlers,
+        }, jobFor(seeded));
+
+        expect(result).toMatchObject({ status: 'replied' });
+        const outbound = (await seeded.db.select().from(schema.messages))
+          .filter((message) => message.direction === 'outbound');
+        expect(outbound).toHaveLength(1);
+        const failure = log.mock.calls
+          .map((args) => String(args[0]))
+          .find((line) => line.includes('assistant_question_save_failed'));
+        expect(failure).toBeDefined();
+        expect(failure).not.toContain('dirección');
+      } finally {
+        log.mockRestore();
+      }
+    });
+
+    it('emits no second question event for a repeated open question', async () => {
+      const seeded = await seed();
+      await inboundEmail(seeded, 'Quiero saber la dirección exacta del desarrollo');
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        const model = () => modelWith(textStep('No tengo la dirección exacta; un agente podrá confirmarla.'));
+        await runAssistant({ db: seeded.db, model: model(), modelId: MODEL_ID }, jobFor(seeded));
+        const [conversation] = await seeded.db.select().from(schema.conversations);
+        await seeded.db.insert(schema.messages).values({
+          id: newId(),
+          accountId: ACCOUNT,
+          conversationId: conversation!.id,
+          direction: 'inbound',
+          channel: 'email',
+          body: 'Entonces, ¿cuál es la dirección exacta?',
+          status: 'received',
+          sentBy: { type: 'system', id: 'lead' },
+          createdAt: new Date(),
+        });
+        await runAssistant({ db: seeded.db, model: model(), modelId: MODEL_ID }, jobFor(seeded));
+
+        expect(await seeded.db.select().from(schema.leadQuestions)).toHaveLength(1);
+        const events = await seeded.db.select().from(schema.outbox)
+          .where(eq(schema.outbox.type, 'temari.lead.question_saved.v1'));
+        expect(events).toHaveLength(1);
+        const saved = log.mock.calls
+          .map((args) => String(args[0]))
+          .filter((line) => line.includes('assistant_question_saved'));
+        expect(saved).toHaveLength(1);
+      } finally {
+        log.mockRestore();
+      }
+    });
+
     it('offers no model tool for saving interests', async () => {
       const seeded = await seed();
       await inboundEmail(seeded, 'Hola');
