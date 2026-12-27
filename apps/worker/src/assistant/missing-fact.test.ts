@@ -177,6 +177,88 @@ describe('missingFact', () => {
     });
   });
 
+  describe('questions and offers that ask a person to act', () => {
+    it('takes the negative statement before "¿" in the same sentence (Spanish and English)', () => {
+      expect(missingFact('No tengo el precio exacto; ¿quieres que un agente lo consulte?', LEAD)).toBe('No tengo el precio exacto');
+      expect(missingFact('We don’t have the exact price; would you like an agent to request it?', LEAD))
+        .toBe('We don’t have the exact price');
+    });
+
+    it('takes the negative statement before a missing "¿" (Spanish)', () => {
+      expect(missingFact('No tengo el precio exacto, quieres que un agente lo consulte?', LEAD)).toBe('No tengo el precio exacto');
+    });
+
+    it('takes the previous statement when the question has no negation of its own (Spanish and English)', () => {
+      expect(missingFact('No tengo el precio exacto. ¿Quieres que un agente lo consulte?', LEAD)).toBe('No tengo el precio exacto');
+      expect(missingFact('We don’t have the exact price. Would you like an agent to request it?', LEAD))
+        .toBe('We don’t have the exact price');
+    });
+
+    it('takes the statement before the last comma of an English question', () => {
+      expect(missingFact('We don’t have the exact price, would you like me to ask an agent?', LEAD))
+        .toBe('We don’t have the exact price');
+    });
+
+    it('ignores an offer with no negative statement before it (Spanish and English)', () => {
+      expect(missingFact('Puedo pedir a un agente que confirme el precio.', LEAD)).toBeNull();
+      expect(missingFact('I can ask an agent to check the price.', LEAD)).toBeNull();
+    });
+
+    it('ignores a question with no person (Spanish and English)', () => {
+      expect(missingFact('No tengo el precio exacto, ¿quieres que lo consulte?', LEAD)).toBeNull();
+      expect(missingFact('We don’t have the exact price; would you like me to request it?', LEAD)).toBeNull();
+    });
+
+    it('ignores a refusal with fewer than 2 meaningful words before the question (Spanish and English)', () => {
+      expect(missingFact('No, gracias. ¿Quieres que un agente lo consulte?', LEAD)).toBeNull();
+      expect(missingFact('No, thanks. Would you like an agent to request it?', LEAD)).toBeNull();
+    });
+
+    it('takes a request whose person is followed by "que" or "that" (Spanish and English)', () => {
+      expect(missingFact('No tengo el plano; ¿quieres que le pida a un agente que revise si hay más?', LEAD))
+        .toBe('No tengo el plano');
+      expect(missingFact('We don’t have the floor plan; would you like me to ask an agent that checks for more?', LEAD))
+        .toBe('We don’t have the floor plan');
+    });
+
+    it('takes a Spanish subjunctive ask: confirme, verifique, revise, aclare, informe, explique, compruebe, facilite', () => {
+      expect(missingFact('No tengo el precio exacto, ¿quieres que un agente lo confirme?', LEAD)).toBe('No tengo el precio exacto');
+      expect(missingFact('No tengo el precio exacto, ¿quieres que un agente lo verifique?', LEAD)).toBe('No tengo el precio exacto');
+      expect(missingFact('No tengo el plano, ¿quieres que un asesor lo revise?', LEAD)).toBe('No tengo el plano');
+      expect(missingFact('No tengo el plazo, ¿quieres que un asesor lo aclare?', LEAD)).toBe('No tengo el plazo');
+      expect(missingFact('No tengo la fecha, ¿quieres que una persona la informe?', LEAD)).toBe('No tengo la fecha');
+      expect(missingFact('No tengo el uso permitido, ¿quieres que un agente lo explique?', LEAD)).toBe('No tengo el uso permitido');
+      expect(missingFact('No tengo el dato, ¿quieres que un agente lo compruebe?', LEAD)).toBe('No tengo el dato');
+      expect(missingFact('No tengo el dato, ¿quieres que un agente lo facilite?', LEAD)).toBe('No tengo el dato');
+    });
+
+    it('takes a Spanish request to get a fact through "ayude a obtener" or "ayude a conseguir"', () => {
+      expect(missingFact('No tengo el plano; ¿quieres que un agente me ayude a conseguirlo?', LEAD)).toBe('No tengo el plano');
+      expect(missingFact('No tengo el plano; ¿quieres que un agente me ayude a obtenerlo?', LEAD)).toBe('No tengo el plano');
+    });
+
+    it('cuts without a "¿" at the first boundary after the negation (Spanish and English)', () => {
+      expect(missingFact('No tengo el precio, si quieres, puedo pedir a un agente que lo confirme.', LEAD))
+        .toBe('No tengo el precio');
+      expect(missingFact('We don’t have the price, if you want, I can ask an agent to check it.', LEAD))
+        .toBe('We don’t have the price');
+    });
+
+    it('falls through to the previous statement when the prefix has fewer than 2 meaningful words (Spanish and English)', () => {
+      expect(missingFact('No tengo el precio exacto. No, gracias, quieres que un agente lo consulte?', LEAD))
+        .toBe('No tengo el precio exacto');
+      expect(missingFact('We don’t have the exact price. No, thanks, would you like an agent to request it?', LEAD))
+        .toBe('We don’t have the exact price');
+    });
+
+    it('keeps today\'s statement and does not add the question one (Spanish and English)', () => {
+      expect(missingFact('No tengo la fecha de entrega; un agente podrá confirmarla. ¿Quieres que un agente lo consulte?', LEAD))
+        .toBe('No tengo la fecha de entrega');
+      expect(missingFact('We don’t have the delivery date; an agent will confirm it. Would you like an agent to request it?', LEAD))
+        .toBe('We don’t have the delivery date');
+    });
+  });
+
   describe('not a missing fact', () => {
     it('ignores a question (Spanish and English)', () => {
       expect(missingFact('¿Quieres que un agente confirme la dirección?', LEAD)).toBeNull();

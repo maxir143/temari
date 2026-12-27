@@ -5792,6 +5792,48 @@ describe('runAssistant', () => {
       .where(eq(schema.outbox.type, 'temari.lead.handed_off.v1'))).toEqual([]);
   });
 
+  it('confirms a visit booked and moved in one run with one line at its final time', async () => {
+    const booking = await seed({ agent: true });
+    await addHistory(booking, [{
+      direction: 'inbound',
+      body: 'Quiero una visita el lunes a las 10',
+      status: 'received',
+      channel: 'chat',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    let moved = false;
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async () => {
+        // The move targets the visit this run just booked, read from the store.
+        const [activity] = await booking.db.select().from(schema.activities);
+        if (activity === undefined) {
+          return toolStep([toolCall('book_appointment', { requested_at: '2030-01-07T10:00' })]);
+        }
+        if (!moved) {
+          moved = true;
+          return toolStep([toolCall('reschedule_appointment', {
+            activity_id: activity.id,
+            requested_at: '2030-01-07T11:00',
+          })]);
+        }
+        return textStep('Listo.');
+      },
+    });
+
+    const result = await runAssistant({ db: booking.db, model, modelId: MODEL_ID }, jobFor(booking));
+
+    expect(result).toEqual({ status: 'handed_off' });
+    const outbound = (await booking.db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound');
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]?.body).toContain('Visita agendada:');
+    expect(outbound[0]?.body).toContain('11:00');
+    expect(outbound[0]?.body).not.toContain('10:00');
+    expect(outbound[0]?.body).not.toContain('Visita reagendada:');
+  });
+
   it('reschedules into a time overlapping its own old slot', async () => {
     const booking = await seed({ agent: true });
     await booking.db.update(schema.agentAvailability).set({ startMinute: 1035, endMinute: 1215 });
@@ -10602,6 +10644,40 @@ describe('decision hints', () => {
       expect(questions[0]?.missing).toContain('exact address');
     });
 
+    it('saves an open question from a Spanish reply that asks a person to confirm the fact', async () => {
+      const seeded = await seed();
+      await inboundEmail(seeded, 'Quiero saber el precio exacto');
+      const model = modelWith(
+        textStep('No tengo el precio exacto; ¿quieres que un agente lo consulte?'),
+      );
+
+      const result = await runAssistant({
+        db: seeded.db, model, modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      const questions = await seeded.db.select().from(schema.leadQuestions);
+      expect(questions).toHaveLength(1);
+      expect(questions[0]?.missing).toBe('No tengo el precio exacto');
+    });
+
+    it('saves an open question from an English reply that asks to request the fact', async () => {
+      const seeded = await seed();
+      await inboundEmail(seeded, 'What is the exact price?');
+      const model = modelWith(
+        textStep('We do not have the exact price; would you like an agent to request it?'),
+      );
+
+      const result = await runAssistant({
+        db: seeded.db, model, modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      const questions = await seeded.db.select().from(schema.leadQuestions);
+      expect(questions).toHaveLength(1);
+      expect(questions[0]?.missing).toBe('We do not have the exact price');
+    });
+
     it('saves the one home the whole reply names when the fact names none', async () => {
       const seeded = await seed();
       const lirio = await seedHome(seeded, { name: 'Casa Lirio' });
@@ -10784,6 +10860,105 @@ describe('decision hints', () => {
       } finally {
         log.mockRestore();
       }
+    });
+
+    it('saves the open question from the reply when a refused missing-fact handoff names the fact', async () => {
+      const seeded = await seed();
+      await inboundEmail(seeded, 'Quiero saber la dirección exacta del desarrollo');
+      const result = await runAssistant({
+        db: seeded.db,
+        model: modelWith(
+          toolStep([toolCall('handoff', { reason: 'falta la dirección exacta', trigger: 'missing_fact' })]),
+          textStep('No tengo la dirección exacta; un agente podrá confirmarla.'),
+        ),
+        modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect((await leadState(seeded)).assistantState).toBe('active');
+      const outbound = (await seeded.db.select().from(schema.messages))
+        .filter((message) => message.direction === 'outbound');
+      expect(outbound).toHaveLength(1);
+      expect(outbound[0]?.body).toContain('No tengo la dirección exacta');
+      const questions = await seeded.db.select().from(schema.leadQuestions);
+      expect(questions).toHaveLength(1);
+      expect(questions[0]?.missing).toContain('dirección exacta');
+    });
+
+    it('saves the open question from the refused reason when the reply names no missing fact', async () => {
+      const seeded = await seed();
+      await inboundEmail(seeded, 'Cuánto cobra la inmobiliaria por la renta');
+      const result = await runAssistant({
+        db: seeded.db,
+        model: modelWith(
+          toolStep([toolCall('handoff', { reason: 'comisión de la inmobiliaria', trigger: 'missing_fact' })]),
+          textStep('Con gusto te ayudo con lo demás del departamento.'),
+        ),
+        modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect((await leadState(seeded)).assistantState).toBe('active');
+      const questions = await seeded.db.select().from(schema.leadQuestions);
+      expect(questions).toHaveLength(1);
+      expect(questions[0]?.missing).toBe('comisión de la inmobiliaria');
+    });
+
+    it.each([
+      ['a trigger', { trigger: 'asks_for_person' }],
+      ['no trigger', {}],
+    ])('hands off on a handoff with %s', async (_label, extra) => {
+      const seeded = await seed();
+      await inboundEmail(seeded, 'Quiero hablar con alguien');
+      const result = await runAssistant({
+        db: seeded.db,
+        model: modelWith(toolStep([toolCall('handoff', { reason: 'pide una persona', ...extra })])),
+        modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toEqual({ status: 'handed_off' });
+      expect((await leadState(seeded)).assistantState).toBe('handoff');
+      expect(await seeded.db.select().from(schema.leadQuestions)).toEqual([]);
+    });
+
+    it.each([
+      ['other', { trigger: 'other' }],
+      ['no trigger', {}],
+    ])('keeps the reply when a %s handoff follows a refused missing fact', async (_label, extra) => {
+      const seeded = await seed();
+      await inboundEmail(seeded, 'Quiero saber la dirección exacta del desarrollo');
+      const result = await runAssistant({
+        db: seeded.db,
+        model: modelWith(
+          toolStep([toolCall('handoff', { reason: 'falta la dirección exacta', trigger: 'missing_fact' }, 'call-1')]),
+          toolStep([toolCall('handoff', { reason: 'otra cosa', ...extra }, 'call-2')]),
+          textStep('No tengo la dirección exacta; un agente podrá confirmarla.'),
+        ),
+        modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect((await leadState(seeded)).assistantState).toBe('active');
+      const questions = await seeded.db.select().from(schema.leadQuestions);
+      expect(questions).toHaveLength(1);
+      expect(questions[0]?.missing).toContain('dirección exacta');
+    });
+
+    it('hands off on a later handoff with another trigger after a refused missing fact', async () => {
+      const seeded = await seed();
+      await inboundEmail(seeded, 'Quiero saber la dirección exacta y hablar con alguien');
+      const result = await runAssistant({
+        db: seeded.db,
+        model: modelWith(
+          toolStep([toolCall('handoff', { reason: 'falta la dirección exacta', trigger: 'missing_fact' }, 'call-1')]),
+          toolStep([toolCall('handoff', { reason: 'pide una persona', trigger: 'asks_for_person' }, 'call-2')]),
+        ),
+        modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toEqual({ status: 'handed_off' });
+      expect((await leadState(seeded)).assistantState).toBe('handoff');
+      expect(await seeded.db.select().from(schema.leadQuestions)).toEqual([]);
     });
 
     it('offers no model tool for saving interests', async () => {

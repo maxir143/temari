@@ -262,6 +262,20 @@ const NEEDS_CONFIRMATION_DAY = {
 } as const;
 
 /** Chat holds a ready reply at least 5s after the newest inbound the run read. */
+/** Why the model calls `handoff`; `missing_fact` is saved as an open question instead of handing off. */
+const HANDOFF_TRIGGERS = [
+  'asks_for_person', 'financial_advice', 'complaint', 'legal', 'data_rights', 'price_negotiation',
+  'financing', 'visit_booked', 'missing_fact', 'other',
+] as const;
+
+/** Cuts a kept handoff reason to 500 characters at a word end. */
+function cutReason(text: string): string {
+  if (text.length <= 500 || text.charAt(500) === ' ') return text.slice(0, 500).trimEnd();
+  const head = text.slice(0, 500);
+  const at = head.lastIndexOf(' ');
+  return (at > 0 ? head.slice(0, at) : head).trimEnd();
+}
+
 const REPLY_HOLD_MS = 5_000;
 /** A burst restarts at most twice, before 30s from the oldest unanswered inbound. */
 const BURST_MAX_RESTARTS = 2;
@@ -295,6 +309,7 @@ type Generation = {
   handedOff: boolean;
   handoffReason: string | null;
   handoffNote: string | null;
+  missingFactReason: string | null;
   optedOut: boolean;
   booked: boolean;
   rescheduled: boolean;
@@ -306,6 +321,7 @@ type Generation = {
   bookedSlot: Slot | null;
   bookedPropertyName: string | null;
   rescheduledSlot: Slot | null;
+  movedBookedVisit: boolean;
   cancelledSlot: Slot | null;
   optOutPending: boolean;
   refusedReason: 'lead not active' | 'lease lost' | null;
@@ -771,6 +787,11 @@ export async function runAssistant(
       let handedOff = false;
       let handoffReason: string | null = null;
       let handoffNote: string | null = null;
+      let missingFactReason: string | null = null;
+      // Set by every handoff call except a missing fact: the step loop stops on it.
+      let handoffEnds = false;
+      let bookedActivityId: string | null = null;
+      let movedBookedVisit = false;
       let optedOut = false;
       let booked = false;
       let rescheduled = false;
@@ -1237,6 +1258,7 @@ export async function runAssistant(
               ? (anchoredPropertyBrief as { name?: string } | null)?.name ?? null
               : propertyName;
             bookedPropertyId = property_id ?? context.lead.anchorPropertyId ?? null;
+            bookedActivityId = (result.output as { activity_id: string }).activity_id;
           }
           return result;
         }),
@@ -1277,10 +1299,16 @@ export async function runAssistant(
             acted = true;
             rescheduled = true;
             const output = result.output as { starts_at: string; ends_at: string };
-            rescheduledSlot = {
+            const moved = {
               startsAt: new Date(output.starts_at),
               endsAt: new Date(output.ends_at),
             };
+            rescheduledSlot = moved;
+            // A visit booked in this run and moved in it is one confirmation: the booking at its final time.
+            if (activity_id === bookedActivityId) {
+              bookedSlot = moved;
+              movedBookedVisit = true;
+            }
           }
           return result;
         }),
@@ -1314,8 +1342,19 @@ export async function runAssistant(
       }),
       handoff: tool({
         description: 'Pasa el lead a una persona cuando no puedes ayudar con certeza.',
-        inputSchema: leadHandoff.input.omit({ lead_id: true }),
-        execute: guarded(async ({ reason, note }) => {
+        inputSchema: leadHandoff.input.omit({ lead_id: true }).extend({
+          trigger: z.enum(HANDOFF_TRIGGERS).optional()
+            .describe('Motivo; missing_fact = solo falta un dato que una persona debe confirmar'),
+        }),
+        execute: guarded(async ({ reason, note, trigger }) => {
+          // A missing fact is no handoff: the reason is kept for the open question and the reply still goes out.
+          // After one, a generic handoff (no trigger or other) is refused the same way; specific triggers still hand off.
+          const generic = trigger === undefined || trigger === 'other';
+          if (trigger === 'missing_fact' || (generic && missingFactReason !== null)) {
+            missingFactReason ??= reason;
+            return { ok: false, error: 'missing_fact', saved: true };
+          }
+          handoffEnds = true;
           // A discard ends the turn; no later handoff may land on the old stage.
           if (discardReason !== null) return { ok: false, error: 'discarded' };
           if (handoffReason === null) {
@@ -1828,7 +1867,7 @@ export async function runAssistant(
           await recordTokens(usage);
         },
         stopWhen: [
-          hasToolCall('handoff'),
+          () => handoffEnds,
           hasToolCall('opt_out'),
           hasToolCall('discard'),
           isStepCount(pace.max_steps),
@@ -1863,6 +1902,7 @@ export async function runAssistant(
         handedOff,
         handoffReason,
         handoffNote,
+        missingFactReason,
         optedOut,
         booked,
         rescheduled,
@@ -1874,6 +1914,7 @@ export async function runAssistant(
         bookedSlot,
         bookedPropertyName,
         rescheduledSlot,
+        movedBookedVisit,
         cancelledSlot,
         optOutPending,
         refusedReason,
@@ -1933,14 +1974,16 @@ export async function runAssistant(
      * stored. Only the plain-reply path calls it: a handoff, unbacked claim or booking already signals a person.
      */
     async function saveOpenQuestion(
-      gen: Pick<Generation, 'context' | 'newestInbound' | 'seenHomes' | 'namedHomeId' | 'optedOut' | 'discardReason'>,
+      gen: Pick<Generation, 'context' | 'newestInbound' | 'seenHomes' | 'namedHomeId' | 'optedOut' | 'discardReason' | 'missingFactReason'>,
       replyBody: string | null,
     ): Promise<void> {
       if (job.purpose !== 'reply' || replyBody === null || gen.newestInbound === null) return;
       if (gen.optedOut || gen.discardReason !== null) return;
       const newest = gen.newestInbound;
       const leadText = gen.context.messages.find((message) => message.id === newest.id)?.body ?? '';
-      const missing = missingFact(replyBody, leadText);
+      // A reply that names no missing fact keeps the reason the model gave with its refused handoff.
+      const missing = missingFact(replyBody, leadText)
+        ?? (gen.missingFactReason === null ? null : cutReason(gen.missingFactReason));
       if (missing === null) return;
       const namedIn = (text: string) =>
         gen.seenHomes.filter((home) => homeNameIn(home.name, text));
@@ -2096,6 +2139,7 @@ export async function runAssistant(
         bookedSlot,
         bookedPropertyName,
         rescheduledSlot,
+        movedBookedVisit,
         cancelledSlot,
         optOutPending,
         lastOffers,
@@ -2170,7 +2214,7 @@ export async function runAssistant(
         booked && bookedSlot
           ? bookedConfirmation(bookedSlot, bookedPropertyName, renderLocale, timeZone, language)
           : null,
-        rescheduled && rescheduledSlot
+        rescheduled && rescheduledSlot && !movedBookedVisit
           ? rescheduledConfirmation(rescheduledSlot, renderLocale, timeZone, language)
           : null,
         cancelled && cancelledSlot
