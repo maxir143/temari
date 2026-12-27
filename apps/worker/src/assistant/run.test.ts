@@ -6451,6 +6451,27 @@ describe('runAssistant', () => {
     expect(reply?.body).toBe('Tomo 1.000.000 € como presupuesto. ¿En qué zona buscas?');
   });
 
+  it('sends a reply that repeats a budget the lead wrote with MM as millones, no handoff', async () => {
+    await addHistory(seedData, [{
+      direction: 'inbound',
+      body: 'Busco departamento con presupuesto máximo de 9MM',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    const model = modelWith(
+      textStep('Tomo $9 millones como presupuesto máximo. ¿En qué zona buscas?'),
+    );
+
+    const result = await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    expect((await leadState(seedData)).assistantState).toBe('active');
+    const outbound = await seedData.db.select().from(schema.messages);
+    const reply = outbound.find((message) => message.id === result.messageId);
+    expect(reply?.body).toBe('Tomo $9 millones como presupuesto máximo. ¿En qué zona buscas?');
+  });
+
   it('still hands off when repeating an amount the lead never wrote even after qualify', async () => {
     await addHistory(seedData, [{
       direction: 'inbound',
@@ -9199,7 +9220,7 @@ describe('decision hints', () => {
 
   async function pinHintConfig(
     seedData: Seed,
-    options: { offerScope?: 'inventory' | 'listing'; contextFrom?: Date } = {},
+    options: { offerScope?: 'inventory' | 'listing'; contextFrom?: Date; handoffOn?: AssistantKnobs['handoff_on'] } = {},
   ): Promise<void> {
     const configId = newId();
     await seedData.db.insert(schema.assistantConfigs).values({
@@ -9209,7 +9230,7 @@ describe('decision hints', () => {
       goal: DEFAULT_ASSISTANT_KNOBS.goal,
       tone: null,
       requiredFields: DEFAULT_ASSISTANT_KNOBS.required_fields,
-      handoffOn: DEFAULT_ASSISTANT_KNOBS.handoff_on,
+      handoffOn: options.handoffOn ?? DEFAULT_ASSISTANT_KNOBS.handoff_on,
       pace: DEFAULT_ASSISTANT_KNOBS.pace,
       scheduling: DEFAULT_ASSISTANT_KNOBS.scheduling,
       offers: DEFAULT_ASSISTANT_KNOBS.offers,
@@ -11173,6 +11194,88 @@ describe('decision hints', () => {
       expect(result).toEqual({ status: 'handed_off' });
       expect((await leadState(seeded)).assistantState).toBe('handoff');
       expect(await seeded.db.select().from(schema.leadQuestions)).toEqual([]);
+    });
+
+    it.each([
+      ['price_negotiation', 'Me das el precio más bajo por la casa'],
+      ['financing', 'Dan crédito hipotecario para esta casa?'],
+    ] as const)('refuses a %s handoff by default and keeps the reply', async (trigger, body) => {
+      const seeded = await seed();
+      await inboundEmail(seeded, body);
+      const result = await runAssistant({
+        db: seeded.db,
+        model: modelWith(
+          toolStep([toolCall('handoff', { reason: 'pregunta que no puedo confirmar', trigger })]),
+          textStep('Un agente te confirmará eso.'),
+        ),
+        modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect((await leadState(seeded)).assistantState).toBe('active');
+      const outbound = (await seeded.db.select().from(schema.messages))
+        .filter((message) => message.direction === 'outbound');
+      expect(outbound).toHaveLength(1);
+      expect(outbound[0]?.body).toContain('Un agente te confirmará eso.');
+      expect(await seeded.db.select().from(schema.leadQuestions)).toHaveLength(1);
+      const handoffs = (await seeded.db.select().from(schema.outbox))
+        .filter((event) => event.type === 'temari.lead.handed_off.v1');
+      expect(handoffs).toEqual([]);
+    });
+
+    it.each(['price_negotiation', 'financing'] as const)(
+      'hands off on a %s handoff when handoff_on holds it',
+      async (trigger) => {
+        const seeded = await seed();
+        await inboundEmail(seeded, 'Quiero saber el precio final de la casa');
+        await pinHintConfig(seeded, { handoffOn: [trigger] });
+        const result = await runAssistant({
+          db: seeded.db,
+          model: modelWith(toolStep([toolCall('handoff', { reason: 'pide rebaja', trigger })])),
+          modelId: MODEL_ID,
+        }, jobFor(seeded));
+
+        expect(result).toEqual({ status: 'handed_off' });
+        expect((await leadState(seeded)).assistantState).toBe('handoff');
+        expect(await seeded.db.select().from(schema.leadQuestions)).toEqual([]);
+      },
+    );
+
+    it('still hands off on financial advice by default', async () => {
+      const seeded = await seed();
+      await inboundEmail(seeded, '¿Me conviene invertir mis ahorros en esta casa?');
+      const result = await runAssistant({
+        db: seeded.db,
+        model: modelWith(toolStep([toolCall('handoff', { reason: 'pide asesoría financiera', trigger: 'financial_advice' })])),
+        modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toEqual({ status: 'handed_off' });
+      expect((await leadState(seeded)).assistantState).toBe('handoff');
+    });
+
+    it.each([
+      ['price_negotiation', 'financing'],
+      ['financing', 'price_negotiation'],
+    ] as const)('refuses %s when handoff_on holds only %s', async (trigger, enabled) => {
+      const seeded = await seed();
+      await inboundEmail(seeded, 'Quiero saber el precio final de la casa');
+      await pinHintConfig(seeded, { handoffOn: [enabled] });
+      const result = await runAssistant({
+        db: seeded.db,
+        model: modelWith(
+          toolStep([toolCall('handoff', { reason: 'pregunta que no puedo confirmar', trigger })]),
+          textStep('Un agente te confirmará eso.'),
+        ),
+        modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect((await leadState(seeded)).assistantState).toBe('active');
+      expect(await seeded.db.select().from(schema.leadQuestions)).toHaveLength(1);
+      const handoffs = (await seeded.db.select().from(schema.outbox))
+        .filter((event) => event.type === 'temari.lead.handed_off.v1');
+      expect(handoffs).toEqual([]);
     });
 
     it('offers no model tool for saving interests', async () => {

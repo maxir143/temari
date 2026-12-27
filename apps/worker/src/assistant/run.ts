@@ -1350,8 +1350,10 @@ export async function runAssistant(
         execute: guarded(async ({ reason, note, trigger }) => {
           // A missing fact is no handoff: the reason is kept for the open question and the reply still goes out.
           // After one, a generic handoff (no trigger or other) is refused the same way; specific triggers still hand off.
+          // price_negotiation and financing hand off only when the account's handoff_on holds them.
           const generic = trigger === undefined || trigger === 'other';
-          if (trigger === 'missing_fact' || (generic && missingFactReason !== null)) {
+          const notEnabled = (trigger === 'price_negotiation' || trigger === 'financing') && !config.knobs.handoff_on.includes(trigger);
+          if (trigger === 'missing_fact' || notEnabled || (generic && missingFactReason !== null)) {
             missingFactReason ??= reason;
             return { ok: false, error: 'missing_fact', saved: true };
           }
