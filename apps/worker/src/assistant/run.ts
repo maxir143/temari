@@ -1626,6 +1626,7 @@ export async function runAssistant(
       const readingResult = await readVisitMessage({
         model: deps.model,
         messages: visibleMessages,
+        timeZone,
         ...(signal === undefined ? {} : { abortSignal: signal }),
       });
       if (readingResult !== null) {

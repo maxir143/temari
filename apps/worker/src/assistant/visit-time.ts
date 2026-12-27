@@ -136,7 +136,8 @@ function resolveHour(reading: VisitReading): HourResult {
 function resolveHourSpan(reading: VisitReading): HourSpan | null {
   if (reading.hour === null || reading.hour_to === null) return null;
   const from = applyMeridiem(reading.hour, reading);
-  const until = applyMeridiem(reading.hour_to, reading);
+  // A 12 ending a range that starts in the morning is noon, even with a written am.
+  const until = from < 12 && reading.hour_to === 12 ? 12 : applyMeridiem(reading.hour_to, reading);
   if (from < until) return { from, until };
 
   // The start decides the am/pm context of the end: "3 to 8" is 15:00 to 20:00.
@@ -340,6 +341,11 @@ function resolveWeekend(today: string): DayResult {
   return { kind: 'range', from_day: addDays(today, 6 - weekday), days: 2 };
 }
 
+/** "Next week" and "the weekend" said together: the weekend of the week that starts next Monday. */
+function resolveNextWeekWeekend(today: string): DayResult {
+  return { kind: 'range', from_day: addDays(nextMonday(today), 5), days: 2 };
+}
+
 /** Said on a weekend, "next weekend" is the one in next week; said on a weekday, it is the coming one. */
 function resolveNextWeekend(today: string): DayResult {
   const weekday = weekdayOf(today);
@@ -367,6 +373,7 @@ function resolveStatedDay(
   // A named weekday always names one day, even when the reader called the wish a weekend or weekdays.
   const groupKind = reading.day_kind === 'weekend'
     || reading.day_kind === 'next_weekend'
+    || reading.day_kind === 'next_week_weekend'
     || reading.day_kind === 'weekdays';
   const dayKind = groupKind && reading.weekday !== null ? 'weekday' : reading.day_kind;
 
@@ -429,6 +436,9 @@ function resolveStatedDay(
       break;
     case 'next_weekend':
       result = resolveNextWeekend(today);
+      break;
+    case 'next_week_weekend':
+      result = resolveNextWeekWeekend(today);
       break;
     case 'weekdays':
       result = resolveWeekdays(today);

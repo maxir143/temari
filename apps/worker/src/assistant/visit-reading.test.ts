@@ -209,6 +209,68 @@ describe('readVisitMessage', () => {
     expect(system).toContain('next_week');
   });
 
+  it('copies next_week_weekend and a range of hours as one reading', async () => {
+    const value = reading({
+      day_kind: 'next_week_weekend',
+      weekday: null,
+      hour: 10,
+      hour_to: 12,
+      minute: null,
+      meridiem: 'am',
+    });
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => objectStep(value),
+    });
+
+    const result = await readVisitMessage({
+      model,
+      messages: [{ direction: 'inbound', body: 'la otra semana el fin de semana entre 10 am y 12' }],
+    });
+
+    expect(result?.reading).toEqual(value);
+  });
+
+  it('tells the model the account zone and that a same-clock place is not another timezone', async () => {
+    let captured: unknown;
+    const model = new MockLanguageModelV4({
+      doGenerate: async (options) => {
+        captured = options.prompt;
+        return objectStep(reading());
+      },
+    });
+
+    await readVisitMessage({
+      model,
+      timeZone: 'America/Mexico_City',
+      messages: [{ direction: 'inbound', body: 'mañana a las 11 am horario de Madrid' }],
+    });
+
+    const system = promptText(captured);
+    expect(system).toContain('The account time zone is America/Mexico_City.');
+    expect(system).toContain('other_timezone is true only when the place the lead names keeps another clock than America/Mexico_City');
+  });
+
+  it('leaves the account zone out of the prompt when none is given', async () => {
+    let captured: unknown;
+    const model = new MockLanguageModelV4({
+      doGenerate: async (options) => {
+        captured = options.prompt;
+        return objectStep(reading());
+      },
+    });
+
+    await readVisitMessage({
+      model,
+      messages: [{ direction: 'inbound', body: 'mañana a las 11' }],
+    });
+
+    const system = promptText(captured);
+    expect(system).not.toContain('The account time zone');
+    expect(system).toContain('other_timezone means the lead names another city, country or zone for the hour.');
+    expect(system).toContain('next_week_weekend');
+    expect(system).toContain('24-hour form');
+  });
+
   it('returns null and logs only the error name when generation fails', async () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);

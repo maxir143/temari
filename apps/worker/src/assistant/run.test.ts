@@ -10435,6 +10435,42 @@ describe('decision hints', () => {
       expect(readingSignal?.aborted).toBe(true);
     });
 
+    it('tells the visit reader the account time zone', async () => {
+      const seeded = await seed({ agent: true });
+      await inboundEmail(seeded, 'Quiero ver la casa');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      let readingPrompt = '';
+      const value = visitReading({ intent: 'wants_visit' });
+      const model = new MockLanguageModelV4({
+        modelId: MODEL_ID,
+        doGenerate: async (request) => {
+          if (JSON.stringify(request.prompt).includes('Copy only what the last lead message says')) {
+            readingPrompt = JSON.stringify(request.prompt);
+            return {
+              content: [{ type: 'text' as const, text: JSON.stringify(value) }],
+              finishReason: { unified: 'stop' as const, raw: 'stop' },
+              usage: {
+                inputTokens: { total: 21, noCache: 21, cacheRead: 0, cacheWrite: 0 },
+                outputTokens: { total: 7, text: 7, reasoning: 0 },
+              },
+              warnings: [],
+            };
+          }
+          return textStep('Te comparto los horarios disponibles.');
+        },
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect(readingPrompt).toContain('The account time zone is America/Mexico_City.');
+    });
+
     it('saves offered interests only for homes returned and named in the sent reply', async () => {
       const seeded = await seed();
       const lirio = await seedHome(seeded, { name: 'Casa Lirio' });

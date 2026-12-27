@@ -363,6 +363,44 @@ describe('next weekend and weekdays wishes', () => {
     ['next weekend said on Sunday lands in January', { day_kind: 'next_weekend' }, { kind: 'window', from_day: '2027-01-02', days: 2 }],
     ['weekdays said on Sunday cross the year end', { day_kind: 'weekdays' }, { kind: 'window', from_day: '2026-12-28', days: 5 }],
   ]);
+
+  tableOn('2026-12-14', [
+    ['next week weekend said on Monday is the weekend after next Monday', { day_kind: 'next_week_weekend' }, { kind: 'window', from_day: '2026-12-26', days: 2 }],
+    ['next week weekend with a named Sunday is that Sunday', { day_kind: 'next_week_weekend', weekday: 'sunday', hour: 10 }, { kind: 'exact', requested_at: '2026-12-20T10:00' }],
+  ]);
+
+  tableOn('2026-12-13', [
+    ['next week weekend said on Sunday is the weekend of the week starting tomorrow', { day_kind: 'next_week_weekend' }, { kind: 'window', from_day: '2026-12-19', days: 2 }],
+  ]);
+
+  tableOn('2026-12-18', [
+    ['next week weekend said on Friday is the weekend after next Monday', { day_kind: 'next_week_weekend' }, { kind: 'window', from_day: '2026-12-26', days: 2 }],
+    ['next week weekend in the afternoon keeps the day part', { day_kind: 'next_week_weekend', day_part: 'afternoon' }, { kind: 'window', from_day: '2026-12-26', days: 2, from_hour: 12, until_hour: 19 }],
+  ]);
+
+  tableOn('2026-12-19', [
+    ['next week weekend said on Saturday skips the coming weekend', { day_kind: 'next_week_weekend' }, { kind: 'window', from_day: '2026-12-26', days: 2 }],
+  ]);
+
+  tableOn('2026-12-31', [
+    ['next week weekend said on Thursday lands in January', { day_kind: 'next_week_weekend' }, { kind: 'window', from_day: '2027-01-09', days: 2 }],
+  ]);
+
+  tableOn('2026-12-27', [
+    ['next week weekend said on Sunday crosses the year end', { day_kind: 'next_week_weekend' }, { kind: 'window', from_day: '2027-01-02', days: 2 }],
+  ]);
+});
+
+describe('hour range ends', () => {
+  table([
+    ['10 am to 12 ends at noon', { day_kind: 'tomorrow', hour: 10, hour_to: 12, meridiem: 'am' }, { kind: 'window', from_day: '2026-12-16', days: 1, from_hour: 10, until_hour: 12 }],
+    ['9 to 12 am ends at noon', { day_kind: 'tomorrow', hour: 9, hour_to: 12, meridiem: 'am' }, { kind: 'window', from_day: '2026-12-16', days: 1, from_hour: 9, until_hour: 12 }],
+    ['9 to 12 with no meridiem ends at noon', { day_kind: 'tomorrow', hour: 9, hour_to: 12 }, { kind: 'window', from_day: '2026-12-16', days: 1, from_hour: 9, until_hour: 12 }],
+    ['a pm start to 12 keeps asking which_hour', { day_kind: 'tomorrow', hour: 5, hour_to: 12, meridiem: 'pm' }, { kind: 'unclear', ask: 'which_hour' }],
+    ['an afternoon start to 12 keeps asking which_hour', { day_kind: 'tomorrow', hour: 7, hour_to: 12 }, { kind: 'unclear', ask: 'which_hour' }],
+    ['10 am to 4 pm, both written in 24-hour form, is 10:00 to 16:00', { day_kind: 'tomorrow', hour: 10, hour_to: 16 }, { kind: 'window', from_day: '2026-12-16', days: 1, from_hour: 10, until_hour: 16 }],
+    ['11 am to 2 pm, both written in 24-hour form, is 11:00 to 14:00', { day_kind: 'tomorrow', hour: 11, hour_to: 14 }, { kind: 'window', from_day: '2026-12-16', days: 1, from_hour: 11, until_hour: 14 }],
+  ]);
 });
 
 describe('intent and past exact', () => {
