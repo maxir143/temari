@@ -563,12 +563,18 @@ async function resolveTexts(
 }
 
 const ZONA_PREFIX = /^\s*zona\s+(?!de\s)(\S.*)$/i;
+const AREA_SUFFIX = /^\s*(?:the\s+)?(\S.*?)\s+(?:area|neighborhood|neighbourhood)\s*$/i;
 const MAX_SLASH_PARTS = 4;
 
-/** Sub-texts an unmatched text is retried with: the text without a leading `zona`, or its `/` parts. */
-function retrySubTexts(text: string): { kind: 'zona' | 'parts'; texts: string[] } | null {
+/**
+ * Sub-texts an unmatched text is retried with: the text without a leading `zona`, the text without a
+ * trailing English `area`, `neighborhood` or `neighbourhood` (leading `the` dropped), or its `/` parts.
+ */
+function retrySubTexts(text: string): { kind: 'zona' | 'area' | 'parts'; texts: string[] } | null {
   const zona = ZONA_PREFIX.exec(text);
   if (zona) return { kind: 'zona', texts: [zona[1]!] };
+  const area = AREA_SUFFIX.exec(text);
+  if (area) return { kind: 'area', texts: [area[1]!] };
   if (!text.includes('/')) return null;
   const parts = text.split('/').map((part) => part.trim()).filter((part) => part.length > 0);
   return parts.length >= 2 && parts.length <= MAX_SLASH_PARTS ? { kind: 'parts', texts: parts } : null;
@@ -601,7 +607,7 @@ function zonaRetryAccepted(hit: LocationResolution): boolean {
   return extras.every((extra) => extra.every(isDigitWord));
 }
 
-/** Resolve every text; unmatched texts with a `zona` prefix or `/` get one retry batch. */
+/** Resolve every text; unmatched texts with a `zona` prefix, an English `area` suffix or `/` get one retry batch. */
 export async function resolveLocations(
   tx: Tx,
   accountId: string,
@@ -610,7 +616,7 @@ export async function resolveLocations(
   zoneRows: readonly ZoneEntry[],
 ): Promise<LocationResolution[]> {
   const direct = await resolveTexts(tx, accountId, texts, places, zoneRows);
-  const retries = new Map<number, { kind: 'zona' | 'parts'; start: number; count: number }>();
+  const retries = new Map<number, { kind: 'zona' | 'area' | 'parts'; start: number; count: number }>();
   const retryTexts: string[] = [];
   direct.forEach((hit, index) => {
     if (hit.matched !== 'none') return;
@@ -627,7 +633,7 @@ export async function resolveLocations(
     const retry = retries.get(index);
     if (!retry) return hit;
     const subs = retried.slice(retry.start, retry.start + retry.count);
-    if (retry.kind === 'zona') {
+    if (retry.kind !== 'parts') {
       const sub = subs[0]!;
       return zonaRetryAccepted(sub) ? { ...sub, text: hit.text } : hit;
     }

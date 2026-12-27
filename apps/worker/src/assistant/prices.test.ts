@@ -183,3 +183,50 @@ describe('lead-written amount inside a reply question (ITER-14)', () => {
     expect(unwritten.unbacked('¿Son 9 millones?')).toHaveLength(1);
   });
 });
+
+describe('amounts written in words in source and lead texts', () => {
+  it.each([
+    ['treinta y cinco mil', '$35,000'],
+    ['doscientos cincuenta mil', '$250,000'],
+    ['un millón doscientos mil', '$1,200,000'],
+    ['dos millones', '$2,000,000'],
+    ['medio millón', '$500,000'],
+    ['millón y medio', '$1,500,000'],
+    ['un millón y medio', '$1,500,000'],
+    ['dos millones y medio', '$2,500,000'],
+    ['2 millones y medio', '$2,500,000'],
+    ['half a million', '$500,000'],
+    ['a million and a half', '$1,500,000'],
+    ['two and a half million', '$2,500,000'],
+    ['one hundred twenty-five thousand', '$125,000'],
+    ['two hundred fifty thousand', '$250,000'],
+  ])('backs the words %s as the digits %s', (words, digits) => {
+    expect(unbackedPrices(`El precio es ${digits} MXN.`, [`Presupuesto ${words}`])).toEqual([]);
+  });
+
+  it('does not back a different amount written in words', () => {
+    expect(unbackedPrices('El precio es $1,000,000 MXN.', ['dos millones'])).toHaveLength(1);
+    expect(unbackedPrices('El precio es $2,500,000 MXN.', ['dos millones y medio pesos'])).toEqual([]);
+    expect(unbackedPrices('El precio es $2,000,000 MXN.', ['dos millones y medio pesos'])).toHaveLength(1);
+  });
+
+  it('keeps a unit after a words amount as not money', () => {
+    expect(unbackedPrices('El precio es $200,000 MXN.', ['doscientos mil metros'])).toHaveLength(1);
+  });
+
+  it('backs nothing for a phrase without a scale word or one that does not parse', () => {
+    expect(unbackedPrices('El precio es $1,000,000 MXN.', ['un piso'])).toHaveLength(1);
+    expect(unbackedPrices('El precio es $3,000 MXN.', ['tres mil millones'])).toHaveLength(1);
+  });
+
+  it('reads a lead budget written in words as its digits', () => {
+    expect(leadWroteAmount(['un millón'], 1_000_000)).toBe(true);
+    expect(leadWroteAmount(['medio millón'], 500_000)).toBe(true);
+    expect(leadWroteAmount(['dos millones'], 1_000_000)).toBe(false);
+    expect(leadWroteAmount(['un piso'], 1)).toBe(false);
+  });
+
+  it('does not rewrite words in the assistant text', () => {
+    expect(values('El precio es un millón de pesos.')).toEqual([]);
+  });
+});

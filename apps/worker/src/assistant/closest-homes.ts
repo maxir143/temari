@@ -54,15 +54,23 @@ function completed(input: SearchInput, qualification: Qualification): SearchInpu
 /** Filters that already name a place or a currency: an open search adds nothing to them. */
 const PLACE_FILTERS: ReadonlyArray<keyof SearchInput> = ['locations', 'name', 'project_id', 'currency'];
 
+/** An empty input needs the account's main use only when the lead's saved qualification names no use, kind or subtype. */
+export function needsMainUse(input: SearchInput, qualification: Qualification): boolean {
+  const empty = (Object.keys(input) as Array<keyof SearchInput>)
+    .every((key) => key === 'limit' || input[key] === undefined);
+  return empty && qualification.use === undefined && qualification.kind === undefined
+    && qualification.subtype === undefined;
+}
+
 /**
  * The search run first for an empty input (only `limit`): the lead's saved qualification, the account
- * currency and residential homes when nothing else names a kind. An input with only an operation or kind
- * keeps its filters and gets the currency only: a filter with no place says nothing about the country,
- * the currency does. Null for a place or currency filter, and when no currency is known for other filters.
+ * currency and the account's main use (`mainUse`) when nothing else names a kind. An input with only an
+ * operation or kind keeps its filters and gets the currency only: a filter with no place says nothing about
+ * the country, the currency does. Null for a place or currency filter, and when no currency is known for other filters.
  */
 export function openSearch(
   input: SearchInput,
-  options: { qualification?: Qualification; currency?: string | undefined },
+  options: { qualification?: Qualification; currency?: string | undefined; mainUse?: SearchInput['use'] | null },
 ): SearchInput | null {
   const filters = (Object.keys(input) as Array<keyof SearchInput>)
     .filter((key) => key !== 'limit' && input[key] !== undefined);
@@ -74,7 +82,7 @@ export function openSearch(
   const search = completed(input, options.qualification ?? {});
   if (search.currency === undefined && options.currency !== undefined) search.currency = options.currency;
   if (options.qualification?.use !== undefined) search.use = options.qualification.use;
-  else if (search.kind === undefined && search.subtype === undefined) search.use = 'residential';
+  else if (search.kind === undefined && search.subtype === undefined && options.mainUse) search.use = options.mainUse;
   return search;
 }
 

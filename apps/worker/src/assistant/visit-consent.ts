@@ -116,16 +116,47 @@ const MONTHS: Record<string, number> = {
   diciembre: 12,
 };
 
-const HOUR_PATTERN = /\b\d{1,2}\s*(?:[ap]\.?\s?m\b\.?|hrs?\b|h\b)|\b\d{1,2}:\d{2}\b|\ba las? \d{1,2}\b/;
+const ENGLISH_MONTHS: Record<string, number> = {
+  january: 1,
+  february: 2,
+  march: 3,
+  april: 4,
+  may: 5,
+  june: 6,
+  july: 7,
+  august: 8,
+  september: 9,
+  october: 10,
+  november: 11,
+  december: 12,
+  jan: 1,
+  feb: 2,
+  apr: 4,
+  jun: 6,
+  jul: 7,
+  aug: 8,
+  sep: 9,
+  sept: 9,
+  oct: 10,
+  nov: 11,
+  dec: 12,
+};
 
-/** Day and month the text names as "30 de diciembre", accents and case ignored. */
+const HOUR_PATTERN = /\b\d{1,2}\s*(?:[ap]\.?\s?m\b\.?|hrs?\b|h\b)|\b\d{1,2}:\d{2}\b|\ba las? \d{1,2}\b|\bat \d{1,2}\b/;
+
+/** Day and month the text names: "30 de diciembre", "30 December", "30th of December" or "December 30", accents and case ignored. */
 function datesOf(text: string): Array<{ day: number; month: number }> {
-  const names = Object.keys(MONTHS).join('|');
-  const pattern = new RegExp(`\\b(\\d{1,2})\\s+de\\s+(${names})\\b`, 'g');
-  return [...normalizeWord(text).matchAll(pattern)].map((match) => ({
-    day: Number(match[1]),
-    month: MONTHS[match[2]!]!,
-  }));
+  const folded = normalizeWord(text);
+  const spanish = Object.keys(MONTHS).join('|');
+  const english = Object.keys(ENGLISH_MONTHS).join('|');
+  return [
+    ...[...folded.matchAll(new RegExp(`\\b(\\d{1,2})\\s+de\\s+(${spanish})\\b`, 'g'))]
+      .map((match) => ({ day: Number(match[1]), month: MONTHS[match[2]!]! })),
+    ...[...folded.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?(${english})\\b`, 'g'))]
+      .map((match) => ({ day: Number(match[1]), month: ENGLISH_MONTHS[match[2]!]! })),
+    ...[...folded.matchAll(new RegExp(`\\b(${english})\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`, 'g'))]
+      .map((match) => ({ day: Number(match[2]), month: ENGLISH_MONTHS[match[1]!]! })),
+  ];
 }
 
 function dayMonthOf(date: Date, timeZone: string): { day: number; month: number } {

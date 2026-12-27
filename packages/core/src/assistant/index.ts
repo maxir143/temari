@@ -29,3 +29,4 @@ export {
   type MentionedHome,
   type MentionedHomes,
 } from './hints.ts';
+export { mainUseOfAccount } from './main-use.ts';

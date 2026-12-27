@@ -569,3 +569,34 @@ describe('leadAgreedToVisit', () => {
     expect(logged).not.toContain('SECRET_CONSENT_TEXT');
   });
 });
+
+describe('English dates and hours', () => {
+  const earlierAsk = (body: string) => leadAgreedToVisit({
+    model: decisionModel('no_decision', 'no'),
+    messages: [
+      { direction: 'inbound', body },
+      { direction: 'inbound', body: 'Is there parking?' },
+    ],
+    action: BOOK,
+    now: NOW,
+  });
+
+  it('agrees on an earlier ask for the planned date in English', async () => {
+    expect((await earlierAsk('January 7 at 10 works for me'))?.agreed).toBe(true);
+    expect((await earlierAsk('7th of January at 10 works for me'))?.agreed).toBe(true);
+  });
+
+  it('does not agree on an earlier ask for another English date', async () => {
+    expect((await earlierAsk('December 30 at 10 works for me'))?.agreed).toBe(false);
+    expect((await earlierAsk('December 30th at 10 works for me'))?.agreed).toBe(false);
+  });
+
+  it('agrees on an earlier weekday with an hour written as at 10 or 10 am', async () => {
+    expect((await earlierAsk('Monday at 10 works for me'))?.agreed).toBe(true);
+    expect((await earlierAsk('Monday 10 am works for me'))?.agreed).toBe(true);
+  });
+
+  it('does not agree on an earlier English weekday that is not the planned one', async () => {
+    expect((await earlierAsk('Friday at 10 works for me'))?.agreed).toBe(false);
+  });
+});

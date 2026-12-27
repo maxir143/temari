@@ -6281,6 +6281,28 @@ describe('runAssistant', () => {
     expect(reply?.body).toBe('Tomo 350.000 € como presupuesto. ¿En qué zona buscas?');
   });
 
+  it('sends a reply that repeats a budget the lead wrote in words as a number, no handoff', async () => {
+    await addHistory(seedData, [{
+      direction: 'inbound',
+      body: 'Busco algo de un millón de pesos',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    const model = modelWith(
+      toolStep([toolCall('qualify', { budget_max: 1_000_000, currency: 'EUR' })]),
+      textStep('Tomo 1.000.000 € como presupuesto. ¿En qué zona buscas?'),
+    );
+
+    const result = await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    expect((await leadState(seedData)).assistantState).toBe('active');
+    const outbound = await seedData.db.select().from(schema.messages);
+    const reply = outbound.find((message) => message.id === result.messageId);
+    expect(reply?.body).toBe('Tomo 1.000.000 € como presupuesto. ¿En qué zona buscas?');
+  });
+
   it('still hands off when repeating an amount the lead never wrote even after qualify', async () => {
     await addHistory(seedData, [{
       direction: 'inbound',
@@ -10209,7 +10231,7 @@ describe('property_search closest homes', () => {
     expect(output).not.toHaveProperty('closest');
   });
 
-  it('a call with no filter returns only the home in the account currency and residential use', async () => {
+  it('a call with no filter lists the home in the account currency and residential use first', async () => {
     await seedProperty(seedData);
     const eurId = await seedProperty(seedData);
     await seedData.db.update(schema.propertyOperations)
@@ -10222,7 +10244,9 @@ describe('property_search closest homes', () => {
 
     const output = await toolOutput(seedData, { name: 'property_search', input: { limit: 5 } });
 
-    expect(output?.items).toEqual([expect.objectContaining({ name: 'Depto Polanco' })]);
+    const names = (output?.items as Array<{ name: string }>).map((item) => item.name);
+    expect(names[0]).toBe('Depto Polanco');
+    expect(names.slice(1).sort()).toEqual(['Oficina Reforma', 'Piso Chamberí']);
   });
 
   it('a call with no filter still returns the offices when there is no residential home', async () => {
@@ -10233,6 +10257,75 @@ describe('property_search closest homes', () => {
     const output = await toolOutput(seedData, { name: 'property_search', input: { limit: 5 } });
 
     expect(output?.items).toEqual([expect.objectContaining({ name: 'Oficina Reforma' })]);
+  });
+
+  it('an empty search lists an office first when the account has more offices than homes', async () => {
+    await seedProperty(seedData);
+    for (const name of ['Oficina Reforma', 'Oficina Insurgentes']) {
+      const officeId = await seedProperty(seedData);
+      await seedData.db.update(schema.properties)
+        .set({ name, use: 'commercial', subtype: 'office' }).where(eq(schema.properties.id, officeId));
+    }
+
+    const output = await toolOutput(seedData, { name: 'property_search', input: { limit: 5 } });
+
+    const names = (output?.items as Array<{ name: string }>).map((item) => item.name);
+    expect(names).toHaveLength(3);
+    expect(names[0]).toMatch(/^Oficina/);
+  });
+
+  it('a mostly residential account lists its homes first and the office after', async () => {
+    await seedProperty(seedData);
+    const casaId = await seedProperty(seedData);
+    await seedData.db.update(schema.properties).set({ name: 'Casa Roma' }).where(eq(schema.properties.id, casaId));
+    const officeId = await seedProperty(seedData);
+    await seedData.db.update(schema.properties)
+      .set({ name: 'Oficina Reforma', use: 'commercial', subtype: 'office' }).where(eq(schema.properties.id, officeId));
+
+    const output = await toolOutput(seedData, { name: 'property_search', input: { limit: 5 } });
+
+    const names = (output?.items as Array<{ name: string }>).map((item) => item.name);
+    expect(names.slice(0, 2).sort()).toEqual(['Casa Roma', 'Depto Polanco']);
+    expect(names[2]).toBe('Oficina Reforma');
+  });
+
+  it('an empty search takes the use the lead saved over the account main use', async () => {
+    await seedProperty(seedData);
+    const casaId = await seedProperty(seedData);
+    await seedData.db.update(schema.properties).set({ name: 'Casa Roma' }).where(eq(schema.properties.id, casaId));
+    const officeId = await seedProperty(seedData);
+    await seedData.db.update(schema.properties)
+      .set({ name: 'Oficina Reforma', use: 'commercial', subtype: 'office' }).where(eq(schema.properties.id, officeId));
+    await seedData.db.update(schema.leads).set({ qualification: { use: 'commercial' } });
+
+    const output = await toolOutput(seedData, { name: 'property_search', input: { limit: 5 } });
+
+    expect((output?.items as Array<{ name: string }>)[0]).toMatchObject({ name: 'Oficina Reforma' });
+  });
+
+  it('an empty search ignores the offices of another account when it sets the main use', async () => {
+    await seedProperty(seedData);
+    const casaId = await seedProperty(seedData);
+    await seedData.db.update(schema.properties).set({ name: 'Casa Roma' }).where(eq(schema.properties.id, casaId));
+    const officeId = await seedProperty(seedData);
+    await seedData.db.update(schema.properties)
+      .set({ name: 'Oficina Reforma', use: 'commercial', subtype: 'office' }).where(eq(schema.properties.id, officeId));
+    const otherAccount = newId();
+    await seedData.db.insert(schema.accounts).values({
+      id: otherAccount, email: 'otro-corredor-uso@example.test', name: 'Otro corredor',
+      country: 'MX', timezone: 'America/Mexico_City',
+    });
+    for (const name of ['Oficina Lomas', 'Oficina Polanco', 'Oficina Roma']) {
+      const other = await seedProperty(seedData, { accountId: otherAccount });
+      await seedData.db.update(schema.properties)
+        .set({ name, use: 'commercial', subtype: 'office' }).where(eq(schema.properties.id, other));
+    }
+
+    const output = await toolOutput(seedData, { name: 'property_search', input: { limit: 5 } });
+
+    const names = (output?.items as Array<{ name: string }>).map((item) => item.name);
+    expect(names).not.toContain('Oficina Lomas');
+    expect(names[0]).not.toMatch(/^Oficina/);
   });
 
   it('a call with an operation filter keeps the search as sent', async () => {
@@ -10271,7 +10364,7 @@ describe('property_search closest homes', () => {
     expect(outbound[0]?.body).toContain('$25,000 MXN');
   });
 
-  it('a sale filter offers only the account currency home, not a newer home in another currency', async () => {
+  it('a sale filter lists the account currency home first, then a newer home in another currency', async () => {
     const mxn = await seedProperty(seedData);
     await setSale(mxn, 'MXN', new Date('2026-01-01T00:00:00Z'));
     const eur = await seedProperty(seedData);
@@ -10280,7 +10373,10 @@ describe('property_search closest homes', () => {
 
     const output = await toolOutput(seedData, { name: 'property_search', input: { operation: 'sale', limit: 5 } });
 
-    expect(output?.items).toEqual([expect.objectContaining({ name: 'Depto Polanco' })]);
+    expect(output?.items).toEqual([
+      expect.objectContaining({ name: 'Depto Polanco' }),
+      expect.objectContaining({ name: 'Casa Roma' }),
+    ]);
   });
 
   it('a sale filter still returns a home in another currency when it is the only one', async () => {

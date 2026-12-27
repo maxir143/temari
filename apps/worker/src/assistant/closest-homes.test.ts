@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nearestHomes, openSearch, relaxedSearches, type SearchInput } from './closest-homes.ts';
+import { needsMainUse, nearestHomes, openSearch, relaxedSearches, type SearchInput } from './closest-homes.ts';
 
 const FULL: SearchInput = {
   operation: 'rental',
@@ -169,9 +169,25 @@ describe('relaxedSearches', () => {
   });
 });
 
+describe('needsMainUse', () => {
+  it('needs the main use only for an empty input with no use, kind or subtype saved', () => {
+    expect(needsMainUse({ limit: 5 }, {})).toBe(true);
+    expect(needsMainUse({ limit: 5 }, { budget_max: 1000 })).toBe(true);
+    expect(needsMainUse({ limit: 5 }, { use: 'commercial' })).toBe(false);
+    expect(needsMainUse({ limit: 5 }, { kind: 'unit' })).toBe(false);
+    expect(needsMainUse({ limit: 5 }, { subtype: 'office' })).toBe(false);
+    expect(needsMainUse({ operation: 'sale', limit: 5 }, {})).toBe(false);
+  });
+});
+
 describe('openSearch', () => {
-  it('gives the account currency and residential homes when only limit is sent', () => {
-    expect(openSearch({ limit: 5 }, { currency: 'MXN' })).toEqual({ limit: 5, currency: 'MXN', use: 'residential' });
+  it('gives the account currency and the account main use when only limit is sent', () => {
+    expect(openSearch({ limit: 5 }, { currency: 'MXN', mainUse: 'residential' }))
+      .toEqual({ limit: 5, currency: 'MXN', use: 'residential' });
+  });
+
+  it('gives no use when the account has no main use', () => {
+    expect(openSearch({ limit: 5 }, { currency: 'MXN', mainUse: null })).toEqual({ limit: 5, currency: 'MXN' });
   });
 
   it('lets the saved qualification win over the defaults', () => {
@@ -184,7 +200,13 @@ describe('openSearch', () => {
   });
 
   it('gives the saved use over residential when the qualification has only a use', () => {
-    expect(openSearch({ limit: 5 }, { qualification: { use: 'commercial' } })).toEqual({ limit: 5, use: 'commercial' });
+    expect(openSearch({ limit: 5 }, { qualification: { use: 'commercial' }, mainUse: 'residential' }))
+      .toEqual({ limit: 5, use: 'commercial' });
+  });
+
+  it('gives no main use when the lead names a kind or subtype', () => {
+    expect(openSearch({ limit: 5 }, { qualification: { kind: 'unit' }, mainUse: 'residential' }))
+      .toEqual({ limit: 5, kind: 'unit' });
   });
 
   it('gives null for any filter', () => {

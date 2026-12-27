@@ -31,6 +31,7 @@ import {
   loadReplyWatch,
   loadLeadInboundTexts,
   loadLeadRunState,
+  mainUseOfAccount,
   nextSendableAt,
   type AssistantContext,
   type AssistantTurn,
@@ -77,7 +78,7 @@ import {
 import { HOME_TOPIC_KEYS, tagLastMessage } from './hints.ts';
 import { readVisitMessage } from './visit-reading.ts';
 import { leadAgreedToVisit, type VisitConsentAction } from './visit-consent.ts';
-import { CLOSEST_NOTE, currencyOfCountry, nearestHomes, openSearch, relaxedSearches, type SearchInput } from './closest-homes.ts';
+import { CLOSEST_NOTE, currencyOfCountry, needsMainUse, nearestHomes, openSearch, relaxedSearches, type SearchInput } from './closest-homes.ts';
 import { resolveVisitTime } from './visit-time.ts';
 import {
   knownDayOf,
@@ -1011,23 +1012,29 @@ export async function runAssistant(
         execute: guarded(async (input) => {
           // Brokers store one home twice: search wider, then drop the repeats before the cut.
           const searchLimit = Math.min(input.limit * 2, 10);
-          // An empty search means "what do you have": the lead's own search first, so an office or another country's home is not offered.
-          const open = openSearch(input, { qualification: context.lead.qualification, currency: accountCurrency });
+          // An empty search means "what do you have": the lead's own search goes first (so what we know orders the offer), then the search as sent fills the rest, so no home is hidden.
+          const qualification = context.lead.qualification;
+          const mainUse = needsMainUse(input, qualification)
+            ? await mainUseOfAccount(deps.db, job.accountId)
+            : undefined;
+          const open = openSearch(input, { qualification, currency: accountCurrency, mainUse });
+          let openedOutput: { items: unknown[] } | null = null;
+          let openedItems: unknown[] = [];
           if (open !== null) {
             const opened = await runQuery('property.search', { ...open, limit: searchLimit });
-            const openedOutput = opened.ok ? opened.output as { items: unknown[] } : null;
-            const openedItems = openedOutput === null ? [] : distinctHomes(openedOutput.items, input.limit);
-            if (openedItems.length > 0) return { ok: true, ...openedOutput, items: openedItems };
+            openedOutput = opened.ok ? opened.output as { items: unknown[] } : null;
+            openedItems = openedOutput === null ? [] : distinctHomes(openedOutput.items, input.limit);
+            if (openedItems.length >= input.limit) return { ok: true, ...openedOutput, items: openedItems };
           }
           // Core builds the labels; the worker forwards the output unchanged.
           const result = await runQuery('property.search', { ...input, limit: searchLimit });
-          if (!result.ok) return result;
+          if (!result.ok) return openedItems.length > 0 ? { ok: true, ...openedOutput, items: openedItems } : result;
           const output = result.output as {
             items: unknown[];
             locations?: unknown[];
             name_match?: 'exact' | 'similar' | 'none';
           };
-          const items = distinctHomes(output.items, input.limit);
+          const items = distinctHomes([...openedItems, ...output.items], input.limit);
           const hasOtherFilter = Object.entries(input as Record<string, unknown>).some(
             ([key, value]) => key !== 'name' && key !== 'limit' && value !== undefined,
           );

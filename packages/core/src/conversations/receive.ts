@@ -1,9 +1,10 @@
 import { messageReceive, type ChannelRoute, type MessageChannel } from '@temari/contracts';
-import { and, desc, eq } from 'drizzle-orm';
-import { accounts, conversations, leads, messages, outbox } from '../db/schema.ts';
+import { and, desc, eq, sql } from 'drizzle-orm';
+import { accounts, conversations, leads, messages, outbox, properties, zones } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { cleanMetadata } from '../metadata.ts';
 import { newId } from '../ids.ts';
+import { effectivePlaceLateralSql } from '../inventory/property.ts';
 import { moveLeadStage } from '../leads/stage.ts';
 import type { CommandContext, EmittedEvent, Tx } from '../pipeline.ts';
 import { channelContactKind, normalizeContactAddress } from './address.ts';
@@ -23,7 +24,98 @@ const ACTOR_TYPES = ['api_key', 'operator', 'system'];
  * An opt-out keyword is an intent, not an opt-out: only a human or the agent may
  * execute `lead.opt_out`, so the session carries the pending request instead.
  */
-const OPT_OUT_INTENT = /\b(baja|bajas|no me escriban|no molestar|no contactar|stop|unsubscribe)\b/iu;
+const OPT_OUT_INTENT = /\b(baja|bajas|no me escriban|no molestar|no contactar|stop|unsubscribe|do not (?:contact|message|text)|don['’]t (?:contact|message|text))\b/iu;
+
+/**
+ * Phrases that contain "baja" or "stop" without asking to stop: planta baja, a lower
+ * price, a bus stop. They are cut from a copy before the intent test only.
+ * Why: a missed stop request is worse than a false one, so nothing else is excused.
+ */
+const NOT_AN_OPT_OUT = [
+  // A link ends at a space, or at a comma or semicolon followed by a letter.
+  /(?:https?:\/\/|www\.)(?:[^\s,;]|[,;](?!\p{L}))*/giu,
+  /\b(?:planta baja|plantas bajas)\b/giu,
+  /\b(?:más|mas) bajas?\b/giu,
+  /\bstops?[\s-]+by\b/giu,
+  /\b(?:bus|metro|non|one)[\s-]+stop\b/giu,
+];
+
+const ACCENT_VARIANTS: Record<string, string> = {
+  a: 'aáàäâ', e: 'eéèëê', i: 'iíìïî', o: 'oóòöô', u: 'uúùüû', n: 'nñ', c: 'cç',
+};
+
+function accentInsensitive(char: string): string {
+  const variants = ACCENT_VARIANTS[char.normalize('NFD').charAt(0).toLowerCase()];
+  return variants === undefined ? char : `[${variants}]`;
+}
+
+function optOutText(body: string): string {
+  return NOT_AN_OPT_OUT.reduce((text, pattern) => text.replace(pattern, ' '), body);
+}
+
+function foldWords(text: string): string[] {
+  return text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+    .split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 0);
+}
+
+/** Matches a place name as written: accents, case and spaces or hyphens between words may differ. */
+function placeNamePattern(name: string): RegExp {
+  const words = name.normalize('NFC').split(/[^\p{L}\p{N}]+/u).filter((word) => word.length > 0);
+  const source = words.map((word) => [...word].map(accentInsensitive).join(''));
+  return new RegExp(`(?<![\\p{L}\\p{N}])${source.join('[\\s-]+')}(?![\\p{L}\\p{N}])`, 'giu');
+}
+
+/**
+ * Active homes and zones of this account whose name, neighborhood, city, state or zone
+ * name holds a matched keyword as a whole word. Read only when the first test matched.
+ */
+async function placeNamesWithKeyword(
+  tx: Tx,
+  accountId: string,
+  keywords: string[][],
+): Promise<string[]> {
+  const homes = await tx.select({
+    name: properties.name,
+    state: sql<string | null>`place.state`,
+    city: sql<string | null>`place.city`,
+    neighborhood: sql<string | null>`place.neighborhood`,
+  }).from(properties)
+    .leftJoinLateral(sql`${effectivePlaceLateralSql()} as place`, sql`true`)
+    .where(and(eq(properties.accountId, accountId), eq(properties.active, true)));
+  const zoneRows = await tx.select({ name: zones.name })
+    .from(zones)
+    .where(eq(zones.accountId, accountId));
+
+  const names = new Set<string>();
+  for (const home of homes) {
+    for (const value of [home.name, home.state, home.city, home.neighborhood]) {
+      if (value) names.add(value);
+    }
+  }
+  for (const zone of zoneRows) names.add(zone.name);
+
+  // A name made only of keyword words is never cut: a place called "Baja" must not hide "BAJA".
+  const keywordWords = new Set(keywords.flat());
+  return [...names].filter((name) => {
+    const words = foldWords(name);
+    return words.some((word) => !keywordWords.has(word))
+      && keywords.some((keyword) => words.some((_, index) =>
+        keyword.every((word, offset) => words[index + offset] === word)));
+  });
+}
+
+/** The first test on the body; a match is confirmed only after this account's place names are cut. */
+async function isOptOutRequest(tx: Tx, accountId: string, body: string): Promise<boolean> {
+  const text = optOutText(body);
+  if (!OPT_OUT_INTENT.test(text)) return false;
+  const keywords = [...text.matchAll(new RegExp(OPT_OUT_INTENT.source, 'giu'))]
+    .map((match) => foldWords(match[0]));
+  let rest = text;
+  for (const name of await placeNamesWithKeyword(tx, accountId, keywords)) {
+    rest = rest.replace(placeNamePattern(name), ' ');
+  }
+  return OPT_OUT_INTENT.test(rest);
+}
 
 /** True when the newest stage move of the lead was an assistant discard. */
 async function discardedByAssistant(tx: Tx, accountId: string, leadId: string): Promise<boolean> {
@@ -136,7 +228,7 @@ export async function receiveMessage(
 
   const now = new Date();
   const messageId = newId();
-  const requestedOut = OPT_OUT_INTENT.test(body) && session.optOutRequestedAt === null;
+  const requestedOut = session.optOutRequestedAt === null && await isOptOutRequest(tx, accountId, body);
   await tx.insert(messages).values({
     id: messageId,
     accountId,
