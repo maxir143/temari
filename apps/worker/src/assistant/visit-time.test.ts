@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { VisitReading } from './visit-reading.ts';
-import { resolveVisitTime, type VisitTimeResult } from './visit-time.ts';
+import { hourBoundsWithoutDay, resolveVisitTime, type VisitTimeResult } from './visit-time.ts';
 
 const ZONES = ['America/Mexico_City', 'Europe/Madrid'] as const;
 type Zone = (typeof ZONES)[number];
@@ -586,5 +586,24 @@ describe('DST day', () => {
       timeZone,
       offered: [{ starts_at: '2026-03-29T02:15:00.000Z' }], // 04:15 CEST
     })).toEqual({ kind: 'exact', requested_at: '2026-03-29T04:15' });
+  });
+});
+
+describe('hourBoundsWithoutDay', () => {
+  it.each<[string, Partial<VisitReading>, unknown]>([
+    ['a range with no day is its hours', { hour: 11, hour_to: 14, meridiem: 'am' }, { from_hour: 11, until_hour: 14 }],
+    ['an exact hour is that hour to the next', { hour: 10, meridiem: 'am' }, { from_hour: 10, until_hour: 11 }],
+    ['from is a lower limit only', { hour: 10, meridiem: 'am', time_is_limit: 'from' }, { from_hour: 10 }],
+    ['until is an upper limit only', { hour: 15, time_is_limit: 'until' }, { until_hour: 15 }],
+    ['the day part intersects an exact hour', { hour: 15, day_part: 'afternoon' }, { from_hour: 15, until_hour: 16 }],
+    ['the day part intersects a range', { hour: 10, hour_to: 14, meridiem: 'am', day_part: 'morning' }, { from_hour: 10, until_hour: 12 }],
+    ['a named day has no hour bounds', { day_kind: 'tomorrow', hour: 10, meridiem: 'am' }, null],
+    ['several times has no hour bounds', { hour: 10, meridiem: 'am', several_times: true }, null],
+    ['no hour has no bounds', { day_part: 'morning' }, null],
+    ['a range that ends before it starts has no bounds', { hour: 14, hour_to: 12, meridiem: 'am', day_part: 'none' }, null],
+    ['a range with contradicting ends has no bounds', { hour: 11, hour_to: 2, meridiem: 'am', day_part: 'none' }, null],
+    ['an hour outside the day part is empty', { hour: 14, meridiem: 'am', day_part: 'morning' }, null],
+  ])('%s', (_name, overrides, expected) => {
+    expect(hourBoundsWithoutDay(reading(overrides))).toEqual(expected);
   });
 });

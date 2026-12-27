@@ -9942,6 +9942,147 @@ describe('decision hints', () => {
       );
     });
 
+    function mexicoHour(iso: string): number {
+      return Number(new Intl.DateTimeFormat('en-GB', {
+        timeZone: 'America/Mexico_City', hour: '2-digit', hourCycle: 'h23',
+      }).format(new Date(iso)));
+    }
+
+    it('an hour range with no day offers only starts inside it', async () => {
+      const seeded = await seed({ agent: true });
+      await inboundEmail(seeded, 'Quiero visitar entre las 11 y las 14');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      let offered: Array<{ label: string; starts_at: string }> = [];
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'proposes_time', day_kind: 'none', hour: 11, hour_to: 14 }),
+        reply: (prompt) => {
+          offered = findSlotsOffersFromPrompt(prompt);
+          expect(offered.length).toBeGreaterThan(0);
+          return textStep(`Te puedo ofrecer ${offered[0]!.label}. ¿Qué día prefieres?`);
+        },
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect(systemOf(assistant.lastCall().prompt)).toContain('Pregúntale solo qué día prefiere.');
+      expect(systemOf(assistant.lastCall().prompt)).not.toContain('La franja horaria que pidió el lead está llena');
+      for (const slot of offered) {
+        expect(mexicoHour(slot.starts_at)).toBeGreaterThanOrEqual(11);
+        expect(mexicoHour(slot.starts_at)).toBeLessThan(14);
+      }
+    });
+
+    it('an exact hour with no day offers only that hour', async () => {
+      const seeded = await seed({ agent: true });
+      await inboundEmail(seeded, 'Quiero visitar a las 10');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      let offered: Array<{ label: string; starts_at: string }> = [];
+      const assistant = moveAssistant({
+        reading: visitReading({
+          intent: 'proposes_time', day_kind: 'none', hour: 10, meridiem: 'am',
+        }),
+        reply: (prompt) => {
+          offered = findSlotsOffersFromPrompt(prompt);
+          expect(offered.length).toBeGreaterThan(0);
+          return textStep(`Te puedo ofrecer ${offered[0]!.label}. ¿Qué día prefieres?`);
+        },
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      for (const slot of offered) expect(mexicoHour(slot.starts_at)).toBe(10);
+    });
+
+    it('no free hour in range falls back to other hours and says the range is full', async () => {
+      const seeded = await seed({ agent: true });
+      // 19:00-22:00 UTC = 13:00-16:00 local: nothing is free at 8 to 10.
+      await seeded.db.update(schema.agentAvailability).set({
+        startMinute: 1140, endMinute: 1320,
+      });
+      await inboundEmail(seeded, 'Quiero visitar entre las 8 y las 10');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      let offered: Array<{ label: string; starts_at: string }> = [];
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'proposes_time', day_kind: 'none', hour: 8, hour_to: 10 }),
+        reply: (prompt) => {
+          offered = findSlotsOffersFromPrompt(prompt);
+          expect(offered.length).toBeGreaterThan(0);
+          return textStep(`Te puedo ofrecer ${offered[0]!.label}.`);
+        },
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect(systemOf(assistant.lastCall().prompt)).toContain(
+        'La franja horaria que pidió el lead está llena. Pregúntale solo qué día prefiere.',
+      );
+      for (const slot of offered) {
+        expect(mexicoHour(slot.starts_at)).toBeGreaterThanOrEqual(13);
+        expect(mexicoHour(slot.starts_at)).toBeLessThan(16);
+      }
+    });
+
+    it('a last offered day with free hours in range stays on that day', async () => {
+      const seeded = await seed({ agent: true });
+      // 2030-01-07 is a Monday; 16:00Z is 10:00 in Mexico City.
+      await addHistory(seeded, [
+        {
+          direction: 'outbound', channel: 'email',
+          body: 'Te ofrezco el 7 de enero a las 10:00.',
+          status: 'sent', sentBy: { type: 'assistant', id: 'assistant' },
+          createdAt: new Date(Date.now() - 120_000),
+          meta: { offered_times: ['2030-01-07T16:00:00.000Z'] },
+        },
+        {
+          direction: 'inbound', channel: 'email', body: 'Mejor entre las 11 y las 14.',
+          status: 'received', sentBy: { type: 'system', id: 'lead' },
+          createdAt: new Date(Date.now() - 60_000),
+        },
+      ]);
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      let offered: Array<{ label: string; starts_at: string }> = [];
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'proposes_time', day_kind: 'none', hour: 11, hour_to: 14 }),
+        reply: (prompt) => {
+          offered = findSlotsOffersFromPrompt(prompt);
+          expect(offered.length).toBeGreaterThan(0);
+          return textStep(`Te puedo ofrecer ${offered[0]!.label}.`);
+        },
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      for (const slot of offered) {
+        expect(slot.starts_at.slice(0, 10)).toBe('2030-01-07');
+        expect(mexicoHour(slot.starts_at)).toBeGreaterThanOrEqual(11);
+        expect(mexicoHour(slot.starts_at)).toBeLessThan(14);
+      }
+    });
+
     it('which_offer runs no search', async () => {
       const seeded = await seed({ agent: true });
       const offeredAt = '2030-01-07T16:00:00.000Z';

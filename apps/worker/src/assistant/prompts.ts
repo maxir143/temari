@@ -28,6 +28,8 @@ export type ReplyMove =
     ask: 'which_day' | 'which_hour' | 'which_offer' | 'which_time' | 'which_timezone';
     /** Code ran find_slots and returned free times the model may cite; other days are unchecked. */
     freeTimes?: boolean;
+    /** The hours the lead named had no free time; the free times come from outside them. */
+    hourRangeFull?: boolean;
   }
   | { kind: 'failed' };
 
@@ -193,7 +195,8 @@ function moveInstruction(move: ReplyMove): string {
       const asked = move.freeTimes === true
         ? `${question} Da los horarios devueltos: son horas libres; cualquier otro día u hora se consulta cuando el lead lo diga.`
         : question;
-      return `${asked} La visita se agenda en esta conversación en cuanto responda; no hace falta pasarla a un agente.`;
+      const full = move.hourRangeFull === true ? 'La franja horaria que pidió el lead está llena. ' : '';
+      return `${full}${asked} La visita se agenda en esta conversación en cuanto responda; no hace falta pasarla a un agente.`;
     }
     case 'failed':
       return 'No se pudo agendar la visita: no la confirmes y responde con lo que sí tengas.';

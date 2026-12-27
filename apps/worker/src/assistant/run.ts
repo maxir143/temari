@@ -84,7 +84,7 @@ import { onlyCourtesy } from './courtesy.ts';
 import { readVisitMessage } from './visit-reading.ts';
 import { leadAgreedToVisit, type VisitConsentAction } from './visit-consent.ts';
 import { CLOSEST_NOTE, currencyOfCountry, needsMainUse, nearestHomes, openSearch, relaxedSearches, type SearchInput } from './closest-homes.ts';
-import { resolveVisitTime } from './visit-time.ts';
+import { hourBoundsWithoutDay, resolveVisitTime } from './visit-time.ts';
 import {
   knownDayOf,
   lastOfferedDay,
@@ -1690,23 +1690,31 @@ export async function runAssistant(
                 ? lastOfferedDay({ messages: visibleMessages, now: now(), timeZone })
                 : undefined;
               const day = known ?? lastDay;
-              let input: Record<string, unknown> = day === undefined ? {} : { day };
+              const hours = ask === 'which_day'
+                ? hourBoundsWithoutDay(readingResult.reading)
+                : null;
               const toolCallId = 'code-find_slots';
-              let result = await executeOf(offerTrackedTools.find_slots)(
-                input,
-                { toolCallId, messages: [] },
-              );
-              if (lastDay !== undefined && isEmptyOfferResult(result)) {
-                input = {};
-                result = await executeOf(offerTrackedTools.find_slots)(
-                  input,
-                  { toolCallId, messages: [] },
-                );
+              const findSlots = executeOf(offerTrackedTools.find_slots);
+              // The hours the lead named come first; the last offered day never applies here.
+              let input: Record<string, unknown> = {};
+              let result: unknown;
+              if (hours !== null) {
+                input = { ...hours };
+                result = await findSlots(input, { toolCallId, messages: [] });
+              }
+              const hoursFull = hours !== null && isEmptyOfferResult(result);
+              if (hours === null || hoursFull) {
+                input = day === undefined ? {} : { day };
+                result = await findSlots(input, { toolCallId, messages: [] });
+                if (lastDay !== undefined && isEmptyOfferResult(result)) {
+                  input = {};
+                  result = await findSlots(input, { toolCallId, messages: [] });
+                }
               }
               codeMessages = codeMoveMessages(toolCallId, 'find_slots', input, result);
               const hasTimes = recordOf(result)?.ok === true && !isEmptyOfferResult(result);
               movePrompt = hasTimes
-                ? { kind: 'ask', ask, freeTimes: true }
+                ? { kind: 'ask', ask, freeTimes: true, ...(hoursFull ? { hourRangeFull: true } : {}) }
                 : { kind: 'ask', ask };
             } else {
               movePrompt = { kind: 'ask', ask };

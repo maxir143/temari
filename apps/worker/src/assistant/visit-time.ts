@@ -520,6 +520,20 @@ function resolveAccept(
 }
 
 /**
+ * Hour bounds of an hour the lead wrote with no day, so an ask offers inside them.
+ * Null when the reading names a day, several times or no hour, or the bounds are empty.
+ */
+export function hourBoundsWithoutDay(reading: VisitReading): HourBounds | null {
+  if (reading.day_kind !== 'none' || reading.several_times) return null;
+  const hour = resolveHour(reading);
+  if (hour.kind !== 'hour') return null;
+  const hasSpan = reading.hour_to !== null;
+  const span = hasSpan ? resolveHourSpan(reading) : null;
+  if (hasSpan && span === null) return null;
+  return windowBounds(dayPartBounds(reading.day_part), reading, hour.hour, span, true);
+}
+
+/**
  * Business rules for a visit reading, in the account timezone. No model, no DB.
  * 'exact' is what code books, so it is returned only when one single visit
  * time is certain: every doubt becomes a window or one question.

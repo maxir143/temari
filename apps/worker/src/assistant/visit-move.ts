@@ -247,6 +247,73 @@ function offersCandidates(
   return candidates;
 }
 
+const WEEKDAY_WORDS: Array<{ weekday: number; words: string[] }> = [
+  { weekday: 0, words: ['domingo', 'sunday'] },
+  { weekday: 1, words: ['lunes', 'monday'] },
+  { weekday: 2, words: ['martes', 'tuesday'] },
+  { weekday: 3, words: ['miercoles', 'wednesday'] },
+  { weekday: 4, words: ['jueves', 'thursday'] },
+  { weekday: 5, words: ['viernes', 'friday'] },
+  { weekday: 6, words: ['sabado', 'saturday'] },
+];
+
+type NamedDays = { numbers: Set<number>; weekdays: Set<number>; relative: boolean };
+
+/** Days the reply names: weekday words, written day numbers (never an hour or a price), and hoy/mañana. */
+function namedDays(reply: string, mentions: HourMention[]): NamedDays {
+  const folded = reply.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+  const weekdays = new Set(WEEKDAY_WORDS
+    .filter(({ words }) => words.some((word) => new RegExp(`\\b${word}\\b`).test(folded)))
+    .map(({ weekday }) => weekday));
+  const numbers = new Set<number>();
+  for (const match of reply.matchAll(/(?<![\p{L}\d:])(?<!\d[,.])(\d{1,2})(?![\d:])(?![,.]\d)/gu)) {
+    const index = match.index ?? 0;
+    const end = index + match[0].length;
+    if (mentions.some((mention) => mention.index === index)) continue;
+    if (/(?:\$\s*|\b(?:las?|at|tipo|sobre|alrededor\s+de)\s+)$/iu.test(reply.slice(Math.max(0, index - 20), index))) continue;
+    if (/^\s*(?:%|(?:a\.?\s?m|p\.?\s?m|h|hrs?|horas?|mil|pesos?|mxn|usd|d[oó]lares)(?!\p{L}))/iu.test(reply.slice(end, end + 16))) continue;
+    numbers.add(Number(match[1]));
+  }
+  return {
+    numbers,
+    weekdays,
+    relative: /\b(?:hoy|manana|today|tomorrow)\b/u.test(folded),
+  };
+}
+
+/**
+ * An hour offered on several days keeps only the days the reply names: a written
+ * day number decides, else a weekday word. No named day, or hoy/mañana, drops nothing.
+ */
+function droppedUnnamedDays(
+  candidates: readonly OfferCandidate[],
+  named: NamedDays,
+  timeZone: string,
+): Set<OfferCandidate> {
+  const dropped = new Set<OfferCandidate>();
+  if (named.relative) return dropped;
+  const byHour = new Map<number, OfferCandidate[]>();
+  for (const candidate of candidates) {
+    const hour = localHourOf(candidate.ms, timeZone);
+    byHour.set(hour, [...(byHour.get(hour) ?? []), candidate]);
+  }
+  for (const group of byHour.values()) {
+    const days = group.map((candidate) => localDay(candidate.ms, timeZone));
+    if (new Set(days).size < 2) continue;
+    const byNumber = group.filter((_, index) => named.numbers.has(Number(days[index]!.slice(8))));
+    const chosen = byNumber.length > 0
+      ? byNumber
+      : group.filter((_, index) => named.weekdays.has(
+        new Date(`${days[index]!}T00:00:00Z`).getUTCDay(),
+      ));
+    if (chosen.length === 0) continue;
+    for (const candidate of group) {
+      if (!chosen.includes(candidate)) dropped.add(candidate);
+    }
+  }
+  return dropped;
+}
+
 /**
  * Times the reply actually named: keep only offers whose local hour appears in
  * the reply (12 h or 24 h form), in the order they appear in the reply, max 5.
@@ -262,7 +329,7 @@ export function offeredTimesFromReply({
 }): string[] {
   if (reply.trim() === '') return [];
   const mentions = hourMentions(reply);
-  const kept = offersCandidates(offers, timeZone)
+  const ordered = offersCandidates(offers, timeZone)
     .map((candidate) => {
       const hour = localHourOf(candidate.ms, timeZone);
       const position = mentions
@@ -274,6 +341,10 @@ export function offeredTimesFromReply({
     .filter((entry): entry is { candidate: OfferCandidate; position: number } =>
       entry.position !== null)
     .sort((a, b) => a.position - b.position || a.candidate.order - b.candidate.order)
-    .map((entry) => entry.candidate.starts_at);
-  return kept.slice(0, 5);
+    .map((entry) => entry.candidate);
+  const dropped = droppedUnnamedDays(ordered, namedDays(reply, mentions), timeZone);
+  return ordered
+    .filter((candidate) => !dropped.has(candidate))
+    .map((candidate) => candidate.starts_at)
+    .slice(0, 5);
 }

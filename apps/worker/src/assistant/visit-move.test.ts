@@ -274,3 +274,48 @@ describe('lastOfferedDay', () => {
     })).toBeUndefined();
   });
 });
+
+describe('offeredTimesFromReply named days', () => {
+  const ZONE = 'America/Mexico_City';
+  // 10:00 local on Wed 16, Fri 18 and Wed 23 of December 2026.
+  const WED_16 = '2026-12-16T16:00:00.000Z';
+  const FRI_18 = '2026-12-18T16:00:00.000Z';
+  const WED_23 = '2026-12-23T16:00:00.000Z';
+  const offers = { slots: [{ starts_at: WED_16 }, { starts_at: FRI_18 }, { starts_at: WED_23 }] };
+  const stored = (reply: string, slots = offers) =>
+    offeredTimesFromReply({ reply, offers: slots, timeZone: ZONE });
+
+  it('a weekday word keeps the offers on that weekday, a week apart both', () => {
+    expect(stored('El miércoles a las 10:00.')).toEqual([WED_16, WED_23]);
+    expect(stored('El viernes a las 10:00.')).toEqual([FRI_18]);
+  });
+
+  it('a written day number decides over a weekday word', () => {
+    expect(stored('El 23 a las 10:00.')).toEqual([WED_23]);
+    expect(stored('El miércoles 23 a las 10:00.')).toEqual([WED_23]);
+  });
+
+  it('reads English and ignores accents and case', () => {
+    expect(stored('FRIDAY at 10 am?')).toEqual([FRI_18]);
+    expect(stored('Wednesday the 23rd at 10 am.')).toEqual([WED_23]);
+    expect(stored('EL MIERCOLES A LAS 10:00.')).toEqual([WED_16, WED_23]);
+  });
+
+  it('keeps every offer of the hour when the reply names no day', () => {
+    expect(stored('A las 10:00 tengo lugar.')).toEqual([WED_16, FRI_18, WED_23]);
+  });
+
+  it('keeps every offer of the hour when the reply says hoy or mañana', () => {
+    expect(stored('Mañana a las 10:00 o el viernes a las 10:00.')).toEqual([WED_16, FRI_18, WED_23]);
+  });
+
+  it('a price or an hour equal to a day number names no day', () => {
+    expect(stored('El viernes a las 10:00, cuesta $23.')).toEqual([FRI_18]);
+    expect(stored('El viernes a las 10:00, quizá a las 23:00.')).toEqual([FRI_18]);
+  });
+
+  it('an hour offered on one day is unchanged', () => {
+    const single = { slots: [{ starts_at: WED_16 }] };
+    expect(stored('El viernes a las 10:00.', single)).toEqual([WED_16]);
+  });
+});
