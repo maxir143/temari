@@ -263,7 +263,7 @@ export function createVisitHelpers(input: {
   };
 }
 
-function textLocale(language: LeadLanguage, accountLocale: string): string {
+export function textLocale<L extends string>(language: LeadLanguage, accountLocale: L): 'en-US' | L {
   return language === 'en' ? 'en-US' : accountLocale;
 }
 

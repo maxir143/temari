@@ -26,6 +26,7 @@ import {
   executeCommand,
   executeQuery,
   findMentionedHomes,
+  findNamedHomes,
   findNewestMessageWithMedia,
   loadAssistantTurn,
   loadReplyWatch,
@@ -61,14 +62,16 @@ import {
   createVisitHelpers,
   findSlotsInput,
   rescheduledConfirmation,
+  textLocale,
 } from './visits.ts';
 import { unbackedClaims } from './claims.ts';
 import { createPriceSources, type PriceSources } from './prices.ts';
 import { contactInInbound } from './contact.ts';
 import { leadLanguageOf, type LeadLanguage } from './language.ts';
-import { dropRepeatedQuestion, topicsAskedTwice } from './asked-topics.ts';
+import { dropRepeatedNotFound, dropRepeatedQuestion, topicsAskedTwice } from './asked-topics.ts';
 import { REPLY_PROMPT, type ReplyMove } from './prompts.ts';
-import { leadCard } from './lead-card.ts';
+import { leadCard, type LeadCard } from './lead-card.ts';
+import { withoutTwins, type TwinHome } from './twin-homes.ts';
 import {
   LEAD_HISTORY_DESCRIPTION,
   leadHistoryInput,
@@ -504,16 +507,6 @@ export async function runAssistant(
       }
     }
 
-    const visits = createVisitHelpers({
-      db: deps.db,
-      accountId: job.accountId,
-      leadId: job.leadId,
-      readCtx,
-      timeZone,
-      locale: renderLocale,
-      knobs: config.knobs,
-    });
-
     // Dedupe belongs under the lease: an older event may answer the newest inbound,
     // but that inbound's own event must not produce a second reply.
     async function skipIfDone(nextTurn: AssistantTurn): Promise<AssistantRunResult | null> {
@@ -620,6 +613,16 @@ export async function runAssistant(
     /** Generation only as far as a restart needs it: fresh turn, sources, flags and tools. */
     async function generate(nextTurn: AssistantTurn): Promise<Generation> {
       const context = nextTurn.context;
+      // Offered slot and range labels follow the lead's language, so the turn's messages decide.
+      const visits = createVisitHelpers({
+        db: deps.db,
+        accountId: job.accountId,
+        leadId: job.leadId,
+        readCtx,
+        timeZone,
+        locale: textLocale(leadLanguageOf(context.messages), renderLocale),
+        knobs: config.knobs,
+      });
       const { newestInbound } = nextTurn;
       const replyChannel = (newestInbound?.channel
         ?? context.conversations[0]?.channel
@@ -637,6 +640,42 @@ export async function runAssistant(
       // A restart builds fresh sources from its reloaded turn; dropped tool results are gone.
       const priceSources = createPriceSources();
       const seenHomes = new Map<string, string>();
+      /** One property.brief read per home in this attempt: the briefs tell twins apart. */
+      const briefs = new Map<string, Promise<unknown>>();
+      const briefOf = (id: string): Promise<unknown> => {
+        let brief = briefs.get(id);
+        if (brief === undefined) {
+          brief = runQuery('property.brief', { property_id: id })
+            .then((result) => (result.ok ? result.output : null));
+          briefs.set(id, brief);
+        }
+        return brief;
+      };
+      /** The lead's own record keeps a twin: a visit first, then interest, then an offer. */
+      const homeRank = (id: string): number => {
+        if (context.visits.some((visit) => visit.propertyId === id)
+          || context.pastVisits.some((visit) => visit.propertyId === id)) return 0;
+        const interest = context.interests.find((row) => row.property_id === id);
+        if (interest?.interested) return 1;
+        return interest?.offered ? 2 : 3;
+      };
+      const dropTwinRows = (rows: unknown[]) =>
+        withoutTwins(rows as TwinHome[], briefOf, (home) => homeRank(home.id));
+      /** A name or place match lists one home per twin group. */
+      const dropTwinMentions = async (mentioned: Awaited<ReturnType<typeof findMentionedHomes>> | null) =>
+        mentioned === null
+          ? null
+          : { ...mentioned, homes: await withoutTwins(mentioned.homes, briefOf, (home) => homeRank(home.id)) };
+      async function dropTwinCard(card: LeadCard): Promise<LeadCard> {
+        const viviendas = card.viviendas;
+        if (viviendas === undefined) return card;
+        const kept = new Set((await withoutTwins(
+          viviendas.map((home) => ({ id: home.property_id, name: home.nombre ?? '' })),
+          briefOf,
+          (home) => homeRank(home.id),
+        )).map((home) => home.id));
+        return { ...card, viviendas: viviendas.filter((home) => kept.has(home.property_id)) };
+      }
       priceSources.addTemariRead(anchoredPropertyBrief);
       priceSources.addFreeText(context.lead.context);
       priceSources.addFreeText(context.lead.qualification);
@@ -685,7 +724,7 @@ export async function runAssistant(
               .reverse(),
             3,
             accountCurrency,
-          )
+          ).then(dropTwinMentions)
         : Promise.resolve(null);
       const lastLeadBody = newestInbound === null
         ? undefined
@@ -693,7 +732,7 @@ export async function runAssistant(
       const namedHomePromise = hintsActive
         && decisionModel !== undefined
         && lastLeadBody !== undefined
-        ? findMentionedHomes(deps.db, job.accountId, [lastLeadBody], 3)
+        ? findMentionedHomes(deps.db, job.accountId, [lastLeadBody], 3).then(dropTwinMentions)
         : Promise.resolve(null);
       const [hintResult, homesResult, namedResult, historyGateResult] = await Promise.all([
         hintPromise,
@@ -794,7 +833,7 @@ export async function runAssistant(
         const refusal = result?.weekdayClash === true ? NEEDS_CONFIRMATION_DAY : NEEDS_CONFIRMATION;
         if (slot === undefined) return refusal;
         // The free slot the write would take, which can differ from the hour the lead asked for.
-        const slotLocale = leadLanguageOf(visibleMessages) === 'en' ? 'en-US' : renderLocale;
+        const slotLocale = textLocale(leadLanguageOf(visibleMessages), renderLocale);
         return { ...refusal, slot: formatSlot(slot, slotLocale, action.timeZone) };
       }
 
@@ -915,6 +954,30 @@ export async function runAssistant(
       } as Tool;
     }
 
+    /** Twins the lead cannot tell apart are one home in property_search results, nearest homes included. */
+    function dropTwins(definition: Tool): Tool {
+      const execute = (definition as {
+        execute?: (input: unknown, options: unknown) => Promise<unknown>;
+      }).execute;
+      if (typeof execute !== 'function') return definition;
+      return {
+        ...definition,
+        execute: async (input: unknown, options: unknown) => {
+          const result = await execute(input, options);
+          const value = recordOf(result);
+          if (value === null || value.ok !== true || !Array.isArray(value.items)) return result;
+          const closest = recordOf(value.closest);
+          return {
+            ...value,
+            items: await dropTwinRows(value.items),
+            ...(closest === null || !Array.isArray(closest.items)
+              ? {}
+              : { closest: { ...closest, items: await dropTwinRows(closest.items) } }),
+          };
+        },
+      } as Tool;
+    }
+
     /** Keeps the last offered times for both model calls and code moves. */
     function trackOffers(definition: Tool): Tool {
       const execute = (definition as {
@@ -949,20 +1012,23 @@ export async function runAssistant(
       return {};
     }
 
-    const card = leadCard(context, {
-      locale: deps.locale ?? renderLocale,
+    const card = await dropTwinCard(leadCard(context, {
+      locale: textLocale(leadLanguageOf(context.messages), deps.locale ?? renderLocale),
       timeZone,
       labels: vocabulary.entries,
-    });
+    }));
     /** Homes on record: the card's homes still available, then homes this run returned. */
-    function homesOnRecord(): Array<{ property_id: string; name: string }> {
+    async function homesOnRecord(): Promise<Array<{ property_id: string; name: string }>> {
       const homes = new Map<string, string>();
       for (const home of card.viviendas ?? []) {
         if (home.estado === 'ya_no_disponible') continue;
         homes.set(home.property_id, home.nombre ?? seenHomes.get(home.property_id) ?? '');
       }
       for (const [id, name] of seenHomes) if (!homes.has(id)) homes.set(id, name);
-      return [...homes].slice(0, 5).map(([property_id, name]) => ({ property_id, name }));
+      const listed = [...homes].map(([property_id, name]) => ({ property_id, name }));
+      const kept = new Set((await dropTwinRows(listed.map((home) => ({ id: home.property_id, name: home.name }))))
+        .map((home) => home.id));
+      return listed.filter((home) => kept.has(home.property_id)).slice(0, 5);
     }
 
     const allTools = {
@@ -1126,7 +1192,7 @@ export async function runAssistant(
         execute: guarded(async ({ requested_at, property_id }) => {
           // A visit needs a home to go to; a lead who saw several has not chosen one yet.
           if (property_id === undefined && context.lead.anchorPropertyId === null) {
-            const homes = homesOnRecord();
+            const homes = await homesOnRecord();
             if (homes.length > 0) return { ok: false, error: 'which_home', homes };
           }
           let propertyName: string | null = null;
@@ -1134,6 +1200,21 @@ export async function runAssistant(
             const property = await runQuery('property.brief', { property_id });
             if (!property.ok) return { ok: false, error: 'unknown_property' };
             propertyName = (property.output as { name: string }).name;
+          }
+          // A visit goes only to a home the chat names: the newest message that names a home decides.
+          const bookedHome = property_id ?? context.lead.anchorPropertyId;
+          if (bookedHome !== null) {
+            const named = await findNamedHomes(
+              deps.db,
+              job.accountId,
+              visibleMessages.map((message) => message.body).reverse(),
+              bookedHome,
+            );
+            if (named.length > 0) {
+              const homes = (await dropTwinRows(named)).slice(0, 5)
+                .map((home) => ({ property_id: home.id, name: home.name }));
+              return { ok: false, error: 'other_home', homes };
+            }
           }
           const snapped = await visits.snapVisit(requested_at, 60);
           if (!snapped.ok) return snapped;
@@ -1431,7 +1512,7 @@ export async function runAssistant(
     ) as typeof allTools;
     const homeTrackedTools = {
       ...sourcedTools,
-      property_search: trackHomes(sourcedTools.property_search),
+      property_search: trackHomes(dropTwins(sourcedTools.property_search)),
       property_get: trackHomes(sourcedTools.property_get),
     } as typeof sourcedTools;
     const offerTrackedTools = {
@@ -1760,6 +1841,12 @@ export async function runAssistant(
     }
     // The lead just read a question and wrote something else: asking it again reads as not listening.
     if (job.purpose === 'reply' && replyChannel === 'chat' && !booked && !rescheduled && !cancelled && !handedOff) {
+      // The lead already read that it was not found: saying it again reads as not listening.
+      const withoutNotFound = dropRepeatedNotFound(modelReply, visibleMessages);
+      if (withoutNotFound !== modelReply) {
+        console.log(JSON.stringify({ event: 'assistant_repeated_not_found_dropped', lead_id: job.leadId }));
+        modelReply = withoutNotFound;
+      }
       modelReply = dropRepeatedQuestion(modelReply, visibleMessages);
     }
 

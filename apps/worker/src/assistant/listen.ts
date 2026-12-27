@@ -37,6 +37,7 @@ import {
   findSlotsInput,
   rescheduledConfirmation,
   cancelledConfirmation,
+  textLocale,
 } from './visits.ts';
 import {
   listMessages,
@@ -239,7 +240,7 @@ export async function runListening(
       leadId: job.leadId,
       readCtx,
       timeZone,
-      locale: renderLocale,
+      locale: textLocale(language, renderLocale),
       knobs: config.knobs,
     });
 
@@ -585,7 +586,7 @@ export async function runListening(
 
     const history = buildHistoryMessages(context, config.contextFrom, renderLocale, timeZone);
     const card = leadCard(context, {
-      locale,
+      locale: textLocale(language, locale),
       timeZone,
       labels: vocabulary.entries,
     });

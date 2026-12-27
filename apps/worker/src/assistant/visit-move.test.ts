@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { VisitReading } from './visit-reading.ts';
 import type { VisitTimeResult } from './visit-time.ts';
+import { formatRange } from './scheduling.ts';
 import {
   knownDayOf,
   lastOfferedDay,
@@ -188,6 +189,22 @@ describe('offeredTimesFromReply', () => {
       offers: { slots: many },
       timeZone: ZONE,
     })).toHaveLength(5);
+  });
+
+  it('reads the start of a range label built by formatRange in each language, Spanish offers too after an English reply', () => {
+    const range = {
+      startsAt: new Date('2026-12-16T17:00:00Z'),
+      endsAt: new Date('2026-12-16T20:00:00Z'),
+    };
+    for (const locale of ['es-MX', 'es-ES', 'en-US']) {
+      expect(offeredTimesFromReply({
+        reply: 'I can do 11:00.',
+        offers: {
+          ranges: [{ day: '2026-12-16', label: formatRange(range, locale, ZONE) }],
+        },
+        timeZone: ZONE,
+      })).toEqual(['2026-12-16T17:00:00.000Z']);
+    }
   });
 
   it('reads range labels as their local start hour', () => {

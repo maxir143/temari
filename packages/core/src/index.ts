@@ -55,6 +55,7 @@ export {
   loadAssistantTurn,
   loadReplyWatch,
   findMentionedHomes,
+  findNamedHomes,
   type MentionedHome,
   type MentionedHomes,
   mainUseOfAccount,

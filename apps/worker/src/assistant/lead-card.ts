@@ -4,7 +4,7 @@ import { newestNotes } from './memory.ts';
 export type LeadCardLabel = { key: string; label: string };
 
 export type LeadCardOptions = {
-  locale: 'es-MX' | 'es-ES';
+  locale: 'es-MX' | 'es-ES' | 'en-US';
   timeZone: string;
   labels: readonly LeadCardLabel[];
 };
@@ -258,14 +258,19 @@ export function leadCard(context: AssistantContext, options: LeadCardOptions): L
 
   const viviendas = buildHomes(context);
 
+  // English keeps the 24h clock of its time labels; Spanish keeps its own default.
+  const english = options.locale === 'en-US' ? { hourCycle: 'h23' as const } : {};
   const formatUpcoming = new Intl.DateTimeFormat(options.locale, {
     dateStyle: 'full',
     timeStyle: 'short',
+    ...english,
     timeZone: options.timeZone,
   });
+  // en-US "short" dates read 1/2 two ways, so the past visit names its month.
   const formatDateTime = new Intl.DateTimeFormat(options.locale, {
-    dateStyle: 'short',
+    dateStyle: options.locale === 'en-US' ? 'medium' : 'short',
     timeStyle: 'short',
+    ...english,
     timeZone: options.timeZone,
   });
   const proximas = context.visits.map((visit) => ({

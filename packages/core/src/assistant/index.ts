@@ -26,6 +26,7 @@ export {
 
 export {
   findMentionedHomes,
+  findNamedHomes,
   type MentionedHome,
   type MentionedHomes,
 } from './hints.ts';

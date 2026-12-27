@@ -476,6 +476,34 @@ describe('runListening', () => {
     expect(await outbound(seeded.db)).toEqual([]);
   });
 
+  it('labels find_slots offers in the lead language', async () => {
+    const offersFor = async (body: string) => {
+      const seeded = await seed({ body });
+      let slots: Array<{ label: string }> = [];
+      let step = 0;
+      const model = new MockLanguageModelV4({
+        modelId: MODEL_ID,
+        doGenerate: async ({ prompt }) => {
+          step += 1;
+          if (step === 1) return toolStep([toolCall('find_slots', {})]);
+          slots = (toolResultFromPrompt(prompt, 'find_slots') as
+            { slots?: Array<{ label: string }> } | undefined)?.slots ?? [];
+          return textStep('Nada.');
+        },
+      });
+      await runListening({ db: seeded.db, model, modelId: MODEL_ID }, jobFor(seeded));
+      return slots;
+    };
+
+    const english = await offersFor('Hello, can I see a visit on Friday?');
+    expect(english.length).toBeGreaterThan(0);
+    expect(english[0]!.label).toMatch(/^[A-Z][a-z]+, [A-Z][a-z]+ \d{1,2}, \d{2}:\d{2}$/);
+
+    const spanish = await offersFor('Hola, quiero una visita el viernes');
+    expect(spanish.length).toBeGreaterThan(0);
+    expect(spanish[0]!.label).toMatch(/^[a-záéíóúñ]+ \d{1,2} de [a-záéíóúñ]+, \d{2}:\d{2}$/u);
+  });
+
   it('offers exactly the documented tools even with log entries and goal knob qualify_only', async () => {
     const seeded = await seed({ goal: 'qualify_only' });
     await seeded.db.insert(schema.leadLog).values({

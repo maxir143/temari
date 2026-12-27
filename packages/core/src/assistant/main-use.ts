@@ -8,6 +8,16 @@ import { withAccount } from '../db/scope.ts';
  * The use most active homes of the account have, or null when no active home has a use or the top
  * two uses tie. It orders an empty search; it never hides a use the account sells.
  */
+export type UseCount = { use: string | null; homes: number };
+
+/** The use with the most homes, or null when none has a use or the top two tie. Shared with the hint fallback. */
+export function topUse(counts: readonly UseCount[]): (typeof PROPERTY_USES)[number] | null {
+  const [top, next] = [...counts].sort((a, b) => b.homes - a.homes);
+  if (top === undefined || top.use === null) return null;
+  // The use column is text; its check constraint limits it to PROPERTY_USES.
+  return next !== undefined && next.homes === top.homes ? null : top.use as (typeof PROPERTY_USES)[number];
+}
+
 export async function mainUseOfAccount(
   db: Db,
   accountId: string,
@@ -21,9 +31,6 @@ export async function mainUseOfAccount(
         isNotNull(properties.use),
       ))
       .groupBy(properties.use);
-    const [top, next] = rows.sort((a, b) => b.homes - a.homes);
-    if (top === undefined || top.use === null) return null;
-    // The use column is text; its check constraint limits it to PROPERTY_USES.
-    return next !== undefined && next.homes === top.homes ? null : top.use as (typeof PROPERTY_USES)[number];
+    return topUse(rows);
   });
 }

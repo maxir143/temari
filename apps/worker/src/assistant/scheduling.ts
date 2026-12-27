@@ -116,13 +116,21 @@ function clock(t: number, locale: string, timeZone: string): string {
   }).format(new Date(t));
 }
 
-/** e.g. "martes 16 de diciembre, de 11:00 a 14:00" (24h). */
+/**
+ * e.g. "martes 16 de diciembre, de 11:00 a 14:00" (24h); en-US: "Tuesday, December 16, 11:00 to 14:00".
+ * visit-move.ts rangeStart reads the start hour from this label: keep both aligned.
+ */
 export function formatRange(
   range: { startsAt: Date; endsAt: Date },
   locale: string,
   timeZone: string,
 ): string {
-  return `${dateWords(range.startsAt.getTime(), locale, timeZone)}, de ${clock(range.startsAt.getTime(), locale, timeZone)} a ${clock(range.endsAt.getTime(), locale, timeZone)}`;
+  const from = clock(range.startsAt.getTime(), locale, timeZone);
+  const to = clock(range.endsAt.getTime(), locale, timeZone);
+  if (locale.toLowerCase().startsWith('en')) {
+    return `${dateWords(range.startsAt.getTime(), locale, timeZone)}, ${from} to ${to}`;
+  }
+  return `${dateWords(range.startsAt.getTime(), locale, timeZone)}, de ${from} a ${to}`;
 }
 
 /** e.g. "martes 16 de diciembre, 11:00". */

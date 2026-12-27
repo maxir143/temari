@@ -103,8 +103,16 @@ describe('formatRange / formatSlot', () => {
     expect(formatRange(range, 'es-ES', TZ)).toBe('martes 15 de diciembre, de 11:00 a 14:00');
   });
 
+  it('formats a range in en-US, 24h', () => {
+    expect(formatRange(range, 'en-US', TZ)).toBe('Tuesday, December 15, 11:00 to 14:00');
+  });
+
   it('formats a slot', () => {
     expect(formatSlot(slot(`${DAY}T11:00`), 'es-MX', TZ)).toBe('martes 15 de diciembre, 11:00');
+  });
+
+  it('formats a slot in en-US', () => {
+    expect(formatSlot(slot(`${DAY}T11:00`), 'en-US', TZ)).toBe('Tuesday, December 15, 11:00');
   });
 
   it('uses the timezone for both date words and clock', () => {

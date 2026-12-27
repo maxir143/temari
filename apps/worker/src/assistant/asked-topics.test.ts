@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dropRepeatedQuestion, topicsAskedTwice, type AskedMessage } from './asked-topics.ts';
+import { dropRepeatedNotFound, dropRepeatedQuestion, topicsAskedTwice, type AskedMessage } from './asked-topics.ts';
 
 const out = (body: string): AskedMessage => ({ direction: 'outbound', body });
 const inn = (body: string): AskedMessage => ({ direction: 'inbound', body });
@@ -316,5 +316,192 @@ describe('dropRepeatedQuestion without ¿ and in English', () => {
       out('Does Friday work to review your budget?'),
       inn('no puedo'),
     ])).toBe(reply);
+  });
+});
+
+describe('dropRepeatedNotFound', () => {
+  it('removes a not-found sentence the lead already moved past and capitalizes the next sentence', () => {
+    expect(dropRepeatedNotFound(
+      'Entiendo. No encontré Roma Norte en el sistema. Te muestro otras opciones en Polanco.',
+      [out('No encontré Roma Norte.'), inn('gracias')],
+    )).toBe('Entiendo. Te muestro otras opciones en Polanco.');
+  });
+
+  it('removes an English not-found sentence written with a curly apostrophe after thanks', () => {
+    expect(dropRepeatedNotFound(
+      'Got it. I didn’t find Roma Norte. I can show you other options in Polanco.',
+      [out("I couldn't find Roma Norte."), inn('thanks')],
+    )).toBe('Got it. I can show you other options in Polanco.');
+  });
+
+  it('keeps the sentence when the lead names the thing again', () => {
+    const reply = 'Entiendo. No encontré Roma Norte en el sistema. Te muestro otras opciones en Polanco.';
+    expect(dropRepeatedNotFound(reply, [out('No encontré Roma Norte.'), inn('gracias, y la de Roma Norte?')])).toBe(reply);
+  });
+
+  it('keeps the sentence when the thing is different', () => {
+    const reply = 'Entiendo. No encontré Torre Reforma en el sistema. Te muestro otras opciones en Polanco.';
+    expect(dropRepeatedNotFound(reply, [out('No encontré Roma Norte.'), inn('gracias')])).toBe(reply);
+  });
+
+  it('keeps the sentence the first time the assistant says it', () => {
+    const reply = 'Entiendo. No encontré Roma Norte en el sistema. Te muestro otras opciones en Polanco.';
+    expect(dropRepeatedNotFound(reply, [inn('hola')])).toBe(reply);
+  });
+
+  it('keeps the sentence when the lead has not answered the earlier message', () => {
+    const reply = 'Entiendo. No encontré Roma Norte en el sistema. Te muestro otras opciones en Polanco.';
+    expect(dropRepeatedNotFound(reply, [
+      out('No encontré Roma Norte.'),
+      out('Te comparto otra ficha.'),
+      inn('gracias'),
+    ])).toBe(reply);
+  });
+
+  it('keeps a sentence with pero encontré after the not-found part', () => {
+    const reply = 'No encontré Roma Norte, pero sí Roma Sur.';
+    expect(dropRepeatedNotFound(reply, [out('No encontré Roma Norte ni Roma Sur.'), inn('gracias')])).toBe(reply);
+  });
+
+  it('keeps the sentence when the next sentence starts with tampoco', () => {
+    const reply = 'Entiendo. No encontré Roma Norte en el sistema. Tampoco tengo fotos de ella.';
+    expect(dropRepeatedNotFound(reply, [out('No encontré Roma Norte.'), inn('gracias')])).toBe(reply);
+  });
+
+  it('keeps a sentence with a money amount', () => {
+    const reply = 'Entiendo. No encontré Roma Norte, 4 millones. Te muestro otras opciones en Polanco.';
+    expect(dropRepeatedNotFound(reply, [out('No encontré Roma Norte.'), inn('gracias')])).toBe(reply);
+  });
+
+  it('keeps a list item and the line that starts with a bullet', () => {
+    const reply = 'Opciones:\n- No encontré Roma Norte en el sistema.\n- Te muestro Polanco.';
+    expect(dropRepeatedNotFound(reply, [out('No encontré Roma Norte.'), inn('gracias')])).toBe(reply);
+  });
+
+  it('keeps a not-found sentence that has nothing left after the generic words are dropped', () => {
+    const reply = 'No encontré casas. Te muestro otras opciones en Polanco.';
+    expect(dropRepeatedNotFound(reply, [out('No encontré casas.'), inn('gracias')])).toBe(reply);
+  });
+
+  it('keeps the sentence when fewer than 4 words of 3+ letters would remain', () => {
+    const reply = 'No encontré Roma Norte. Te muestro Polanco.';
+    expect(dropRepeatedNotFound(reply, [out('No encontré Roma Norte.'), inn('gracias')])).toBe(reply);
+  });
+
+  it('does not treat no tengo fotos as a not-found sentence', () => {
+    const reply = 'Entiendo. No tengo fotos de Roma Norte en el sistema. Te muestro otras opciones en Polanco.';
+    expect(dropRepeatedNotFound(reply, [out('No tengo fotos de Roma Norte.'), inn('gracias')])).toBe(reply);
+  });
+
+  it('keeps 3.º, 2.ª, a clock time with a.m. and a price around the cut', () => {
+    expect(dropRepeatedNotFound(
+      'Tu cita es a las 10:00 a. m. en el 3.º 2.ª piso. No encontré Roma Norte en el sistema. Renta de $4,120,500 al mes.',
+      [out('No encontré Roma Norte.'), inn('gracias')],
+    )).toBe('Tu cita es a las 10:00 a. m. en el 3.º 2.ª piso. Renta de $4,120,500 al mes.');
+  });
+
+  it('capitalizes the sentence after the cut', () => {
+    expect(dropRepeatedNotFound(
+      'Entiendo. no encontré Roma Norte en el sistema. tenemos otras opciones en Polanco.',
+      [out('No encontré Roma Norte.'), inn('gracias')],
+    )).toBe('Entiendo. Tenemos otras opciones en Polanco.');
+  });
+
+  it('runs before dropRepeatedQuestion and both cut their sentence', () => {
+    const messages = [
+      out('No encontré Roma Norte.'),
+      inn('gracias'),
+      out('¿Cuál es tu presupuesto?'),
+      inn('hasta 3 millones'),
+    ];
+    const reply = 'No encontré Roma Norte en el sistema. Tengo otras opciones en Polanco. ¿Cuál es tu presupuesto?';
+    expect(dropRepeatedQuestion(dropRepeatedNotFound(reply, messages), messages)).toBe('Tengo otras opciones en Polanco.');
+  });
+
+  it('cuts when the only shared words of the earlier message were function words', () => {
+    expect(dropRepeatedNotFound(
+      'Entiendo. No encontré Roma Norte en el sistema. Te muestro otras opciones en Polanco.',
+      [out('No encontré Roma Norte con ese nombre.'), inn('gracias')],
+    )).toBe('Entiendo. Te muestro otras opciones en Polanco.');
+  });
+
+  it('cuts an English sentence when the shared words were function words in the earlier message', () => {
+    expect(dropRepeatedNotFound(
+      'Got it. I didn’t find Roma Norte in the system. I can show you other options in Polanco.',
+      [out("I couldn't find Roma Norte with that name."), inn('thanks')],
+    )).toBe('Got it. I can show you other options in Polanco.');
+  });
+
+  it('keeps the sentence when the lead names it by any of its remaining words', () => {
+    const reply = 'Entiendo. No encontré Roma Norte en el sistema. Te muestro otras opciones en Polanco.';
+    expect(dropRepeatedNotFound(reply, [
+      out('No encontré Roma Norte con ese nombre.'),
+      inn('gracias, el del sistema?'),
+    ])).toBe(reply);
+  });
+
+  it('keeps the sentence when the next one starts with sí and a verb', () => {
+    const reply = 'Entiendo. No encontré Roma Norte en el sistema. Sí aparece Roma Norte en otra lista.';
+    expect(dropRepeatedNotFound(reply, [out('No encontré Roma Norte.'), inn('gracias')])).toBe(reply);
+  });
+
+  it('cuts when the next one starts with Si, as if, without the accent and a verb', () => {
+    expect(dropRepeatedNotFound(
+      'Entiendo. No encontré Roma Norte en el sistema. Si quieres, te muestro otras opciones en Polanco.',
+      [out('No encontré Roma Norte.'), inn('gracias')],
+    )).toBe('Entiendo. Si quieres, te muestro otras opciones en Polanco.');
+  });
+
+  it('keeps the sentence when an English contrast follows it after a semicolon', () => {
+    const reply = 'Entiendo. No encontré Roma Norte en el sistema; there is Roma Norte in another list.';
+    expect(dropRepeatedNotFound(reply, [out('No encontré Roma Norte.'), inn('gracias')])).toBe(reply);
+  });
+
+  it('cuts when an English contrast follows after a full stop', () => {
+    expect(dropRepeatedNotFound(
+      'Entiendo. No encontré Roma Norte en el sistema. There is Roma Norte in another list.',
+      [out('No encontré Roma Norte.'), inn('gracias')],
+    )).toBe('Entiendo. There is Roma Norte in another list.');
+  });
+
+  it('keeps the sentence when the lead asks about the listing type it names', () => {
+    const reply = 'Entiendo. No encontré una ficha en renta para Roma Norte. Te muestro otras opciones en Polanco.';
+    expect(dropRepeatedNotFound(reply, [
+      out('No encontré una ficha en renta para Roma Norte.'),
+      inn('¿y en renta?'),
+    ])).toBe(reply);
+  });
+
+  it('keeps the English sentence when the lead asks what about rent', () => {
+    const reply = 'Got it. I didn’t find a rental listing for Roma Norte. I can show you other options in Polanco.';
+    expect(dropRepeatedNotFound(reply, [
+      out("I couldn't find a rental listing for Roma Norte."),
+      inn('what about rent?'),
+    ])).toBe(reply);
+  });
+
+  it('keeps the sentence when the lead names the thing in the plural', () => {
+    expect(dropRepeatedNotFound(
+      'Entiendo. No encontré la casa Roma Norte en el sistema. Te muestro otras opciones en Polanco.',
+      [out('No encontré Roma Norte.'), inn('gracias, ¿y las casas?')],
+    )).toBe('Entiendo. No encontré la casa Roma Norte en el sistema. Te muestro otras opciones en Polanco.');
+    expect(dropRepeatedNotFound(
+      'Got it. I didn’t find a home in Roma Norte in the system. I can show you other options in Polanco.',
+      [out("I couldn't find Roma Norte."), inn('do you have homes?')],
+    )).toBe('Got it. I didn’t find a home in Roma Norte in the system. I can show you other options in Polanco.');
+  });
+
+  it('capitalizes the sentence after the cut when it opens with ¿', () => {
+    expect(dropRepeatedNotFound(
+      'Entiendo. No encontré Roma Norte en el sistema. ¿me compartes otra ficha de Polanco?',
+      [out('No encontré Roma Norte.'), inn('gracias')],
+    )).toBe('Entiendo. ¿Me compartes otra ficha de Polanco?');
+  });
+
+  it('capitalizes the sentence after the cut when it opens with ¡', () => {
+    expect(dropRepeatedNotFound(
+      'Entiendo. No encontré Roma Norte en el sistema. ¡me alegra que preguntes por Polanco!',
+      [out('No encontré Roma Norte.'), inn('gracias')],
+    )).toBe('Entiendo. ¡Me alegra que preguntes por Polanco!');
   });
 });
