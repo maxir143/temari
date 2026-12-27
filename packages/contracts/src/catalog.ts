@@ -41,7 +41,8 @@ import { connectionCreate, connectionDisable } from './commands/connection.ts';
 import { inboundLoad, inboundReplay, inboundTransform } from './commands/inbound.ts';
 import { leadOptIn, leadOptOut, leadOptOutResolve } from './commands/lead-opt-out.ts';
 import {
-  leadContactSave, leadDiscard, leadIngest, leadInterestSave, leadLog, leadMerge, leadReopen, leadTrash,
+  leadContactSave, leadDiscard, leadIngest, leadInterestSave, leadLog, leadMerge, leadQuestionAnswer,
+  leadQuestionSave, leadReopen, leadTrash,
 } from './commands/lead.ts';
 import { webhookCreate, webhookDelete, webhookFanout } from './commands/webhook.ts';
 import { mcpServerList } from './queries/mcp-server.ts';
@@ -91,6 +92,8 @@ import {
   leadOptOutRequestedV1,
   leadOptOutResolvedV1,
   leadQualifiedV1,
+  leadQuestionAnsweredV1,
+  leadQuestionSavedV1,
   leadReinquiredV1,
   leadStageChangedV1,
 } from './events/lead.ts';
@@ -140,6 +143,8 @@ export const commands = {
   [leadContactSave.name]: leadContactSave,
   [leadInterestSave.name]: leadInterestSave,
   [leadLog.name]: leadLog,
+  [leadQuestionSave.name]: leadQuestionSave,
+  [leadQuestionAnswer.name]: leadQuestionAnswer,
   [csvMappingSave.name]: csvMappingSave,
   [csvMappingDelete.name]: csvMappingDelete,
   [csvFileUpload.name]: csvFileUpload,
@@ -244,6 +249,8 @@ export const events = {
   [leadOptedInV1.type]: leadOptedInV1,
   [leadOptOutResolvedV1.type]: leadOptOutResolvedV1,
   [leadQualifiedV1.type]: leadQualifiedV1,
+  [leadQuestionSavedV1.type]: leadQuestionSavedV1,
+  [leadQuestionAnsweredV1.type]: leadQuestionAnsweredV1,
   [leadHandedOffV1.type]: leadHandedOffV1,
   [leadAssistantResumedV1.type]: leadAssistantResumedV1,
   [leadStageChangedV1.type]: leadStageChangedV1,

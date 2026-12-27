@@ -1,8 +1,8 @@
 import { leadGet } from '@temari/contracts';
 import { and, asc, desc, eq, sql } from 'drizzle-orm';
 import {
-  activities, conversations, leadContacts, leadExternalRefs, leadInquiries, leadInterests, leads,
-  properties,
+  activities, conversations, leadContacts, leadExternalRefs, leadInquiries, leadInterests, leadQuestions,
+  leads, properties,
 } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { QueryHandler } from './pipeline.ts';
@@ -58,7 +58,7 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
     .limit(1);
   if (!lead) throw new CommandError('not_found', 'lead not found');
 
-  const [contacts, externalRefs, inquiries, appointments, calls, interests, session] = await Promise.all([
+  const [contacts, externalRefs, inquiries, appointments, calls, interests, questions, session] = await Promise.all([
     tx.select({
       id: leadContacts.id,
       kind: leadContacts.kind,
@@ -162,6 +162,22 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
       )
       .limit(10),
     tx.select({
+      id: leadQuestions.id,
+      messageId: leadQuestions.messageId,
+      propertyId: leadQuestions.propertyId,
+      missing: leadQuestions.missing,
+      createdAt: leadQuestions.createdAt,
+      answer: leadQuestions.answer,
+      answeredAt: leadQuestions.answeredAt,
+    })
+      .from(leadQuestions)
+      .where(and(
+        eq(leadQuestions.accountId, ctx.accountId),
+        eq(leadQuestions.leadId, lead.id),
+      ))
+      .orderBy(desc(leadQuestions.createdAt), desc(leadQuestions.id))
+      .limit(10),
+    tx.select({
       tags: conversations.tags,
       listening: conversations.listening,
       handoffNote: conversations.handoffNote,
@@ -236,6 +252,15 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
       name: interest.name,
       interested_at: interest.interestedAt?.toISOString() ?? null,
       offered_at: interest.offeredAt?.toISOString() ?? null,
+    })),
+    questions: questions.map((question) => ({
+      question_id: question.id,
+      message_id: question.messageId,
+      property_id: question.propertyId,
+      missing: question.missing,
+      created_at: question.createdAt.toISOString(),
+      answer: question.answer,
+      answered_at: question.answeredAt?.toISOString() ?? null,
     })),
     calls: calls.map((call) => ({
       activity_id: call.id,

@@ -29,6 +29,7 @@ function context(overrides: Partial<AssistantContext> = {}): AssistantContext {
     interests: [],
     pastVisits: [],
     log: [],
+    answers: [],
     ...overrides,
   };
 }
@@ -521,5 +522,75 @@ describe('leadCard', () => {
     expect(text).not.toContain('<script>');
     expect(text).not.toContain('<Lirio>');
     expect(text).not.toContain('<b>');
+  });
+});
+
+describe('leadCard team answers', () => {
+  const options = { locale: 'es-MX' as const, timeZone: 'America/Mexico_City', labels: [] };
+
+  it('shows each answer as pregunta, respuesta and inmueble, newest first, after notas', () => {
+    const card = leadCard(context({
+      memory: ['nota previa'],
+      answers: [
+        { missing: 'Mascotas permitidas', answer: 'Sí, hasta 15 kg.', propertyName: 'Casa Roble' },
+        { missing: 'Pet deposit', answer: 'No deposit is charged.', propertyName: null },
+      ],
+    }), options);
+
+    expect(card.respuestas_del_equipo).toEqual([
+      { pregunta: 'Mascotas permitidas', respuesta: 'Sí, hasta 15 kg.', inmueble: 'Casa Roble' },
+      { pregunta: 'Pet deposit', respuesta: 'No deposit is charged.' },
+    ]);
+    expect(Object.keys(card).slice(-2)).toEqual(['notas', 'respuestas_del_equipo']);
+  });
+
+  it('omits the section when no answer is saved', () => {
+    const card = leadCard(context(), options);
+    expect(card).not.toHaveProperty('respuestas_del_equipo');
+  });
+
+  it('keeps homes and notes when a 1,000-character answer is added, and keeps the answer whole', () => {
+    const answer = `Sí ${'palabra '.repeat(110)}`.trim().slice(0, 1_000);
+    const card = leadCard(context({
+      memory: ['nota uno'],
+      interests: [{
+        property_id: 'home-1', name: 'Casa Roble', place: 'Roma Norte', active: true,
+        interested: true, offered: false,
+      }],
+      answers: [{ missing: 'Detalle de la renta', answer, propertyName: null }],
+    }), options);
+
+    expect(card.viviendas).toEqual([{ property_id: 'home-1', nombre: 'Casa Roble', lugar: 'Roma Norte', estado: 'interesado' }]);
+    expect(card.notas).toEqual(['nota uno']);
+    expect(card.respuestas_del_equipo?.[0]?.respuesta).toBe(answer);
+  });
+
+  it('keeps the newest answers when many long answers exceed their cap', () => {
+    const answers = Array.from({ length: 8 }, (_, index) => ({
+      missing: `Pregunta ${index + 1}`,
+      answer: `${index + 1} ${'x'.repeat(400)}`,
+      propertyName: null,
+    }));
+    const card = leadCard(context({ answers }), options);
+
+    const kept = card.respuestas_del_equipo ?? [];
+    expect(JSON.stringify(kept).length).toBeLessThanOrEqual(1_500);
+    expect(kept.length).toBeGreaterThan(0);
+    expect(kept.length).toBeLessThan(answers.length);
+    expect(kept[0]?.pregunta).toBe('Pregunta 1');
+    expect(kept.every((entry) => entry.respuesta === answers[Number(entry.pregunta.split(' ')[1]) - 1]!.answer)).toBe(true);
+  });
+
+  it('cuts a long question at a word end to 200 characters and keeps its answer whole', () => {
+    const question = Array.from({ length: 60 }, () => 'palabra').join(' ');
+    const card = leadCard(context({
+      answers: [{ missing: question, answer: 'Sí, incluido.', propertyName: null }],
+    }), options);
+
+    const [entry] = card.respuestas_del_equipo ?? [];
+    expect(entry?.pregunta.length).toBeLessThanOrEqual(200);
+    expect(entry?.pregunta.length).toBeGreaterThan(190);
+    expect(entry?.pregunta.endsWith('palabra')).toBe(true);
+    expect(entry?.respuesta).toBe('Sí, incluido.');
   });
 });

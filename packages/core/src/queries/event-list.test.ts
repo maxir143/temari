@@ -33,6 +33,8 @@ describe('event.list', () => {
       'temari.lead.reinquired.v1',
       'temari.lead.contact_saved.v1',
       'temari.lead.qualified.v1',
+      'temari.lead.question_saved.v1',
+      'temari.lead.question_answered.v1',
       'temari.lead.handed_off.v1',
       'temari.lead.assistant_resumed.v1',
       'temari.lead.stage_changed.v1',

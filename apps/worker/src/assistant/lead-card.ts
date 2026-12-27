@@ -42,9 +42,13 @@ export type LeadCard = {
     pasadas?: Array<{ fecha: string; vivienda?: string; resultado: LeadCardVisitResult }>;
   };
   notas?: string[];
+  respuestas_del_equipo?: Array<{ pregunta: string; respuesta: string; inmueble?: string }>;
 };
 
 const MAX_CARD_CHARS = 1_500;
+/** Team answers have their own cap, so a long answer never trims homes or notes. */
+const MAX_ANSWERS_CHARS = 1_500;
+const MAX_QUESTION_CHARS = 200;
 const MAX_HOMES = 5;
 const MAX_PAST_VISITS = 3;
 
@@ -81,6 +85,14 @@ function budgetText(
       ? `hasta ${formatAmount(max)}`
       : `desde ${formatAmount(min!)}`;
   return currency === undefined ? range : `${range} ${currency}`;
+}
+
+/** Cuts at a word end; a question with no space in its first 200 characters is cut inside a word. */
+function cutAtWord(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const head = text.slice(0, max);
+  const lastSpace = head.lastIndexOf(' ');
+  return (lastSpace > 0 ? head.slice(0, lastSpace) : head).trimEnd();
 }
 
 function buildHomes(context: AssistantContext): NonNullable<LeadCard['viviendas']> {
@@ -296,6 +308,20 @@ export function leadCard(context: AssistantContext, options: LeadCardOptions): L
     .map((note) => cleanText(note))
     .filter((note): note is string => note !== undefined);
 
+  const answers = context.answers.flatMap((entry) => {
+    const pregunta = cleanText(entry.missing);
+    const respuesta = cleanText(entry.answer);
+    if (pregunta === undefined || respuesta === undefined) return [];
+    const inmueble = cleanText(entry.propertyName);
+    return [{
+      pregunta: cutAtWord(pregunta, MAX_QUESTION_CHARS),
+      respuesta,
+      ...(inmueble === undefined ? {} : { inmueble }),
+    }];
+  });
+  // Newest first: drop the oldest until the answers fit, never the newest one.
+  while (answers.length > 1 && JSON.stringify(answers).length > MAX_ANSWERS_CHARS) answers.pop();
+
   const card: LeadCard = {
     ...(Object.keys(contactoGuardado).length === 0 ? {} : { contacto_guardado: contactoGuardado }),
     ...(Object.keys(busca).length === 0 ? {} : { busca }),
@@ -303,5 +329,8 @@ export function leadCard(context: AssistantContext, options: LeadCardOptions): L
     ...(Object.keys(visitas).length === 0 ? {} : { visitas }),
     ...(notas.length === 0 ? {} : { notas }),
   };
-  return trimToCap(card);
+  return {
+    ...trimToCap(card),
+    ...(answers.length === 0 ? {} : { respuestas_del_equipo: answers }),
+  };
 }

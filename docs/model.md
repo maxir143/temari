@@ -27,6 +27,7 @@ erDiagram
   LEAD_EXTERNAL_REF["Lead external ref"]
   LEAD_MERGE["Lead merge"]
   LEAD_INTEREST["Lead interest"]
+  LEAD_QUESTION["Open question"]
   WEBHOOK_SUBSCRIPTION["Webhook subscription"]
   MCP_SERVER["Host MCP server"]
   ACCOUNT_SECRET["Account secret"]
@@ -47,6 +48,7 @@ erDiagram
   LEAD ||--o{ LEAD_MERGE : "old ids merge into"
   LEAD ||--o{ LEAD_INTEREST : records
   LEAD ||--o{ LEAD_LOG : records
+  LEAD ||--o{ LEAD_QUESTION : asks
   PROPERTY ||--o{ LEAD_INTEREST : "linked in"
   ACCOUNT ||--o{ CONNECTION : owns
   LEAD ||--o| CONVERSATION : has

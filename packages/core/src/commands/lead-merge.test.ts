@@ -21,6 +21,7 @@ import {
   leadInquiries,
   leadInterests,
   leadMerges,
+  leadQuestions,
   leads,
   messages,
   outbox,
@@ -66,6 +67,7 @@ async function getLead(db: Db, leadId: string, ctx = context(accountA, userActor
     interests: Array<{
       property_id: string; name: string; interested_at: string | null; offered_at: string | null;
     }>;
+    questions: Array<{ question_id: string }>;
   }>;
 }
 
@@ -654,6 +656,26 @@ describe('lead.merge', () => {
       },
     ]);
     expect(await db.select().from(leadInterests)).toHaveLength(2);
+  });
+
+  it('moves open questions of the merged lead to the survivor', async () => {
+    const db = await freshDb();
+    const survivor = await seedLead(db, { leadPhone: '+525512345821', leadEmail: null });
+    const merged = await seedLead(db, { leadPhone: '+525512345822', leadEmail: null });
+    const { message_id: messageId } = await executeCommand(db, 'message.receive', {
+      lead_id: merged.leadId, body: 'Hola, ¿tienen estacionamiento?', channel: 'chat',
+    }, context(accountA, userActor)) as { message_id: string };
+    const saved = await executeCommand(db, 'lead.question_save', {
+      lead_id: merged.leadId, message_id: messageId, missing: 'Cupos de estacionamiento por departamento',
+    }, context(accountA, operatorActor)) as { question_id: string };
+
+    await merge(db, survivor.leadId, merged.leadId);
+
+    const rows = await db.select().from(leadQuestions);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ id: saved.question_id, leadId: survivor.leadId });
+    const lead = await getLead(db, survivor.leadId);
+    expect(lead.questions.map((question) => question.question_id)).toEqual([saved.question_id]);
   });
 
   it('refuses merged metadata over 16 KB and writes nothing', async () => {

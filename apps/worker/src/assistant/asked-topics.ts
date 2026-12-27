@@ -232,7 +232,7 @@ function overlap(a: Set<string>, b: Set<string>): number {
 }
 
 /** Sentence spans of a text: `.`, `!`, `?`, `;`, `:`, line breaks and `¿` split, with the same dot rules as QUESTION. */
-function sentenceSpans(text: string): { start: number; end: number }[] {
+export function sentenceSpans(text: string): { start: number; end: number }[] {
   const spans: { start: number; end: number }[] = [];
   let start = 0;
   const cut = (end: number, next: number) => {

@@ -46,6 +46,8 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'lead.ingest': 'leads:write',
   'lead.contact_save': 'leads:write',
   'lead.interest_save': 'leads:write',
+  'lead.question_save': 'leads:write',
+  'lead.question_answer': 'leads:write',
   'lead.log': 'leads:write',
   'csv_mapping.save': 'leads:write',
   'csv_mapping.delete': 'leads:write',
