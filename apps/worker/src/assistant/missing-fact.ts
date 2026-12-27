@@ -10,6 +10,8 @@ import { sentenceSpans } from './asked-topics.ts';
 const PERSON = /\b(?:(?:un|una|alg[uú]n|alg[uú]na|nuestr[oa]s?|mi|tu|su)\s+(?:agentes?|asesor(?:a|es|as)?|personas?|equipo|compa[ñn]er[oa]s?)|(?:an?|one of our|our|another)\s+(?:agents?|advisors?|colleagues?|team members?|teams?)|someone)\b/giu;
 const RELATIVE = /^\s+(?:que|who|that)\b/i;
 const VERB = new RegExp(String.raw`\b(?:confirm|aclar|verific|revis|explic|inform|orient|ampli|facilit|comprob|comprueb)(?:ar|ando|an|a|ara|aran|are|aremos)(?!cion)\w*|\b(?:confirm|clarify|check|verify|explain)(?:s|ed|ing)?\b|\b(?:find out|get back|let you know)\b`);
+/** A question or offer asks a person to act: today's verbs, or an asking verb. */
+const ASK = new RegExp(String.raw`(?:${VERB.source})|\b(?:pedir|pida|solicitar|solicite|consultar|consulte|preguntar|pregunte|avisar|avise|compartir|comparta|enviar|envie|ask|request|check with|send|share)\b|\b(?:confirmen?|verifiquen?|revisen?|aclaren?|informen?|expliquen?|comprueben?|faciliten?)\b|\bayude a (?:obtener|conseguir)`);
 /** A question or an offer is not a missing fact. */
 const QUESTION_OR_OFFER = /\?|\bpuedo (?:pedir|solicitar|consultar|preguntar)\b|\bsi (?:lo )?(?:quieres|prefieres|deseas|gustas|quiere|prefiere|desea|gusta)\b|\bi can (?:ask|request|check with)\b|\bif you (?:want|like|prefer|wish)\b/;
 /** An agent who contacts the lead is a handoff unless a fact follows the verb. */
@@ -37,11 +39,14 @@ const MAX = 500;
 export function missingFact(reply: string, leadText: string): string | null {
   const spans = sentences(reply);
   const parts = new Set<string>();
-  spans.forEach(({ text }, index) => {
-    if (!isMissingFact(text)) return;
-    const part = (statementOf(spans, index, leadText) ?? '').replace(TRAILING, '');
+  const add = (statement: string | null) => {
+    const part = (statement ?? '').replace(TRAILING, '');
     if (part !== '') parts.add(part);
+  };
+  spans.forEach(({ text }, index) => {
+    if (isMissingFact(text)) add(statementOf(spans, index, leadText));
   });
+  if (parts.size === 0) spans.forEach((_, index) => add(askedStatement(spans, index)));
   const result = cut(join([...parts]).replace(/\s+/g, ' ').trim());
   return result === '' ? null : result;
 }
@@ -71,6 +76,34 @@ function statementOf(spans: { text: string }[], index: number, leadText: string)
   const lead = leadText.trim();
   if (lead === '') return null;
   return MEDIA.test(lead) ? sentence : lead;
+}
+
+/**
+ * The negative statement before a question or offer that asks a person to act ("¿quieres que un agente lo consulte?"):
+ * the sentence before its question, else the previous sentence when it is not a question. Null when fewer than 2
+ * meaningful words remain.
+ */
+function askedStatement(spans: { text: string }[], index: number): string | null {
+  const sentence = spans[index]!.text;
+  const text = folded(sentence);
+  if (!QUESTION_OR_OFFER.test(text) || ![...sentence.matchAll(PERSON)].length || !ASK.test(text)) return null;
+  const previous = index > 0 ? spans[index - 1]!.text : '';
+  const candidates = [askedPrefix(sentence), /[?¿]/.test(previous) ? '' : previous];
+  return candidates.find((candidate) => hasNegation(candidate) && meaningfulWords(candidate) >= 2) ?? null;
+}
+
+/**
+ * The text before "¿"; without one, before the first ";" "," or ":" after a negation (English, or a missing "¿").
+ * Empty when neither cut leaves a negation.
+ */
+function askedPrefix(sentence: string): string {
+  const mark = sentence.lastIndexOf('¿');
+  if (mark !== -1) return stripEnd(sentence.slice(0, mark));
+  for (const cut of sentence.matchAll(/[;,:]/g)) {
+    const head = sentence.slice(0, cut.index!);
+    if (hasNegation(head)) return stripEnd(head);
+  }
+  return '';
 }
 
 /** The first person word that is not a relative clause's head. */

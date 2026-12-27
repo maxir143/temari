@@ -10644,6 +10644,40 @@ describe('decision hints', () => {
       expect(questions[0]?.missing).toContain('exact address');
     });
 
+    it('saves an open question from a Spanish reply that asks a person to confirm the fact', async () => {
+      const seeded = await seed();
+      await inboundEmail(seeded, 'Quiero saber el precio exacto');
+      const model = modelWith(
+        textStep('No tengo el precio exacto; ¿quieres que un agente lo consulte?'),
+      );
+
+      const result = await runAssistant({
+        db: seeded.db, model, modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      const questions = await seeded.db.select().from(schema.leadQuestions);
+      expect(questions).toHaveLength(1);
+      expect(questions[0]?.missing).toBe('No tengo el precio exacto');
+    });
+
+    it('saves an open question from an English reply that asks to request the fact', async () => {
+      const seeded = await seed();
+      await inboundEmail(seeded, 'What is the exact price?');
+      const model = modelWith(
+        textStep('We do not have the exact price; would you like an agent to request it?'),
+      );
+
+      const result = await runAssistant({
+        db: seeded.db, model, modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      const questions = await seeded.db.select().from(schema.leadQuestions);
+      expect(questions).toHaveLength(1);
+      expect(questions[0]?.missing).toBe('We do not have the exact price');
+    });
+
     it('saves the one home the whole reply names when the fact names none', async () => {
       const seeded = await seed();
       const lirio = await seedHome(seeded, { name: 'Casa Lirio' });
