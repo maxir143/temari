@@ -16,10 +16,15 @@ import { runAssistant as runAssistantActual, type AssistantRunDeps, type Assista
 const mentionedHomesHook = vi.hoisted(() => ({
   run: null as null | ((...args: unknown[]) => Promise<unknown> | unknown),
 }));
+const briefReads = vi.hoisted(() => ({ count: 0 }));
 vi.mock('@temari/core', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@temari/core')>();
   return {
     ...actual,
+    executeQuery: (async (...args: Parameters<typeof actual.executeQuery>) => {
+      if (args[1] === 'property.brief') briefReads.count += 1;
+      return actual.executeQuery(...args);
+    }) as typeof actual.executeQuery,
     findMentionedHomes: async (...args: Parameters<typeof actual.findMentionedHomes>) => {
       if (mentionedHomesHook.run !== null) {
         return (await mentionedHomesHook.run(...args)) as Awaited<
@@ -422,16 +427,23 @@ describe('runAssistant', () => {
   });
 
   it('keeps the question in a first contact reply', async () => {
-    const reply = 'Perfecto, tengo opciones en Roma. ¿Cuál es tu presupuesto?';
+    // Pin the clock to a sendable hour so quiet hours (21:00-09:00 America/Mexico_City) never block proactive sends.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-17T16:00:00.000Z'));
+    try {
+      const reply = 'Perfecto, tengo opciones en Roma. ¿Cuál es tu presupuesto?';
 
-    const result = await runAssistant({
-      db: seedData.db, model: modelWith(textStep(reply)), modelId: MODEL_ID,
-    }, { ...jobFor(seedData), purpose: 'first_contact' });
+      const result = await runAssistant({
+        db: seedData.db, model: modelWith(textStep(reply)), modelId: MODEL_ID,
+      }, { ...jobFor(seedData), purpose: 'first_contact' });
 
-    expect(result).toMatchObject({ status: 'replied' });
-    const stored = (await seedData.db.select().from(schema.messages))
-      .filter((message) => message.direction === 'outbound' && message.status === 'queued');
-    expect(stored[0]!.body).toBe(reply);
+      expect(result).toMatchObject({ status: 'replied' });
+      const stored = (await seedData.db.select().from(schema.messages))
+        .filter((message) => message.direction === 'outbound' && message.status === 'queued');
+      expect(stored[0]!.body).toBe(reply);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('hands off when the model calls handoff', async () => {
@@ -8691,6 +8703,405 @@ describe('decision hints', () => {
       createdAt,
     }]);
   }
+
+  describe('book_appointment names the home', () => {
+    const at = { requested_at: '2030-01-07T10:00' };
+    const sayings = (createdAt: Date, body: string): HistoryRow => ({
+      direction: 'outbound', channel: 'email', body, status: 'sent',
+      sentBy: { type: 'assistant', id: 'assistant' }, createdAt,
+    });
+    const ago = (seconds: number) => new Date(Date.now() - seconds * 1000);
+    /** One conversation per lead: a whole exchange goes in one history call. */
+    const lead = (body: string, createdAt: Date): HistoryRow => ({
+      direction: 'inbound', channel: 'email', body, status: 'received',
+      sentBy: { type: 'system', id: 'lead' }, createdAt,
+    });
+
+    it('refuses a home the lead did not name and lists the named one', async () => {
+      const booking = await seed({ agent: true });
+      const named = await seedHome(booking, { name: 'Casa Lirio' });
+      const other = await seedHome(booking, { name: 'Casa Roble' });
+      await inboundEmail(booking, 'Quiero visitar Casa Lirio');
+
+      const result = await toolOutput(booking, {
+        name: 'book_appointment', input: { ...at, property_id: other },
+      });
+
+      expect(result).toEqual({
+        ok: false, error: 'other_home', homes: [{ property_id: named, name: 'Casa Lirio' }],
+      });
+      expect(await booking.db.select().from(schema.activities)).toEqual([]);
+    });
+
+    it('books the named home on a second call after a refusal', async () => {
+      const booking = await seed({ agent: true });
+      const named = await seedHome(booking, { name: 'Casa Lirio' });
+      const other = await seedHome(booking, { name: 'Casa Roble' });
+      await inboundEmail(booking, 'Quiero visitar Casa Lirio');
+      const model = modelWith(
+        toolStep([toolCall('book_appointment', { ...at, property_id: other })]),
+        toolStep([toolCall('book_appointment', { ...at, property_id: named })]),
+        textStep('Listo, te espero.'),
+      );
+
+      await runAssistant({ db: booking.db, model, modelId: MODEL_ID }, jobFor(booking));
+
+      const activities = await booking.db.select().from(schema.activities);
+      expect(activities).toHaveLength(1);
+      expect(activities[0]).toMatchObject({ propertyId: named });
+    });
+
+    it('books a twin of the named home', async () => {
+      const booking = await seed({ agent: true });
+      await seedHome(booking, { name: 'Casa Lirio' });
+      const twin = await seedHome(booking, { name: 'Casa Lirio' });
+      await inboundEmail(booking, 'Quiero visitar Casa Lirio');
+
+      const result = await toolOutput(booking, {
+        name: 'book_appointment', input: { ...at, property_id: twin },
+      });
+
+      expect(result).toMatchObject({ ok: true });
+      const activities = await booking.db.select().from(schema.activities);
+      expect(activities).toHaveLength(1);
+      expect(activities[0]).toMatchObject({ propertyId: twin });
+    });
+
+    it('books the home the assistant named when the lead answers with its position', async () => {
+      const booking = await seed({ agent: true });
+      await seedHome(booking, { name: 'Casa Lirio' });
+      const second = await seedHome(booking, { name: 'Casa Roble' });
+      await seedHome(booking, { name: 'Casa Aurora' });
+      await addHistory(booking, [
+        sayings(ago(120), 'Tengo Casa Lirio, Casa Roble y Casa Aurora.'),
+        lead('La segunda, por favor', ago(60)),
+      ]);
+
+      const result = await toolOutput(booking, {
+        name: 'book_appointment', input: { ...at, property_id: second },
+      });
+
+      expect(result).toMatchObject({ ok: true });
+      const activities = await booking.db.select().from(schema.activities);
+      expect(activities[0]).toMatchObject({ propertyId: second });
+    });
+
+    it('refuses a home that the assistant did not name in the list', async () => {
+      const booking = await seed({ agent: true });
+      await seedHome(booking, { name: 'Casa Lirio' });
+      await seedHome(booking, { name: 'Casa Roble' });
+      await seedHome(booking, { name: 'Casa Aurora' });
+      const outside = await seedHome(booking, { name: 'Casa Dorada' });
+      await addHistory(booking, [
+        sayings(ago(120), 'Tengo Casa Lirio, Casa Roble y Casa Aurora.'),
+        lead('La segunda, por favor', ago(60)),
+      ]);
+
+      const result = await toolOutput(booking, {
+        name: 'book_appointment', input: { ...at, property_id: outside },
+      });
+
+      expect(result).toMatchObject({ ok: false, error: 'other_home' });
+      expect(await booking.db.select().from(schema.activities)).toEqual([]);
+    });
+
+    it('refuses the home named long ago once the assistant asks to confirm another by name', async () => {
+      const booking = await seed({ agent: true });
+      const old = await seedHome(booking, { name: 'Casa Lirio' });
+      const confirmed = await seedHome(booking, { name: 'Casa Roble' });
+      await addHistory(booking, [
+        lead('Me gusta Casa Lirio', ago(300)),
+        sayings(ago(120), '¿Confirmo la visita en Casa Roble?'),
+        lead('Sí', ago(60)),
+      ]);
+
+      const model = modelWith(
+        toolStep([toolCall('book_appointment', { ...at, property_id: old })]),
+        toolStep([toolCall('book_appointment', { ...at, property_id: confirmed })]),
+        textStep('Listo, te espero.'),
+      );
+
+      await runAssistant({ db: booking.db, model, modelId: MODEL_ID }, jobFor(booking));
+
+      const activities = await booking.db.select().from(schema.activities);
+      expect(activities).toHaveLength(1);
+      expect(activities[0]).toMatchObject({ propertyId: confirmed });
+    });
+
+    it('does not let a newer place-only message hide the home named before it', async () => {
+      const booking = await seed({ agent: true });
+      const named = await seedHome(booking, { name: 'Casa Lirio' });
+      await seedHome(booking, { name: 'Casa Roble' });
+      await addHistory(booking, [
+        lead('Me interesa Casa Lirio', ago(120)),
+        lead('¿Tienen algo en Roma Norte?', ago(30)),
+      ]);
+
+      const result = await toolOutput(booking, {
+        name: 'book_appointment', input: { ...at, property_id: named },
+      });
+
+      expect(result).toMatchObject({ ok: true });
+    });
+
+    it('refuses the anchored home when the lead names another home', async () => {
+      const booking = await seed({ agent: true });
+      const anchor = await seedHome(booking, { name: 'Casa Lirio' });
+      const other = await seedHome(booking, { name: 'Casa Roble' });
+      await booking.db.update(schema.leads).set({ anchorPropertyId: anchor });
+      await inboundEmail(booking, 'Quiero visitar Casa Roble');
+
+      const result = await toolOutput(booking, { name: 'book_appointment', input: at });
+
+      expect(result).toEqual({
+        ok: false, error: 'other_home', homes: [{ property_id: other, name: 'Casa Roble' }],
+      });
+      expect(await booking.db.select().from(schema.activities)).toEqual([]);
+    });
+
+    it('books as before when no message names a home', async () => {
+      const booking = await seed({ agent: true });
+      const home = await seedHome(booking, { name: 'Casa Lirio' });
+      await inboundEmail(booking, 'Mañana me funciona a cualquier hora');
+
+      const result = await toolOutput(booking, {
+        name: 'book_appointment', input: { ...at, property_id: home },
+      });
+
+      expect(result).toMatchObject({ ok: true });
+    });
+
+    it('refuses a home when a longer home name that contains it is the one named', async () => {
+      const booking = await seed({ agent: true });
+      const short = await seedHome(booking, { name: 'Casa Lirio' });
+      const long = await seedHome(booking, { name: 'Casa Lirio Roble' });
+      await inboundEmail(booking, 'Me interesa Casa Lirio Roble');
+
+      const refused = await toolOutput(booking, {
+        name: 'book_appointment', input: { ...at, property_id: short },
+      });
+      expect(refused).toEqual({
+        ok: false, error: 'other_home', homes: [{ property_id: long, name: 'Casa Lirio Roble' }],
+      });
+    });
+    it('books a unit number the lead named in the newest message, not an older home', async () => {
+      const booking = await seed({ agent: true });
+      const older = await seedHome(booking, { name: 'Casa Lirio' });
+      const unit = await seedHome(booking, { name: '1204' });
+      await addHistory(booking, [
+        lead('Me interesa Casa Lirio', ago(120)),
+        lead('Quiero la 1204', ago(60)),
+      ]);
+
+      const refused = await toolOutput(booking, {
+        name: 'book_appointment', input: { ...at, property_id: older },
+      });
+      expect(refused).toEqual({
+        ok: false, error: 'other_home', homes: [{ property_id: unit, name: '1204' }],
+      });
+      expect(await booking.db.select().from(schema.activities)).toEqual([]);
+    });
+
+    it('books the unit number the lead named in the newest message', async () => {
+      const booking = await seed({ agent: true });
+      await seedHome(booking, { name: 'Casa Lirio' });
+      const unit = await seedHome(booking, { name: '1204' });
+      await addHistory(booking, [
+        lead('Me interesa Casa Lirio', ago(120)),
+        lead('Quiero la 1204', ago(60)),
+      ]);
+
+      const result = await toolOutput(booking, {
+        name: 'book_appointment', input: { ...at, property_id: unit },
+      });
+
+      expect(result).toMatchObject({ ok: true });
+    });
+
+    it('books a home whose unit name the lead wrote with a dash and digits', async () => {
+      const booking = await seed({ agent: true });
+      await seedHome(booking, { name: 'Casa Lirio' });
+      const unit = await seedHome(booking, { name: 'B 412' });
+      await addHistory(booking, [
+        lead('Me interesa Casa Lirio', ago(120)),
+        lead('El B - 412 me funciona', ago(60)),
+      ]);
+
+      const result = await toolOutput(booking, {
+        name: 'book_appointment', input: { ...at, property_id: unit },
+      });
+
+      expect(result).toMatchObject({ ok: true });
+    });
+
+    it('does not take a price with the digits of a short unit name as that home', async () => {
+      const booking = await seed({ agent: true });
+      const named = await seedHome(booking, { name: 'Casa Lirio' });
+      const unit = await seedHome(booking, { name: '412' });
+      await addHistory(booking, [
+        lead('Me interesa Casa Lirio', ago(120)),
+        lead('Pagó $4,120,500 de anticipo', ago(60)),
+      ]);
+
+      const refused = await toolOutput(booking, {
+        name: 'book_appointment', input: { ...at, property_id: unit },
+      });
+      expect(refused).toEqual({
+        ok: false, error: 'other_home', homes: [{ property_id: named, name: 'Casa Lirio' }],
+      });
+    });
+
+    it('counts a two-character name alone as the whole message', async () => {
+      const booking = await seed({ agent: true });
+      const named = await seedHome(booking, { name: 'Casa Lirio' });
+      const short = await seedHome(booking, { name: 'A2' });
+      await addHistory(booking, [
+        lead('Me interesa Casa Lirio', ago(120)),
+        lead('A2', ago(60)),
+      ]);
+
+      const refused = await toolOutput(booking, {
+        name: 'book_appointment', input: { ...at, property_id: named },
+      });
+      expect(refused).toEqual({
+        ok: false, error: 'other_home', homes: [{ property_id: short, name: 'A2' }],
+      });
+    });
+
+    it('does not let two characters inside a sentence refuse another home', async () => {
+      const booking = await seed({ agent: true });
+      const named = await seedHome(booking, { name: 'Casa Lirio' });
+      await seedHome(booking, { name: 'A2' });
+      await addHistory(booking, [
+        lead('Me interesa Casa Lirio', ago(120)),
+        lead('¿Tienes algo cerca de A2 para el sábado?', ago(60)),
+      ]);
+
+      const result = await toolOutput(booking, {
+        name: 'book_appointment', input: { ...at, property_id: named },
+      });
+
+      expect(result).toMatchObject({ ok: true });
+    });
+  });
+
+  describe('twin homes', () => {
+    it('collapses twins in the hint so the model gets one id for them', async () => {
+      const seeded = await seed();
+      const first = await seedHome(seeded, { name: 'Casa Lirio' });
+      const second = await seedHome(seeded, { name: 'Casa Lirio' });
+      await inboundEmail(seeded, 'Me interesa Casa Lirio');
+      const decision = decisionModel(topicDistribution({ interest_in_home: 0.8, other: 0.2 }));
+      const capture = captureAssistantModel();
+
+      await runAssistant({
+        db: seeded.db, model: capture.model, modelId: MODEL_ID, decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      const text = leadDataOf(capture.prompt());
+      expect(text).toContain('Lectura del último mensaje');
+      expect([first, second].filter((id) => text.includes(id))).toHaveLength(1);
+    });
+
+    it('saves interest once for a twin group the lead named', async () => {
+      const seeded = await seed();
+      const first = await seedHome(seeded, { name: 'Casa Lirio' });
+      const second = await seedHome(seeded, { name: 'Casa Lirio' });
+      await inboundEmail(seeded, 'Me interesa Casa Lirio');
+      const decision = decisionModel(topicDistribution({ interest_in_home: 0.8, other: 0.2 }));
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: modelWith(textStep('Claro, con gusto te comparto la información.')),
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      const rows = await seeded.db.select().from(schema.leadInterests);
+      expect(rows).toHaveLength(1);
+      expect([first, second]).toContain(rows[0]!.propertyId);
+    });
+
+    it('keeps same-named homes with different prices as two in the hint', async () => {
+      const seeded = await seed();
+      const first = await seedHome(seeded, { name: 'Casa Lirio' });
+      const second = await seedHome(seeded, { name: 'Casa Lirio' });
+      await seeded.db.insert(schema.propertyOperations).values([
+        { id: newId(), accountId: ACCOUNT, propertyId: first, type: 'sale', price: '25000', currency: 'MXN' },
+        { id: newId(), accountId: ACCOUNT, propertyId: second, type: 'sale', price: '30000', currency: 'MXN' },
+      ]);
+      await inboundEmail(seeded, 'Me interesa Casa Lirio');
+      const decision = decisionModel(topicDistribution({ interest_in_home: 0.8, other: 0.2 }));
+      const capture = captureAssistantModel();
+
+      await runAssistant({
+        db: seeded.db, model: capture.model, modelId: MODEL_ID, decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      const text = leadDataOf(capture.prompt());
+      expect(text).toContain(first);
+      expect(text).toContain(second);
+    });
+
+    it('keeps the twin with a visit on the card', async () => {
+      const seeded = await seed();
+      const first = await seedHome(seeded, { name: 'Casa Lirio' });
+      const second = await seedHome(seeded, { name: 'Casa Lirio' });
+      await seedVisit(seeded, { startsAt: new Date(Date.now() + 3 * 86_400_000), propertyId: second });
+      await inboundEmail(seeded, 'Gracias por la información');
+      const capture = captureAssistantModel();
+
+      await runAssistant({ db: seeded.db, model: capture.model, modelId: MODEL_ID }, jobFor(seeded));
+
+      const text = leadDataOf(capture.prompt());
+      expect(text).toContain(second);
+      expect(text).not.toContain(first);
+    });
+
+    it('keeps both homes when a brief fails to load', async () => {
+      const seeded = await seed();
+      const real = await seedHome(seeded, { name: 'Casa Lirio' });
+      const missing = newId();
+      const found = { found_by: 'name' as const, homes: [
+        { id: missing, name: 'Casa Lirio', place: 'Roma Norte, Ciudad de México' },
+        { id: real, name: 'Casa Lirio', place: 'Roma Norte, Ciudad de México' },
+      ] };
+      mentionedHomesHook.run = async () => found;
+      await inboundEmail(seeded, 'Me interesa Casa Lirio');
+      const decision = decisionModel(topicDistribution({ interest_in_home: 0.8, other: 0.2 }));
+      const capture = captureAssistantModel();
+      try {
+        await runAssistant({
+          db: seeded.db, model: capture.model, modelId: MODEL_ID, decisionModel: decision.model,
+        }, jobFor(seeded));
+      } finally {
+        mentionedHomesHook.run = null;
+      }
+
+      const text = leadDataOf(capture.prompt());
+      expect(text).toContain(missing);
+      expect(text).toContain(real);
+    });
+
+    it('reads no brief when no name repeats', async () => {
+      const seeded = await seed();
+      await seedHome(seeded, { name: 'Casa Lirio' });
+      await seedHome(seeded, { name: 'Casa Roble' });
+      await inboundEmail(seeded, 'Me interesa Casa Lirio');
+      const decision = decisionModel(topicDistribution({ interest_in_home: 0.8, other: 0.2 }));
+      briefReads.count = 0;
+
+      await runAssistant({
+        db: seeded.db,
+        model: modelWith(textStep('Claro, con gusto te comparto la información.')),
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(briefReads.count).toBe(0);
+    });
+  });
 
   async function seedHome(
     seedData: Seed,

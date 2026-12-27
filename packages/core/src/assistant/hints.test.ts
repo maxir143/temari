@@ -6,7 +6,7 @@ import type { Db } from '../db/client.ts';
 import { newId } from '../ids.ts';
 import { executeCommand } from '../pipeline.ts';
 import type { CommandContext } from '../pipeline.ts';
-import { findMentionedHomes } from './hints.ts';
+import { findMentionedHomes, findNamedHomes } from './hints.ts';
 
 const eqId = (id: string) => eq(properties.id, id);
 
@@ -316,5 +316,69 @@ describe('findMentionedHomes', () => {
 
     const result = await findMentionedHomes(db, accountA, ['quiero informes'], 3, 'MXN');
     expect(result.homes.map((home) => home.id)[2]).toBe(office);
+  });
+  it('hints the unit-number home the lead just named, not an older home', async () => {
+    const unit = await addHome(db, accountA, { name: '1204', neighborhood: 'Polanco', city: 'Ciudad de México' });
+    const result = await findMentionedHomes(db, accountA, ['Quiero la 1204', 'Me interesa Casa Roble']);
+    expect(result).toMatchObject({ found_by: 'name', homes: [{ id: unit }] });
+  });
+});
+
+describe('findNamedHomes', () => {
+  let db: Db;
+  let roble: string;
+  let robleAlta: string;
+  let other: string;
+
+  beforeEach(async () => {
+    db = await freshDb();
+    roble = await addHome(db, accountA, {
+      name: 'Casa Roble', neighborhood: 'Polanco', city: 'Ciudad de México',
+    });
+    robleAlta = await addHome(db, accountA, {
+      name: 'Casa Roble Alta', neighborhood: 'Condesa', city: 'Ciudad de México',
+    });
+    other = await addHome(db, accountA, {
+      name: 'Torre Pino', neighborhood: 'Roma Norte', city: 'Ciudad de México',
+    });
+  });
+
+  it('refuses a target the newest naming text does not name, listing the homes it names', async () => {
+    const named = await findNamedHomes(db, accountA, ['Roma Norte', 'Me interesa Casa Roble'], other);
+    expect(named.map((home) => home.id)).toEqual([roble]);
+  });
+
+  it('allows the target the newest naming text names, and places never refuse', async () => {
+    expect(await findNamedHomes(db, accountA, ['Me interesa Casa Roble'], roble)).toEqual([]);
+    expect(await findNamedHomes(db, accountA, ['Algo en Polanco'], other)).toEqual([]);
+  });
+
+  it('counts only the longer name when the shorter one sits solely inside it', async () => {
+    const named = await findNamedHomes(db, accountA, ['Quiero Casa Roble Alta'], other);
+    expect(named.map((home) => home.name)).toEqual(['Casa Roble Alta']);
+  });
+
+  it('counts both names when the shorter one also appears on its own', async () => {
+    const named = await findNamedHomes(db, accountA, ['Casa Roble Alta o Casa Roble'], other);
+    expect(named.map((home) => home.name).sort()).toEqual(['Casa Roble', 'Casa Roble Alta']);
+  });
+
+  it('counts a unit number of four digits as a strong name', async () => {
+    const unit = await addHome(db, accountA, { name: '1204', neighborhood: 'Polanco', city: 'Ciudad de México' });
+    const named = await findNamedHomes(db, accountA, ['Quiero la 1204'], other);
+    expect(named.map((home) => home.id)).toEqual([unit]);
+  });
+
+  it('counts a two-character name only when the text is just that name', async () => {
+    const weak = await addHome(db, accountA, { name: 'A2', neighborhood: 'Polanco', city: 'Ciudad de México' });
+    expect((await findNamedHomes(db, accountA, ['A2'], other)).map((home) => home.id)).toEqual([weak]);
+    expect(await findNamedHomes(db, accountA, ['Quiero A2 el sábado', 'Me interesa Casa Roble'], roble))
+      .toEqual([]);
+  });
+
+  it('does not let a price with the digits of a short unit name count as that home', async () => {
+    await addHome(db, accountA, { name: '412', neighborhood: 'Polanco', city: 'Ciudad de México' });
+    const named = await findNamedHomes(db, accountA, ['Pagó $2,412 de anticipo', 'Me interesa Casa Roble'], other);
+    expect(named.map((home) => home.id)).toEqual([roble]);
   });
 });
