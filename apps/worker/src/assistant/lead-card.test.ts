@@ -118,6 +118,30 @@ describe('leadCard', () => {
     expect(card.notas).toEqual(['n2', 'n3', 'n4', 'n5', 'n6']);
   });
 
+  it('dates an en-US card with the past visit naming its month', () => {
+    const card = leadCard(context({
+      visits: [{
+        activityId: 'visit-1',
+        startsAt: new Date('2030-01-07T16:00:00.000Z'),
+        propertyId: 'home-1',
+        propertyName: 'Casa Lirio',
+      }],
+      pastVisits: [{
+        startsAt: new Date('2029-01-02T16:00:00.000Z'),
+        propertyId: 'home-2',
+        propertyName: 'Casa Roble',
+        result: 'held',
+      }],
+    }), {
+      locale: 'en-US',
+      timeZone: 'America/Mexico_City',
+      labels: [],
+    });
+
+    expect(card.visitas?.proximas?.[0]?.fecha).toBe('Monday, January 7, 2030 at 10:00');
+    expect(card.visitas?.pasadas?.[0]?.fecha).toBe('Jan 2, 2029, 10:00');
+  });
+
   it('uses the current qualification budget only and keeps other-caller notes under notas', () => {
     const card = leadCard(context({
       lead: {

@@ -2242,6 +2242,45 @@ describe('runAssistant', () => {
     }
   });
 
+  it('labels offered slots in English for an English lead', async () => {
+    const seeded = await seed({ agent: true });
+    vi.setSystemTime(new Date('2026-06-15T18:30:00Z'));
+    try {
+      const slot = await firstFoundSlot(seeded, ['Hello, I am looking for an apartment and want a visit']);
+      expect(slot.label).toBe(englishSlotLabel(slot.starts_at, 'America/Mexico_City'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('labels offered slots in Spanish for a Spanish lead in Mexico and Spain', async () => {
+    for (const [country, timezone] of [['MX', 'America/Mexico_City'], ['ES', 'Europe/Madrid']]) {
+      const seeded = await seed({ agent: true, country, timezone });
+      vi.setSystemTime(new Date('2026-06-15T18:30:00Z'));
+      try {
+        const slot = await firstFoundSlot(seeded, ['Hola, busco un departamento para visitar']);
+        expect(slot.label).toMatch(/^[a-záéíóúñ]+ \d{1,2} de [a-záéíóúñ]+, \d{2}:\d{2}$/u);
+        expect(slot.label.endsWith(localRequested(slot.starts_at, timezone).slice(11))).toBe(true);
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+  });
+
+  it('follows the newest lead message when the language switches', async () => {
+    const seeded = await seed({ agent: true });
+    vi.setSystemTime(new Date('2026-06-15T18:30:00Z'));
+    try {
+      const slot = await firstFoundSlot(seeded, [
+        'Hola, busco un departamento para visitar',
+        'Hello, I would like to see it, can I visit on Monday?',
+      ]);
+      expect(slot.label).toBe(englishSlotLabel(slot.starts_at, 'America/Mexico_City'));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('books the requested time when it fits free availability', async () => {
     const booking = await seed({ agent: true });
     // 17:00–20:00 UTC = 11:00–14:00 en la cuenta (America/Mexico_City).
@@ -4927,6 +4966,30 @@ describe('runAssistant', () => {
       for (const range of ranges) {
         expect(range.label).toMatch(/ de \d{2}:\d{2} a \d{2}:\d{2}$/);
         expect(range.day).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+      }
+    });
+
+    it('offers five labels ranges in English for an English lead', async () => {
+      const five = await seed({ agent: true });
+      await addHistory(five, [inbound('Hello, do you have visits on Monday?', new Date(Date.now() - 60_000))]);
+      await pinConfig(five, { offers: 'five' });
+      let ranges: OfferedRange[] = [];
+      let step = 0;
+      const model = new MockLanguageModelV4({
+        modelId: MODEL_ID,
+        doGenerate: async ({ prompt }) => {
+          step += 1;
+          if (step === 1) return toolStep([toolCall('find_slots', {})]);
+          ranges = rangesFromPrompt(prompt);
+          return toolStep([toolCall('handoff', { reason: 'listo' })]);
+        },
+      });
+
+      await runAssistant({ db: five.db, model, modelId: MODEL_ID }, jobFor(five));
+
+      expect(ranges.length).toBeGreaterThan(0);
+      for (const range of ranges) {
+        expect(range.label).toMatch(/^[A-Z][a-z]+, [A-Z][a-z]+ \d{1,2}, \d{2}:\d{2} to \d{2}:\d{2}$/);
       }
     });
 
@@ -10741,6 +10804,38 @@ function rangesFromPrompt(prompt: unknown): OfferedRange[] {
   const output = toolResultFromPrompt(prompt, 'find_slots') as
     { slots?: OfferedSlot[]; ranges?: OfferedRange[] } | undefined;
   return output?.ranges ?? [];
+}
+
+/** Runs find_slots once after the lead's texts (oldest first) and returns the first offered slot. */
+async function firstFoundSlot(seeded: Seed, texts: string[]): Promise<OfferedSlot> {
+  const rows: HistoryRow[] = texts.map((body, index) => ({
+    direction: 'inbound', body, status: 'received',
+    sentBy: { type: 'system', id: 'lead' },
+    createdAt: new Date(Date.parse('2026-06-15T18:30:00Z') - (texts.length - index) * 60_000),
+  }));
+  await addHistory(seeded, rows);
+  let offered: OfferedSlot[] = [];
+  let step = 0;
+  const model = new MockLanguageModelV4({
+    modelId: MODEL_ID,
+    doGenerate: async ({ prompt }) => {
+      step += 1;
+      if (step === 1) return toolStep([toolCall('find_slots', {})]);
+      offered = slotsFromPrompt(prompt);
+      return toolStep([toolCall('handoff', { reason: 'listo' })]);
+    },
+  });
+  await runAssistant({ db: seeded.db, model, modelId: MODEL_ID }, jobFor(seeded));
+  expect(offered.length).toBeGreaterThan(0);
+  return offered[0]!;
+}
+
+/** en-US label, e.g. "Tuesday, June 16, 11:00", for an ISO instant in the timezone. */
+function englishSlotLabel(iso: string, timeZone: string): string {
+  const day = new Intl.DateTimeFormat('en-US', {
+    timeZone, weekday: 'long', day: 'numeric', month: 'long',
+  }).format(new Date(iso));
+  return `${day}, ${localRequested(iso, timeZone).slice(11)}`;
 }
 
 /** "YYYY-MM-DDTHH:mm" of an ISO instant in the account timezone. */

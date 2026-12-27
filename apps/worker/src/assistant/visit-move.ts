@@ -212,10 +212,11 @@ function hourMentions(text: string): HourMention[] {
   return mentions;
 }
 
+/** Start of a range offer from its label (formatRange: "de 11:00 a 14:00" or "11:00 to 14:00"); keep aligned with formatRange. */
 function rangeStart(range: { label?: string; day?: string }, timeZone: string): string | null {
   if (typeof range.day !== 'string') return null;
   const match = typeof range.label === 'string'
-    ? /\bde\s+(\d{1,2}):(\d{2})\s+a\b/u.exec(range.label)
+    ? /(?<!\d)(\d{1,2}):(\d{2})\s+(?:a|to)\b/u.exec(range.label)
     : null;
   if (!match) return null;
   const hour = match[1]!.padStart(2, '0');

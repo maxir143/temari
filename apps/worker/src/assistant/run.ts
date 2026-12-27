@@ -61,6 +61,7 @@ import {
   createVisitHelpers,
   findSlotsInput,
   rescheduledConfirmation,
+  textLocale,
 } from './visits.ts';
 import { unbackedClaims } from './claims.ts';
 import { createPriceSources, type PriceSources } from './prices.ts';
@@ -504,16 +505,6 @@ export async function runAssistant(
       }
     }
 
-    const visits = createVisitHelpers({
-      db: deps.db,
-      accountId: job.accountId,
-      leadId: job.leadId,
-      readCtx,
-      timeZone,
-      locale: renderLocale,
-      knobs: config.knobs,
-    });
-
     // Dedupe belongs under the lease: an older event may answer the newest inbound,
     // but that inbound's own event must not produce a second reply.
     async function skipIfDone(nextTurn: AssistantTurn): Promise<AssistantRunResult | null> {
@@ -620,6 +611,16 @@ export async function runAssistant(
     /** Generation only as far as a restart needs it: fresh turn, sources, flags and tools. */
     async function generate(nextTurn: AssistantTurn): Promise<Generation> {
       const context = nextTurn.context;
+      // Offered slot and range labels follow the lead's language, so the turn's messages decide.
+      const visits = createVisitHelpers({
+        db: deps.db,
+        accountId: job.accountId,
+        leadId: job.leadId,
+        readCtx,
+        timeZone,
+        locale: textLocale(leadLanguageOf(context.messages), renderLocale),
+        knobs: config.knobs,
+      });
       const { newestInbound } = nextTurn;
       const replyChannel = (newestInbound?.channel
         ?? context.conversations[0]?.channel
@@ -794,7 +795,7 @@ export async function runAssistant(
         const refusal = result?.weekdayClash === true ? NEEDS_CONFIRMATION_DAY : NEEDS_CONFIRMATION;
         if (slot === undefined) return refusal;
         // The free slot the write would take, which can differ from the hour the lead asked for.
-        const slotLocale = leadLanguageOf(visibleMessages) === 'en' ? 'en-US' : renderLocale;
+        const slotLocale = textLocale(leadLanguageOf(visibleMessages), renderLocale);
         return { ...refusal, slot: formatSlot(slot, slotLocale, action.timeZone) };
       }
 
@@ -950,7 +951,7 @@ export async function runAssistant(
     }
 
     const card = leadCard(context, {
-      locale: deps.locale ?? renderLocale,
+      locale: textLocale(leadLanguageOf(context.messages), deps.locale ?? renderLocale),
       timeZone,
       labels: vocabulary.entries,
     });
