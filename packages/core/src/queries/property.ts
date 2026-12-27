@@ -348,8 +348,12 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
       rows = exact;
       nameMatch = 'exact';
     } else {
-      const score = sql`word_similarity(${query}, ${foldSql(properties.name)})`;
-      rows = await runRows(sql`${score} >= 0.5`, [desc(score)]);
+      // swapped letters ("robel" / "roble"): a 4+ char word of the text with the same letters as a home word
+      const letters = (word: SQL) => sql`(select string_agg(ch, '' order by ch) from string_to_table(${word}, null) as c(ch))`;
+      const score = sql`strict_word_similarity(${query}, ${foldSql(properties.name)})`;
+      const sameLetters = sql`exists (select 1 from string_to_table(${query}, ' ') as q(w), string_to_table(${foldSql(properties.name)}, ' ') as n(w)
+        where char_length(q.w) >= 4 and q.w <> n.w and ${letters(sql`q.w`)} = ${letters(sql`n.w`)})`;
+      rows = await runRows(sql`(${score} >= 0.5 or ${sameLetters})`, [desc(sql`${score} >= 0.5`), desc(score)]);
       nameMatch = rows.length > 0 ? 'similar' : 'none';
     }
   }

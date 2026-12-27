@@ -430,6 +430,53 @@ describe('property.search name', () => {
     expect(result.items).toEqual([]);
   });
 
+  it.each([
+    ['Torre Marina Azul', 'Marinela'],
+    ['Sevilla Pinar Girasol', 'Pinela'],
+    ['Stone Golden Harbour', 'Harboela'],
+  ])('a name sharing only the start of a word with "%s" stays none ("%s")', async (name, search) => {
+    await home(name);
+    const result = await executeQuery(db, 'property.search',
+      { name: search }, context(accountA)) as NameSearchOut;
+    expect(result.name_match).toBe('none');
+    expect(result.items).toEqual([]);
+  });
+
+  it.each([
+    ['Colinas Verdor', 'Verdro'],
+    ['Silver Cedar Lofts', 'Cedra'],
+  ])('a word with the same letters in another order finds "%s" as similar ("%s")', async (name, search) => {
+    await home(name);
+    const result = await executeQuery(db, 'property.search',
+      { name: search }, context(accountA)) as NameSearchOut;
+    expect(result.name_match).toBe('similar');
+    expect(result.items.map((item) => item.name)).toEqual([name]);
+  });
+
+  it.each([
+    ['Villa Los Pinos', 'Sol'],
+    ['Roe Park Lofts', 'Ore'],
+  ])('a word under 4 characters with the same letters as a word of "%s" stays none ("%s")', async (name, search) => {
+    await home(name);
+    const result = await executeQuery(db, 'property.search',
+      { name: search }, context(accountA)) as NameSearchOut;
+    expect(result.name_match).toBe('none');
+    expect(result.items).toEqual([]);
+  });
+
+  it.each([
+    ['Parque Via 18', 'Parque Vua'],
+    ['Rivera Verde', 'Rivera Verdee'],
+    ['Lomas Azul', 'Lomas Azules'],
+    ['Greenwood Lofts', 'Greenwoods'],
+  ])('a one-letter typo or plural of a whole word finds "%s" as similar ("%s")', async (name, search) => {
+    await home(name);
+    const result = await executeQuery(db, 'property.search',
+      { name: search }, context(accountA)) as NameSearchOut;
+    expect(result.name_match).toBe('similar');
+    expect(result.items.map((item) => item.name)).toEqual([name]);
+  });
+
   it('treats % as a plain character, never a wildcard', async () => {
     await home('Casa Roble');
     const result = await executeQuery(db, 'property.search',
