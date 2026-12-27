@@ -134,6 +134,29 @@ describe('readVisitMessage', () => {
     expect(result?.reading).toEqual(value);
   });
 
+  it.each(['next_weekend', 'weekdays'] as const)('copies %s as a day kind', async (dayKind) => {
+    const value = reading({
+      day_kind: dayKind,
+      weekday: null,
+      hour: null,
+      minute: null,
+      meridiem: 'none',
+    });
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => objectStep(value),
+    });
+
+    const result = await readVisitMessage({
+      model,
+      messages: [{
+        direction: 'inbound',
+        body: dayKind === 'weekdays' ? 'entre semana por la tarde' : 'el próximo fin de semana',
+      }],
+    });
+
+    expect(result?.reading).toEqual(value);
+  });
+
   it('sends the last 12 messages plus the last lead message on its own', async () => {
     const messages = Array.from({ length: 14 }, (_, index) => ({
       direction: index % 2 === 0 ? 'outbound' : 'inbound',
@@ -181,6 +204,9 @@ describe('readVisitMessage', () => {
     expect(system).toContain('day_limit is from');
     expect(system).toContain('day_limit after');
     expect(system).toContain('other_timezone');
+    expect(system).toContain('next_weekend');
+    expect(system).toContain('weekdays');
+    expect(system).toContain('next_week');
   });
 
   it('returns null and logs only the error name when generation fails', async () => {

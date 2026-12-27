@@ -10357,6 +10357,43 @@ describe('decision hints', () => {
         .not.toContain('La franja horaria que pidió el lead está llena');
     });
 
+    it('a next weekend wish said on a Sunday offers next Saturday, not today', async () => {
+      // Sunday 2026-12-13 10:00 in Mexico City: next weekend starts Saturday 2026-12-19.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(new Date('2026-12-13T16:00:00.000Z'));
+      try {
+        const seeded = await seed({ agent: true });
+        await inboundEmail(seeded, 'Podría ser el próximo fin de semana');
+        const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+        let offered: Array<{ label: string; starts_at: string }> = [];
+        const assistant = moveAssistant({
+          reading: visitReading({ intent: 'wants_visit', day_kind: 'next_weekend' }),
+          reply: (prompt) => {
+            offered = findSlotsOffersFromPrompt(prompt);
+            return textStep('Te comparto los horarios disponibles.');
+          },
+        });
+
+        const result = await runAssistant({
+          db: seeded.db,
+          model: assistant.model,
+          modelId: MODEL_ID,
+          decisionModel: decision.model,
+        }, jobFor(seeded));
+
+        expect(result).toMatchObject({ status: 'replied' });
+        const offeredDays = offered.map((slot) => localRequested(slot.starts_at).slice(0, 10));
+        expect(offeredDays.length).toBeGreaterThan(0);
+        expect(offeredDays).not.toContain('2026-12-13');
+        expect(offeredDays).toContain('2026-12-19');
+        for (const day of offeredDays) {
+          expect(['2026-12-19', '2026-12-20']).toContain(day);
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     it('passes the run abort signal to the visit reader', async () => {
       const seeded = await seed({ agent: true });
       await inboundEmail(seeded, 'Quiero ver la casa');

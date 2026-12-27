@@ -321,11 +321,16 @@ function resolveThisWeek(today: string): DayResult {
   return { kind: 'range', from_day: today, days };
 }
 
-function resolveNextWeek(today: string): DayResult {
+/** The Monday strictly after today. */
+function nextMonday(today: string): string {
   const weekday = weekdayOf(today);
   let delta = (1 - weekday + 7) % 7;
   if (delta === 0) delta = 7;
-  return { kind: 'range', from_day: addDays(today, delta), days: 7 };
+  return addDays(today, delta);
+}
+
+function resolveNextWeek(today: string): DayResult {
+  return { kind: 'range', from_day: nextMonday(today), days: 7 };
 }
 
 function resolveWeekend(today: string): DayResult {
@@ -333,6 +338,22 @@ function resolveWeekend(today: string): DayResult {
   if (weekday === 0) return { kind: 'range', from_day: today, days: 1 };
   if (weekday === 6) return { kind: 'range', from_day: today, days: 2 };
   return { kind: 'range', from_day: addDays(today, 6 - weekday), days: 2 };
+}
+
+/** Said on a weekend, "next weekend" is the one in next week; said on a weekday, it is the coming one. */
+function resolveNextWeekend(today: string): DayResult {
+  const weekday = weekdayOf(today);
+  if (weekday === 0 || weekday === 6) {
+    return { kind: 'range', from_day: addDays(nextMonday(today), 5), days: 2 };
+  }
+  return resolveWeekend(today);
+}
+
+/** Said Monday to Thursday, "entre semana" is today through Friday; otherwise next Monday through Friday. */
+function resolveWeekdays(today: string): DayResult {
+  const weekday = weekdayOf(today);
+  if (weekday >= 1 && weekday <= 4) return { kind: 'range', from_day: today, days: 6 - weekday };
+  return { kind: 'range', from_day: nextMonday(today), days: 5 };
 }
 
 function resolveStatedDay(
@@ -343,10 +364,11 @@ function resolveStatedDay(
   nowMs: number,
   timeZone: string,
 ): DayResult | null {
-  // A named weekday always names one day, even when the reader called the wish a weekend.
-  const dayKind = reading.day_kind === 'weekend' && reading.weekday !== null
-    ? 'weekday'
-    : reading.day_kind;
+  // A named weekday always names one day, even when the reader called the wish a weekend or weekdays.
+  const groupKind = reading.day_kind === 'weekend'
+    || reading.day_kind === 'next_weekend'
+    || reading.day_kind === 'weekdays';
+  const dayKind = groupKind && reading.weekday !== null ? 'weekday' : reading.day_kind;
 
   // Weekday + after date names the first such weekday strictly after that date;
   // the date is only the starting point, so the weekday/date mismatch check does not apply.
@@ -404,6 +426,12 @@ function resolveStatedDay(
       break;
     case 'weekend':
       result = resolveWeekend(today);
+      break;
+    case 'next_weekend':
+      result = resolveNextWeekend(today);
+      break;
+    case 'weekdays':
+      result = resolveWeekdays(today);
       break;
   }
   return applyDayLimit(result, reading, today);

@@ -25,6 +25,8 @@ export const VisitReading = z.object({
     'this_week',
     'next_week',
     'weekend',
+    'next_weekend',
+    'weekdays',
   ]),
   weekday: z.enum([
     'monday',
@@ -72,6 +74,7 @@ const SYSTEM = [
   'A number right after a weekday, with no am/pm, colon or "at", is the day of the month, not an hour.',
   'Use offer_index only for an ordinal or a position word; a number near "at" or given with "about", "around", "tipo", "como a las" or "sobre las" is an hour and offer_index stays null.',
   'A single named weekday is day_kind weekday, never weekend.',
+  'day_kind weekend means this or any weekend; next_weekend only when the lead says next; weekdays only when no single day is named, so "la próxima semana entre semana" stays next_week.',
   'intent mentions_booked means the lead confirms, reminds or reports a visit already agreed, without asking to move or cancel it.',
   'mode call covers a phone call, a video call, an online meeting, a "talk", or being contacted at a time.',
   'several_times means the message gives more than one possible day or hour.',
