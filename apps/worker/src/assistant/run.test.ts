@@ -426,6 +426,37 @@ describe('runAssistant', () => {
     await assertLeaseReleased(seedData);
   });
 
+  it('stores a chat reply without the not-found sentence the lead already moved past', async () => {
+    await addHistory(seedData, [
+      {
+        direction: 'outbound',
+        body: 'No encontré Roma Norte.',
+        status: 'sent',
+        channel: 'chat',
+        sentBy: { type: 'assistant', id: 'assistant' },
+        createdAt: new Date(Date.now() - 120_000),
+      },
+      {
+        direction: 'inbound',
+        body: 'gracias',
+        status: 'received',
+        channel: 'chat',
+        sentBy: { type: 'system', id: 'lead' },
+        createdAt: new Date(Date.now() - 60_000),
+      },
+    ]);
+    const model = modelWith(textStep('Entiendo. No encontré Roma Norte en el sistema. Te muestro otras opciones en Polanco.'));
+
+    const result = await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    const stored = (await seedData.db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound' && message.status === 'queued');
+    expect(stored).toHaveLength(1);
+    expect(stored[0]!.body).toBe('Entiendo. Te muestro otras opciones en Polanco.');
+    await assertLeaseReleased(seedData);
+  });
+
   it('keeps the question in a first contact reply', async () => {
     // Pin the clock to a sendable hour so quiet hours (21:00-09:00 America/Mexico_City) never block proactive sends.
     vi.useFakeTimers({ toFake: ['Date'] });

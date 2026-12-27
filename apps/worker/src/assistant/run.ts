@@ -68,7 +68,7 @@ import { unbackedClaims } from './claims.ts';
 import { createPriceSources, type PriceSources } from './prices.ts';
 import { contactInInbound } from './contact.ts';
 import { leadLanguageOf, type LeadLanguage } from './language.ts';
-import { dropRepeatedQuestion, topicsAskedTwice } from './asked-topics.ts';
+import { dropRepeatedNotFound, dropRepeatedQuestion, topicsAskedTwice } from './asked-topics.ts';
 import { REPLY_PROMPT, type ReplyMove } from './prompts.ts';
 import { leadCard, type LeadCard } from './lead-card.ts';
 import { withoutTwins, type TwinHome } from './twin-homes.ts';
@@ -1841,6 +1841,12 @@ export async function runAssistant(
     }
     // The lead just read a question and wrote something else: asking it again reads as not listening.
     if (job.purpose === 'reply' && replyChannel === 'chat' && !booked && !rescheduled && !cancelled && !handedOff) {
+      // The lead already read that it was not found: saying it again reads as not listening.
+      const withoutNotFound = dropRepeatedNotFound(modelReply, visibleMessages);
+      if (withoutNotFound !== modelReply) {
+        console.log(JSON.stringify({ event: 'assistant_repeated_not_found_dropped', lead_id: job.leadId }));
+        modelReply = withoutNotFound;
+      }
       modelReply = dropRepeatedQuestion(modelReply, visibleMessages);
     }
 
