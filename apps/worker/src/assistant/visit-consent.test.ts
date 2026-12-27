@@ -14,6 +14,10 @@ const BOOK = {
   startsAt: new Date('2030-01-07T16:00:00.000Z'),
 };
 const NOW = new Date('2030-01-05T12:00:00.000Z');
+// Noon in Mexico City on the days around the planned Monday.
+const SATURDAY_NOON = new Date('2030-01-05T18:00:00.000Z');
+const SUNDAY_NOON = new Date('2030-01-06T18:00:00.000Z');
+const MONDAY_NOON = new Date('2030-01-07T18:00:00.000Z');
 
 function answers(does: string, hour: 'yes' | 'no') {
   const options = ['gives_time', 'accepts', 'asks_action', 'call_instead', 'declines', 'no_decision'];
@@ -157,6 +161,126 @@ describe('leadAgreedToVisit', () => {
       messages: [
         { direction: 'inbound', body: 'el lunes por la mañana' },
         { direction: 'inbound', body: 'gracias por la info' },
+      ],
+      action: BOOK,
+      now: NOW,
+    });
+
+    expect(result?.agreed).toBe(false);
+  });
+
+  it('agrees on a relative day sent the day before the planned day when the lead names a home', async () => {
+    const result = await leadAgreedToVisit({
+      model: decisionModel('no_decision', 'no'),
+      messages: [
+        { direction: 'inbound', body: 'mañana 10 am', createdAt: SUNDAY_NOON },
+        { direction: 'outbound', body: '¿Qué casa le interesa?' },
+        { direction: 'inbound', body: 'la de Lomas Verdes' },
+      ],
+      action: BOOK,
+      now: NOW,
+    });
+
+    expect(result?.agreed).toBe(true);
+  });
+
+  it('refuses a relative day that counts to another day than the planned one', async () => {
+    const result = await leadAgreedToVisit({
+      model: decisionModel('no_decision', 'no'),
+      messages: [
+        { direction: 'inbound', body: 'mañana 10 am', createdAt: MONDAY_NOON },
+        { direction: 'outbound', body: '¿Qué casa le interesa?' },
+        { direction: 'inbound', body: 'la de Lomas Verdes' },
+      ],
+      action: BOOK,
+      now: NOW,
+    });
+
+    expect(result?.agreed).toBe(false);
+  });
+
+  it('agrees on hoy only when the message was sent on the planned day', async () => {
+    const result = await leadAgreedToVisit({
+      model: decisionModel('no_decision', 'no'),
+      messages: [
+        { direction: 'inbound', body: 'hoy a las 18', createdAt: MONDAY_NOON },
+        { direction: 'outbound', body: '¿Qué casa le interesa?' },
+        { direction: 'inbound', body: 'la de Lomas Verdes' },
+      ],
+      action: BOOK,
+      now: NOW,
+    });
+
+    expect(result?.agreed).toBe(true);
+  });
+
+  it('agrees on pasado mañana two days after the day it was sent', async () => {
+    const result = await leadAgreedToVisit({
+      model: decisionModel('no_decision', 'no'),
+      messages: [
+        { direction: 'inbound', body: 'pasado mañana a las 10', createdAt: SATURDAY_NOON },
+        { direction: 'outbound', body: '¿Qué casa le interesa?' },
+        { direction: 'inbound', body: 'la de Lomas Verdes' },
+      ],
+      action: BOOK,
+      now: NOW,
+    });
+
+    expect(result?.agreed).toBe(true);
+  });
+
+  it('agrees on tomorrow at 10 am sent the day before', async () => {
+    const result = await leadAgreedToVisit({
+      model: decisionModel('no_decision', 'no'),
+      messages: [
+        { direction: 'inbound', body: 'tomorrow at 10 am', createdAt: SUNDAY_NOON },
+        { direction: 'outbound', body: 'Which home?' },
+        { direction: 'inbound', body: 'the one in Lomas Verdes' },
+      ],
+      action: BOOK,
+      now: NOW,
+    });
+
+    expect(result?.agreed).toBe(true);
+  });
+
+  it('does not count a part of the day as a relative day', async () => {
+    const result = await leadAgreedToVisit({
+      model: decisionModel('no_decision', 'no'),
+      messages: [
+        { direction: 'inbound', body: 'a las 10 de la mañana', createdAt: SUNDAY_NOON },
+        { direction: 'outbound', body: '¿Qué casa le interesa?' },
+        { direction: 'inbound', body: 'la de Lomas Verdes' },
+      ],
+      action: BOOK,
+      now: NOW,
+    });
+
+    expect(result?.agreed).toBe(false);
+  });
+
+  it('counts mañana in mañana por la mañana as the next day', async () => {
+    const result = await leadAgreedToVisit({
+      model: decisionModel('no_decision', 'no'),
+      messages: [
+        { direction: 'inbound', body: 'mañana por la mañana a las 10', createdAt: SUNDAY_NOON },
+        { direction: 'outbound', body: '¿Qué casa le interesa?' },
+        { direction: 'inbound', body: 'la de Lomas Verdes' },
+      ],
+      action: BOOK,
+      now: NOW,
+    });
+
+    expect(result?.agreed).toBe(true);
+  });
+
+  it('does not agree on an earlier relative day when the last message asks for a call', async () => {
+    const result = await leadAgreedToVisit({
+      model: decisionModel('call_instead', 'no'),
+      messages: [
+        { direction: 'inbound', body: 'mañana 10 am', createdAt: SUNDAY_NOON },
+        { direction: 'outbound', body: '¿Qué casa le interesa?' },
+        { direction: 'inbound', body: 'no, mejor llámame' },
       ],
       action: BOOK,
       now: NOW,
@@ -443,5 +567,36 @@ describe('leadAgreedToVisit', () => {
     expect(logged).toContain('assistant_visit_consent_failed');
     expect(logged).toContain('ConsentFailure');
     expect(logged).not.toContain('SECRET_CONSENT_TEXT');
+  });
+});
+
+describe('English dates and hours', () => {
+  const earlierAsk = (body: string) => leadAgreedToVisit({
+    model: decisionModel('no_decision', 'no'),
+    messages: [
+      { direction: 'inbound', body },
+      { direction: 'inbound', body: 'Is there parking?' },
+    ],
+    action: BOOK,
+    now: NOW,
+  });
+
+  it('agrees on an earlier ask for the planned date in English', async () => {
+    expect((await earlierAsk('January 7 at 10 works for me'))?.agreed).toBe(true);
+    expect((await earlierAsk('7th of January at 10 works for me'))?.agreed).toBe(true);
+  });
+
+  it('does not agree on an earlier ask for another English date', async () => {
+    expect((await earlierAsk('December 30 at 10 works for me'))?.agreed).toBe(false);
+    expect((await earlierAsk('December 30th at 10 works for me'))?.agreed).toBe(false);
+  });
+
+  it('agrees on an earlier weekday with an hour written as at 10 or 10 am', async () => {
+    expect((await earlierAsk('Monday at 10 works for me'))?.agreed).toBe(true);
+    expect((await earlierAsk('Monday 10 am works for me'))?.agreed).toBe(true);
+  });
+
+  it('does not agree on an earlier English weekday that is not the planned one', async () => {
+    expect((await earlierAsk('Friday at 10 works for me'))?.agreed).toBe(false);
   });
 });

@@ -13,7 +13,8 @@ import {
   userActor,
 } from '../conversations/test-support.ts';
 import type { Db } from '../db/client.ts';
-import { conversations, leads, messages, outbox } from '../db/schema.ts';
+import { conversations, leads, messages, outbox, properties, zones } from '../db/schema.ts';
+import { newId } from '../ids.ts';
 import { executeCommand } from '../pipeline.ts';
 
 async function channelsOf(db: Db, conversationId: string) {
@@ -497,6 +498,122 @@ describe('message.receive opt-out refs', () => {
       ref_source: 'host-app',
       ref_id: 'lead-1',
     });
+  });
+});
+
+describe('message.receive opt-out intent ignores non-stop phrases', () => {
+  async function seedHome(db: Db, accountId: string, place: { name: string; state?: string; city?: string }) {
+    await db.insert(properties).values({
+      id: newId(),
+      accountId,
+      kind: 'house',
+      active: true,
+      ...place,
+    });
+  }
+
+  async function optOutRequests(db: Db, leadId: string, body: string, accountId = accountA) {
+    await executeCommand(
+      db,
+      'message.receive',
+      { lead_id: leadId, body, channel: 'chat' },
+      context(accountId, userActor),
+    );
+    const events = await db
+      .select()
+      .from(outbox)
+      .where(eq(outbox.type, 'temari.lead.opt_out_requested.v1'));
+    return events.length;
+  }
+
+  it.each([
+    'Av. Baja California 20',
+    'Av. Baja-California 20',
+    'Av. BAJA   california 20',
+    'Av. Baja Norte 20',
+    'mira https://example.com/casa-baja-california-20',
+    'www.example.com/baja-california',
+    'planta baja',
+    'la renta más baja',
+    'la renta mas bajas',
+    'stop by the office',
+    'the bus stop is near',
+    'metro stop near the flat',
+    'a non-stop flight',
+    'a one-stop trip',
+    'she stops by on Sunday',
+  ])('does not request an opt-out for %j when the account has such a home or zone', async (body) => {
+    const db = await freshDb();
+    await seedHome(db, accountA, { name: 'Casa Sol', state: 'Baja California', city: 'Ensenada' });
+    await db.insert(zones).values({
+      id: newId(),
+      accountId: accountA,
+      name: 'Baja Norte',
+      members: [{ state: 'Baja California' }],
+    });
+    const { leadId } = await seedLead(db);
+
+    expect(await optOutRequests(db, leadId, body)).toBe(0);
+  });
+
+  it.each([
+    ['BAJA', 1],
+    ['dame de baja', 1],
+    ['Stop', 1],
+  ])('does not let a place named only with the keyword excuse %j', async (body, requests) => {
+    const db = await freshDb();
+    await db.insert(zones).values({
+      id: newId(),
+      accountId: accountA,
+      name: 'Baja',
+      members: [{ state: 'Baja California' }],
+    });
+    await seedHome(db, accountA, { name: 'Stop' });
+    const { leadId } = await seedLead(db);
+
+    expect(await optOutRequests(db, leadId, body)).toBe(requests);
+  });
+
+  it('keeps a Baja California phrase a request when the account has no such home', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+
+    expect(await optOutRequests(db, leadId, 'Av. Baja California 20')).toBe(1);
+  });
+
+  it('does not let another account home excuse a Baja California phrase', async () => {
+    const db = await freshDb();
+    await seedHome(db, accountB, { name: 'Casa Sol', state: 'Baja California' });
+    const { leadId } = await seedLead(db);
+
+    expect(await optOutRequests(db, leadId, 'Av. Baja California 20')).toBe(1);
+  });
+
+  it.each([
+    'BAJA',
+    'dame de baja',
+    'quiero la baja',
+    'stop',
+    'no me escriban',
+    'vivo en Baja California, denme de baja',
+    'https://example.com/casa stop',
+    'https://example.com/casa,stop',
+    'https://example.com/casa;stop',
+    'do not contact',
+    "don't contact",
+    'don\u2019t contact',
+    'do not message',
+    "don't message",
+    'don\u2019t message',
+    'do not text',
+    "don't text",
+    'don\u2019t text',
+  ])('still requests an opt-out for %j', async (body) => {
+    const db = await freshDb();
+    await seedHome(db, accountA, { name: 'Casa Sol', state: 'Baja California', city: 'Ensenada' });
+    const { leadId } = await seedLead(db);
+
+    expect(await optOutRequests(db, leadId, body)).toBe(1);
   });
 });
 

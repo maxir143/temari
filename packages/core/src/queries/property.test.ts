@@ -1046,6 +1046,209 @@ describe('property.search locations', () => {
     expect(result.items).toEqual([]);
   });
 
+  it('zona <name> matches the name, and a real neighborhood named Zona <word> wins', async () => {
+    await active('valle-home', {
+      state: 'Estado Ficticio', city: 'Ciudad Imaginaria', neighborhood: 'Valle Alto',
+    });
+    await active('zona-verde-home', {
+      state: 'Estado Ficticio', city: 'Ciudad Imaginaria', neighborhood: 'Zona Verde',
+    });
+    await active('verde-home', {
+      state: 'Estado Ficticio', city: 'Ciudad Imaginaria', neighborhood: 'Verde',
+    });
+
+    const zona = await executeQuery(db, 'property.search',
+      { locations: ['zona Valle Alto'] }, context(accountA)) as SearchOut;
+    expect(zona.locations?.[0]).toEqual({
+      text: 'zona Valle Alto', matched: 'neighborhood',
+      names: ['Valle Alto, Ciudad Imaginaria'], suggestions: [],
+    });
+    expect(zona.items.map((item) => item.name)).toEqual(['valle-home']);
+
+    const real = await executeQuery(db, 'property.search',
+      { locations: ['Zona Verde'] }, context(accountA)) as SearchOut;
+    expect(real.locations?.[0]).toMatchObject({
+      matched: 'neighborhood', names: ['Zona Verde, Ciudad Imaginaria'],
+    });
+    expect(real.items.map((item) => item.name)).toEqual(['zona-verde-home']);
+  });
+
+  it('English <name> area, with a leading the, matches the name', async () => {
+    await active('valle-english', {
+      state: 'Estado Ficticio', city: 'Ciudad Imaginaria', neighborhood: 'Valle Alto',
+    });
+    const area = await executeQuery(db, 'property.search',
+      { locations: ['the Valle Alto area'] }, context(accountA)) as SearchOut;
+    expect(area.locations?.[0]).toEqual({
+      text: 'the Valle Alto area', matched: 'neighborhood',
+      names: ['Valle Alto, Ciudad Imaginaria'], suggestions: [],
+    });
+    expect(area.items.map((item) => item.name)).toEqual(['valle-english']);
+
+    const neighbourhood = await executeQuery(db, 'property.search',
+      { locations: ['Valle Alto neighbourhood'] }, context(accountA)) as SearchOut;
+    expect(neighbourhood.locations?.[0]).toMatchObject({
+      matched: 'neighborhood', names: ['Valle Alto, Ciudad Imaginaria'],
+    });
+  });
+
+  it('English <A> area does not match one longer neighborhood or a similar name', async () => {
+    await active('robles-altos-english', {
+      state: 'Estado Ficticio', city: 'Ciudad Imaginaria', neighborhood: 'Robles Altos',
+    });
+    const longer = await executeQuery(db, 'property.search',
+      { locations: ['Robles area'] }, context(accountA)) as SearchOut;
+    expect(longer.locations?.[0]).toMatchObject({ matched: 'none', names: [] });
+    expect(longer.items).toEqual([]);
+
+    const similar = await executeQuery(db, 'property.search',
+      { locations: ['Valle Alt area'] }, context(accountA)) as SearchOut;
+    expect(similar.locations?.[0]).toMatchObject({ matched: 'none', names: [] });
+  });
+
+  it('English <A> area matches <A> II when that is the only extra word', async () => {
+    await active('robles-ii-english', {
+      state: 'Estado Ficticio', city: 'Ciudad Imaginaria', neighborhood: 'Robles II',
+    });
+    const section = await executeQuery(db, 'property.search',
+      { locations: ['Robles area'] }, context(accountA)) as SearchOut;
+    expect(section.locations?.[0]).toMatchObject({
+      matched: 'neighborhood', names: ['Robles II, Ciudad Imaginaria'],
+    });
+    expect(section.items.map((item) => item.name)).toEqual(['robles-ii-english']);
+  });
+
+  it('zona <unknown> stays none with suggestions', async () => {
+    await active('valle-typo', {
+      state: 'Estado Ficticio', city: 'Ciudad Imaginaria', neighborhood: 'Valle Alto',
+    });
+    const result = await executeQuery(db, 'property.search',
+      { locations: ['Zona Valle Alt'] }, context(accountA)) as SearchOut;
+    expect(result.locations?.[0]).toMatchObject({
+      matched: 'none', names: [], suggestions: ['Valle Alto, Ciudad Imaginaria'],
+    });
+    expect(result.items).toEqual([]);
+  });
+
+  it('zona <A> does not match one longer neighborhood', async () => {
+    await active('robles-altos', {
+      state: 'Estado Ficticio', city: 'Ciudad Imaginaria', neighborhood: 'Robles Altos',
+    });
+    const longer = await executeQuery(db, 'property.search',
+      { locations: ['Zona Robles'] }, context(accountA)) as SearchOut;
+    expect(longer.locations?.[0]).toMatchObject({ matched: 'none', names: [] });
+    expect(longer.items).toEqual([]);
+  });
+
+  it('zona <A> matches <A> II when that is the only extra word', async () => {
+    await active('robles-ii', {
+      state: 'Estado Ficticio', city: 'Ciudad Imaginaria', neighborhood: 'Robles II',
+    });
+    const section = await executeQuery(db, 'property.search',
+      { locations: ['Zona Robles'] }, context(accountA)) as SearchOut;
+    expect(section.locations?.[0]).toMatchObject({
+      matched: 'neighborhood', names: ['Robles II, Ciudad Imaginaria'],
+    });
+    expect(section.items.map((item) => item.name)).toEqual(['robles-ii']);
+  });
+
+  it('zona <A> matches every neighborhood named <A> <other word> when there are several', async () => {
+    await active('robles-norte', {
+      state: 'Estado Ficticio', city: 'Ciudad Imaginaria', neighborhood: 'Robles Norte',
+    });
+    await active('robles-sur', {
+      state: 'Estado Ficticio', city: 'Ciudad Imaginaria', neighborhood: 'Robles Sur',
+    });
+    const several = await executeQuery(db, 'property.search',
+      { locations: ['Zona Robles'] }, context(accountA)) as SearchOut;
+    expect(several.locations?.[0]).toMatchObject({
+      matched: 'neighborhood',
+      names: ['Robles Norte, Ciudad Imaginaria', 'Robles Sur, Ciudad Imaginaria'],
+    });
+    expect(several.items.map((item) => item.name).sort()).toEqual(['robles-norte', 'robles-sur']);
+  });
+
+  it('zona <A>, <city> matches <A> II and <A> III, and stays none for one longer name', async () => {
+    await active('pedregal-ii', {
+      state: 'Estado Ficticio', city: 'Ciudad Imaginaria', neighborhood: 'Pedregal II',
+    });
+    await active('pedregal-iii', {
+      state: 'Estado Ficticio', city: 'Ciudad Imaginaria', neighborhood: 'Pedregal III',
+    });
+    const sections = await executeQuery(db, 'property.search',
+      { locations: ['Zona Pedregal, Ciudad Imaginaria'] }, context(accountA)) as SearchOut;
+    expect(sections.locations?.[0]).toMatchObject({
+      matched: 'neighborhood',
+      names: ['Pedregal II, Ciudad Imaginaria', 'Pedregal III, Ciudad Imaginaria'],
+    });
+    expect(sections.items.map((item) => item.name).sort()).toEqual(['pedregal-ii', 'pedregal-iii']);
+
+    await active('pinar-altos', {
+      state: 'Estado Ficticio', city: 'Ciudad Imaginaria', neighborhood: 'Pinar Altos',
+    });
+    const longer = await executeQuery(db, 'property.search',
+      { locations: ['Zona Pinar, Ciudad Imaginaria'] }, context(accountA)) as SearchOut;
+    expect(longer.locations?.[0]).toMatchObject({ matched: 'none', names: [] });
+    expect(longer.items).toEqual([]);
+  });
+
+  it('zona <A>, cdmx matches every <A> <direction> in a Ciudad de Mexico borough', async () => {
+    await active('lomas-norte', {
+      state: 'Ciudad de México', city: 'Alcaldía Ficticia', neighborhood: 'Lomas Norte',
+    });
+    await active('lomas-sur', {
+      state: 'Ciudad de México', city: 'Alcaldía Ficticia', neighborhood: 'Lomas Sur',
+    });
+    const borough = await executeQuery(db, 'property.search',
+      { locations: ['Zona Lomas, cdmx'] }, context(accountA)) as SearchOut;
+    expect(borough.locations?.[0]).toMatchObject({
+      matched: 'neighborhood',
+      names: ['Lomas Norte, Alcaldía Ficticia', 'Lomas Sur, Alcaldía Ficticia'],
+    });
+    expect(borough.items.map((item) => item.name).sort()).toEqual(['lomas-norte', 'lomas-sur']);
+  });
+
+  it('A/B returns homes of both, A/unknown returns homes of A', async () => {
+    await active('vallecito-home', {
+      state: 'Estado Ficticio', city: 'Ciudad Imaginaria', neighborhood: 'Vallecito',
+    });
+    await active('lomas-home', {
+      state: 'Estado Ficticio', city: 'Ciudad Imaginaria', neighborhood: 'Lomas Azules',
+    });
+
+    const both = await executeQuery(db, 'property.search',
+      { locations: ['Vallecito/Lomas Azules'] }, context(accountA)) as SearchOut;
+    expect(both.locations?.[0]).toEqual({
+      text: 'Vallecito/Lomas Azules', matched: 'neighborhood',
+      names: ['Lomas Azules, Ciudad Imaginaria', 'Vallecito, Ciudad Imaginaria'], suggestions: [],
+    });
+    expect(both.items.map((item) => item.name).sort()).toEqual(['lomas-home', 'vallecito-home']);
+
+    const withUnknown = await executeQuery(db, 'property.search',
+      { locations: ['Vallecito/Zzzzz'] }, context(accountA)) as SearchOut;
+    expect(withUnknown.locations?.[0]).toEqual({
+      text: 'Vallecito/Zzzzz', matched: 'neighborhood',
+      names: ['Vallecito, Ciudad Imaginaria'], suggestions: [],
+    });
+    expect(withUnknown.items.map((item) => item.name)).toEqual(['vallecito-home']);
+  });
+
+  it('a name that contains a slash and matches whole is not split', async () => {
+    await active('km-slash-home', {
+      state: 'Estado Ficticio', city: 'Ciudad Imaginaria', neighborhood: 'Km 5/8',
+    });
+    await active('km-home', {
+      state: 'Estado Ficticio', city: 'Ciudad Imaginaria', neighborhood: 'Km 5',
+    });
+    const result = await executeQuery(db, 'property.search',
+      { locations: ['Km 5/8'] }, context(accountA)) as SearchOut;
+    expect(result.locations?.[0]).toEqual({
+      text: 'Km 5/8', matched: 'neighborhood',
+      names: ['Km 5/8, Ciudad Imaginaria'], suggestions: [],
+    });
+    expect(result.items.map((item) => item.name)).toEqual(['km-slash-home']);
+  });
+
   it('an exact Polanco in one city does not pull Polanco sections of another city', async () => {
     await active('polanco-cdmx-home', {
       state: 'Ciudad de México', city: 'Ciudad de México', neighborhood: 'Polanco',

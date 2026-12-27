@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { nearestHomes, relaxedSearches, type SearchInput } from './closest-homes.ts';
+import { needsMainUse, nearestHomes, openSearch, relaxedSearches, type SearchInput } from './closest-homes.ts';
 
 const FULL: SearchInput = {
   operation: 'rental',
@@ -166,5 +166,81 @@ describe('relaxedSearches', () => {
 
   it('returns nothing for a name search', () => {
     expect(relaxedSearches({ name: 'Casa Lirio', limit: 5 }, {})).toEqual([]);
+  });
+});
+
+describe('needsMainUse', () => {
+  it('needs the main use only for an empty input with no use, kind or subtype saved', () => {
+    expect(needsMainUse({ limit: 5 }, {})).toBe(true);
+    expect(needsMainUse({ limit: 5 }, { budget_max: 1000 })).toBe(true);
+    expect(needsMainUse({ limit: 5 }, { use: 'commercial' })).toBe(false);
+    expect(needsMainUse({ limit: 5 }, { kind: 'unit' })).toBe(false);
+    expect(needsMainUse({ limit: 5 }, { subtype: 'office' })).toBe(false);
+    expect(needsMainUse({ operation: 'sale', limit: 5 }, {})).toBe(false);
+  });
+});
+
+describe('openSearch', () => {
+  it('gives the account currency and the account main use when only limit is sent', () => {
+    expect(openSearch({ limit: 5 }, { currency: 'MXN', mainUse: 'residential' }))
+      .toEqual({ limit: 5, currency: 'MXN', use: 'residential' });
+  });
+
+  it('gives no use when the account has no main use', () => {
+    expect(openSearch({ limit: 5 }, { currency: 'MXN', mainUse: null })).toEqual({ limit: 5, currency: 'MXN' });
+  });
+
+  it('lets the saved qualification win over the defaults', () => {
+    const search = openSearch(
+      { limit: 5 },
+      { qualification: { operation: 'rental', budget_max: 18000, currency: 'MXN', kind: 'unit' }, currency: 'USD' },
+    );
+
+    expect(search).toEqual({ limit: 5, operation: 'rental', price_max: 18000, currency: 'MXN', kind: 'unit' });
+  });
+
+  it('gives the saved use over residential when the qualification has only a use', () => {
+    expect(openSearch({ limit: 5 }, { qualification: { use: 'commercial' }, mainUse: 'residential' }))
+      .toEqual({ limit: 5, use: 'commercial' });
+  });
+
+  it('gives no main use when the lead names a kind or subtype', () => {
+    expect(openSearch({ limit: 5 }, { qualification: { kind: 'unit' }, mainUse: 'residential' }))
+      .toEqual({ limit: 5, kind: 'unit' });
+  });
+
+  it('gives null for any filter', () => {
+    expect(openSearch({ locations: ['Roma Norte'], limit: 5 }, { currency: 'MXN' })).toBeNull();
+  });
+
+  it('gives null for a name', () => {
+    expect(openSearch({ name: 'Casa Lirio', limit: 5 }, { currency: 'MXN' })).toBeNull();
+  });
+
+  it('adds only the account currency to an operation filter', () => {
+    expect(openSearch({ operation: 'sale', limit: 5 }, { currency: 'MXN' })).toEqual({
+      operation: 'sale', limit: 5, currency: 'MXN',
+    });
+  });
+
+  it('gives the saved currency over the account currency for an operation filter', () => {
+    expect(openSearch({ operation: 'sale', limit: 5 }, { qualification: { currency: 'EUR' }, currency: 'MXN' }))
+      .toEqual({ operation: 'sale', limit: 5, currency: 'EUR' });
+  });
+
+  it('gives null for an operation filter when neither currency is known', () => {
+    expect(openSearch({ operation: 'sale', limit: 5 }, {})).toBeNull();
+  });
+
+  it('gives null for a project, a place or a currency in the input', () => {
+    const currency = { currency: 'MXN' };
+    const inputs: SearchInput[] = [
+      { operation: 'sale', project_id: '018f0000-0000-7000-8000-000000000001', limit: 5 },
+      { operation: 'sale', locations: ['Roma Norte'], limit: 5 },
+      { operation: 'sale', currency: 'EUR', limit: 5 },
+    ];
+    for (const input of inputs) {
+      expect(openSearch(input, currency)).toBeNull();
+    }
   });
 });

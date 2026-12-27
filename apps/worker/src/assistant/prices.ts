@@ -2,7 +2,7 @@
  * Price guard: money amounts written in assistant text and the amounts no source in
  * the run backs (docs/domains/assistant.md).
  *
- * shortcut: amounts written in words are not detected (voice), add word-number parsing when voice replies quote prices.
+ * shortcut: amounts the assistant writes in words are not detected (voice), add word-number parsing to reply reads when voice replies quote prices.
  */
 
 export type MoneyAmount = {
@@ -84,6 +84,129 @@ function parseToken(raw: string): ParsedNumber | null {
   const value = grouping ? Number(`${integer}${fraction}`) : Number(`${integer}.${fraction}`);
   if (!Number.isFinite(value)) return null;
   return { value, decimals: grouping ? 0 : fraction.length };
+}
+
+// Number words (Spanish and English, accents optional) that can form one cardinal phrase.
+const SMALL_WORDS: Record<string, number> = {
+  cero: 0, zero: 0, un: 1, uno: 1, una: 1, one: 1,
+  dos: 2, two: 2, tres: 3, three: 3, cuatro: 4, four: 4, cinco: 5, five: 5,
+  seis: 6, six: 6, siete: 7, seven: 7, ocho: 8, eight: 8, nueve: 9, nine: 9,
+  diez: 10, ten: 10, once: 11, eleven: 11, doce: 12, twelve: 12, trece: 13, thirteen: 13,
+  catorce: 14, fourteen: 14, quince: 15, fifteen: 15, dieciseis: 16, sixteen: 16,
+  diecisiete: 17, seventeen: 17, dieciocho: 18, eighteen: 18, diecinueve: 19, nineteen: 19,
+  veinte: 20, twenty: 20, veintiun: 21, veintiuno: 21, veintiuna: 21, veintidos: 22,
+  veintitres: 23, veinticuatro: 24, veinticinco: 25, veintiseis: 26, veintisiete: 27,
+  veintiocho: 28, veintinueve: 29, treinta: 30, thirty: 30, cuarenta: 40, forty: 40,
+  cincuenta: 50, fifty: 50, sesenta: 60, sixty: 60, setenta: 70, seventy: 70,
+  ochenta: 80, eighty: 80, noventa: 90, ninety: 90,
+  cien: 100, ciento: 100, doscientos: 200, doscientas: 200, trescientos: 300, trescientas: 300,
+  cuatrocientos: 400, cuatrocientas: 400, quinientos: 500, quinientas: 500,
+  seiscientos: 600, seiscientas: 600, setecientos: 700, setecientas: 700,
+  ochocientos: 800, ochocientas: 800, novecientos: 900, novecientas: 900,
+};
+const SCALE_WORDS: Record<string, number> = {
+  mil: 1_000, thousand: 1_000, millon: 1_000_000, millones: 1_000_000,
+  million: 1_000_000, millions: 1_000_000,
+};
+const HALF_WORDS = ['medio', 'media', 'half'];
+const ACCENT_CLASS: Record<string, string> = { a: '[aá]', e: '[eé]', i: '[ií]', o: '[oó]', u: '[uúü]' };
+const NUMBER_WORD_ALTERNATIVES = [...Object.keys(SMALL_WORDS), ...Object.keys(SCALE_WORDS), 'hundred', ...HALF_WORDS]
+  .sort((a, b) => b.length - a.length)
+  .map((word) => word.replace(/[aeiou]/g, (vowel) => ACCENT_CLASS[vowel]!));
+const NUMBER_WORD = String.raw`(?:${NUMBER_WORD_ALTERNATIVES.join('|')}|a(?=[ \t]+(?:thousand|hundred|million|millions|half)(?![\p{L}])))`;
+// A run of number words (or leading digits) that is not part of a longer word, a decimal or the scale of a number.
+const NUMBER_WORD_RUN = new RegExp(
+  String.raw`(?<![\p{L}\p{N}.,])(?<!\d[ \t]*)(?:\d+(?![.,]\d)|${NUMBER_WORD})(?:(?:[ \t]+|[ \t]*-[ \t]*)(?:(?:y|and)[ \t]+)?${NUMBER_WORD})*(?![\p{L}\p{N}])`,
+  'giu',
+);
+
+type WordPiece = { kind: 'small' | 'hundred' | 'scale' | 'half'; value: number };
+
+function wordPiece(word: string): WordPiece | null {
+  if (/^\d+$/.test(word)) return { kind: 'small', value: Number(word) };
+  if (Object.hasOwn(SMALL_WORDS, word)) return { kind: 'small', value: SMALL_WORDS[word]! };
+  if (Object.hasOwn(SCALE_WORDS, word)) return { kind: 'scale', value: SCALE_WORDS[word]! };
+  if (word === 'hundred') return { kind: 'hundred', value: 100 };
+  if (HALF_WORDS.includes(word)) return { kind: 'half', value: 0.5 };
+  return null;
+}
+
+/** The cardinal a run of number words writes (0 to 999,999,999, "y medio" halves), or null when it does not parse. */
+function cardinalValue(run: string): number | null {
+  const words = run.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().split(/[ \t-]+/);
+  const pieces: WordPiece[] = [];
+  for (const [index, word] of words.entries()) {
+    if (word === 'y' || word === 'and') continue;
+    // "a" is only an article before "half" or an English scale; "half a million" drops it.
+    if (word === 'a' && (words[index - 1] === 'half' || words[index + 1] === 'half')) continue;
+    const piece = word === 'a' ? { kind: 'small' as const, value: 1 } : wordPiece(word);
+    if (!piece) return null;
+    pieces.push(piece);
+  }
+  let total = 0;
+  let group = 0;
+  let hasGroup = false;
+  let ceiling = Infinity; // the next small piece must stay below this
+  let scale = Infinity; // the next scale word must stay below the last one
+  let sawScale = false;
+  let halfAfterScale = false;
+  for (const [index, piece] of pieces.entries()) {
+    if (halfAfterScale) return null;
+    if (piece.kind === 'small') {
+      if (piece.value <= 0 || piece.value >= ceiling) return null;
+      group += piece.value;
+      hasGroup = true;
+      ceiling = piece.value >= 100 ? 100 : piece.value >= 20 && piece.value % 10 === 0 ? 10 : 1;
+    } else if (piece.kind === 'hundred') {
+      if (hasGroup) {
+        if (group >= 10 || !Number.isInteger(group)) return null;
+        group *= 100;
+      } else {
+        if (total > 0) return null;
+        group = 100;
+        hasGroup = true;
+      }
+      ceiling = 100;
+    } else if (piece.kind === 'scale') {
+      if (piece.value >= scale) return null;
+      if (!hasGroup) {
+        if (total > 0) return null;
+        group = 1;
+        hasGroup = true;
+      }
+      total += group * piece.value;
+      group = 0;
+      hasGroup = false;
+      scale = piece.value;
+      ceiling = 1_000;
+      sawScale = true;
+    } else if (pieces[index + 1]?.kind === 'scale') {
+      // "medio millón", "dos y medio millones"
+      if (hasGroup && !Number.isInteger(group)) return null;
+      group += 0.5;
+      hasGroup = true;
+    } else {
+      // "millón y medio": half of the last scale, nothing after it
+      if (hasGroup || !sawScale) return null;
+      total += scale / 2;
+      halfAfterScale = true;
+    }
+  }
+  if (!sawScale) return null;
+  if (hasGroup) total += group;
+  return Number.isInteger(total) && total > 0 && total <= 999_999_999 ? total : null;
+}
+
+/** Rewrites number words of a source or lead text to digits ("un millón" to 1000000); other text stays as is. */
+const DIGITS_WITH_SCALE = /^\d+[ \t]+(?:mil|thousand|mill[oó]n(?:es)?|millions?)$/iu;
+
+function numberWordsToDigits(text: string): string {
+  return text.replace(NUMBER_WORD_RUN, (run) => {
+    // "3 millones" already reads as money; rewriting it would lose a scale shared with "2.5 a 3 millones".
+    if (DIGITS_WITH_SCALE.test(run)) return run;
+    const value = cardinalValue(run);
+    return value === null ? run : String(value);
+  });
 }
 
 function gapLength(rest: string): number {
@@ -357,14 +480,15 @@ export function moneyAmounts(text: string): MoneyAmount[] {
     .map(({ value, precision, text: written }) => ({ value, precision, text: written }));
 }
 
-function freeTextValues(text: string): number[] {
+function freeTextValues(source: string): number[] {
+  const text = numberWordsToDigits(source);
   return readAmounts(text)
     .filter((amount) => isFreeTextMoney(text, amount))
     .map((amount) => amount.value);
 }
 
-function standaloneValues(text: string): number[] {
-  return readAmounts(text)
+function standaloneValues(lead: string): number[] {
+  return readAmounts(numberWordsToDigits(lead))
     .filter((amount) =>
       !amount.excluded
       && !amount.idLike
