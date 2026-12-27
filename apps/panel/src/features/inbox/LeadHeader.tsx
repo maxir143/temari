@@ -3,9 +3,8 @@ import { CalendarDays, Check, Copy } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { ApiError, command } from '../../lib/api';
 import { formatDateTime } from '../../lib/dates';
-import { Badge } from '../../components/ui/badge';
 import { Button } from '../../components/ui/button';
-import { AssistantBadge, StageBadge } from './badges';
+import { AssistantBadge, StageBadge, TagBadge } from './badges';
 import { AssistantControls } from './AssistantControls';
 import { EditVisitDialog } from './BookVisitDialog';
 import { LeadStageActions } from './LeadStageActions';
@@ -122,7 +121,7 @@ export function LeadHeader({ lead }: { lead: Lead }) {
             <div className="flex flex-wrap items-center gap-2">
               {lead.tags.map((tag) => (
                 <span key={tag} className="inline-flex items-center gap-1">
-                  <Badge variant={tag === 'legal' ? 'secondary' : 'destructive'}>{tagLabels[tag]}</Badge>
+                  <TagBadge tag={tag} />
                   <Button
                     variant="outline"
                     size="sm"

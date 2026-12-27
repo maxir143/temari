@@ -24,6 +24,8 @@ export const takeoverChatCopy = 'Tomaste el control de este lead: el asistente n
 export const tagLabels: Record<Lead['tags'][number], string> = {
   complaint: 'Queja',
   legal: 'Legal',
+  broker: 'Corredor',
+  seller: 'Vendedor',
 };
 
 export const mediaTypeLabels: Record<LeadMessage['attachments'][number]['type'], string> = {

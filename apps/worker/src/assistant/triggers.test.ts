@@ -1679,6 +1679,64 @@ describe('rebook offer', () => {
     });
   });
 
+  it('books nothing on a yes given before the missed visit', async () => {
+    const seeded = await seed(db);
+    await db.insert(schema.messages).values({
+      id: newId(), accountId: ACCOUNT, conversationId: seeded.conversationId, direction: 'inbound',
+      body: 'Sí, el lunes a las 10 me funciona', status: 'received',
+      sentBy: { type: 'system', id: 'lead' }, createdAt: new Date('2026-12-18T12:00:00.000Z'),
+    });
+    await db.insert(schema.agentAvailability).values(Array.from({ length: 7 }, (_, weekday) => ({
+      id: newId(), accountId: ACCOUNT, weekday, startMinute: 0, endMinute: 1440, timezone: 'UTC',
+    })));
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
+    const toolResults: string[] = [];
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doGenerate: async ({ prompt }) => {
+        const results = (prompt as Array<{ content: unknown }>)
+          .flatMap((message) => (Array.isArray(message.content) ? message.content : []) as Array<{ type?: string }>)
+          .filter((part) => part.type === 'tool-result');
+        if (results.length > 0) {
+          toolResults.push(JSON.stringify(results));
+          return {
+            content: [{ type: 'text' as const, text: 'Te propongo otro horario.' }],
+            finishReason: { unified: 'stop' as const, raw: 'stop' },
+            usage: {
+              inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+              outputTokens: { total: 6, text: 6, reasoning: 0 },
+            },
+            warnings: [],
+          };
+        }
+        return {
+          content: [{
+            type: 'tool-call' as const,
+            toolCallId: 'call-book',
+            toolName: 'book_appointment',
+            input: JSON.stringify({ requested_at: '2026-12-21T10:00' }),
+          }],
+          finishReason: { unified: 'tool-calls' as const, raw: 'tool_calls' },
+          usage: {
+            inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+            outputTokens: { total: 6, text: 6, reasoning: 0 },
+          },
+          warnings: [],
+        };
+      },
+    });
+
+    await withFixedTime(at, async () => {
+      const event = await outcomeEvent(activityId, 'no_show');
+      await completedSubscriber(db, () => at, model)?.(event);
+    });
+
+    expect(toolResults.join('')).toContain('needs_confirmation');
+    const booked = (await db.select().from(schema.activities))
+      .filter((row) => row.kind === 'appointment' && row.status === 'scheduled');
+    expect(booked).toEqual([]);
+  });
+
   it('does nothing when the visit was held', async () => {
     const seeded = await seed(db);
     const activityId = await seedAppointment(db, seeded.leadId, { startsAt });

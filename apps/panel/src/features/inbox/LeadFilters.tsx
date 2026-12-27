@@ -8,8 +8,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '../../components/ui/select';
-import { stageLabels } from './labels';
-import type { Attention, ListFilters, Stage } from './types';
+import { stageLabels, tagLabels } from './labels';
+import type { Attention, ListFilters, Stage, Tag } from './types';
 
 const chips: { value: Attention | undefined; label: string }[] = [
   { value: undefined, label: 'Todos' },
@@ -59,6 +59,22 @@ export function LeadFilters({
           value={search}
           onChange={(event) => setSearch(event.target.value)}
         />
+        <Select
+          value={filters.tag ?? 'all'}
+          onValueChange={(value) => onPatch({ tag: value === 'all' ? undefined : value as Tag })}
+        >
+          <SelectTrigger aria-label="Etiqueta" className="w-44">
+            <SelectValue>
+              Etiqueta: {filters.tag ? tagLabels[filters.tag] : 'Todas'}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">Todas</SelectItem>
+            {(Object.keys(tagLabels) as Tag[]).map((tag) => (
+              <SelectItem key={tag} value={tag}>{tagLabels[tag]}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
         <Select
           value={filters.stage ?? 'all'}
           onValueChange={(value) => onPatch({ stage: value === 'all' ? undefined : value as Stage })}

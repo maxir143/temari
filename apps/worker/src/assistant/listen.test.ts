@@ -838,6 +838,22 @@ describe('runListening', () => {
     expect(await events(seeded.db, 'temari.lead.handed_off.v1')).toHaveLength(1);
   });
 
+  it('stores broker and seller tags without alerting the human', async () => {
+    const seeded = await seed();
+    const model = modelWith(
+      toolStep([toolCall('tag_conversation', { tag: 'broker' }, 'call-tag-1')]),
+      toolStep([toolCall('tag_conversation', { tag: 'seller' }, 'call-tag-2')]),
+      textStep('Listo.'),
+    );
+
+    await runListening({ db: seeded.db, model, modelId: MODEL_ID }, jobFor(seeded));
+
+    const [conversation] = await seeded.db.select().from(schema.conversations)
+      .where(eq(schema.conversations.id, seeded.conversationId));
+    expect(conversation?.tags).toEqual(['broker', 'seller']);
+    expect(await events(seeded.db, 'temari.lead.handed_off.v1')).toEqual([]);
+  });
+
   it('stores fields from two qualify calls in one run', async () => {
     const seeded = await seed();
     const model = modelWith(

@@ -1,5 +1,5 @@
 {
-  "id": "f17db11d-9f4b-4f80-bc9d-5e9f32f551da",
+  "id": "c2d47d8c-3e27-4856-9540-721b7d9a003d",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1583,7 +1583,7 @@
         },
         "conversations_tags_check": {
           "name": "conversations_tags_check",
-          "value": "\"conversations\".\"tags\" <@ array['complaint','legal']::text[]"
+          "value": "\"conversations\".\"tags\" <@ array['complaint','legal','broker','seller']::text[]"
         },
         "conversations_handoff_note_check": {
           "name": "conversations_handoff_note_check",

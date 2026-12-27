@@ -12,9 +12,11 @@ export type Conversation = Output<'lead.messages'>['conversations'][number];
 export type Stage = LeadListItem['stage'];
 export type AssistantState = LeadListItem['assistant_state'];
 export type Attention = NonNullable<z.input<(typeof queries)['lead.list']['input']>['attention']>;
+export type Tag = NonNullable<z.input<(typeof queries)['lead.list']['input']>['tag']>;
 
 export type ListFilters = {
   attention?: Attention;
+  tag?: Tag;
   stage?: Stage;
   q?: string;
 };

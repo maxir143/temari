@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { Metadata, RefId, RefSource } from '../common.ts';
 import { Actor } from '../actor.ts';
+import { ConversationTag } from '../commands/conversation.ts';
 
 export const MessageDirection = z.enum(['inbound', 'outbound']);
 export const LeadStage = z.enum(['new', 'contacted', 'appointment', 'trash', 'discarded']);
@@ -22,11 +23,12 @@ export const LeadFields = z.object({
 
 export const leadList = {
   name: 'lead.list',
-  description: 'Call to find leads by stage, assistant state, attention (handoff or opt_out_requested), name or contact. Newest-updated first with the last message; ref_id requires ref_source.',
+  description: 'Call to find leads by stage, assistant state, attention (handoff or opt_out_requested), tag, name or contact. Newest-updated first with the last message; ref_id requires ref_source.',
   input: z.object({
     stage: LeadStage.optional(),
     assistant_state: AssistantState.optional(),
     attention: Attention.optional(),
+    tag: ConversationTag.optional(),
     q: z.string().trim().max(200).optional(),
     ref_source: RefSource.optional(),
     ref_id: RefId.optional(),
@@ -40,6 +42,7 @@ export const leadList = {
   output: z.object({
     items: z.array(LeadFields.extend({
       metadata: Metadata.optional(),
+      tags: z.array(ConversationTag),
       last_message: z.object({
         body: z.string().max(200),
         direction: MessageDirection,

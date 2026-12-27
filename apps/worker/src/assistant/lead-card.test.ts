@@ -1,6 +1,6 @@
 import type { AssistantContext } from '@temari/core';
 import { describe, expect, it } from 'vitest';
-import { leadCard } from './lead-card.ts';
+import { handoffNote, leadCard } from './lead-card.ts';
 import { REPLY_PROMPT } from './prompts.ts';
 
 function context(overrides: Partial<AssistantContext> = {}): AssistantContext {
@@ -592,5 +592,160 @@ describe('leadCard team answers', () => {
     expect(entry?.pregunta.length).toBeGreaterThan(190);
     expect(entry?.pregunta.endsWith('palabra')).toBe(true);
     expect(entry?.respuesta).toBe('Sí, incluido.');
+  });
+});
+
+describe('handoffNote', () => {
+  const options = { locale: 'es-MX' as const, timeZone: 'America/Mexico_City', labels };
+  const message = (body: string, minutes: number) => ({
+    id: `m-${minutes}`,
+    conversationId: 'c-1',
+    direction: 'inbound',
+    channel: 'chat',
+    service: null,
+    body,
+    attachments: [],
+    status: 'received',
+    logged: false,
+    createdAt: new Date(Date.UTC(2030, 0, 1, 12, minutes)),
+    sentBy: { type: 'system' as const, id: 'lead' },
+    meta: {},
+  });
+  const full = () => context({
+    lead: {
+      ...context().lead,
+      qualification: {
+        operation: 'rental',
+        kind: 'unit',
+        subtype: 'apartment',
+        budget_max: 30000,
+        currency: 'MXN',
+        zone: 'Polanco',
+        bedrooms_min: 2,
+        bathrooms_min: 1,
+        timing: 'este mes',
+      },
+    },
+    conversations: [{
+      id: 'c-1', channel: 'chat', leadAddress: null, lastInboundAt: null,
+      optOutRequestedAt: null, listening: false, tags: ['complaint', 'seller'],
+    }],
+    interests: [
+      { property_id: 'home-1', name: 'Casa Lirio', place: null, active: true, interested: true, offered: false },
+      { property_id: 'home-2', name: 'Torre Sol', place: null, active: true, interested: false, offered: true },
+    ],
+    visits: [{
+      activityId: 'visit-1',
+      startsAt: new Date('2030-01-07T16:00:00.000Z'),
+      propertyId: 'home-1',
+      propertyName: 'Casa Lirio',
+    }],
+    messages: [message('Quiero rentar en Polanco, ¿tienen algo con alberca?', 5)],
+  });
+
+  it('builds the note in order, one Spanish line each, from the card and the stored facts', () => {
+    const note = handoffNote(full(), options, {
+      note: 'Quiere financiamiento.',
+      questions: ['¿Tiene alberca?'],
+    })!;
+    const [model, busca, inmuebles, visita, preguntas, etiquetas, extra] = note.split('\n');
+
+    expect(model).toBe('Quiere financiamiento.');
+    expect(busca).toBe('Busca: Renta, Depto, hasta 30,000 MXN, Polanco, 2 recámaras, 1 baños completos, este mes');
+    expect(inmuebles).toBe('Inmuebles: Casa Lirio, Torre Sol');
+    expect(visita).toMatch(/^Visita: .+ en Casa Lirio$/u);
+    expect(preguntas).toBe('Preguntas abiertas: ¿Tiene alberca?');
+    expect(etiquetas).toBe('Etiquetas: queja, vendedor');
+    expect(extra).toBeUndefined();
+  });
+
+  it('adds the lead message as the last line only when the model gave no note', () => {
+    const note = handoffNote(full(), options, { note: null, questions: [] })!;
+
+    expect(note.split('\n').at(-1)).toBe('Último mensaje: «Quiero rentar en Polanco, ¿tienen algo con alberca?»');
+    expect(note).toContain('Etiquetas: queja, vendedor');
+  });
+
+  it('leaves out lines without data, so a lead with only one message gets a one-line note', () => {
+    expect(handoffNote(context({ messages: [message('Hola', 1)] }), options, { note: null, questions: [] }))
+      .toBe('Último mensaje: «Hola»');
+  });
+
+  it('shows the newest past visit with its result when nothing is upcoming', () => {
+    const note = handoffNote(context({
+      pastVisits: [{
+        startsAt: new Date('2029-12-02T16:00:00.000Z'),
+        propertyId: 'home-2',
+        propertyName: 'Casa Roble',
+        result: 'no_show',
+      }],
+    }), options, { note: null, questions: [] });
+
+    expect(note).toMatch(/^Visita: .+ en Casa Roble \(no_asistio\)$/mu);
+  });
+
+  it('lists up to three homes by name and leaves out homes no longer available', () => {
+    const home = (id: string, active: boolean) => ({
+      property_id: id, name: `Casa ${id}`, place: null, active, interested: true, offered: false,
+    });
+    const note = handoffNote(context({
+      interests: [home('a', false), home('b', true), home('c', true), home('d', true), home('e', true)],
+    }), options, { note: null, questions: [] });
+
+    expect(note).toBe('Inmuebles: Casa b, Casa c, Casa d');
+  });
+
+  it('names each home once, so two homes with one name plus a third list two names', () => {
+    const home = (id: string, name: string) => ({
+      property_id: id, name, place: null, active: true, interested: true, offered: false,
+    });
+    const note = handoffNote(context({
+      interests: [home('p1', 'Torre A - 1104'), home('p2', 'Torre A - 1104'), home('p3', 'Casa Norte')],
+    }), options, { note: null, questions: [] });
+
+    expect(note).toBe('Inmuebles: Torre A - 1104, Casa Norte');
+  });
+
+  it('keeps the model note alone when it gave one, and never leaves contact data in the note', () => {
+    const withContacts = context({
+      contacts: [
+        { kind: 'email', value: 'ana@example.com' },
+        { kind: 'phone', value: '+525512345678' },
+      ],
+      messages: [message('Escríbeme a ana@example.com o al 5512345678', 5)],
+    });
+
+    expect(handoffNote(withContacts, options, { note: 'Pide\nque la llamen.', questions: [] }))
+      .toBe('Pide que la llamen.');
+    expect(handoffNote(withContacts, options, { note: null, questions: [] }))
+      .toBe('Último mensaje: «Escríbeme a [contacto] o al [contacto]»');
+  });
+
+  it('cuts the message quote first when the note is over 1,000 characters', () => {
+    const zone = Array.from({ length: 180 }, () => 'Polanco').join(' ');
+    const note = handoffNote(context({
+      lead: { ...context().lead, qualification: { zone: zone.slice(0, 900) } },
+      messages: [message(Array.from({ length: 60 }, () => 'palabra').join(' '), 5)],
+    }), options, { note: null, questions: [] })!;
+
+    const lines = note.split('\n');
+    expect(note.length).toBeLessThanOrEqual(1_000);
+    expect(lines[0]!.startsWith('Busca: ')).toBe(true);
+    expect(lines[0]!.length).toBeGreaterThan(900);
+    expect(lines[1]).toMatch(/^Último mensaje: «palabra( palabra)*»$/u);
+    expect(lines[1]!.length).toBeLessThan(120);
+  });
+
+  it('drops whole lines before it cuts the model note', () => {
+    const note = handoffNote(context({
+      lead: { ...context().lead, qualification: { zone: 'z'.repeat(990) } },
+      messages: [message('Hola', 5)],
+    }), options, { note: 'Nota del modelo.', questions: [] });
+
+    expect(note).toBe('Nota del modelo.');
+  });
+
+  it('returns no note when no line has data', () => {
+    expect(handoffNote(context(), options, { note: null, questions: [] })).toBeNull();
   });
 });

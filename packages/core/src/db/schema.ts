@@ -644,7 +644,7 @@ export const conversations = pgTable(
     ),
     check(
       'conversations_tags_check',
-      sql`${t.tags} <@ array['complaint','legal']::text[]`,
+      sql`${t.tags} <@ array['complaint','legal','broker','seller']::text[]`,
     ),
     check(
       'conversations_handoff_note_check',

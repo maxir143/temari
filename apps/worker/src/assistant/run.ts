@@ -71,7 +71,7 @@ import { missingFact } from './missing-fact.ts';
 import { leadLanguageOf, type LeadLanguage } from './language.ts';
 import { dropRepeatedNotFound, dropRepeatedQuestion, topicsAskedTwice } from './asked-topics.ts';
 import { REPLY_PROMPT, type ReplyMove } from './prompts.ts';
-import { leadCard, type LeadCard } from './lead-card.ts';
+import { handoffNote, leadCard, type LeadCard } from './lead-card.ts';
 import { withoutTwins, type TwinHome } from './twin-homes.ts';
 import {
   LEAD_HISTORY_DESCRIPTION,
@@ -465,6 +465,35 @@ export async function runAssistant(
     }
 
     /**
+     * The note a person reads with the handoff: facts read after this run's writes, so a
+     * visit booked in the run shows. A failed read keeps the model's note only.
+     */
+    async function handoffNoteFor(modelNote: string | null): Promise<string | null> {
+      try {
+        const fresh = await loadAssistantTurn(deps.db, job.accountId, job.leadId, {
+          messageLimit: pace.context_messages,
+        });
+        if (fresh === null) return modelNote;
+        const lead = await executeQuery(deps.db, 'lead.get', { lead_id: job.leadId }, readCtx) as
+          { questions: Array<{ missing: string; answered_at: string | null }> };
+        return handoffNote(fresh.context, {
+          locale: renderLocale,
+          timeZone,
+          labels: vocabulary.entries,
+        }, {
+          note: modelNote,
+          questions: lead.questions.filter((question) => question.answered_at === null).map((question) => question.missing),
+        });
+      } catch (error) {
+        console.log(JSON.stringify({
+          event: 'assistant_handoff_note_failed',
+          reason: error instanceof Error ? error.name : 'UnknownError',
+        }));
+        return modelNote;
+      }
+    }
+
+    /**
      * Every handoff of a run commits in one transaction: the transition and the
      * run's final reply (or the fixed handoff line when there is no reply to send).
      * Lease loss and an inactive lead abort the transaction and end the run skipped,
@@ -490,11 +519,12 @@ export async function runAssistant(
               : { replyToMessageId: input.newestInbound.id }),
           }
         : null;
+      const note = await handoffNoteFor(input.note ?? null);
       try {
         await executeCommand(deps.db, 'lead.handoff', {
           lead_id: job.leadId,
           reason: input.reason,
-          ...(input.note === undefined || input.note === null ? {} : { note: input.note }),
+          ...(note === null ? {} : { note }),
         }, {
           ...assistantCtx,
           anchor: {
@@ -631,6 +661,13 @@ export async function runAssistant(
     /** Generation only as far as a restart needs it: fresh turn, sources, flags and tools. */
     async function generate(nextTurn: AssistantTurn): Promise<Generation> {
       const context = nextTurn.context;
+      // The missed visit a run must not treat as live: the rebook's own, or a follow-up's newest visit when it is a no-show with nothing upcoming.
+      const newestPast = context.pastVisits[0];
+      const missedVisitStartsAt: Date | undefined = job.purpose === 'rebook'
+        ? job.visitStartsAt
+        : job.purpose === 'follow_up' && context.visits.length === 0 && newestPast !== undefined && newestPast.result === 'no_show'
+          ? newestPast.startsAt
+          : undefined;
       // Offered slot and range labels follow the lead's language, so the turn's messages decide.
       const visits = createVisitHelpers({
         db: deps.db,
@@ -835,26 +872,33 @@ export async function runAssistant(
       /**
        * A visit write needs the lead's yes in the newest messages. Returns the refusal
        * the tool gives, or null when the lead agreed. Without a decision model nothing
-       * is checked; an error or a no answer counts as not agreed.
+       * is checked; an error or a no answer counts as not agreed. On a rebook run a yes
+       * older than the missed visit does not count: the lead must have written after it.
        */
       async function visitRefusal(action: VisitConsentAction, slot?: Slot) {
-        if (decisionModel === undefined) return null;
-        const result = await leadAgreedToVisit({
-          model: decisionModel,
-          messages: visibleMessages,
-          action,
-          now: now(),
-          ...(signal === undefined ? {} : { abortSignal: signal }),
-        });
-        if (result !== null) await recordTokens(result.usage);
-        const agreed = result?.agreed === true;
-        console.log(JSON.stringify({
-          event: 'assistant_visit_consent',
-          action: action.kind,
-          agreed,
-        }));
-        if (agreed) return null;
-        const refusal = result?.weekdayClash === true ? NEEDS_CONFIRMATION_DAY : NEEDS_CONFIRMATION;
+        const noReplyToMissedVisit = missedVisitStartsAt !== undefined
+          && !context.messages.some((message) =>
+            message.direction === 'inbound' && message.createdAt > missedVisitStartsAt);
+        let refusal: typeof NEEDS_CONFIRMATION | typeof NEEDS_CONFIRMATION_DAY = NEEDS_CONFIRMATION;
+        if (!noReplyToMissedVisit) {
+          if (decisionModel === undefined) return null;
+          const result = await leadAgreedToVisit({
+            model: decisionModel,
+            messages: visibleMessages,
+            action,
+            now: now(),
+            ...(signal === undefined ? {} : { abortSignal: signal }),
+          });
+          if (result !== null) await recordTokens(result.usage);
+          const agreed = result?.agreed === true;
+          console.log(JSON.stringify({
+            event: 'assistant_visit_consent',
+            action: action.kind,
+            agreed,
+          }));
+          if (agreed) return null;
+          if (result?.weekdayClash === true) refusal = NEEDS_CONFIRMATION_DAY;
+        }
         if (slot === undefined) return refusal;
         // The free slot the write would take, which can differ from the hour the lead asked for.
         const slotLocale = textLocale(leadLanguageOf(visibleMessages), renderLocale);
@@ -1333,7 +1377,7 @@ export async function runAssistant(
         }),
       }),
       tag_conversation: tool({
-        description: 'Marca la conversación del lead como una queja del servicio o un asunto legal para que una persona lo vea.',
+        description: 'Etiqueta la conversación para el equipo. Llámala en cuanto el lead muestre uno de estos casos: complaint = se queja del servicio; legal = asunto legal; broker = es agente o corredor que ofrece sus servicios, busca clientes o quiere colaborar; seller = tiene un inmueble propio que quiere vender o dar en renta. La etiqueta es solo para el equipo: no la menciones y sigue la conversación.',
         inputSchema: conversationTag.input.omit({ lead_id: true }),
         execute: guarded(async ({ tag }) => {
           const result = await runCommand('conversation.tag', { lead_id: job.leadId, tag });
@@ -1356,6 +1400,10 @@ export async function runAssistant(
           if (trigger === 'missing_fact' || notEnabled || (generic && missingFactReason !== null)) {
             missingFactReason ??= reason;
             return { ok: false, error: 'missing_fact', saved: true };
+          }
+          // A visit_booked handoff needs a visit: one booked or moved in this run, or an upcoming one; otherwise the reply goes on.
+          if (trigger === 'visit_booked' && !booked && !rescheduled && context.visits.length === 0) {
+            return { ok: false, error: 'no_visit_booked', hint: 'El lead no tiene ninguna visita próxima agendada.' };
           }
           handoffEnds = true;
           // A discard ends the turn; no later handoff may land on the old stage.
@@ -1816,6 +1864,17 @@ export async function runAssistant(
       ...(agentName === null ? {} : { 'agent.name': agentName }),
       'account.name': me.account.name,
     });
+    // A rebook or a follow-up after a no-show tells the model the missed visit is over and not rebooked, so the chat's "booked" line is not taken as live.
+    const missedVisitNote: ModelMessage | null = missedVisitStartsAt !== undefined
+      ? {
+          role: 'user',
+          content: `[Nota del sistema, no es del lead] La visita del ${new Intl.DateTimeFormat(deps.locale ?? renderLocale, {
+            dateStyle: 'full',
+            timeStyle: 'short',
+            timeZone,
+          }).format(missedVisitStartsAt)} sí estaba agendada, ya pasó y el lead no llegó.${context.visits.length === 0 ? ' Aún no hay una visita nueva.' : ''}`,
+        }
+      : null;
     const messages: ModelMessage[] = [
       {
         role: 'user',
@@ -1847,6 +1906,7 @@ export async function runAssistant(
       },
       ...history,
       ...codeMessages,
+      ...(missedVisitNote === null ? [] : [missedVisitNote]),
     ];
 
     let modelReply = '';
