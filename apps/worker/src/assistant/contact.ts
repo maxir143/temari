@@ -30,6 +30,26 @@ function nameInInbound(name: string, bodies: readonly string[]): boolean {
   return bodies.some((body) => pattern.test(collapse(body)));
 }
 
+/**
+ * Words of a home name or reply, folded: an ordinal mark (º, ª, with an optional dot and spaces)
+ * is one space, other punctuation is one space too, except a dot or comma between two digits (an amount).
+ */
+function homeWords(value: string): string[] {
+  return fold(value)
+    .replace(/\s*\.?\s*[ºª]\s*/g, ' ')
+    .replace(/(?<!\d)[.,]|[.,](?!\d)|[^\p{L}\p{N}.,]/gu, ' ')
+    .split(' ')
+    .filter((word) => word !== '');
+}
+
+/** True when the home name appears in the text as whole words, with the ordinal and punctuation rule on both sides. */
+export function homeNameIn(name: string, text: string): boolean {
+  const needle = homeWords(name);
+  if (needle.length === 0) return false;
+  const words = homeWords(text);
+  return words.some((_, start) => needle.every((word, offset) => words[start + offset] === word));
+}
+
 /** True when every sent contact value appears in one of the lead's own inbound messages. */
 export function contactInInbound(
   input: { name?: string; email?: string },

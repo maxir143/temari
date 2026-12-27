@@ -66,7 +66,7 @@ import {
 } from './visits.ts';
 import { unbackedClaims } from './claims.ts';
 import { createPriceSources, type PriceSources } from './prices.ts';
-import { contactInInbound } from './contact.ts';
+import { contactInInbound, homeNameIn } from './contact.ts';
 import { missingFact } from './missing-fact.ts';
 import { leadLanguageOf, type LeadLanguage } from './language.ts';
 import { dropRepeatedNotFound, dropRepeatedQuestion, topicsAskedTwice } from './asked-topics.ts';
@@ -1897,7 +1897,7 @@ export async function runAssistant(
         const offered: string[] = [];
         for (const home of gen.seenHomes) {
           if (offered.length >= 5) break;
-          if (contactInInbound({ name: home.name }, [replyBody])) offered.push(home.id);
+          if (homeNameIn(home.name, replyBody)) offered.push(home.id);
         }
         for (const propertyId of offered) {
           saves.push({ property_id: propertyId, kind: 'offered' });
@@ -1943,7 +1943,7 @@ export async function runAssistant(
       const missing = missingFact(replyBody, leadText);
       if (missing === null) return;
       const namedIn = (text: string) =>
-        gen.seenHomes.filter((home) => contactInInbound({ name: home.name }, [text]));
+        gen.seenHomes.filter((home) => homeNameIn(home.name, text));
       const named = namedIn(missing);
       // A statement that names no home is judged by the whole reply.
       const namedInReply = named.length === 0 ? namedIn(replyBody) : [];

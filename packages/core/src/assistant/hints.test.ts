@@ -477,3 +477,22 @@ describe('findNamedHomes', () => {
     expect(named.map((home) => home.id)).toEqual([roble]);
   });
 });
+
+describe('findMentionedHomes ordinal marks', () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await freshDb();
+  });
+
+  it.each([
+    ['Sunset Loft 2º B', 'Could we visit sunset loft 2.º B on Friday?'],
+    ['Edificio Sur 3ºB', 'Me interesa Edificio Sur 3.ºB, gracias'],
+    ['Piso 3º 2ª', 'Quiero ver el Piso 3.º 2.ª'],
+  ])('the home "%s" is named by "%s"', async (name, text) => {
+    const home = await addHome(db, accountA, { name, neighborhood: 'Polanco', city: 'Ciudad de México' });
+    const result = await findMentionedHomes(db, accountA, [text]);
+    expect(result.found_by).toBe('name');
+    expect(result.homes.map((item) => item.id)).toEqual([home]);
+  });
+});
