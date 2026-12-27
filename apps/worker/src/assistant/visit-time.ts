@@ -136,7 +136,8 @@ function resolveHour(reading: VisitReading): HourResult {
 function resolveHourSpan(reading: VisitReading): HourSpan | null {
   if (reading.hour === null || reading.hour_to === null) return null;
   const from = applyMeridiem(reading.hour, reading);
-  const until = applyMeridiem(reading.hour_to, reading);
+  // A 12 ending a range that starts in the morning is noon, even with a written am.
+  const until = from < 12 && reading.hour_to === 12 ? 12 : applyMeridiem(reading.hour_to, reading);
   if (from < until) return { from, until };
 
   // The start decides the am/pm context of the end: "3 to 8" is 15:00 to 20:00.
@@ -321,11 +322,16 @@ function resolveThisWeek(today: string): DayResult {
   return { kind: 'range', from_day: today, days };
 }
 
-function resolveNextWeek(today: string): DayResult {
+/** The Monday strictly after today. */
+function nextMonday(today: string): string {
   const weekday = weekdayOf(today);
   let delta = (1 - weekday + 7) % 7;
   if (delta === 0) delta = 7;
-  return { kind: 'range', from_day: addDays(today, delta), days: 7 };
+  return addDays(today, delta);
+}
+
+function resolveNextWeek(today: string): DayResult {
+  return { kind: 'range', from_day: nextMonday(today), days: 7 };
 }
 
 function resolveWeekend(today: string): DayResult {
@@ -333,6 +339,27 @@ function resolveWeekend(today: string): DayResult {
   if (weekday === 0) return { kind: 'range', from_day: today, days: 1 };
   if (weekday === 6) return { kind: 'range', from_day: today, days: 2 };
   return { kind: 'range', from_day: addDays(today, 6 - weekday), days: 2 };
+}
+
+/** "Next week" and "the weekend" said together: the weekend of the week that starts next Monday. */
+function resolveNextWeekWeekend(today: string): DayResult {
+  return { kind: 'range', from_day: addDays(nextMonday(today), 5), days: 2 };
+}
+
+/** Said on a weekend, "next weekend" is the one in next week; said on a weekday, it is the coming one. */
+function resolveNextWeekend(today: string): DayResult {
+  const weekday = weekdayOf(today);
+  if (weekday === 0 || weekday === 6) {
+    return { kind: 'range', from_day: addDays(nextMonday(today), 5), days: 2 };
+  }
+  return resolveWeekend(today);
+}
+
+/** Said Monday to Thursday, "entre semana" is today through Friday; otherwise next Monday through Friday. */
+function resolveWeekdays(today: string): DayResult {
+  const weekday = weekdayOf(today);
+  if (weekday >= 1 && weekday <= 4) return { kind: 'range', from_day: today, days: 6 - weekday };
+  return { kind: 'range', from_day: nextMonday(today), days: 5 };
 }
 
 function resolveStatedDay(
@@ -343,10 +370,12 @@ function resolveStatedDay(
   nowMs: number,
   timeZone: string,
 ): DayResult | null {
-  // A named weekday always names one day, even when the reader called the wish a weekend.
-  const dayKind = reading.day_kind === 'weekend' && reading.weekday !== null
-    ? 'weekday'
-    : reading.day_kind;
+  // A named weekday always names one day, even when the reader called the wish a weekend or weekdays.
+  const groupKind = reading.day_kind === 'weekend'
+    || reading.day_kind === 'next_weekend'
+    || reading.day_kind === 'next_week_weekend'
+    || reading.day_kind === 'weekdays';
+  const dayKind = groupKind && reading.weekday !== null ? 'weekday' : reading.day_kind;
 
   // Weekday + after date names the first such weekday strictly after that date;
   // the date is only the starting point, so the weekday/date mismatch check does not apply.
@@ -404,6 +433,15 @@ function resolveStatedDay(
       break;
     case 'weekend':
       result = resolveWeekend(today);
+      break;
+    case 'next_weekend':
+      result = resolveNextWeekend(today);
+      break;
+    case 'next_week_weekend':
+      result = resolveNextWeekWeekend(today);
+      break;
+    case 'weekdays':
+      result = resolveWeekdays(today);
       break;
   }
   return applyDayLimit(result, reading, today);
@@ -479,6 +517,20 @@ function resolveAccept(
     return exactFromOffer(filtered[0]!, nowMs, timeZone);
   }
   return { kind: 'unclear', ask: 'which_offer' };
+}
+
+/**
+ * Hour bounds of an hour the lead wrote with no day, so an ask offers inside them.
+ * Null when the reading names a day, several times or no hour, or the bounds are empty.
+ */
+export function hourBoundsWithoutDay(reading: VisitReading): HourBounds | null {
+  if (reading.day_kind !== 'none' || reading.several_times) return null;
+  const hour = resolveHour(reading);
+  if (hour.kind !== 'hour') return null;
+  const hasSpan = reading.hour_to !== null;
+  const span = hasSpan ? resolveHourSpan(reading) : null;
+  if (hasSpan && span === null) return null;
+  return windowBounds(dayPartBounds(reading.day_part), reading, hour.hour, span, true);
 }
 
 /**

@@ -134,6 +134,29 @@ describe('readVisitMessage', () => {
     expect(result?.reading).toEqual(value);
   });
 
+  it.each(['next_weekend', 'weekdays'] as const)('copies %s as a day kind', async (dayKind) => {
+    const value = reading({
+      day_kind: dayKind,
+      weekday: null,
+      hour: null,
+      minute: null,
+      meridiem: 'none',
+    });
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => objectStep(value),
+    });
+
+    const result = await readVisitMessage({
+      model,
+      messages: [{
+        direction: 'inbound',
+        body: dayKind === 'weekdays' ? 'entre semana por la tarde' : 'el próximo fin de semana',
+      }],
+    });
+
+    expect(result?.reading).toEqual(value);
+  });
+
   it('sends the last 12 messages plus the last lead message on its own', async () => {
     const messages = Array.from({ length: 14 }, (_, index) => ({
       direction: index % 2 === 0 ? 'outbound' : 'inbound',
@@ -181,6 +204,71 @@ describe('readVisitMessage', () => {
     expect(system).toContain('day_limit is from');
     expect(system).toContain('day_limit after');
     expect(system).toContain('other_timezone');
+    expect(system).toContain('next_weekend');
+    expect(system).toContain('weekdays');
+    expect(system).toContain('next_week');
+  });
+
+  it('copies next_week_weekend and a range of hours as one reading', async () => {
+    const value = reading({
+      day_kind: 'next_week_weekend',
+      weekday: null,
+      hour: 10,
+      hour_to: 12,
+      minute: null,
+      meridiem: 'am',
+    });
+    const model = new MockLanguageModelV4({
+      doGenerate: async () => objectStep(value),
+    });
+
+    const result = await readVisitMessage({
+      model,
+      messages: [{ direction: 'inbound', body: 'la otra semana el fin de semana entre 10 am y 12' }],
+    });
+
+    expect(result?.reading).toEqual(value);
+  });
+
+  it('tells the model the account zone and that a same-clock place is not another timezone', async () => {
+    let captured: unknown;
+    const model = new MockLanguageModelV4({
+      doGenerate: async (options) => {
+        captured = options.prompt;
+        return objectStep(reading());
+      },
+    });
+
+    await readVisitMessage({
+      model,
+      timeZone: 'America/Mexico_City',
+      messages: [{ direction: 'inbound', body: 'mañana a las 11 am horario de Madrid' }],
+    });
+
+    const system = promptText(captured);
+    expect(system).toContain('The account time zone is America/Mexico_City.');
+    expect(system).toContain('other_timezone is true only when the place the lead names keeps another clock than America/Mexico_City');
+  });
+
+  it('leaves the account zone out of the prompt when none is given', async () => {
+    let captured: unknown;
+    const model = new MockLanguageModelV4({
+      doGenerate: async (options) => {
+        captured = options.prompt;
+        return objectStep(reading());
+      },
+    });
+
+    await readVisitMessage({
+      model,
+      messages: [{ direction: 'inbound', body: 'mañana a las 11' }],
+    });
+
+    const system = promptText(captured);
+    expect(system).not.toContain('The account time zone');
+    expect(system).toContain('other_timezone means the lead names another city, country or zone for the hour.');
+    expect(system).toContain('next_week_weekend');
+    expect(system).toContain('24-hour form');
   });
 
   it('returns null and logs only the error name when generation fails', async () => {

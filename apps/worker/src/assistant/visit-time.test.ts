@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { VisitReading } from './visit-reading.ts';
-import { resolveVisitTime, type VisitTimeResult } from './visit-time.ts';
+import { hourBoundsWithoutDay, resolveVisitTime, type VisitTimeResult } from './visit-time.ts';
 
 const ZONES = ['America/Mexico_City', 'Europe/Madrid'] as const;
 type Zone = (typeof ZONES)[number];
@@ -299,6 +299,110 @@ describe('week and weekend ranges', () => {
   });
 });
 
+function tableOn(
+  day: string,
+  cases: Array<[string, Partial<VisitReading>, VisitTimeResult]>,
+) {
+  it.each(ZONES.flatMap((zone) => cases.map(([label, input, expected]) => ({
+    zone, label, input, expected,
+  }))))(`${day} $zone: $label`, ({ zone, input, expected }) => {
+    expect(resolveVisitTime(reading(input), {
+      now: nowAt(zone, day),
+      timeZone: zone,
+      offered: [],
+    })).toEqual(expected);
+  });
+}
+
+describe('next weekend and weekdays wishes', () => {
+  tableOn('2026-12-14', [
+    ['next weekend said on Monday is the coming weekend', { day_kind: 'next_weekend' }, { kind: 'window', from_day: '2026-12-19', days: 2 }],
+    ['weekdays said on Monday run Monday through Friday', { day_kind: 'weekdays' }, { kind: 'window', from_day: '2026-12-14', days: 5 }],
+    ['weekdays with an hour keep the hour bounds', { day_kind: 'weekdays', hour: 17, time_is_limit: 'from' }, { kind: 'window', from_day: '2026-12-14', days: 5, from_hour: 17 }],
+    ['weekdays with an exact hour are a one-hour window per day', { day_kind: 'weekdays', hour: 17 }, { kind: 'window', from_day: '2026-12-14', days: 5, from_hour: 17, until_hour: 18 }],
+    ['weekdays with a named Tuesday is that Tuesday', { day_kind: 'weekdays', weekday: 'tuesday', hour: 10 }, { kind: 'exact', requested_at: '2026-12-15T10:00' }],
+  ]);
+
+  tableOn('2026-12-17', [
+    ['next weekend said on Thursday is the coming weekend', { day_kind: 'next_weekend' }, { kind: 'window', from_day: '2026-12-19', days: 2 }],
+    ['weekdays said on Thursday are today and Friday', { day_kind: 'weekdays' }, { kind: 'window', from_day: '2026-12-17', days: 2 }],
+    ['weekdays with the afternoon keep the day part', { day_kind: 'weekdays', day_part: 'afternoon' }, { kind: 'window', from_day: '2026-12-17', days: 2, from_hour: 12, until_hour: 19 }],
+    ['next weekend with a named Monday is that Monday', { day_kind: 'next_weekend', weekday: 'monday', hour: 10 }, { kind: 'exact', requested_at: '2026-12-21T10:00' }],
+  ]);
+
+  tableOn('2026-12-18', [
+    ['next weekend said on Friday is the coming weekend', { day_kind: 'next_weekend' }, { kind: 'window', from_day: '2026-12-19', days: 2 }],
+    ['weekdays said on Friday are next Monday through Friday', { day_kind: 'weekdays' }, { kind: 'window', from_day: '2026-12-21', days: 5 }],
+    ['weekdays with a from hour on Friday keep it', { day_kind: 'weekdays', hour: 10, time_is_limit: 'from' }, { kind: 'window', from_day: '2026-12-21', days: 5, from_hour: 10 }],
+  ]);
+
+  tableOn('2026-12-19', [
+    ['next weekend said on Saturday is the weekend of next week', { day_kind: 'next_weekend' }, { kind: 'window', from_day: '2026-12-26', days: 2 }],
+    ['next weekend in the morning keeps the day part', { day_kind: 'next_weekend', day_part: 'morning' }, { kind: 'window', from_day: '2026-12-26', days: 2, from_hour: 8, until_hour: 12 }],
+    ['weekdays said on Saturday are next Monday through Friday', { day_kind: 'weekdays' }, { kind: 'window', from_day: '2026-12-21', days: 5 }],
+  ]);
+
+  tableOn('2026-12-13', [
+    ['next weekend said on Sunday is next Saturday, not today', { day_kind: 'next_weekend' }, { kind: 'window', from_day: '2026-12-19', days: 2 }],
+    ['next weekend with an afternoon on Sunday', { day_kind: 'next_weekend', day_part: 'afternoon' }, { kind: 'window', from_day: '2026-12-19', days: 2, from_hour: 12, until_hour: 19 }],
+    ['weekdays said on Sunday are next Monday through Friday', { day_kind: 'weekdays' }, { kind: 'window', from_day: '2026-12-14', days: 5 }],
+    ['next weekend with a named Saturday is that Saturday', { day_kind: 'next_weekend', weekday: 'saturday' }, { kind: 'window', from_day: '2026-12-19', days: 1 }],
+  ]);
+
+  tableOn('2026-11-28', [
+    ['weekdays said on a Saturday cross into the next month', { day_kind: 'weekdays' }, { kind: 'window', from_day: '2026-11-30', days: 5 }],
+    ['next weekend said on a Saturday crosses into December', { day_kind: 'next_weekend' }, { kind: 'window', from_day: '2026-12-05', days: 2 }],
+  ]);
+
+  tableOn('2026-12-31', [
+    ['weekdays said on Thursday cross the year end', { day_kind: 'weekdays' }, { kind: 'window', from_day: '2026-12-31', days: 2 }],
+    ['next weekend said on Thursday lands in January', { day_kind: 'next_weekend' }, { kind: 'window', from_day: '2027-01-02', days: 2 }],
+  ]);
+
+  tableOn('2026-12-27', [
+    ['next weekend said on Sunday lands in January', { day_kind: 'next_weekend' }, { kind: 'window', from_day: '2027-01-02', days: 2 }],
+    ['weekdays said on Sunday cross the year end', { day_kind: 'weekdays' }, { kind: 'window', from_day: '2026-12-28', days: 5 }],
+  ]);
+
+  tableOn('2026-12-14', [
+    ['next week weekend said on Monday is the weekend after next Monday', { day_kind: 'next_week_weekend' }, { kind: 'window', from_day: '2026-12-26', days: 2 }],
+    ['next week weekend with a named Sunday is that Sunday', { day_kind: 'next_week_weekend', weekday: 'sunday', hour: 10 }, { kind: 'exact', requested_at: '2026-12-20T10:00' }],
+  ]);
+
+  tableOn('2026-12-13', [
+    ['next week weekend said on Sunday is the weekend of the week starting tomorrow', { day_kind: 'next_week_weekend' }, { kind: 'window', from_day: '2026-12-19', days: 2 }],
+  ]);
+
+  tableOn('2026-12-18', [
+    ['next week weekend said on Friday is the weekend after next Monday', { day_kind: 'next_week_weekend' }, { kind: 'window', from_day: '2026-12-26', days: 2 }],
+    ['next week weekend in the afternoon keeps the day part', { day_kind: 'next_week_weekend', day_part: 'afternoon' }, { kind: 'window', from_day: '2026-12-26', days: 2, from_hour: 12, until_hour: 19 }],
+  ]);
+
+  tableOn('2026-12-19', [
+    ['next week weekend said on Saturday skips the coming weekend', { day_kind: 'next_week_weekend' }, { kind: 'window', from_day: '2026-12-26', days: 2 }],
+  ]);
+
+  tableOn('2026-12-31', [
+    ['next week weekend said on Thursday lands in January', { day_kind: 'next_week_weekend' }, { kind: 'window', from_day: '2027-01-09', days: 2 }],
+  ]);
+
+  tableOn('2026-12-27', [
+    ['next week weekend said on Sunday crosses the year end', { day_kind: 'next_week_weekend' }, { kind: 'window', from_day: '2027-01-02', days: 2 }],
+  ]);
+});
+
+describe('hour range ends', () => {
+  table([
+    ['10 am to 12 ends at noon', { day_kind: 'tomorrow', hour: 10, hour_to: 12, meridiem: 'am' }, { kind: 'window', from_day: '2026-12-16', days: 1, from_hour: 10, until_hour: 12 }],
+    ['9 to 12 am ends at noon', { day_kind: 'tomorrow', hour: 9, hour_to: 12, meridiem: 'am' }, { kind: 'window', from_day: '2026-12-16', days: 1, from_hour: 9, until_hour: 12 }],
+    ['9 to 12 with no meridiem ends at noon', { day_kind: 'tomorrow', hour: 9, hour_to: 12 }, { kind: 'window', from_day: '2026-12-16', days: 1, from_hour: 9, until_hour: 12 }],
+    ['a pm start to 12 keeps asking which_hour', { day_kind: 'tomorrow', hour: 5, hour_to: 12, meridiem: 'pm' }, { kind: 'unclear', ask: 'which_hour' }],
+    ['an afternoon start to 12 keeps asking which_hour', { day_kind: 'tomorrow', hour: 7, hour_to: 12 }, { kind: 'unclear', ask: 'which_hour' }],
+    ['10 am to 4 pm, both written in 24-hour form, is 10:00 to 16:00', { day_kind: 'tomorrow', hour: 10, hour_to: 16 }, { kind: 'window', from_day: '2026-12-16', days: 1, from_hour: 10, until_hour: 16 }],
+    ['11 am to 2 pm, both written in 24-hour form, is 11:00 to 14:00', { day_kind: 'tomorrow', hour: 11, hour_to: 14 }, { kind: 'window', from_day: '2026-12-16', days: 1, from_hour: 11, until_hour: 14 }],
+  ]);
+});
+
 describe('intent and past exact', () => {
   table([
     ['none intent', { intent: 'none' }, { kind: 'none' }],
@@ -482,5 +586,24 @@ describe('DST day', () => {
       timeZone,
       offered: [{ starts_at: '2026-03-29T02:15:00.000Z' }], // 04:15 CEST
     })).toEqual({ kind: 'exact', requested_at: '2026-03-29T04:15' });
+  });
+});
+
+describe('hourBoundsWithoutDay', () => {
+  it.each<[string, Partial<VisitReading>, unknown]>([
+    ['a range with no day is its hours', { hour: 11, hour_to: 14, meridiem: 'am' }, { from_hour: 11, until_hour: 14 }],
+    ['an exact hour is that hour to the next', { hour: 10, meridiem: 'am' }, { from_hour: 10, until_hour: 11 }],
+    ['from is a lower limit only', { hour: 10, meridiem: 'am', time_is_limit: 'from' }, { from_hour: 10 }],
+    ['until is an upper limit only', { hour: 15, time_is_limit: 'until' }, { until_hour: 15 }],
+    ['the day part intersects an exact hour', { hour: 15, day_part: 'afternoon' }, { from_hour: 15, until_hour: 16 }],
+    ['the day part intersects a range', { hour: 10, hour_to: 14, meridiem: 'am', day_part: 'morning' }, { from_hour: 10, until_hour: 12 }],
+    ['a named day has no hour bounds', { day_kind: 'tomorrow', hour: 10, meridiem: 'am' }, null],
+    ['several times has no hour bounds', { hour: 10, meridiem: 'am', several_times: true }, null],
+    ['no hour has no bounds', { day_part: 'morning' }, null],
+    ['a range that ends before it starts has no bounds', { hour: 14, hour_to: 12, meridiem: 'am', day_part: 'none' }, null],
+    ['a range with contradicting ends has no bounds', { hour: 11, hour_to: 2, meridiem: 'am', day_part: 'none' }, null],
+    ['an hour outside the day part is empty', { hour: 14, meridiem: 'am', day_part: 'morning' }, null],
+  ])('%s', (_name, overrides, expected) => {
+    expect(hourBoundsWithoutDay(reading(overrides))).toEqual(expected);
   });
 });
