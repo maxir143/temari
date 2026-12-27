@@ -48,6 +48,13 @@ const lastMessage = sql<{
     limit 1)
 `.as('last_message');
 
+// One session per lead (unique account + lead), so one row feeds the tags.
+const conversationTags = sql<string[]>`
+  coalesce((select c.tags from "conversations" c
+    where c.account_id = leads.account_id and c.lead_id = leads.id
+    limit 1), '{}')
+`.as('tags');
+
 export const leadListHandler: QueryHandler = async (tx, input, ctx) => {
   const parsed = leadList.input.parse(input);
   const filters: SQL[] = [eq(leads.accountId, ctx.accountId)];
@@ -61,6 +68,13 @@ export const leadListHandler: QueryHandler = async (tx, input, ctx) => {
       select 1 from "conversations" c
       where c.account_id = leads.account_id and c.lead_id = leads.id
         and c.opt_out_requested_at is not null
+    )`);
+  }
+  if (parsed.tag) {
+    filters.push(sql`exists (
+      select 1 from "conversations" c
+      where c.account_id = leads.account_id and c.lead_id = leads.id
+        and ${parsed.tag} = any(c.tags)
     )`);
   }
   if (parsed.ref_source) {
@@ -104,6 +118,7 @@ export const leadListHandler: QueryHandler = async (tx, input, ctx) => {
       refSource: leads.refSource,
       refId: leads.refId,
       metadata: leads.metadata,
+      tags: conversationTags,
       lastMessage,
       updatedAt: leads.updatedAt,
       createdAt: leads.createdAt,
@@ -129,6 +144,7 @@ export const leadListHandler: QueryHandler = async (tx, input, ctx) => {
       ref_source: row.refSource,
       ref_id: row.refId,
       ...(parsed.include_metadata ? { metadata: row.metadata } : {}),
+      tags: row.tags,
       last_message: row.lastMessage,
       updated_at: row.updatedAt.toISOString(),
       created_at: row.createdAt.toISOString(),

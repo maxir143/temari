@@ -104,7 +104,8 @@ const CONDITION = re(String.raw`\b(?:una vez que|cuando|hasta que|en cuanto|si (
 /** A negation governing the assertion kills it ("no tengo ninguna visita agendada", "tu visita no está agendada"); a stray "no" nearby ("no te preocupes, tu visita está agendada") does not. */
 const NO = String.raw`\b(?:no|ni|nunca|jam[aá]s|sin)\b`;
 const STEMS = String.raw`(?:agend|reserv|registr|confirm|apart|program)`;
-const NEGATED = re(String.raw`${NO}\s*(?:(?:tengo|hay|queda|est[aá]|he|hice|ha|fue|pued[oe]|quier[oe]|deb[oe]|podemos|tenemos|se)\s*)?(?:ningun[oaú]?\s*)?(?:${VISIT}\b[^.!?\n]{0,25}\b)?${STEMS}`);
+/** Up to three determiners or new/other words ("una nueva", "otra", "tu") may stand between the negation and the visit; any other word or punctuation ends the gap. "no quedó" governs the booking too. */
+const NEGATED = re(String.raw`${NO}\s*(?:(?:tengo|hay|queda|est[aá]|he|hice|ha|fue|pued[oe]|quier[oe]|deb[oe]|podemos|tenemos|se)\s*)?(?:ningun[oaú]?\s*)?(?:(?:\b(?:una|un|otra|otro|nueva|nuevo|la|el|tu|su)\s+){0,3}?${VISIT}\b[^.!?\n]{0,25}\b)?${STEMS}|${NO}\s+(?:(?:ha|han)\s+)?qued[oó]\b[^,;:.!?\n]{0,25}?\b${STEMS}`);
 const CHANGE_STEMS = String.raw`(?:reagend|reprogram|mov|cambi|cancel|anul)`;
 const CHANGE_NEGATED = re(String.raw`${NO}\s*(?:(?:ha sido|tengo|hay|queda|est[aá]|he|hice|ha|fue|pued[oe]|quier[oe]|deb[oe]|podemos|tenemos|se)\s*)?(?:ningun[oaú]?\s*)?(?:(?:la|lo|las|los|le|les|me|te|nos)\s+)?(?:${VISIT}\b[^.!?\n]{0,25}\b)?${CHANGE_STEMS}`);
 /** English negations: "not booked", "haven't scheduled", "no visit booked", "can't move". */
@@ -116,7 +117,8 @@ const PURPOSE = re(String.raw`\b(?:to (?:get|have|make|keep|leave|put|set) (?:yo
 /** An offer ("if you want, an agent will call you") is not a handoff claim. */
 const OFFER = re(String.raw`\b(?:if you (?:want|like|prefer|wish)|si (?:lo )?(?:quieres|prefieres|deseas|gustas|quiere|prefiere|desea|gusta))\b`);
 const EN_NO = String.raw`(?:\bnot\b|n['’]t\b|\bno\b|\bnever\b|\bnothing\b|\bcannot\b|\bwithout\b)`;
-const EN_NEGATED = re(String.raw`${EN_NO}\s*(?:[\p{L}']+\s+){0,3}?(?:book|schedul|reserv|confirm|arrang|set)`);
+// "Don't forget your visit booked" and "don't worry, it's booked" are reminders, not negations: the gap may not hold forget, worry or miss.
+const EN_NEGATED = re(String.raw`${EN_NO}\s*(?:(?!forget|worry|miss)[\p{L}']+\s+){0,3}?(?:book|schedul|reserv|confirm|arrang|set)`);
 const EN_CHANGE_NEGATED = re(String.raw`${EN_NO}\s*(?:[\p{L}']+\s+){0,3}?(?:mov|reschedul|chang|cancel)`);
 const URL = /https?:\/\/\S+/i;
 

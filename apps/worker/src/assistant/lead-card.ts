@@ -334,3 +334,86 @@ export function leadCard(context: AssistantContext, options: LeadCardOptions): L
     ...(answers.length === 0 ? {} : { respuestas_del_equipo: answers }),
   };
 }
+
+const MAX_NOTE_CHARS = 1_000;
+const MAX_NOTE_HOMES = 3;
+const MAX_NOTE_QUOTE_CHARS = 200;
+const TAG_LABEL: Record<string, string> = {
+  complaint: 'queja',
+  legal: 'legal',
+  broker: 'corredor',
+  seller: 'vendedor',
+};
+/** Emails and 10+ digit phone numbers; prices with commas or dots never match. */
+const CONTACT_DATA = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+|\+?\d(?:[\s-]?\d){9,}/g;
+
+/** One line of free text, without contact data. */
+function noteText(value: string): string {
+  return value
+    .replace(/\s*[\r\n]+\s*/g, ' ')
+    .replace(/\p{C}/gu, '')
+    .replace(CONTACT_DATA, '[contacto]')
+    .trim();
+}
+
+function visitText(visit: { fecha: string; vivienda?: string }, suffix = ''): string {
+  return `${visit.fecha}${visit.vivienda === undefined ? '' : ` en ${visit.vivienda}`}${suffix}`;
+}
+
+/**
+ * The handoff note a person reads first: the model's own note, then facts from the
+ * card, the unanswered questions and the tags, one Spanish line each (empty lines left
+ * out). The lead's newest message is the last line only when the model gave no note.
+ * Over 1,000 characters it cuts the message quote first, then whole lines from the
+ * bottom, and the model's note last. Null when no line has data.
+ */
+export function handoffNote(
+  context: AssistantContext,
+  options: LeadCardOptions,
+  input: { note: string | null; questions: string[] },
+): string | null {
+  const card = leadCard(context, options);
+  const busca = card.busca ?? {};
+  const busqueda = [busca.operacion, busca.tipo, busca.presupuesto, busca.zona, busca.recamaras, busca.banos, busca.momento]
+    .filter((part): part is string => part !== undefined);
+  const inmuebles = [...new Set((card.viviendas ?? [])
+    .filter((home) => home.estado !== 'ya_no_disponible' && home.nombre !== undefined)
+    .map((home) => home.nombre!))]
+    .slice(0, MAX_NOTE_HOMES);
+  const next = card.visitas?.proximas?.[0];
+  const past = card.visitas?.pasadas?.[0];
+  const visita = next !== undefined
+    ? visitText(next)
+    : past !== undefined ? visitText(past, ` (${past.resultado})`) : undefined;
+  const preguntas = input.questions.map(noteText).filter((text) => text !== '');
+  const tags = context.conversations.find((conversation) => conversation.channel === 'chat')?.tags ?? [];
+  const newest = context.messages
+    .filter((message) => message.direction === 'inbound')
+    .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
+  const modelLine = input.note === null ? '' : noteText(input.note);
+  const quoted = modelLine !== '' || newest === undefined ? '' : noteText(newest.body);
+
+  const lines = [
+    modelLine,
+    busqueda.length === 0 ? '' : `Busca: ${busqueda.join(', ')}`,
+    inmuebles.length === 0 ? '' : `Inmuebles: ${inmuebles.join(', ')}`,
+    visita === undefined ? '' : `Visita: ${visita}`,
+    preguntas.length === 0 ? '' : `Preguntas abiertas: ${preguntas.join('; ')}`,
+    tags.length === 0 ? '' : `Etiquetas: ${tags.map((tag) => TAG_LABEL[tag] ?? tag).join(', ')}`,
+  ].filter((line) => line !== '');
+  let quote: string | null = quoted === '' ? null : cutAtWord(quoted, MAX_NOTE_QUOTE_CHARS);
+
+  const text = (): string => [
+    ...lines,
+    ...(quote === null ? [] : [`Último mensaje: «${quote}»`]),
+  ].join('\n');
+  while (text().length > MAX_NOTE_CHARS) {
+    if (quote === null) {
+      lines.pop();
+    } else {
+      const shorter = cutAtWord(quote, Math.max(0, quote.length - (text().length - MAX_NOTE_CHARS)));
+      quote = shorter === '' ? null : shorter;
+    }
+  }
+  return text() === '' ? null : text();
+}

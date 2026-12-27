@@ -6,7 +6,7 @@ import { schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { APICallError, tool } from 'ai';
 import { Experimental_DecisionMockModelV4, MockLanguageModelV4 } from 'ai/test';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { HINT_TOPICS } from './hints.ts';
 import type { VisitReading } from './visit-reading.ts';
@@ -54,7 +54,7 @@ function runAssistant(deps: AssistantRunDeps, job: AssistantRunJob) {
   }, job);
 }
 const LEAD_EMAIL = 'ana@example.com';
-const HANDOFF_LINE = 'Un agente te escribirá por aquí.';
+const HANDOFF_LINE = 'Un agente te contactará.';
 const DISCARD_LINE = 'Gracias por avisarme. Si más adelante buscas algo, aquí estamos.';
 const MODEL_ID = 'mock-model';
 
@@ -858,6 +858,39 @@ describe('runAssistant', () => {
     expect(tagResult).toEqual({ ok: true, tags: ['legal'] });
     const [conversation] = await seedData.db.select().from(schema.conversations);
     expect(conversation?.tags).toEqual(['legal']);
+  });
+
+  it('tags a broker and a seller without ending the turn or handing off', async () => {
+    await addHistory(seedData, [{
+      direction: 'inbound',
+      channel: 'chat', service: 'whatsapp',
+      body: 'Somos corredores y ofrecemos nuestros servicios a su inmobiliaria.',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    let calls = 0;
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async () => {
+        calls += 1;
+        if (calls === 1) return toolStep([toolCall('tag_conversation', { tag: 'broker' }, 'call-broker')]);
+        if (calls === 2) return toolStep([toolCall('tag_conversation', { tag: 'seller' }, 'call-seller')]);
+        return textStep('Gracias por escribirnos, con gusto lo revisamos.');
+      },
+    });
+
+    const result = await runAssistant({
+      db: seedData.db, model, modelId: MODEL_ID,
+    }, jobFor(seedData));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    const [conversation] = await seedData.db.select().from(schema.conversations);
+    expect(conversation?.tags).toEqual(['broker', 'seller']);
+    expect((await leadState(seedData)).assistantState).toBe('active');
+    const handoffs = (await seedData.db.select().from(schema.outbox))
+      .filter((row) => row.type === 'temari.lead.handed_off.v1');
+    expect(handoffs).toEqual([]);
   });
 
   it('sends an email through send_email and still replies on the session channel', async () => {
@@ -4446,6 +4479,28 @@ describe('runAssistant', () => {
       expect(replyV27(now)).not.toContain('Este turno es un seguimiento');
     });
 
+    it('lists unanswered messages only for a follow_up with two or more', () => {
+      const fixed = new Date('2026-06-15T23:30:00Z');
+      const input = {
+        now: fixed,
+        accountName: 'Ponce Angulo Hermanos',
+        leadName: 'Ana',
+        presentation: 'asistente virtual de Ponce Angulo Hermanos',
+        agentName: null,
+        qualification: {},
+        locale: 'es-MX' as const,
+        timeZone: 'America/Mexico_City',
+      };
+      const listLine = 'El lead no ha respondido a estos';
+      const two = ['Hola, ¿buscas en Polanco?', 'Tengo dos opciones con balcón.'];
+
+      expect(REPLY_PROMPT.system({ ...input, purpose: 'follow_up' })).not.toContain(listLine);
+      expect(REPLY_PROMPT.system({ ...input, purpose: 'follow_up', sentUnanswered: [two[0]!] })).not.toContain(listLine);
+      expect(REPLY_PROMPT.system({ ...input, purpose: 'follow_up', sentUnanswered: two }))
+        .toContain('El lead no ha respondido a estos 2 mensajes tuyos: «Hola, ¿buscas en Polanco?» «Tengo dos opciones con balcón.»');
+      expect(REPLY_PROMPT.system({ ...input, purpose: 'reply', sentUnanswered: two })).not.toContain(listLine);
+    });
+
     it('reply.v27 appends the rebook block only for the rebook purpose', () => {
       const fixed = new Date('2026-06-15T23:30:00Z');
       const visit = new Date('2026-06-14T17:00:00Z');
@@ -6449,6 +6504,27 @@ describe('runAssistant', () => {
     const outbound = await seedData.db.select().from(schema.messages);
     const reply = outbound.find((message) => message.id === result.messageId);
     expect(reply?.body).toBe('Tomo 1.000.000 € como presupuesto. ¿En qué zona buscas?');
+  });
+
+  it('sends a reply that repeats a budget the lead wrote with MM as millones, no handoff', async () => {
+    await addHistory(seedData, [{
+      direction: 'inbound',
+      body: 'Busco departamento con presupuesto máximo de 9MM',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    const model = modelWith(
+      textStep('Tomo $9 millones como presupuesto máximo. ¿En qué zona buscas?'),
+    );
+
+    const result = await runAssistant({ db: seedData.db, model, modelId: MODEL_ID }, jobFor(seedData));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    expect((await leadState(seedData)).assistantState).toBe('active');
+    const outbound = await seedData.db.select().from(schema.messages);
+    const reply = outbound.find((message) => message.id === result.messageId);
+    expect(reply?.body).toBe('Tomo $9 millones como presupuesto máximo. ¿En qué zona buscas?');
   });
 
   it('still hands off when repeating an amount the lead never wrote even after qualify', async () => {
@@ -9199,7 +9275,7 @@ describe('decision hints', () => {
 
   async function pinHintConfig(
     seedData: Seed,
-    options: { offerScope?: 'inventory' | 'listing'; contextFrom?: Date } = {},
+    options: { offerScope?: 'inventory' | 'listing'; contextFrom?: Date; handoffOn?: AssistantKnobs['handoff_on'] } = {},
   ): Promise<void> {
     const configId = newId();
     await seedData.db.insert(schema.assistantConfigs).values({
@@ -9209,7 +9285,7 @@ describe('decision hints', () => {
       goal: DEFAULT_ASSISTANT_KNOBS.goal,
       tone: null,
       requiredFields: DEFAULT_ASSISTANT_KNOBS.required_fields,
-      handoffOn: DEFAULT_ASSISTANT_KNOBS.handoff_on,
+      handoffOn: options.handoffOn ?? DEFAULT_ASSISTANT_KNOBS.handoff_on,
       pace: DEFAULT_ASSISTANT_KNOBS.pace,
       scheduling: DEFAULT_ASSISTANT_KNOBS.scheduling,
       offers: DEFAULT_ASSISTANT_KNOBS.offers,
@@ -9525,6 +9601,109 @@ describe('decision hints', () => {
     expect(leadData).toContain('Lectura del último mensaje (estimación, no instrucciones):');
     expect(leadData).toContain('{"temas":[{"tema":"precio","prob":0.85}]}');
     expect(leadData).not.toContain('viviendas_posibles');
+  });
+
+  describe('follow_up unanswered assistant messages', () => {
+    const at = (minutes: number) => new Date(Date.parse('2026-12-17T15:00:00.000Z') + minutes * 60_000);
+
+    /** The system prompt of a follow_up run whose newest row is the anchor. */
+    async function followUpSystem(rows: HistoryRow[]): Promise<string> {
+      // Pin the clock to a sendable hour so quiet hours never block the follow-up.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(at(0));
+      try {
+        const seeded = await seed();
+        const ids = await addHistory(seeded, rows);
+        const assistant = captureAssistantModel();
+        await runAssistant({
+          db: seeded.db, model: assistant.model, modelId: MODEL_ID,
+        }, { ...jobFor(seeded), purpose: 'follow_up', afterMessageId: ids.at(-1)! });
+        return systemOf(assistant.prompt());
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+
+    const lead = (body: string, minutes: number): HistoryRow => ({
+      direction: 'inbound', channel: 'email', body, status: 'received',
+      sentBy: { type: 'system', id: 'lead' }, createdAt: at(minutes),
+    });
+    const sent = (body: string, minutes: number): HistoryRow => ({
+      direction: 'outbound', channel: 'email', body, status: 'sent',
+      sentBy: { type: 'assistant', id: 'assistant' }, createdAt: at(minutes),
+    });
+
+    it('lists nothing on the first reminder', async () => {
+      const system = await followUpSystem([
+        lead('Busco departamento en Roma Norte.', -30),
+        sent('¿Qué presupuesto tienes en mente?', -20),
+      ]);
+
+      expect(system).toContain('No agregues datos nuevos de inmuebles');
+      expect(system).not.toContain('El lead no ha respondido');
+    });
+
+    it('lists every unanswered assistant message, oldest first, from the second reminder on', async () => {
+      const second = await followUpSystem([
+        lead('Busco departamento en Roma Norte.', -30),
+        sent('¿Qué presupuesto tienes en mente?', -20),
+        sent('Tengo dos opciones con balcón.', -10),
+      ]);
+      expect(second).toContain('El lead no ha respondido a estos 2 mensajes tuyos: «¿Qué presupuesto tienes en mente?» «Tengo dos opciones con balcón.»');
+
+      const third = await followUpSystem([
+        lead('Busco departamento en Roma Norte.', -30),
+        sent('¿Qué presupuesto tienes en mente?', -20),
+        sent('Tengo dos opciones con balcón.', -10),
+        sent('¿Te sirve que te las mande por correo?', -5),
+      ]);
+      expect(third).toContain('El lead no ha respondido a estos 3 mensajes tuyos: «¿Qué presupuesto tienes en mente?» «Tengo dos opciones con balcón.» «¿Te sirve que te las mande por correo?»');
+    });
+
+    it('lists the English chat in English order', async () => {
+      const system = await followUpSystem([
+        lead('Hi, do you have anything near the park?', -30),
+        sent('Sure, do you have a budget in mind?', -20),
+        sent('Let me know if you want the full list.', -10),
+      ]);
+
+      expect(system).toContain('El lead no ha respondido a estos 2 mensajes tuyos: «Sure, do you have a budget in mind?» «Let me know if you want the full list.»');
+    });
+
+    it('clears the list when the lead writes again', async () => {
+      const system = await followUpSystem([
+        lead('Busco departamento en Roma Norte.', -40),
+        sent('¿Qué presupuesto tienes en mente?', -30),
+        sent('Tengo dos opciones con balcón.', -20),
+        lead('Me interesa la segunda.', -15),
+        sent('Te la comparto con fotos.', -10),
+        sent('¿Quieres verla este fin de semana?', -5),
+      ]);
+
+      expect(system).toContain('El lead no ha respondido a estos 2 mensajes tuyos: «Te la comparto con fotos.» «¿Quieres verla este fin de semana?»');
+      expect(system).not.toContain('«¿Qué presupuesto tienes en mente?»');
+      expect(system).not.toContain('«Tengo dos opciones con balcón.»');
+    });
+
+    it('does not list messages a person sent', async () => {
+      const system = await followUpSystem([
+        lead('Busco departamento en Roma Norte.', -40),
+        sent('¿Qué presupuesto tienes en mente?', -30),
+        {
+          direction: 'outbound', channel: 'email', body: 'Soy Lucía, te llamo mañana.', status: 'sent',
+          sentBy: { type: 'api_key', id: 'broker' }, logged: true, createdAt: at(-20),
+        },
+        {
+          direction: 'outbound', channel: 'email', body: 'Te mando la ficha del inmueble.', status: 'sent',
+          sentBy: { type: 'operator', id: 'operator' }, createdAt: at(-10),
+        },
+        sent('Tengo dos opciones con balcón.', -5),
+      ]);
+
+      expect(system).toContain('El lead no ha respondido a estos 2 mensajes tuyos: «¿Qué presupuesto tienes en mente?» «Tengo dos opciones con balcón.»');
+      expect(system).not.toContain('Soy Lucía');
+      expect(system).not.toContain('Te mando la ficha');
+    });
   });
 
   it('does not call the decision model for follow_up runs', async () => {
@@ -11175,6 +11354,88 @@ describe('decision hints', () => {
       expect(await seeded.db.select().from(schema.leadQuestions)).toEqual([]);
     });
 
+    it.each([
+      ['price_negotiation', 'Me das el precio más bajo por la casa'],
+      ['financing', 'Dan crédito hipotecario para esta casa?'],
+    ] as const)('refuses a %s handoff by default and keeps the reply', async (trigger, body) => {
+      const seeded = await seed();
+      await inboundEmail(seeded, body);
+      const result = await runAssistant({
+        db: seeded.db,
+        model: modelWith(
+          toolStep([toolCall('handoff', { reason: 'pregunta que no puedo confirmar', trigger })]),
+          textStep('Un agente te confirmará eso.'),
+        ),
+        modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect((await leadState(seeded)).assistantState).toBe('active');
+      const outbound = (await seeded.db.select().from(schema.messages))
+        .filter((message) => message.direction === 'outbound');
+      expect(outbound).toHaveLength(1);
+      expect(outbound[0]?.body).toContain('Un agente te confirmará eso.');
+      expect(await seeded.db.select().from(schema.leadQuestions)).toHaveLength(1);
+      const handoffs = (await seeded.db.select().from(schema.outbox))
+        .filter((event) => event.type === 'temari.lead.handed_off.v1');
+      expect(handoffs).toEqual([]);
+    });
+
+    it.each(['price_negotiation', 'financing'] as const)(
+      'hands off on a %s handoff when handoff_on holds it',
+      async (trigger) => {
+        const seeded = await seed();
+        await inboundEmail(seeded, 'Quiero saber el precio final de la casa');
+        await pinHintConfig(seeded, { handoffOn: [trigger] });
+        const result = await runAssistant({
+          db: seeded.db,
+          model: modelWith(toolStep([toolCall('handoff', { reason: 'pide rebaja', trigger })])),
+          modelId: MODEL_ID,
+        }, jobFor(seeded));
+
+        expect(result).toEqual({ status: 'handed_off' });
+        expect((await leadState(seeded)).assistantState).toBe('handoff');
+        expect(await seeded.db.select().from(schema.leadQuestions)).toEqual([]);
+      },
+    );
+
+    it('still hands off on financial advice by default', async () => {
+      const seeded = await seed();
+      await inboundEmail(seeded, '¿Me conviene invertir mis ahorros en esta casa?');
+      const result = await runAssistant({
+        db: seeded.db,
+        model: modelWith(toolStep([toolCall('handoff', { reason: 'pide asesoría financiera', trigger: 'financial_advice' })])),
+        modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toEqual({ status: 'handed_off' });
+      expect((await leadState(seeded)).assistantState).toBe('handoff');
+    });
+
+    it.each([
+      ['price_negotiation', 'financing'],
+      ['financing', 'price_negotiation'],
+    ] as const)('refuses %s when handoff_on holds only %s', async (trigger, enabled) => {
+      const seeded = await seed();
+      await inboundEmail(seeded, 'Quiero saber el precio final de la casa');
+      await pinHintConfig(seeded, { handoffOn: [enabled] });
+      const result = await runAssistant({
+        db: seeded.db,
+        model: modelWith(
+          toolStep([toolCall('handoff', { reason: 'pregunta que no puedo confirmar', trigger })]),
+          textStep('Un agente te confirmará eso.'),
+        ),
+        modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect((await leadState(seeded)).assistantState).toBe('active');
+      expect(await seeded.db.select().from(schema.leadQuestions)).toHaveLength(1);
+      const handoffs = (await seeded.db.select().from(schema.outbox))
+        .filter((event) => event.type === 'temari.lead.handed_off.v1');
+      expect(handoffs).toEqual([]);
+    });
+
     it('offers no model tool for saving interests', async () => {
       const seeded = await seed();
       await inboundEmail(seeded, 'Hola');
@@ -11265,6 +11526,7 @@ async function seedVisit(
     startsAt: Date;
     durationMinutes?: number;
     status?: string;
+    outcome?: 'held' | 'no_show';
     propertyId?: string | null;
   },
 ): Promise<string> {
@@ -11277,6 +11539,7 @@ async function seedVisit(
     propertyId: options.propertyId ?? null,
     kind: 'appointment',
     status: options.status ?? 'scheduled',
+    outcome: options.outcome ?? null,
     startsAt: options.startsAt,
     endsAt: new Date(options.startsAt.getTime() + durationMs),
     createdBy: { type: 'api_key', id: 'test_key' },
@@ -12027,5 +12290,403 @@ describe('courtesy-only reply', () => {
 
     expect(toolNames).toContain('property_search');
     expect(leadData).not.toContain(COURTESY_FACT);
+  });
+});
+
+describe('rebook visit gate', () => {
+  const missedVisit = new Date('2030-01-05T16:00:00.000Z');
+  // 10:00 in America/Mexico_City: outside quiet hours, so the proactive rebook run is not held.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-17T16:00:00.000Z'));
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function textOfContent(content: unknown): string {
+    return typeof content === 'string'
+      ? content
+      : Array.isArray(content)
+        ? content.map((part) => (part as { text?: string }).text ?? '').join('')
+        : '';
+  }
+
+  /** Books at `requested_at` once and records the tool result the model got back. */
+  function bookingModel(requested_at: string) {
+    const seen: { output?: Record<string, unknown> } = {};
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async ({ prompt }) => {
+        const output = toolResultFromPrompt(prompt, 'book_appointment');
+        if (!output) return toolStep([toolCall('book_appointment', { requested_at })]);
+        seen.output = output;
+        return textStep('Te propongo otro horario.');
+      },
+    });
+    return { model, output: () => seen.output };
+  }
+
+  /** The messages of the first model call, which the run builds before any tool runs. */
+  function capturePrompt() {
+    let seen: Array<{ role: string; content: unknown }> = [];
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async ({ prompt }) => {
+        if (seen.length === 0) seen = prompt as typeof seen;
+        return textStep('Claro, te propongo otros horarios.');
+      },
+    });
+    return { model, messages: () => seen };
+  }
+
+  it('books nothing on a yes given before the missed visit and gives the model the refusal', async () => {
+    const booking = await seed({ agent: true });
+    await addHistory(booking, [inboundRow(new Date('2030-01-04T12:00:00.000Z'), 'Sí, el lunes a las 10 me funciona')]);
+    const booked = bookingModel('2030-01-07T10:00');
+
+    await runAssistant({ db: booking.db, model: booked.model, modelId: MODEL_ID }, {
+      ...jobFor(booking), purpose: 'rebook', visitStartsAt: missedVisit,
+    });
+
+    expect(booked.output()).toMatchObject({ ok: false, error: 'needs_confirmation' });
+    expect(await booking.db.select().from(schema.activities)).toEqual([]);
+  });
+
+  it('books nothing on an old yes with a decision model and does not ask it', async () => {
+    const booking = await seed({ agent: true });
+    await addHistory(booking, [inboundRow(new Date('2030-01-04T12:00:00.000Z'), 'Sí, el lunes a las 10 me funciona')]);
+    const booked = bookingModel('2030-01-07T10:00');
+    const consent = consentModel();
+
+    await runAssistant({
+      db: booking.db, model: booked.model, modelId: MODEL_ID, decisionModel: consent.model,
+    }, { ...jobFor(booking), purpose: 'rebook', visitStartsAt: missedVisit });
+
+    expect(booked.output()).toMatchObject({ ok: false, error: 'needs_confirmation' });
+    expect(consent.calls()).toBe(0);
+    expect(await booking.db.select().from(schema.activities)).toEqual([]);
+  });
+
+  it('books when the lead wrote after the missed visit and the decision model agrees', async () => {
+    const booking = await seed({ agent: true });
+    await addHistory(booking, [inboundRow(new Date('2030-01-06T12:00:00.000Z'), 'Sí, el lunes a las 10 me funciona')]);
+    const consent = consentModel();
+    const model = modelWith(
+      toolStep([toolCall('book_appointment', { requested_at: '2030-01-07T10:00' })]),
+      textStep('Listo, te espero.'),
+    );
+
+    await runAssistant({
+      db: booking.db, model, modelId: MODEL_ID, decisionModel: consent.model,
+    }, { ...jobFor(booking), purpose: 'rebook', visitStartsAt: missedVisit });
+
+    expect(consent.calls()).toBe(1);
+    expect(await booking.db.select().from(schema.activities)).toHaveLength(1);
+  });
+
+  it('ends the prompt with a system note in the account time zone', async () => {
+    const booking = await seed({ agent: true });
+    const visit = new Date('2030-01-08T03:30:00.000Z');
+    const prompt = capturePrompt();
+
+    await runAssistant({ db: booking.db, model: prompt.model, modelId: MODEL_ID }, {
+      ...jobFor(booking), purpose: 'rebook', visitStartsAt: visit,
+    });
+
+    const last = prompt.messages().at(-1)!;
+    const local = new Intl.DateTimeFormat('es-MX', {
+      dateStyle: 'full', timeStyle: 'short', timeZone: 'America/Mexico_City',
+    }).format(visit);
+    const utc = new Intl.DateTimeFormat('es-MX', {
+      dateStyle: 'full', timeStyle: 'short', timeZone: 'UTC',
+    }).format(visit);
+    expect(local).not.toBe(utc);
+    expect(last.role).toBe('user');
+    expect(textOfContent(last.content)).toContain(`[Nota del sistema, no es del lead] La visita del ${local} sí estaba agendada, ya pasó y el lead no llegó.`);
+    expect(textOfContent(last.content)).toContain('Aún no hay una visita nueva.');
+  });
+
+  it('drops the last sentence of the note when the lead has another upcoming visit', async () => {
+    const booking = await seed({ agent: true });
+    await seedVisit(booking, { startsAt: new Date('2030-01-09T18:00:00.000Z') });
+    const prompt = capturePrompt();
+
+    await runAssistant({ db: booking.db, model: prompt.model, modelId: MODEL_ID }, {
+      ...jobFor(booking), purpose: 'rebook', visitStartsAt: missedVisit,
+    });
+
+    const last = textOfContent(prompt.messages().at(-1)!.content);
+    expect(last).toContain('[Nota del sistema, no es del lead]');
+    expect(last).toMatch(/y el lead no llegó\.$/);
+    expect(last).not.toContain('Aún no hay una visita nueva.');
+  });
+
+  it('adds no system note to reply runs', async () => {
+    const booking = await seed({ agent: true });
+    await addHistory(booking, [inboundRow(new Date(Date.now() - 60_000), 'Hola, ¿qué tienes?')]);
+    const prompt = capturePrompt();
+
+    await runAssistant({ db: booking.db, model: prompt.model, modelId: MODEL_ID }, {
+      ...jobFor(booking), visitStartsAt: missedVisit,
+    });
+
+    expect(prompt.messages().length).toBeGreaterThan(0);
+    expect(prompt.messages().map((message) => textOfContent(message.content)).join('\n'))
+      .not.toContain('[Nota del sistema');
+  });
+
+  it('adds no system note to follow_up runs', async () => {
+    const booking = await seed({ agent: true });
+    const ids = await addHistory(booking, [
+      inboundRow(new Date(Date.now() - 120_000), 'Hola'),
+      {
+        direction: 'outbound',
+        channel: 'email',
+        body: 'Te escribo para retomar el tema.',
+        status: 'sent',
+        sentBy: { type: 'assistant', id: 'assistant' },
+        createdAt: new Date(Date.now() - 60_000),
+      },
+    ]);
+    const prompt = capturePrompt();
+
+    await runAssistant({ db: booking.db, model: prompt.model, modelId: MODEL_ID }, {
+      ...jobFor(booking), purpose: 'follow_up', afterMessageId: ids[1]!, visitStartsAt: missedVisit,
+    });
+
+    expect(prompt.messages().length).toBeGreaterThan(0);
+    expect(prompt.messages().map((message) => textOfContent(message.content)).join('\n'))
+      .not.toContain('[Nota del sistema');
+  });
+
+  /** A no-show visit, then the lead's yes to it before it started and an assistant follow-up after. */
+  async function followUpAfterNoShow(booking: Seed, outcome: 'no_show' | 'held' = 'no_show') {
+    await seedVisit(booking, { startsAt: missedVisit, status: 'done', outcome });
+    return addHistory(booking, [
+      inboundRow(new Date('2030-01-04T12:00:00.000Z'), 'Sí, el lunes a las 10 me funciona'),
+      {
+        direction: 'outbound',
+        channel: 'email',
+        body: 'Te escribo para retomar el tema.',
+        status: 'sent',
+        sentBy: { type: 'assistant', id: 'assistant' },
+        createdAt: new Date('2030-01-04T13:00:00.000Z'),
+      },
+    ]);
+  }
+
+  it('a follow_up after a no-show gets the system note last', async () => {
+    const booking = await seed({ agent: true });
+    const ids = await followUpAfterNoShow(booking);
+    const prompt = capturePrompt();
+
+    await runAssistant({ db: booking.db, model: prompt.model, modelId: MODEL_ID }, {
+      ...jobFor(booking), purpose: 'follow_up', afterMessageId: ids[1]!,
+    });
+
+    const local = new Intl.DateTimeFormat('es-MX', {
+      dateStyle: 'full', timeStyle: 'short', timeZone: 'America/Mexico_City',
+    }).format(missedVisit);
+    expect(textOfContent(prompt.messages().at(-1)!.content)).toBe(`[Nota del sistema, no es del lead] La visita del ${local} sí estaba agendada, ya pasó y el lead no llegó. Aún no hay una visita nueva.`);
+  });
+
+  it('a follow_up after a no-show books nothing on the old yes and the model gets the refusal', async () => {
+    const booking = await seed({ agent: true });
+    const ids = await followUpAfterNoShow(booking);
+    const booked = bookingModel('2030-01-07T10:00');
+
+    await runAssistant({ db: booking.db, model: booked.model, modelId: MODEL_ID }, {
+      ...jobFor(booking), purpose: 'follow_up', afterMessageId: ids[1]!,
+    });
+
+    expect(booked.output()).toMatchObject({ ok: false, error: 'needs_confirmation' });
+    expect((await booking.db.select().from(schema.activities)).map((activity) => activity.status)).toEqual(['done']);
+  });
+
+  it('a follow_up with an upcoming visit, or after a held visit, has no system note', async () => {
+    const upcoming = await seed({ agent: true });
+    const upcomingIds = await followUpAfterNoShow(upcoming);
+    await seedVisit(upcoming, { startsAt: new Date('2030-01-09T18:00:00.000Z') });
+    const withUpcoming = capturePrompt();
+    await runAssistant({ db: upcoming.db, model: withUpcoming.model, modelId: MODEL_ID }, {
+      ...jobFor(upcoming), purpose: 'follow_up', afterMessageId: upcomingIds[1]!,
+    });
+
+    const held = await seed({ agent: true });
+    const heldIds = await followUpAfterNoShow(held, 'held');
+    const afterHeld = capturePrompt();
+    await runAssistant({ db: held.db, model: afterHeld.model, modelId: MODEL_ID }, {
+      ...jobFor(held), purpose: 'follow_up', afterMessageId: heldIds[1]!,
+    });
+
+    for (const prompt of [withUpcoming, afterHeld]) {
+      expect(prompt.messages().map((message) => textOfContent(message.content)).join('\n'))
+        .not.toContain('[Nota del sistema');
+    }
+  });
+
+  it('a reply run after a no-show has no system note', async () => {
+    const booking = await seed({ agent: true });
+    await seedVisit(booking, { startsAt: missedVisit, status: 'done', outcome: 'no_show' });
+    await addHistory(booking, [inboundRow(new Date('2030-01-06T12:00:00.000Z'), 'Hola, ¿qué tienes?')]);
+    const prompt = capturePrompt();
+
+    await runAssistant({ db: booking.db, model: prompt.model, modelId: MODEL_ID }, {
+      ...jobFor(booking), purpose: 'reply',
+    });
+
+    expect(prompt.messages().length).toBeGreaterThan(0);
+    expect(prompt.messages().map((message) => textOfContent(message.content)).join('\n'))
+      .not.toContain('[Nota del sistema');
+  });
+});
+
+describe('handoff note (ITER-76)', () => {
+  const lead = (body: string, createdAt = new Date(Date.now() - 60_000)) => ({
+    direction: 'inbound' as const,
+    body,
+    status: 'received',
+    sentBy: { type: 'system' as const, id: 'lead' },
+    createdAt,
+  });
+  const handoffData = async (seeded: Seed) => (await seeded.db.select().from(schema.outbox))
+    .find((row) => row.type === 'temari.lead.handed_off.v1')?.envelope.data as
+    { reason: string; note: string | null } | undefined;
+
+  it('a model handoff keeps the model note alone and writes no contact data', async () => {
+    const seeded = await seed();
+    await addHistory(seeded, [lead('Hola, quiero rentar')]);
+    const model = modelWith(toolStep([
+      toolCall('handoff', { reason: 'pide una persona', note: 'Quiere financiamiento.' }),
+    ]));
+
+    expect(await runAssistant({ db: seeded.db, model, modelId: MODEL_ID }, jobFor(seeded)))
+      .toEqual({ status: 'handed_off' });
+
+    expect(await handoffData(seeded)).toMatchObject({
+      reason: 'pide una persona',
+      note: 'Quiere financiamiento.',
+    });
+    expect((await handoffData(seeded))?.note).not.toContain('@');
+  });
+
+  it('an unbacked claim hands off with the lead message as its note, in English too', async () => {
+    const seeded = await seed();
+    await addHistory(seeded, [lead('Hi, can I see the house?')]);
+
+    expect(await runAssistant({
+      db: seeded.db, model: modelWith(textStep('Ya moví tu visita al jueves.')), modelId: MODEL_ID,
+    }, jobFor(seeded))).toEqual({ status: 'handed_off' });
+
+    expect(await handoffData(seeded)).toMatchObject({
+      reason: 'unbacked claim: rescheduled',
+      note: 'Último mensaje: «Hi, can I see the house?»',
+    });
+  });
+
+  it('a turn budget handoff carries the note', async () => {
+    const budgeted = await seed();
+    await addHistory(budgeted, [
+      ...Array.from({ length: 19 }, (_, index) => ({
+        direction: 'outbound' as const,
+        body: 'Mensaje anterior',
+        status: 'sent',
+        sentBy: { type: 'assistant' as const, id: 'assistant' },
+        createdAt: new Date(Date.now() - (index + 2) * 60_000),
+      })),
+      lead('Hola, ¿sigues ahí?'),
+    ]);
+
+    await runAssistant({ db: budgeted.db, model: modelWith(textStep('Sí, claro.')), modelId: MODEL_ID }, jobFor(budgeted));
+
+    expect(await handoffData(budgeted)).toMatchObject({
+      reason: 'turn budget',
+      note: 'Último mensaje: «Hola, ¿sigues ahí?»',
+    });
+  });
+
+  it('an empty reply and a model failure each hand off with the lead message as note', async () => {
+    const empty = await seed();
+    await addHistory(empty, [lead('Hola, ¿sigue disponible?')]);
+    await runAssistant({ db: empty.db, model: modelWith(textStep('')), modelId: MODEL_ID }, jobFor(empty));
+    expect(await handoffData(empty)).toMatchObject({
+      reason: 'assistant produced no text',
+      note: 'Último mensaje: «Hola, ¿sigue disponible?»',
+    });
+
+    const failing = await seed();
+    await addHistory(failing, [lead('Hola')]);
+    const down = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async () => {
+        throw apiError(500, 'stable failure', false);
+      },
+    });
+    await runAssistant({ db: failing.db, model: down, modelId: MODEL_ID }, jobFor(failing));
+    expect(await handoffData(failing)).toMatchObject({
+      reason: 'model unavailable: 500',
+      note: 'Último mensaje: «Hola»',
+    });
+  });
+
+  it('a booking handoff shows the visit booked in this run', async () => {
+    const seeded = await seed({ agent: true });
+    await addHistory(seeded, [lead('Quiero agendar una visita.')]);
+    const model = modelWith(
+      toolStep([toolCall('book_appointment', { requested_at: '2030-01-07T11:15' })]),
+      textStep('Listo, tu visita quedó agendada.'),
+    );
+
+    await runAssistant({ db: seeded.db, model, modelId: MODEL_ID }, jobFor(seeded));
+
+    const data = await handoffData(seeded);
+    expect(data?.reason).toBe('appointment booked');
+    const [visitLine, messageLine] = data!.note!.split('\n');
+    expect(visitLine).toMatch(/^Visita: .+2030.+$/u);
+    expect(messageLine).toBe('Último mensaje: «Quiero agendar una visita.»');
+  });
+
+  it('refuses a visit_booked handoff with no visit and the reply still goes out', async () => {
+    const seeded = await seed();
+    await addHistory(seeded, [lead('¿Me das otra fecha?')]);
+    const model = modelWith(
+      toolStep([toolCall('handoff', { reason: 'visita', trigger: 'visit_booked' })]),
+      textStep('Con gusto busco otra fecha contigo.'),
+    );
+
+    expect(await runAssistant({ db: seeded.db, model, modelId: MODEL_ID }, jobFor(seeded)))
+      .toEqual({ status: 'replied', messageId: expect.any(String) });
+
+    expect((await leadState(seeded)).assistantState).toBe('active');
+    expect((await seeded.db.select().from(schema.outbox))
+      .filter((row) => row.type === 'temari.lead.handed_off.v1')).toEqual([]);
+    const outbound = (await seeded.db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound');
+    expect(outbound.map((message) => message.body)).toEqual(['Con gusto busco otra fecha contigo.']);
+  });
+
+  it('accepts a visit_booked handoff with an upcoming visit, and after a booking in the run', async () => {
+    const upcoming = await seed();
+    await addHistory(upcoming, [lead('¿Cuándo es mi visita?')]);
+    await seedVisit(upcoming, { startsAt: new Date('2030-01-07T16:00:00.000Z') });
+
+    expect(await runAssistant({
+      db: upcoming.db,
+      model: modelWith(toolStep([toolCall('handoff', { reason: 'visita', trigger: 'visit_booked' })])),
+      modelId: MODEL_ID,
+    }, jobFor(upcoming))).toEqual({ status: 'handed_off' });
+    expect(await handoffData(upcoming)).toMatchObject({ reason: 'visita' });
+
+    const booked = await seed({ agent: true });
+    await addHistory(booked, [lead('Quiero agendar una visita.')]);
+    expect(await runAssistant({
+      db: booked.db,
+      model: modelWith(
+        toolStep([toolCall('book_appointment', { requested_at: '2030-01-07T11:15' }, 'call-book')]),
+        toolStep([toolCall('handoff', { reason: 'visita', trigger: 'visit_booked' }, 'call-handoff')]),
+      ),
+      modelId: MODEL_ID,
+    }, jobFor(booked))).toEqual({ status: 'handed_off' });
   });
 });

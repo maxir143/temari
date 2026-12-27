@@ -67,6 +67,37 @@ describe('unbacked claims (docs/domains/assistant.md)', () => {
     expect(claimedActions('He compartido tus datos con un asesor.')).toEqual(['handed_off']);
   });
 
+  it('a negation with up to three words before the visit, or on quedó, claims no booking', () => {
+    for (const text of [
+      'Aún no hay una nueva visita agendada.',
+      'La visita no quedó agendada.',
+      'No quedó una nueva visita agendada.',
+      "There isn't a new visit booked yet.",
+    ]) {
+      expect(claimedActions(text)).toEqual([]);
+    }
+  });
+
+  it('a negation cut off by a comma does not hide a booking after it', () => {
+    expect(claimedActions('No te preocupes, tu visita está agendada.')).toEqual(['booked']);
+    expect(claimedActions('No hay problema, tu visita quedó agendada.')).toEqual(['booked']);
+    expect(claimedActions("Don't worry, your visit is booked.")).toEqual(['booked']);
+  });
+
+  it('a booking under a "no" that is not a negation of the visit still claims it', () => {
+    for (const text of [
+      'No olvides que tu visita está agendada.',
+      'No olvides tu visita agendada para el lunes.',
+      'No solo tu visita quedó agendada.',
+      'No faltes a tu visita agendada',
+      'Sin problema tu visita quedó agendada para el lunes',
+      'No dudes que tu visita está confirmada',
+      'No te preocupes tu visita está agendada',
+    ]) {
+      expect(claimedActions(text)).toEqual(['booked']);
+    }
+  });
+
   it('a trailing question does not hide the claim before it', () => {
     expect(claimedActions('Listo, agendé tu visita para el jueves, necesitas algo más?')).toEqual(['booked']);
     expect(claimedActions('Te mandé las fotos, las recibiste?')).toEqual(['sent']);
@@ -202,6 +233,14 @@ describe('unbacked claims (docs/domains/assistant.md)', () => {
     ]) {
       expect(claimedActions(text)).toEqual([]);
     }
+  });
+
+  it('an English reminder with forget, worry or miss is a booking claim; a real negation is not', () => {
+    expect(claimedActions("Don't forget your visit booked for Monday.")).toEqual(['booked']);
+    expect(claimedActions("Don't worry, your visit booked for Monday is set.")).toEqual(['booked']);
+    expect(claimedActions("Don't miss your visit booked for Monday.")).toEqual(['booked']);
+    expect(claimedActions("There isn't a new visit booked yet.")).toEqual([]);
+    expect(claimedActions("I haven't booked a visit.")).toEqual([]);
   });
 
   it('English handoff and address promises, and virtual tours, claim nothing', () => {

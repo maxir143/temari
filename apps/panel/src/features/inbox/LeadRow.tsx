@@ -1,5 +1,5 @@
 import { NavLink } from 'react-router';
-import { AssistantBadge, StageBadge } from './badges';
+import { AssistantBadge, StageBadge, TagBadge } from './badges';
 import { relativeTime, whoLabel } from './labels';
 import type { LeadListItem } from './types';
 
@@ -39,6 +39,7 @@ export function LeadRow({
       <div className="mt-2 flex flex-nowrap items-center gap-1">
         <StageBadge stage={lead.stage} />
         <AssistantBadge state={lead.assistant_state} />
+        {lead.tags.map((tag) => <TagBadge key={tag} tag={tag} />)}
       </div>
     </>
   );

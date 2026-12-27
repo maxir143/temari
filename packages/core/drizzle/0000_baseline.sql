@@ -214,7 +214,7 @@ CREATE TABLE "conversations" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "conversations_account_lead_key" UNIQUE("account_id","lead_id"),
 	CONSTRAINT "conversations_channel_check" CHECK ("conversations"."channel" in ('chat', 'email', 'voice')),
-	CONSTRAINT "conversations_tags_check" CHECK ("conversations"."tags" <@ array['complaint','legal']::text[]),
+	CONSTRAINT "conversations_tags_check" CHECK ("conversations"."tags" <@ array['complaint','legal','broker','seller']::text[]),
 	CONSTRAINT "conversations_handoff_note_check" CHECK (("conversations"."handoff_note" is null) = ("conversations"."handoff_note_at" is null)),
 	CONSTRAINT "conversations_handoff_note_length_check" CHECK ("conversations"."handoff_note" is null or char_length("conversations"."handoff_note") between 1 and 1000)
 );

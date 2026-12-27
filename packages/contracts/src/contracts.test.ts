@@ -135,6 +135,17 @@ describe('contracts', () => {
     }).success).toBe(true);
   });
 
+  it('accepts broker and seller tags and a lead.list tag filter', () => {
+    const leadId = '018f0000-0000-7000-8000-00000000000a';
+    for (const tag of ['broker', 'seller']) {
+      expect(commands['conversation.tag'].input.safeParse({ lead_id: leadId, tag }).success).toBe(true);
+      expect(commands['conversation.untag'].input.safeParse({ lead_id: leadId, tag }).success).toBe(true);
+      expect(queries['lead.list'].input.safeParse({ tag }).success).toBe(true);
+    }
+    expect(queries['lead.list'].input.safeParse({ tag: 'other' }).success).toBe(false);
+    expect(queries['lead.list'].input.safeParse({ tag: ['broker'] }).success).toBe(false);
+  });
+
   it('rejects an unsupported country on account.create', () => {
     expect(
       accountCreate.input.safeParse({

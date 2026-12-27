@@ -510,7 +510,7 @@ export async function runListening(
         }, qualifyKey(fields as Record<string, unknown>))),
       }),
       tag_conversation: tool({
-        description: 'Marca la conversación del lead como una queja del servicio o un asunto legal para que una persona lo vea.',
+        description: 'Etiqueta la conversación para el equipo. Llámala en cuanto el lead muestre uno de estos casos: complaint = se queja del servicio; legal = asunto legal; broker = es agente o corredor que ofrece sus servicios, busca clientes o quiere colaborar; seller = tiene un inmueble propio que quiere vender o dar en renta. La etiqueta es solo para el equipo: no la menciones y sigue la conversación.',
         inputSchema: conversationTag.input.omit({ lead_id: true }),
         execute: guarded(async ({ tag }) => {
           const result = await runListeningCommand('conversation.tag', {

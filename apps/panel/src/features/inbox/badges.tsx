@@ -1,7 +1,7 @@
 import { Badge } from '../../components/ui/badge';
 import { AssistantAvatar, type AvatarMood } from './AssistantAvatar';
-import { assistantLabels, stageLabels } from './labels';
-import type { AssistantState, Stage } from './types';
+import { assistantLabels, stageLabels, tagLabels } from './labels';
+import type { AssistantState, Lead, Stage } from './types';
 
 export const assistantMoods: Record<AssistantState, AvatarMood> = {
   active: 'ready',
@@ -13,6 +13,10 @@ export const assistantMoods: Record<AssistantState, AvatarMood> = {
 export function StageBadge({ stage }: { stage: Stage }) {
   const variant = stage === 'appointment' ? 'default' : stage === 'trash' ? 'destructive' : 'secondary';
   return <Badge variant={variant}>{stageLabels[stage]}</Badge>;
+}
+
+export function TagBadge({ tag }: { tag: Lead['tags'][number] }) {
+  return <Badge variant={tag === 'complaint' ? 'destructive' : 'secondary'}>{tagLabels[tag]}</Badge>;
 }
 
 export function AssistantBadge({ state }: { state: AssistantState }) {

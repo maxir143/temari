@@ -969,6 +969,53 @@ describe('query pipeline and lead queries', () => {
     expect(bOwn.items.map((item) => item.id)).toEqual([leadB.lead_id]);
   });
 
+  it('filters lead.list by tag within the account and pages the result', async () => {
+    const broker = await ingestLeadCommand(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 4444 0001' }], source: 'api',
+    });
+    const otherBroker = await ingestLeadCommand(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 4444 0002' }], source: 'api',
+    });
+    const seller = await ingestLeadCommand(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 4444 0003' }], source: 'api',
+    });
+    const complaint = await ingestLeadCommand(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 4444 0004' }], source: 'api',
+    });
+    const otherAccount = await ingestLeadCommand(db, accountB, {
+      contacts: [{ kind: 'phone', value: '55 4444 0005' }], source: 'api',
+    });
+    await executeCommand(db, 'conversation.tag', { lead_id: broker.lead_id, tag: 'broker' }, context(accountA, apiKeyActor));
+    await executeCommand(db, 'conversation.tag', { lead_id: otherBroker.lead_id, tag: 'broker' }, context(accountA, apiKeyActor));
+    await executeCommand(db, 'conversation.tag', { lead_id: seller.lead_id, tag: 'seller' }, context(accountA, apiKeyActor));
+    await executeCommand(db, 'conversation.tag', { lead_id: complaint.lead_id, tag: 'complaint' }, context(accountA, apiKeyActor));
+    await executeCommand(db, 'conversation.tag', { lead_id: otherAccount.lead_id, tag: 'broker' }, context(accountB, apiKeyActor));
+
+    const list = async (input: Record<string, unknown>, accountId = accountA) =>
+      (await executeQuery(db, 'lead.list', input, queryCtx(accountId))) as {
+        items: Array<{ id: string; tags: string[] }>;
+        next_cursor: string | null;
+      };
+
+    const brokers = await list({ tag: 'broker' });
+    expect(brokers.items.map((item) => item.id).sort())
+      .toEqual([broker.lead_id, otherBroker.lead_id].sort());
+    expect((await list({ tag: 'broker' }, accountB)).items.map((item) => item.id))
+      .toEqual([otherAccount.lead_id]);
+    expect((await list({ tag: 'seller' })).items).toMatchObject([{ id: seller.lead_id, tags: ['seller'] }]);
+    const all = await list({});
+    expect(all.items.find((item) => item.id === complaint.lead_id)?.tags).toEqual(['complaint']);
+    expect(all.items.find((item) => item.id === broker.lead_id)?.tags).toEqual(['broker']);
+
+    const firstPage = await list({ tag: 'broker', limit: 1 });
+    expect(firstPage.items).toHaveLength(1);
+    expect(firstPage.next_cursor).not.toBeNull();
+    const secondPage = await list({ tag: 'broker', limit: 1, cursor: firstPage.next_cursor! });
+    expect([...firstPage.items, ...secondPage.items].map((item) => item.id).sort())
+      .toEqual([broker.lead_id, otherBroker.lead_id].sort());
+    expect(secondPage.next_cursor).toBeNull();
+  });
+
   it('does not write through a query', async () => {
     const before = await db.select().from(leads);
     await executeQuery(db, 'lead.list', {}, queryCtx(accountA));

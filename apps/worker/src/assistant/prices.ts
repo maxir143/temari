@@ -38,7 +38,7 @@ type WrittenAmount = MoneyAmount & {
 };
 
 const GAP = String.raw`[ \t]*(?:\r?\n[ \t]*)?`;
-const NUMBER_PATTERN = String.raw`\d{1,3}(?:[.,]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?`;
+const NUMBER_PATTERN = String.raw`\d{1,3}(?:[.,'’´]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?`;
 const NUMBER_AT = new RegExp(`^(?:${NUMBER_PATTERN})(?!\\d|[.,]\\d)`, 'u');
 const CURRENCY_PREFIX = new RegExp(
   `(?:(?:US)?[$€]|(?<![\\p{L}])(?:MXN|USD|EUR)|(?<![\\p{L}])(?:pesos?|d[oó]lar(?:es)?|euros?|dollars?))${GAP}$`,
@@ -50,7 +50,7 @@ const CURRENCY_AFTER = new RegExp(
 );
 const CONNECTOR_GAP = new RegExp(`^${GAP}(?:al|a|y|e|to|and|-|–|—)${GAP}$`, 'iu');
 const UNIT_AFTER = new RegExp(
-  `^${GAP}(?:(?:de|por)${GAP})?(?:m2|m²|metros?(?:${GAP}cuadrados?)?|hect[aá]reas?|km2|km²|km|kms?|kil[oó]metros?|kg|kilos?|gramos?|personas?|habitantes?|a[nñ]os?|meses?|semanas?|d[ií]as?|horas?|hrs?|minutos?|segundos?|rec[aá]maras?|habitaciones?|ba[nñ]os?|piezas?|unidades?|pisos?|niveles?|estacionamientos?|cajones?|bedrooms?|bathrooms?|rooms?|units?|people|years?|days?|hours?|minutes?)(?![\\p{L}])`,
+  `^${GAP}(?:(?:de|por)${GAP})?(?:m2|m²|mm2|mm²|metros?(?:${GAP}cuadrados?)?|hect[aá]reas?|km2|km²|km|kms?|kil[oó]metros?|kg|kilos?|gramos?|personas?|habitantes?|a[nñ]os?|meses?|semanas?|d[ií]as?|horas?|hrs?|minutos?|segundos?|rec[aá]maras?|habitaciones?|ba[nñ]os?|piezas?|unidades?|pisos?|niveles?|estacionamientos?|cajones?|bedrooms?|bathrooms?|rooms?|units?|people|years?|days?|hours?|minutes?)(?![\\p{L}])`,
   'iu',
 );
 const PERCENT_AFTER = new RegExp(`^${GAP}(?:%|por${GAP}ciento|percent)`, 'iu');
@@ -58,6 +58,15 @@ const PRICE_CONTEXT = /(?:precio|price|precios?|prices?|cuesta|cuestan|costo|cos
 const ID_CONTEXT = /(?:\b(?:id|identificador|folio|ref|referencia|c[oó]digo(?:\s+postal)?|c\.?\s?p\.?|code|no\.?|n[uú]mero|#)\s*(?:(?:es|:|#)\s*)*)$/iu;
 
 function parseToken(raw: string): ParsedNumber | null {
+  if (/['’´]/u.test(raw)) {
+    // An apostrophe groups thousands: a last group of three digits is grouping too, any other tail is decimals.
+    const decimalIndex = Math.max(raw.lastIndexOf('.'), raw.lastIndexOf(','));
+    const tail = decimalIndex < 0 ? '' : raw.slice(decimalIndex + 1);
+    const decimal = tail.length > 0 && tail.length !== 3;
+    const integer = (decimal ? raw.slice(0, decimalIndex) : raw).replace(/\D/g, '');
+    const value = Number(decimal ? `${integer}.${tail}` : integer);
+    return Number.isFinite(value) ? { value, decimals: decimal ? tail.length : 0 } : null;
+  }
   const dots = (raw.match(/\./g) ?? []).length;
   const commas = (raw.match(/,/g) ?? []).length;
   if (dots > 0 && commas > 0) {
@@ -216,9 +225,10 @@ function gapLength(rest: string): number {
 function scaleAfter(rest: string): Scale | undefined {
   const lead = gapLength(rest);
   const body = rest.slice(lead);
-  const strong = /^(?:mill[oó]n(?:es)?|millions?|mdp)(?![\p{L}])/iu.exec(body);
+  const strong = /^(?:mill[oó]n(?:es)?|millions?|mill\.?|mdp|mdd)(?![\p{L}])/iu.exec(body);
   if (strong) return { exponent: 6, length: lead + strong[0].length, strength: 'strong' };
-  const million = /^M(?![\p{L}])/u.exec(body);
+  // Capitals only: lowercase "mm" is millimetres, and "MM2" is an area.
+  const million = /^(?:MM(?![\p{L}\p{N}])|M(?![\p{L}]))/u.exec(body);
   if (million) return { exponent: 6, length: lead + million[0].length, strength: 'strong' };
   const thousand = /^(?:mil|k)(?![\p{L}])/iu.exec(body);
   if (thousand) return { exponent: 3, length: lead + thousand[0].length, strength: 'weak' };

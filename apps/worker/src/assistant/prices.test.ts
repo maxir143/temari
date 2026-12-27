@@ -230,3 +230,85 @@ describe('amounts written in words in source and lead texts', () => {
     expect(values('El precio es un millón de pesos.')).toEqual([]);
   });
 });
+
+describe('scale words MM, mill, mdd (ITER-68)', () => {
+  it.each([
+    ['precio 9MM', [9_000_000]],
+    ['tope de 9 MM', [9_000_000]],
+    ['1,25MM', [1_250_000]],
+    ['2,5 mill', [2_500_000]],
+    ['2,5 mill.', [2_500_000]],
+    ['6mdd', [6_000_000]],
+    ['6 MDD', [6_000_000]],
+    ['3,5 mdd de presupuesto', [3_500_000]],
+    ['18 a 22 mill', [18_000_000, 22_000_000]],
+    ['25-30MM', [25_000_000, 30_000_000]],
+    ['6–7mdd', [6_000_000, 7_000_000]],
+  ])('reads the scale word in %s', (text, expected) => {
+    expect(values(text)).toEqual(expected);
+  });
+
+  it('keeps the written precision of MM and mill amounts', () => {
+    expect(moneyAmounts('1,25MM')[0]?.precision).toBe(10_000);
+    expect(moneyAmounts('9 MM')[0]?.precision).toBe(1_000_000);
+    expect(moneyAmounts('2,5 mill')[0]?.precision).toBe(100_000);
+  });
+
+  it.each([
+    'tiene 3000MM2 de terreno',
+    'tiene 3000 mm² de terreno',
+    'tiene 3000 mm2 de terreno',
+    'grosor de 3 mm',
+    'ancho de 14mm',
+  ])('reads no money in %s', (text) => {
+    expect(values(text)).toEqual([]);
+  });
+
+  it('backs a reply amount written with MM in the source', () => {
+    expect(unbackedPrices('Tu presupuesto es $9 millones.', ['Presupuesto 9MM'])).toEqual([]);
+    expect(unbackedPrices('Son $2.5 millones.', ['Presupuesto 2,5 mill.'])).toEqual([]);
+    expect(unbackedPrices('Va de $18 a $22 millones.', ['Presupuesto 18 a 22 mill'])).toEqual([]);
+  });
+
+  it('does not back a reply amount from an MM2 area or a rounder MM amount', () => {
+    expect(unbackedPrices('El precio es $3,000,000 MXN.', ['Depto 3000 MM2'])).toHaveLength(1);
+    expect(unbackedPrices('Son $9.5 millones.', ['9MM'])).toHaveLength(1);
+  });
+
+  it('reads a lead budget written with MM as its amount', () => {
+    expect(leadWroteAmount(['9MM'], 9_000_000)).toBe(true);
+    expect(leadWroteAmount(['2,5 mill'], 2_500_000)).toBe(true);
+    expect(leadWroteAmount(['6mdd'], 6_000_000)).toBe(true);
+    expect(leadWroteAmount(['3000MM2'], 3_000)).toBe(false);
+  });
+});
+
+describe('apostrophe thousands (ITER-68)', () => {
+  it.each([
+    ["$21’750,000", [21_750_000]],
+    ["$4'210,000.00", [4_210_000]],
+    ["$7’300", [7_300]],
+    ['precio 4’210.000 MXN', [4_210_000]],
+    ['precio 12´900 MXN', [12_900]],
+  ])('groups the thousands in %s', (text, expected) => {
+    expect(values(text)).toEqual(expected);
+  });
+
+  it('keeps the written precision of an apostrophe amount', () => {
+    expect(moneyAmounts("$4'210,000.00")[0]?.precision).toBe(0.01);
+    expect(moneyAmounts('$21’750,000')[0]?.precision).toBe(1);
+  });
+
+  it.each([
+    ['mide 6\'2" de alto', []],
+    ['en el \'98 se vendió', []],
+    ['a las 10\'30 del día', []],
+  ])('does not read feet, years or minutes as money in %s', (text, expected) => {
+    expect(values(text)).toEqual(expected);
+  });
+
+  it('backs a reply amount written with an apostrophe from a source number', () => {
+    expect(unbackedPrices('El precio es $21’750,000.', ['21750000 MXN'])).toEqual([]);
+    expect(unbackedPrices('El precio es $21’750,000.', ['21,000,000 MXN'])).toHaveLength(1);
+  });
+});
