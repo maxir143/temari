@@ -6869,6 +6869,32 @@ describe('runAssistant', () => {
     expect(outbound[0]).toMatchObject({ body: HANDOFF_LINE, category: 'handoff' });
   });
 
+  it('hands off an English reply that claims a booking that did not happen', async () => {
+    const seeded = await seed();
+    await addHistory(seeded, [{
+      direction: 'inbound',
+      body: 'Hello, is my visit booked yet?',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+    }]);
+    const model = modelWith(textStep('Your visit is booked for Thursday at 10:00.'));
+
+    const result = await runAssistant({
+      db: seeded.db, model, modelId: MODEL_ID,
+    }, jobFor(seeded));
+
+    expect(result).toEqual({ status: 'handed_off' });
+    const handoffs = (await seeded.db.select().from(schema.outbox))
+      .filter((row) => row.type === 'temari.lead.handed_off.v1');
+    expect(handoffs).toHaveLength(1);
+    expect(handoffs[0]?.envelope.data).toMatchObject({ reason: 'unbacked claim: booked' });
+    const outbound = (await seeded.db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound');
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]).toMatchObject({ body: 'An agent will write to you here.', category: 'handoff' });
+  });
+
   it('still hands off when the fixed line exceeds the channel body cap', async () => {
     const seeded = await seed();
     await addHistory(seeded, [{
