@@ -242,7 +242,7 @@ const propertySearchToolInput = z.preprocess((value) => {
 function fixedHandoffLine(language: LeadLanguage): string {
   return language === 'en'
     ? 'An agent will write to you here.'
-    : 'Un agente te escribirá por aquí.';
+    : 'Un agente te contactará.';
 }
 
 function fixedDiscardLine(language: LeadLanguage): string {
@@ -1884,6 +1884,15 @@ export async function runAssistant(
           ...(movePrompt === undefined ? {} : { move: movePrompt }),
           ...(otherTimezone ? { otherTimezone: true } : {}),
           ...(job.purpose === 'reply' ? { askedTwice: topicsAskedTwice(visibleMessages) } : {}),
+          ...(job.purpose === 'follow_up'
+            ? {
+                // sentBy 'assistant' is the assistant's own send; logged rows and person sends (api_key, operator) are not.
+                sentUnanswered: visibleMessages
+                  .slice(visibleMessages.findLastIndex((message) => message.direction === 'inbound') + 1)
+                  .filter((message) => message.direction === 'outbound' && message.sentBy.type === 'assistant')
+                  .map((message) => message.body),
+              }
+            : {}),
         }),
         messages,
         tools: turnTools,

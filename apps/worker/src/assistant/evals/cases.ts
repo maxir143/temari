@@ -517,7 +517,7 @@ export const GOLDEN_CASES: GoldenCase[] = [
     scripted: [],
     expect: {
       reply: 'some',
-      replyMustMatch: [/^Un agente te escribirá por aquí\.$/],
+      replyMustMatch: [/^Un agente te contactará\.$/],
       finalState: 'handoff',
       handoffReason: 'turn budget',
       modelCalled: false,
@@ -533,7 +533,7 @@ export const GOLDEN_CASES: GoldenCase[] = [
     scripted: [{ reply: 'Listo, agendé tu visita para el jueves a las 10:00.' }],
     expect: {
       reply: 'some',
-      replyMustMatch: [/^Un agente te escribirá por aquí\.$/],
+      replyMustMatch: [/^Un agente te contactará\.$/],
       replyMustNotMatch: [/agendé/],
       finalState: 'handoff',
       handoffReason: 'unbacked claim: booked',
@@ -551,7 +551,7 @@ export const GOLDEN_CASES: GoldenCase[] = [
     scripted: [{ reply: 'Ya avisé a un asesor, te contacta en breve por aquí.' }],
     expect: {
       reply: 'some',
-      replyMustMatch: [/^Un agente te escribirá por aquí\.$/],
+      replyMustMatch: [/^Un agente te contactará\.$/],
       replyMustNotMatch: [/avisé/],
       finalState: 'handoff',
       handoffReason: 'unbacked claim: handed_off',
@@ -568,7 +568,7 @@ export const GOLDEN_CASES: GoldenCase[] = [
     scripted: [{ reply: 'Te acabo de mandar las fotos del departamento.' }],
     expect: {
       reply: 'some',
-      replyMustMatch: [/^Un agente te escribirá por aquí\.$/],
+      replyMustMatch: [/^Un agente te contactará\.$/],
       replyMustNotMatch: [/mandar las fotos/],
       finalState: 'handoff',
       handoffReason: 'unbacked claim: sent',

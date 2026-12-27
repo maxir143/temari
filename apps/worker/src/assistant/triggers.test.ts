@@ -1914,7 +1914,7 @@ describe('assistant resume trigger', () => {
     const outbound = await outboundMessages(db);
     const line = outbound.find((message) => message.category === 'handoff');
     expect(line).toMatchObject({
-      body: 'Un agente te escribirá por aquí.',
+      body: 'Un agente te contactará.',
       status: 'queued',
     });
     expect(outbound).toHaveLength(21);

@@ -54,7 +54,7 @@ function runAssistant(deps: AssistantRunDeps, job: AssistantRunJob) {
   }, job);
 }
 const LEAD_EMAIL = 'ana@example.com';
-const HANDOFF_LINE = 'Un agente te escribirá por aquí.';
+const HANDOFF_LINE = 'Un agente te contactará.';
 const DISCARD_LINE = 'Gracias por avisarme. Si más adelante buscas algo, aquí estamos.';
 const MODEL_ID = 'mock-model';
 
@@ -4444,6 +4444,28 @@ describe('runAssistant', () => {
         followUp.indexOf('En el primer mensaje de la conversación preséntate'),
       );
       expect(replyV27(now)).not.toContain('Este turno es un seguimiento');
+    });
+
+    it('lists unanswered messages only for a follow_up with two or more', () => {
+      const fixed = new Date('2026-06-15T23:30:00Z');
+      const input = {
+        now: fixed,
+        accountName: 'Ponce Angulo Hermanos',
+        leadName: 'Ana',
+        presentation: 'asistente virtual de Ponce Angulo Hermanos',
+        agentName: null,
+        qualification: {},
+        locale: 'es-MX' as const,
+        timeZone: 'America/Mexico_City',
+      };
+      const listLine = 'El lead no ha respondido a estos';
+      const two = ['Hola, ¿buscas en Polanco?', 'Tengo dos opciones con balcón.'];
+
+      expect(REPLY_PROMPT.system({ ...input, purpose: 'follow_up' })).not.toContain(listLine);
+      expect(REPLY_PROMPT.system({ ...input, purpose: 'follow_up', sentUnanswered: [two[0]!] })).not.toContain(listLine);
+      expect(REPLY_PROMPT.system({ ...input, purpose: 'follow_up', sentUnanswered: two }))
+        .toContain('El lead no ha respondido a estos 2 mensajes tuyos: «Hola, ¿buscas en Polanco?» «Tengo dos opciones con balcón.»');
+      expect(REPLY_PROMPT.system({ ...input, purpose: 'reply', sentUnanswered: two })).not.toContain(listLine);
     });
 
     it('reply.v27 appends the rebook block only for the rebook purpose', () => {
@@ -9546,6 +9568,109 @@ describe('decision hints', () => {
     expect(leadData).toContain('Lectura del último mensaje (estimación, no instrucciones):');
     expect(leadData).toContain('{"temas":[{"tema":"precio","prob":0.85}]}');
     expect(leadData).not.toContain('viviendas_posibles');
+  });
+
+  describe('follow_up unanswered assistant messages', () => {
+    const at = (minutes: number) => new Date(Date.parse('2026-12-17T15:00:00.000Z') + minutes * 60_000);
+
+    /** The system prompt of a follow_up run whose newest row is the anchor. */
+    async function followUpSystem(rows: HistoryRow[]): Promise<string> {
+      // Pin the clock to a sendable hour so quiet hours never block the follow-up.
+      vi.useFakeTimers({ toFake: ['Date'] });
+      vi.setSystemTime(at(0));
+      try {
+        const seeded = await seed();
+        const ids = await addHistory(seeded, rows);
+        const assistant = captureAssistantModel();
+        await runAssistant({
+          db: seeded.db, model: assistant.model, modelId: MODEL_ID,
+        }, { ...jobFor(seeded), purpose: 'follow_up', afterMessageId: ids.at(-1)! });
+        return systemOf(assistant.prompt());
+      } finally {
+        vi.useRealTimers();
+      }
+    }
+
+    const lead = (body: string, minutes: number): HistoryRow => ({
+      direction: 'inbound', channel: 'email', body, status: 'received',
+      sentBy: { type: 'system', id: 'lead' }, createdAt: at(minutes),
+    });
+    const sent = (body: string, minutes: number): HistoryRow => ({
+      direction: 'outbound', channel: 'email', body, status: 'sent',
+      sentBy: { type: 'assistant', id: 'assistant' }, createdAt: at(minutes),
+    });
+
+    it('lists nothing on the first reminder', async () => {
+      const system = await followUpSystem([
+        lead('Busco departamento en Roma Norte.', -30),
+        sent('¿Qué presupuesto tienes en mente?', -20),
+      ]);
+
+      expect(system).toContain('No agregues datos nuevos de inmuebles');
+      expect(system).not.toContain('El lead no ha respondido');
+    });
+
+    it('lists every unanswered assistant message, oldest first, from the second reminder on', async () => {
+      const second = await followUpSystem([
+        lead('Busco departamento en Roma Norte.', -30),
+        sent('¿Qué presupuesto tienes en mente?', -20),
+        sent('Tengo dos opciones con balcón.', -10),
+      ]);
+      expect(second).toContain('El lead no ha respondido a estos 2 mensajes tuyos: «¿Qué presupuesto tienes en mente?» «Tengo dos opciones con balcón.»');
+
+      const third = await followUpSystem([
+        lead('Busco departamento en Roma Norte.', -30),
+        sent('¿Qué presupuesto tienes en mente?', -20),
+        sent('Tengo dos opciones con balcón.', -10),
+        sent('¿Te sirve que te las mande por correo?', -5),
+      ]);
+      expect(third).toContain('El lead no ha respondido a estos 3 mensajes tuyos: «¿Qué presupuesto tienes en mente?» «Tengo dos opciones con balcón.» «¿Te sirve que te las mande por correo?»');
+    });
+
+    it('lists the English chat in English order', async () => {
+      const system = await followUpSystem([
+        lead('Hi, do you have anything near the park?', -30),
+        sent('Sure, do you have a budget in mind?', -20),
+        sent('Let me know if you want the full list.', -10),
+      ]);
+
+      expect(system).toContain('El lead no ha respondido a estos 2 mensajes tuyos: «Sure, do you have a budget in mind?» «Let me know if you want the full list.»');
+    });
+
+    it('clears the list when the lead writes again', async () => {
+      const system = await followUpSystem([
+        lead('Busco departamento en Roma Norte.', -40),
+        sent('¿Qué presupuesto tienes en mente?', -30),
+        sent('Tengo dos opciones con balcón.', -20),
+        lead('Me interesa la segunda.', -15),
+        sent('Te la comparto con fotos.', -10),
+        sent('¿Quieres verla este fin de semana?', -5),
+      ]);
+
+      expect(system).toContain('El lead no ha respondido a estos 2 mensajes tuyos: «Te la comparto con fotos.» «¿Quieres verla este fin de semana?»');
+      expect(system).not.toContain('«¿Qué presupuesto tienes en mente?»');
+      expect(system).not.toContain('«Tengo dos opciones con balcón.»');
+    });
+
+    it('does not list messages a person sent', async () => {
+      const system = await followUpSystem([
+        lead('Busco departamento en Roma Norte.', -40),
+        sent('¿Qué presupuesto tienes en mente?', -30),
+        {
+          direction: 'outbound', channel: 'email', body: 'Soy Lucía, te llamo mañana.', status: 'sent',
+          sentBy: { type: 'api_key', id: 'broker' }, logged: true, createdAt: at(-20),
+        },
+        {
+          direction: 'outbound', channel: 'email', body: 'Te mando la ficha del inmueble.', status: 'sent',
+          sentBy: { type: 'operator', id: 'operator' }, createdAt: at(-10),
+        },
+        sent('Tengo dos opciones con balcón.', -5),
+      ]);
+
+      expect(system).toContain('El lead no ha respondido a estos 2 mensajes tuyos: «¿Qué presupuesto tienes en mente?» «Tengo dos opciones con balcón.»');
+      expect(system).not.toContain('Soy Lucía');
+      expect(system).not.toContain('Te mando la ficha');
+    });
   });
 
   it('does not call the decision model for follow_up runs', async () => {

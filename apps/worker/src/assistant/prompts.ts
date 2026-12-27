@@ -79,6 +79,8 @@ export type ReplyPromptInput = {
   otherTimezone?: boolean;
   /** Topics the assistant already asked twice (reply purpose only). */
   askedTwice?: AskedTopic[];
+  /** Assistant messages the lead has not answered, oldest first (follow_up only). */
+  sentUnanswered?: string[];
 };
 
 const ASKED_WORDS: Record<AskedTopic, string> = {
@@ -340,6 +342,12 @@ export const REPLY_PROMPT = {
             'Este turno es un seguimiento: el lead no respondió tu último mensaje.',
             'Escribe un recordatorio breve y amable que retome el tema pendiente, sin repetir la presentación ni presionar.',
             'No agregues datos nuevos de inmuebles salvo que una herramienta los devuelva en este turno.',
+            ...(input.sentUnanswered !== undefined && input.sentUnanswered.length >= 2
+              ? [
+                  `El lead no ha respondido a estos ${input.sentUnanswered.length} mensajes tuyos: ${input.sentUnanswered.map((body) => `«${body}»`).join(' ')}`,
+                  'No repitas una pregunta que ya está en esos mensajes: retoma lo que el lead busca desde otro ángulo útil, o deja la puerta abierta sin preguntar.',
+                ]
+              : []),
           ]
         : []),
       ...(input.purpose === 'rebook'
