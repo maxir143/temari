@@ -1,3 +1,5 @@
+import type { MediaLink } from '@temari/contracts';
+import { leadWords } from './lead-media.ts';
 import { generateText, Output, type LanguageModel } from 'ai';
 import { z } from 'zod';
 
@@ -67,6 +69,7 @@ export type VisitReading = z.infer<typeof VisitReading>;
 export type VisitMessage = {
   direction: string;
   body: string;
+  attachments?: readonly MediaLink[];
 };
 
 export type ReadVisitMessageResult = {
@@ -114,12 +117,12 @@ function systemPrompt(timeZone: string | undefined, online: boolean): string {
 
 function buildPrompt(messages: readonly VisitMessage[], lastLead: VisitMessage): string {
   const lines = messages.slice(-12).map((message) =>
-    `${message.direction === 'inbound' ? 'lead' : 'asistente'}: ${message.body}`);
+    `${message.direction === 'inbound' ? 'lead' : 'asistente'}: ${leadWords(message)}`);
   return [
     ...lines,
     '',
     'last lead message:',
-    lastLead.body,
+    leadWords(lastLead),
   ].join('\n');
 }
 

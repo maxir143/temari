@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MetadataPatch, RefId, RefSource, withRefPair } from '../common.ts';
-import { MediaLink, MediaLinks, MessageChannel, MessageService } from '../message.ts';
+import { LeadMediaLink, LeadMediaLinks, MediaLinks, MessageChannel, MessageService } from '../message.ts';
 
 // A transport may cap the body harder; the session's ConversationMeta owns that cap.
 const body = z.string().trim().min(1).max(4000);
@@ -12,7 +12,7 @@ export const messageReceive = {
   input: withRefPair(z.object({
     lead_id: z.uuid(),
     body: body.optional(),
-    attachments: MediaLinks.optional(),
+    attachments: LeadMediaLinks.optional(),
     channel: MessageChannel.default('chat'),
     /** The host's app that carries the message; absent is Temari's own chat. */
     service: MessageService.optional(),
@@ -48,7 +48,7 @@ export const messageLog = {
     channel: MessageChannel,
     service: MessageService.optional(),
     body: body.optional(),
-    attachments: MediaLinks.optional(),
+    attachments: LeadMediaLinks.optional(),
     occurred_at: z.iso.datetime({ offset: true }),
     subject: z.string().max(300).optional(),
     ref_source: RefSource.optional(),
@@ -113,7 +113,7 @@ export const messageMediaDescribe = {
   description: 'Call to set the text of one media link on a stored message without fetching it. Unknown message or url is not_found; api_key and operator overwrite, while the assistant only fills a link without text.',
   input: z.object({
     message_id: z.uuid(),
-    url: MediaLink.shape.url,
+    url: LeadMediaLink.shape.url,
     text: z.string().trim().min(1).max(4000),
   }),
   output: z.object({ message_id: z.uuid() }),

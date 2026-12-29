@@ -1,3 +1,5 @@
+import type { MediaLink } from '@temari/contracts';
+import { leadWords } from './lead-media.ts';
 import type { Experimental_DecisionModel } from 'ai';
 import { decideTraced } from './trace.ts';
 
@@ -37,6 +39,7 @@ export type HintTopicHit = {
 export type HintMessage = {
   direction: string;
   body: string;
+  attachments?: readonly MediaLink[];
 };
 
 export type TagLastMessageResult = {
@@ -94,12 +97,12 @@ export async function tagLastMessage({
   if (!lastLead) return null;
 
   const lines = messages.slice(-20).map((message) =>
-    `${message.direction === 'inbound' ? 'lead' : 'asistente'}: ${message.body}`);
+    `${message.direction === 'inbound' ? 'lead' : 'asistente'}: ${leadWords(message)}`);
   const state = [
     ...lines,
     '',
     'last lead message:',
-    lastLead.body,
+    leadWords(lastLead),
   ].join('\n');
 
   const timeout = AbortSignal.timeout(2000);

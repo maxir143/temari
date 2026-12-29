@@ -81,6 +81,7 @@ export {
   checkWebhookUrl,
   isBlockedAddress,
   hasActiveWebhookSubscription,
+  loadWebhookSigningSecrets,
   loadWebhookSubscriptionForDelivery,
 } from './webhooks/index.ts';
 export { loadActiveMcpServers, type ActiveMcpServer } from './mcp-servers/index.ts';

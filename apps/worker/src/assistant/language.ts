@@ -1,3 +1,6 @@
+import type { MediaLink } from '@temari/contracts';
+import { leadWords } from './lead-media.ts';
+
 export type LeadLanguage = 'es' | 'en';
 
 const SPANISH = new Set([
@@ -107,13 +110,13 @@ export function leadLanguage(inboundTexts: readonly string[]): LeadLanguage {
  * words, then the lead's stored language, then the agent setting, then Spanish.
  */
 export function leadLanguageOf(
-  messages: readonly { direction: string; body: string; logged?: boolean }[],
+  messages: readonly { direction: string; body: string; logged?: boolean; attachments?: readonly MediaLink[] }[],
   storedLanguage: LeadLanguage | null | undefined,
   agentLanguage: LeadLanguage | null | undefined,
 ): LeadLanguage {
   return languageOfWords(
     messages
       .filter((message) => message.direction === 'inbound' && message.logged !== true)
-      .map((message) => message.body),
+      .map((message) => leadWords(message)),
   ) ?? storedLanguage ?? agentLanguage ?? 'es';
 }

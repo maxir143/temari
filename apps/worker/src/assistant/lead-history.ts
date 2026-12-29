@@ -1,3 +1,5 @@
+import type { MediaLink } from '@temari/contracts';
+import { leadWords } from './lead-media.ts';
 import {
   LeadLogCategory,
   leadLogList,
@@ -175,18 +177,18 @@ export async function refersToHistory({
   abortSignal,
 }: {
   model: Experimental_DecisionModel;
-  messages: readonly { direction: string; body: string }[];
+  messages: readonly { direction: string; body: string; attachments?: readonly MediaLink[] }[];
   abortSignal?: AbortSignal;
 }): Promise<RefersToHistoryResult | null> {
   const lastLead = [...messages].reverse().find((message) => message.direction === 'inbound');
   if (!lastLead) return null;
   const lines = messages.slice(-20).map((message) =>
-    `${message.direction === 'inbound' ? 'lead' : 'asistente'}: ${message.body}`);
+    `${message.direction === 'inbound' ? 'lead' : 'asistente'}: ${leadWords(message)}`);
   const state = [
     ...lines,
     '',
     'last lead message:',
-    lastLead.body,
+    leadWords(lastLead),
   ].join('\n');
 
   const timeout = AbortSignal.timeout(2000);

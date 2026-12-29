@@ -16,6 +16,9 @@ export const modelSlotSetHandler: Handler = async (tx, input, ctx) => {
     ),
   });
   if (!secret) throw new CommandError('not_found', 'secret_not_found');
+  if (parsed.slot === 'transcripts' && secret.provider === 'anthropic') {
+    throw new CommandError('invalid_input', 'provider_has_no_transcription');
+  }
 
   await tx.insert(modelSlots).values({
     accountId: ctx.accountId,

@@ -2,6 +2,7 @@ import { createDb, createDefaultHandlers, decodeSecretsKeys } from '@temari/core
 import { log } from '@temari/core/telemetry';
 import { createAssistantModelResolver } from './assistant/model.ts';
 import { createHostToolsLoader } from './assistant/host-mcp.ts';
+import { mediaPolicyFromEnv } from './assistant/media-fetch.ts';
 import { drainOnce } from './drain.ts';
 import { startHealthServer } from './health.ts';
 import { createSubscribers } from './subscribers.ts';
@@ -48,6 +49,14 @@ async function main(): Promise<void> {
   // Read once: a delivery uses the same decision as webhook.create in the API.
   const webhookAllowPrivate = process.env.WEBHOOK_ALLOW_PRIVATE === '1';
 
+  let mediaPolicy: ReturnType<typeof mediaPolicyFromEnv>;
+  try {
+    mediaPolicy = mediaPolicyFromEnv(process.env);
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : 'invalid MEDIA_ALLOWED_DOMAINS');
+    process.exit(1);
+  }
+
   // No hosted key or model id: each account binds a slot to its own secret and model.
   // Only the base URL stays platform config.
   const db = createDb(url);
@@ -55,9 +64,8 @@ async function main(): Promise<void> {
     secretsKey,
     allowPrivateWebhook: webhookAllowPrivate,
   });
-  const assistant = {
-    modelFor: createAssistantModelResolver({ db, secretsKey }),
-  };
+  const modelFor = createAssistantModelResolver({ db, secretsKey });
+  const assistant = { modelFor };
   const hostTools = createHostToolsLoader({
     db,
     secretsKey,
@@ -68,7 +76,13 @@ async function main(): Promise<void> {
   const subs = createSubscribers({
     db,
     secretsKey,
-    assistant: { ...assistant, handlers, hostTools, signal: shutdown.signal },
+    assistant: {
+      ...assistant,
+      handlers,
+      hostTools,
+      media: { policy: mediaPolicy, secretsKey, modelFor },
+      signal: shutdown.signal,
+    },
     webhook: { allowPrivate: webhookAllowPrivate },
     handlers,
   });

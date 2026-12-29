@@ -2,7 +2,7 @@ import { createAnthropic } from '@ai-sdk/anthropic';
 import { createOpenAI } from '@ai-sdk/openai';
 import { loadModelSlot, type Db, type SecretKey } from '@temari/core';
 import { type ModelSlot, type SecretProvider } from '@temari/contracts';
-import type { Experimental_DecisionModel, LanguageModel } from 'ai';
+import type { Experimental_DecisionModel, LanguageModel, TranscriptionModel } from 'ai';
 
 export type AccountModel = {
   model: LanguageModel;
@@ -12,6 +12,8 @@ export type AccountModel = {
   decisionModel?: Experimental_DecisionModel;
   /** The chat model itself, for the lead's-yes check, only when there is no decision model. */
   consentModel?: LanguageModel;
+  /** The transcripts slot's model: an OpenAI-style transcription model, null for anthropic. */
+  transcription?: TranscriptionModel;
 };
 
 type Factory = (apiKey: string, baseUrl?: string) => (modelId: string) => LanguageModel;
@@ -64,12 +66,20 @@ export function createAssistantModelResolver(config: AssistantModelConfig) {
       ? createOpenAI({ apiKey: resolved.apiKey }).decisionModel('gpt-6-luna')
       : undefined;
     const model = factory(resolved.apiKey, resolved.baseUrl)(resolved.modelId);
+    // A chat provider's transcription model is the transcripts slot's own model, never the chat model.
+    const transcription = resolved.slot === 'transcripts' && resolved.provider !== 'anthropic'
+      ? createOpenAI({
+        apiKey: resolved.apiKey,
+        ...(resolved.baseUrl ? { baseURL: resolved.baseUrl } : {}),
+      }).transcription(resolved.modelId)
+      : undefined;
     return {
       model,
       modelId: resolved.modelId,
       slot: resolved.slot,
       provider: resolved.provider,
       ...(decisionModel === undefined ? { consentModel: model } : { decisionModel }),
+      ...(transcription === undefined ? {} : { transcription }),
     };
   };
 }

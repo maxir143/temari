@@ -46,19 +46,36 @@ export const MEDIA_TYPES = ['image', 'video', 'audio', 'web_page', 'file'] as co
 export const MediaType = z.enum(MEDIA_TYPES);
 export type MediaType = z.infer<typeof MediaType>;
 
+const mediaLinkFields = {
+  type: MediaType,
+  text: z.string().trim().min(1).max(4000).optional(),
+  metadata: MediaLinkMetadata.optional(),
+};
+
 /**
  * A link to media the host owns; Temari stores the link and never fetches the file.
  * The text says what the link is; the host's metadata stays out of the model.
+ * Property media and outbound links stay https only.
  */
 export const MediaLink = z.strictObject({
-  type: MediaType,
+  ...mediaLinkFields,
   url: z.url({ protocol: /^https$/ }).max(2000),
-  text: z.string().trim().min(1).max(4000).optional(),
-  metadata: MediaLinkMetadata.optional(),
 });
 export type MediaLink = z.infer<typeof MediaLink>;
 export const MediaLinks = z.array(MediaLink).max(10);
 export type MediaLinks = z.infer<typeof MediaLinks>;
+
+/**
+ * Inbound links (receive, log, lead.messages, the received event): the host may keep
+ * lead files on a private network without TLS; the deployer owns that choice.
+ */
+export const LeadMediaLink = z.strictObject({
+  ...mediaLinkFields,
+  url: z.url({ protocol: /^https?$/ }).max(2000),
+});
+export type LeadMediaLink = z.infer<typeof LeadMediaLink>;
+export const LeadMediaLinks = z.array(LeadMediaLink).max(10);
+export type LeadMediaLinks = z.infer<typeof LeadMediaLinks>;
 
 /** What the assistant reads on a property brief: the link without its metadata. */
 export const MediaLinkBrief = z.strictObject({

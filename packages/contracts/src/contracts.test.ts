@@ -11,7 +11,9 @@ import { appointmentBook, appointmentCancel, appointmentUpdate } from './command
 import { appointmentList } from './queries/activity.ts';
 import { leadGet } from './queries/lead-get.ts';
 import { leadQualify } from './commands/assistant.ts';
-import { messageDelivery, messageLog, messageReceive, messageReply } from './commands/message.ts';
+import { messageDelivery, messageLog, messageMediaDescribe, messageReceive, messageReply } from './commands/message.ts';
+import { messageReceivedV1 } from './events/message.ts';
+import { leadMessages } from './queries/lead-messages.ts';
 import { MediaLink } from './message.ts';
 import { propertySearch } from './queries/property.ts';
 import { propertyUpsert } from './commands/property.ts';
@@ -743,6 +745,33 @@ describe('contracts', () => {
       lead_id: '018f0000-0000-7000-8000-00000000000a',
       attachments: Array.from({ length: 11 }, (_, i) => ({ ...link, url: `https://cdn.example.com/${i}.jpg` })),
     }).success).toBe(false);
+  });
+
+  it('accepts http media links on inbound paths and refuses them on outbound and property media', () => {
+    const leadId = '018f0000-0000-7000-8000-00000000000a';
+    const httpLink = { type: 'image', url: 'http://files.internal.example/fachada.jpg' };
+    expect(messageReceive.input.safeParse({ lead_id: leadId, attachments: [httpLink] }).success).toBe(true);
+    expect(messageLog.input.safeParse({
+      lead_id: leadId, direction: 'inbound', channel: 'chat', attachments: [httpLink],
+      occurred_at: '2026-06-15T15:30:00.000-06:00',
+    }).success).toBe(true);
+    expect(messageMediaDescribe.input.safeParse({
+      message_id: '018f0000-0000-7000-8000-00000000000c', url: httpLink.url, text: 'Fachada',
+    }).success).toBe(true);
+    expect(messageReceivedV1.data.safeParse({
+      lead_id: leadId,
+      conversation_id: '018f0000-0000-7000-8000-00000000000d',
+      message_id: '018f0000-0000-7000-8000-00000000000c',
+      attachments: [httpLink],
+      ref_source: null,
+      ref_id: null,
+    }).success).toBe(true);
+    expect(leadMessages.output.shape.messages.element.shape.attachments.safeParse([httpLink]).success).toBe(true);
+
+    expect(messageReply.input.safeParse({ lead_id: leadId, attachments: [httpLink] }).success).toBe(false);
+    expect(propertyUpsert.input.safeParse({ ...propertyBase, media: [{ ...httpLink, url: 'https://cdn.example.com/a.jpg' }] }).success).toBe(true);
+    expect(propertyUpsert.input.safeParse({ ...propertyBase, media: [httpLink] }).success).toBe(false);
+    expect(MediaLink.safeParse(httpLink).success).toBe(false);
   });
 
   it('caps media link metadata at 2 KB and refuses the old attachment shape', () => {

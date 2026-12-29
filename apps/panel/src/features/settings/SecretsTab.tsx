@@ -20,9 +20,9 @@ import { invalidKey, SecretKeyRow, type SecretItem, type SlotItem } from './Secr
 
 const slotLabels: Record<SlotItem['slot'], { title: string; hint: string; live?: true }> = {
   chat: { title: 'Agente de chat', hint: 'Responde a los leads.', live: true },
-  images: { title: 'Imágenes', hint: 'Sin uso todavía.' },
+  images: { title: 'Imágenes', hint: 'Describe las fotos de los leads para que el agente las lea en el chat.' },
   audio: { title: 'Audio', hint: 'Sin uso todavía.' },
-  transcripts: { title: 'Transcripciones', hint: 'Sin uso todavía.' },
+  transcripts: { title: 'Transcripciones', hint: 'Transcribe las notas de voz de los leads; el agente lee las palabras en el chat.' },
 };
 
 function focusSlot(slot: SlotItem['slot']) {

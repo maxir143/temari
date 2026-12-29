@@ -167,7 +167,7 @@ export async function countRecentInboundMessages(
   });
 }
 
-/** Every stored inbound message body of the lead, whole thread; used by tool guards. */
+/** Every stored inbound message of the lead as its words (body and voice transcripts), whole thread; used by tool guards. */
 export async function loadLeadInboundTexts(
   db: Db,
   accountId: string,
@@ -182,14 +182,18 @@ export async function loadLeadInboundTexts(
         eq(conversations.leadId, leadId),
       ));
     const rows = await tx
-      .select({ body: messages.body })
+      .select({ body: messages.body, attachments: messages.attachments })
       .from(messages)
       .where(and(
         eq(messages.accountId, accountId),
         inArray(messages.conversationId, conversationIds),
         eq(messages.direction, 'inbound'),
       ));
-    return rows.map((row) => row.body);
+    // A voice note's transcript is the lead's own words; a photo's description is not.
+    return rows.map((row) => [
+      row.body,
+      ...row.attachments.flatMap((link) => (link.type === 'audio' && link.text !== undefined ? [link.text] : [])),
+    ].filter((text) => text !== '').join(' '));
   });
 }
 

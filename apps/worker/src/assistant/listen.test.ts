@@ -4,7 +4,7 @@ import {
 } from '@temari/core';
 import { createTestDb, schema } from '@temari/core/testing';
 import { eq } from 'drizzle-orm';
-import { MockLanguageModelV4 } from 'ai/test';
+import { MockLanguageModelV4, MockTranscriptionModelV4 } from 'ai/test';
 import { describe, expect, it, vi } from 'vitest';
 import { runListening } from './listen.ts';
 import { createAssistantSubscribers } from './triggers.ts';
@@ -1138,3 +1138,89 @@ describe('listening move on the visit calendar', () => {
     expect(sent.map((message) => message.body).join('\n')).toContain('10:00 (GMT+0)');
   });
 });
+
+describe('listening reads a voice note (ITER-24)', () => {
+  it('transcribes the newest voice note and shows its words to the listening model', async () => {
+    const seeded = await seed({ body: '' });
+    await seeded.db.update(schema.messages)
+      .set({ attachments: [{ type: 'audio', url: 'https://files.example.com/voice.ogg' }] })
+      .where(eq(schema.messages.id, seeded.messageId));
+    const fetched: string[] = [];
+    const fetchImpl = (async (url: string | URL | Request) => {
+      fetched.push(String(url));
+      return new Response(Buffer.from([1, 2, 3]), { headers: { 'content-type': 'audio/ogg' } });
+    }) as typeof fetch;
+    const transcription = new MockTranscriptionModelV4({
+      modelId: 'gpt-transcribe',
+      doGenerate: async () => ({
+        text: 'Mejor el viernes a las 17',
+        segments: [],
+        warnings: [],
+        response: { timestamp: new Date(), modelId: 'gpt-transcribe', headers: {} },
+      }) as never,
+    });
+    let prompt = '';
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async (options) => {
+        prompt = JSON.stringify(options.prompt);
+        return textStep('Listo.') as never;
+      },
+    });
+
+    const result = await runListening({
+      db: seeded.db,
+      model,
+      modelId: MODEL_ID,
+      media: {
+        policy: { allowedDomains: [], httpsOnly: false },
+        secretsKey: 'test-key' as never,
+        fetchImpl,
+        modelFor: async (_account, slot) => (slot === 'transcripts' ? { model, transcription } : null),
+      },
+    }, jobFor(seeded));
+
+    expect(result).toEqual({ status: 'listened' });
+    expect(fetched).toEqual(['https://files.example.com/voice.ogg']);
+    expect(prompt).toContain('[audio: Mejor el viernes a las 17]');
+  });
+});
+
+describe('listening with a voice note that cannot be opened (ITER-24)', () => {
+  it('asks for alert_human in the prompt, not the reply line', async () => {
+    const seeded = await seed({ body: '' });
+    await seeded.db.update(schema.messages)
+      .set({ attachments: [{ type: 'audio', url: 'https://files.example.com/voice.ogg' }] })
+      .where(eq(schema.messages.id, seeded.messageId));
+    const fetchImpl = (async () => new Response('gone', { status: 404 })) as typeof fetch;
+    const transcription = new MockTranscriptionModelV4({
+      modelId: 'gpt-transcribe',
+      doGenerate: async () => { throw new Error('must not be called'); },
+    });
+    let prompt = '';
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async (options) => {
+        prompt = JSON.stringify(options.prompt);
+        return textStep('Listo.') as never;
+      },
+    });
+
+    const result = await runListening({
+      db: seeded.db,
+      model,
+      modelId: MODEL_ID,
+      media: {
+        policy: { allowedDomains: [], httpsOnly: false },
+        secretsKey: 'test-key' as never,
+        fetchImpl,
+        modelFor: async (_account, slot) => (slot === 'transcripts' ? { model, transcription } : null),
+      },
+    }, jobFor(seeded));
+
+    expect(result).toEqual({ status: 'listened' });
+    expect(prompt).toContain('usa alert_human');
+    expect(prompt).not.toContain('pídele que escriba');
+  });
+});
+

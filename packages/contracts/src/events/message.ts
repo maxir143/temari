@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MediaLinks, MessageCategory, MessageChannel, MessageService } from '../message.ts';
+import { LeadMediaLinks, MediaLinks, MessageCategory, MessageChannel, MessageService } from '../message.ts';
 
 export const messageReceivedV1 = {
   type: 'temari.message.received.v1',
@@ -9,7 +9,7 @@ export const messageReceivedV1 = {
     lead_id: z.uuid(),
     conversation_id: z.uuid(),
     message_id: z.uuid(),
-    attachments: MediaLinks,
+    attachments: LeadMediaLinks,
     ref_source: z.string().nullable(),
     ref_id: z.string().nullable(),
   }),

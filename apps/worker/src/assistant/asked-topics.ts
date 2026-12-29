@@ -1,6 +1,8 @@
+import type { MediaLink } from '@temari/contracts';
+import { leadWords as wordsOfLead } from './lead-media.ts';
 export type AskedTopic = 'lugar' | 'presupuesto' | 'operacion' | 'plazo';
 
-export type AskedMessage = { direction: string; body: string };
+export type AskedMessage = { direction: string; body: string; attachments?: readonly MediaLink[] };
 
 const TOPICS: readonly AskedTopic[] = ['lugar', 'presupuesto', 'operacion', 'plazo'];
 const PLACE = /\b(ciudad|zona|colonia|barrio|alcaldia|ubicacion|city|area|neighborhood|neighbourhood|location)/;
@@ -167,7 +169,7 @@ export function dropRepeatedNotFound(reply: string, messages: readonly AskedMess
   const newestOutbound = outbound.at(-1) ?? -1;
   // A listing word the lead names still counts: "¿y en renta?" keeps a sentence about renta.
   const leadWords = namingWords(
-    messages.slice(newestOutbound + 1).filter((message) => message.direction === 'inbound').map((message) => message.body).join(' '),
+    messages.slice(newestOutbound + 1).filter((message) => message.direction === 'inbound').map((message) => wordsOfLead(message)).join(' '),
   );
   const earlier = outbound.slice(-3)
     .filter((index) => answeredBeforeNextOutbound(messages, index))
