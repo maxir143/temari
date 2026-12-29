@@ -9,6 +9,7 @@ import {
   localeForCountry,
   messageSendEmail,
   propertyBrief,
+  MeetingMode,
   propertySearch,
   qualificationFields,
   renderTemplate,
@@ -28,17 +29,26 @@ import {
   findMentionedHomes,
   findNamedHomes,
   findNewestMessageWithMedia,
+  foldPropertyChanges,
+  inScopeHomeIds,
+  inventoryScopeIsEmpty,
   loadAssistantTurn,
+  loadLeadCalendar,
+  loadLeadInventoryScope,
+  loadPropertyChangeSteps,
   loadReplyWatch,
   loadLeadInboundTexts,
   loadLeadRunState,
   mainUseOfAccount,
   nextSendableAt,
+  nextTeamOpenAt,
   type AssistantContext,
   type AssistantTurn,
   type CommandContext,
   type Db,
   type Handler,
+  type InventoryScope,
+  type PropertyChange,
 } from '@temari/core';
 import { propagateAttributes } from '@langfuse/tracing';
 import { RetryableError } from '@temari/adapters';
@@ -54,8 +64,8 @@ import {
   type Tool,
 } from 'ai';
 import { z } from 'zod';
-import { buildHistoryMessages, loadRunConfig, recordTokenUsage, unavailableStatus } from './shared.ts';
-import { formatSlot, type Slot } from './scheduling.ts';
+import { buildHistoryMessages, loadRunConfig, recordTokenUsage, retryableModelFailure, unavailableStatus } from './shared.ts';
+import { clock, formatDay, formatSlot, type Slot } from './scheduling.ts';
 import {
   bookedConfirmation,
   cancelledConfirmation,
@@ -63,6 +73,7 @@ import {
   findSlotsInput,
   rescheduledConfirmation,
   textLocale,
+  type VisitSlot,
 } from './visits.ts';
 import { unbackedClaims } from './claims.ts';
 import { createPriceSources, type PriceSources } from './prices.ts';
@@ -71,7 +82,7 @@ import { missingFact } from './missing-fact.ts';
 import { leadLanguageOf, type LeadLanguage } from './language.ts';
 import { dropRepeatedNotFound, dropRepeatedQuestion, topicsAskedTwice } from './asked-topics.ts';
 import { REPLY_PROMPT, type ReplyMove } from './prompts.ts';
-import { handoffNote, leadCard, type LeadCard } from './lead-card.ts';
+import { handoffNote, leadCard, priceAmount, type LeadCard } from './lead-card.ts';
 import { withoutTwins, type TwinHome } from './twin-homes.ts';
 import {
   LEAD_HISTORY_DESCRIPTION,
@@ -116,7 +127,7 @@ export type AssistantRunDeps = {
   provider?: SecretProvider;
   locale?: 'es-MX' | 'es-ES';
   handlers?: Partial<Record<CommandName, Handler>>;
-  hostTools?: (accountId: string) => Promise<{
+  hostTools?: (accountId: string, hostServers: string[] | null) => Promise<{
     tools: Record<string, Tool>;
     readOnly?: ReadonlySet<string>;
     close(): Promise<void>;
@@ -136,6 +147,8 @@ export type AssistantRunJob = {
   visitStartsAt?: Date;
   /** The appointment a rebook run is about; carried onto its reply. */
   activityId?: string;
+  /** The lead is waiting on the chat: a first contact may send inside quiet hours. */
+  leadWaiting?: boolean;
   correlationId: string;
 };
 
@@ -153,6 +166,24 @@ type CommandResult =
  * only the last segment so the model can pass the key it saw before validation. */
 function lastKeySegment(value: unknown): unknown {
   return typeof value === 'string' ? value.slice(value.lastIndexOf('.') + 1) : value;
+}
+
+/** Every recorded change step since the oldest message, on the homes the card can show and the anchor, inside the scope. */
+async function loadPropertySteps(
+  db: Db,
+  accountId: string,
+  context: AssistantContext,
+  scope: InventoryScope,
+): Promise<PropertyChange[]> {
+  if (context.messages.length === 0) return [];
+  const since = new Date(Math.min(...context.messages.map((message) => message.createdAt.getTime())));
+  const ids = [
+    ...context.interests.map((row) => row.property_id),
+    ...[...context.visits, ...context.pastVisits].flatMap((visit) => visit.propertyId === null ? [] : [visit.propertyId]),
+    ...(context.lead.anchorPropertyId === null ? [] : [context.lead.anchorPropertyId]),
+  ];
+  const visible = await inScopeHomeIds(db, accountId, ids, scope);
+  return loadPropertyChangeSteps(db, accountId, [...visible], since);
 }
 
 function recordOf(value: unknown): Record<string, unknown> | null {
@@ -239,16 +270,53 @@ const propertySearchToolInput = z.preprocess((value) => {
   return copy;
 }, propertySearch.input);
 
-function fixedHandoffLine(language: LeadLanguage): string {
+/** Names when the team is back once the lead is outside its weekly hours; no promise of an answer at that minute. */
+function teamBackSentence(language: LeadLanguage, back: { startsAt: Date; timezone: string }, locale: string): string {
+  const when = back.startsAt.getTime();
   return language === 'en'
-    ? 'An agent will write to you here.'
-    : 'Un agente te contactará.';
+    ? `The team is back ${formatDay(when, locale, back.timezone)} at ${clock(when, locale, back.timezone)}.`
+    : `El equipo vuelve el ${formatDay(when, locale, back.timezone)} a las ${clock(when, locale, back.timezone)}.`;
+}
+
+function fixedHandoffLine(language: LeadLanguage, back: { startsAt: Date; timezone: string } | null, locale: string): string {
+  const line = language === 'en' ? 'An agent will write to you here.' : 'Un agente te contactará.';
+  return back === null ? line : `${line} ${teamBackSentence(language, back, locale)}`;
 }
 
 function fixedDiscardLine(language: LeadLanguage): string {
   return language === 'en'
     ? 'Thanks for letting me know. If you look for something later, we are here.'
     : 'Gracias por avisarme. Si más adelante buscas algo, aquí estamos.';
+}
+
+/**
+ * The book_appointment input. An agent that allows only in-person visits keeps today's schema; one that allows
+ * online meetings asks for the mode, except when online is its only mode (every booking is then online).
+ */
+function bookInputFor(modes: readonly string[]) {
+  const base = {
+    requested_at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/),
+    property_id: z.uuid().optional(),
+  };
+  if (!modes.includes('online') || modes.length === 1) return z.object(base);
+  return z.object({ ...base, mode: MeetingMode });
+}
+
+const BOOK_DESCRIPTION = 'Reserva la visita a la hora que pide el lead; el código la ajusta a un hueco libre real. Si la visita es por un inmueble que mostraste, pasa su property_id; omitirlo usa la propiedad anclada del lead.';
+
+function bookDescription(modes: readonly string[]): string {
+  if (!modes.includes('online')) return BOOK_DESCRIPTION;
+  if (modes.length === 1) {
+    return `${BOOK_DESCRIPTION} Las citas de este agente son reuniones en línea: no pasa mode ni inmueble.`;
+  }
+  return `${BOOK_DESCRIPTION} mode in_person para una visita en el inmueble; online para una videollamada o reunión en línea, sin inmueble. La reunión se agenda sin enlace: nunca escribas uno.`;
+}
+
+/** The mode a booking takes: only an agent that allows online meetings can book one. */
+function meetingModeOf(modes: readonly string[], requested: MeetingMode | undefined): MeetingMode {
+  if (!modes.includes('online')) return 'in_person';
+  if (modes.length === 1) return 'online';
+  return requested ?? 'in_person';
 }
 
 /** A visit write the lead has not agreed to: nothing is written, the model asks again. */
@@ -283,6 +351,8 @@ const BURST_MAX_RESTARTS = 2;
 const BURST_MAX_MS = 30_000;
 /** Hold polling keeps stopped/expired typing and newer inbounds responsive. */
 const HOLD_POLL_MS = 500;
+/** A reply run hands a lead to a person when the model stays down and the lead has waited this long. */
+const MODEL_OUTAGE_HANDOFF_MS = 10 * 60_000;
 
 function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve) => {
@@ -319,11 +389,11 @@ type Generation = {
   acted: boolean;
   sharedLinks: MediaLink[];
   discardReason: string | null;
-  bookedSlot: Slot | null;
+  bookedSlot: VisitSlot | null;
   bookedPropertyName: string | null;
-  rescheduledSlot: Slot | null;
+  rescheduledSlot: VisitSlot | null;
   movedBookedVisit: boolean;
-  cancelledSlot: Slot | null;
+  cancelledSlot: VisitSlot | null;
   optOutPending: boolean;
   refusedReason: 'lead not active' | 'lease lost' | null;
   lastOffers: ReplyOffers | null;
@@ -344,20 +414,6 @@ export async function runAssistant(
     actor: { type: 'system', id: 'worker' },
     correlationId: job.correlationId,
   };
-  const assistantCtx: CommandContext = {
-    accountId: job.accountId,
-    actor: { type: 'assistant', id: 'assistant' },
-    scopes: ['leads:write'],
-    correlationId: job.correlationId,
-  };
-  // Reads need no lead write; the account's own vocabulary labels the tool results.
-  const readCtx: CommandContext = {
-    accountId: job.accountId,
-    actor: { type: 'assistant', id: 'assistant' },
-    scopes: ['leads:read', 'properties:read'],
-    correlationId: job.correlationId,
-  };
-
   const claim = await executeCommand(
     deps.db,
     'lead.assistant_claim',
@@ -402,16 +458,39 @@ export async function runAssistant(
     if (job.purpose === 'first_contact' && turn.newestInbound !== null) {
       return { status: 'skipped', reason: 'lead wrote first' };
     }
+    // The lead's inventory scope loads once per run; every read and command of the run carries it.
+    const inventoryScope = await loadLeadInventoryScope(deps.db, job.accountId, job.leadId);
+    const assistantCtx: CommandContext = {
+      accountId: job.accountId,
+      actor: { type: 'assistant', id: 'assistant' },
+      scopes: ['leads:write'],
+      correlationId: job.correlationId,
+      inventoryScope,
+    };
+    // Reads need no lead write; the account's own vocabulary labels the tool results.
+    const readCtx: CommandContext = {
+      accountId: job.accountId,
+      actor: { type: 'assistant', id: 'assistant' },
+      scopes: ['leads:read', 'properties:read'],
+      correlationId: job.correlationId,
+      inventoryScope,
+    };
 
     // Render locale and the account's vocabulary, loaded once per run: every tool
     // result and memory fact carries the account's words.
     const me = await executeQuery(deps.db, 'account.me', {}, readCtx) as
       { account: { name: string; country: string; timezone: string } };
-    const renderLocale = localeForCountry(me.account.country);
-    const accountCurrency = currencyOfCountry(me.account.country);
+    // The agent's country replaces the account's for this run; null keeps the account's.
+    const country = config.knobs.country ?? me.account.country;
+    const renderLocale = localeForCountry(country);
+    const accountCurrency = currencyOfCountry(country);
+    const runReadCtx: CommandContext & { country: string } = { ...readCtx, country };
     const vocabulary = await executeQuery(deps.db, 'vocabulary.get', { locale: renderLocale }, readCtx) as
       { entries: VocabEntry[] };
-    const timeZone = me.account.timezone;
+    // The agent's calendar sets the run's clock, day words and slots; quiet hours keep the account timezone.
+    const calendar = await loadLeadCalendar(deps.db, job.accountId, job.leadId);
+    const timeZone = calendar.timezone;
+    const accountTimeZone = me.account.timezone;
 
     type RunHandoffReply = NonNullable<CommandContext['handoffReply']>;
     type RunHandoffAnchorExtra = Partial<Pick<
@@ -509,16 +588,33 @@ export async function runAssistant(
       newestInbound?: { id: string } | null;
       anchorExtra?: RunHandoffAnchorExtra;
       allowFixedLine?: boolean;
+      visitChanged?: boolean;
     }): Promise<AssistantRunResult> {
       const reply = input.reply ?? null;
-      const handoffLine = (input.allowFixedLine ?? true) && job.purpose === 'reply'
+      const fixedLine = (input.allowFixedLine ?? true) && job.purpose === 'reply';
+      const lineLanguage = leadLanguageOf(turn?.context.messages ?? [], turn?.context.lead.language, config.knobs.language);
+      const lineLocale = textLocale(lineLanguage, renderLocale);
+      // The team-back fact only for a person handoff that changed no visit: the lead already has the time after a booking, move or cancel.
+      const back = (input.allowFixedLine ?? true) && input.visitChanged !== true
+        ? await nextTeamOpenAt(deps.db, job.accountId, job.leadId, now())
+        : null;
+      const handoffLine = fixedLine
         ? {
-            body: fixedHandoffLine(leadLanguageOf(turn?.context.messages ?? [])),
+            body: fixedHandoffLine(lineLanguage, back, lineLocale),
             ...(input.newestInbound === null || input.newestInbound === undefined
               ? {}
               : { replyToMessageId: input.newestInbound.id }),
           }
         : null;
+      // A model-written reply with no fixed line (follow-ups) gets the same sentence by code, once; the line already carries it.
+      const handoffReply = reply !== null && handoffLine === null && back !== null
+        ? {
+            ...reply,
+            body: reply.body
+              ? `${reply.body}\n\n${teamBackSentence(lineLanguage, back, lineLocale)}`
+              : teamBackSentence(lineLanguage, back, lineLocale),
+          }
+        : reply;
       const note = await handoffNoteFor(input.note ?? null);
       try {
         await executeCommand(deps.db, 'lead.handoff', {
@@ -532,7 +628,7 @@ export async function runAssistant(
             requireActive: true,
             ...(input.anchorExtra ?? {}),
           },
-          ...(reply === null ? {} : { handoffReply: reply }),
+          ...(handoffReply === null ? {} : { handoffReply }),
           ...(handoffLine === null ? {} : { handoffLine }),
         }, deps.handlers);
         return { status: 'handed_off' };
@@ -623,7 +719,7 @@ export async function runAssistant(
       close(): Promise<void>;
     } | null> {
       if (!deps.hostTools) return null;
-      if (openedHostTools === null) openedHostTools = await deps.hostTools(job.accountId);
+      if (openedHostTools === null) openedHostTools = await deps.hostTools(job.accountId, config.knobs.host_servers);
       return openedHostTools;
     }
 
@@ -674,19 +770,28 @@ export async function runAssistant(
         accountId: job.accountId,
         leadId: job.leadId,
         readCtx,
+        calendarId: calendar.id,
         timeZone,
-        locale: textLocale(leadLanguageOf(context.messages), renderLocale),
+        locale: textLocale(leadLanguageOf(context.messages, context.lead.language, config.knobs.language), renderLocale),
         knobs: config.knobs,
       });
       const { newestInbound } = nextTurn;
       const replyChannel = (newestInbound?.channel
         ?? context.conversations[0]?.channel
         ?? 'chat') as MessageChannel;
+      const propertySteps = await loadPropertySteps(deps.db, job.accountId, context, inventoryScope);
+      // The card shows the changes since the last message the assistant or a person sent.
+      const sentAt = context.messages
+        .filter((message) => message.direction === 'outbound' && message.status !== 'failed')
+        .map((message) => message.createdAt.getTime());
+      const lastSent = sentAt.length === 0 ? null : Math.max(...sentAt);
+      const propertyChanges = foldPropertyChanges(propertySteps.filter((step) =>
+        lastSent !== null && step.changed_at.getTime() >= lastSent));
       const anchoredPropertyBrief = context.lead.anchorPropertyId === null
         ? null
         : await executeQuery(deps.db, 'property.brief', {
           property_id: context.lead.anchorPropertyId,
-        }, readCtx).catch((error: unknown) => {
+        }, runReadCtx).catch((error: unknown) => {
           if (error instanceof CommandError && error.code === 'not_found') return null;
           throw error;
         }) as object | null;
@@ -732,14 +837,24 @@ export async function runAssistant(
         return { ...card, viviendas: viviendas.filter((home) => kept.has(home.property_id)) };
       }
       priceSources.addTemariRead(anchoredPropertyBrief);
+      const priceSteps = new Map<string, Array<{ from: number | null; to: number | null }>>();
+      for (const step of propertySteps) {
+        if (step.field !== 'price') continue;
+        const key = [step.property_id, step.operation ?? '', step.rental_period ?? ''].join('|');
+        priceSteps.set(key, [...(priceSteps.get(key) ?? []), {
+          from: priceAmount(step.old_value),
+          to: priceAmount(step.new_value),
+        }]);
+      }
+      for (const steps of priceSteps.values()) priceSources.addPriceSteps(steps);
       priceSources.addFreeText(context.lead.context);
       priceSources.addFreeText(context.lead.qualification);
       for (const fact of context.memory) priceSources.addFreeText(fact);
       for (const answer of context.answers) priceSources.addFreeText(answer.answer);
       for (const message of context.messages) {
-        priceSources.addFreeText(message.body);
+        priceSources.addHistory(message.body);
         if (message.direction === 'inbound') priceSources.addLeadText(message.body);
-        for (const attachment of message.attachments) priceSources.addFreeText(attachment.text);
+        for (const attachment of message.attachments) priceSources.addHistory(attachment.text);
       }
 
       const optOutPending = context.conversations.some((conversation) =>
@@ -780,6 +895,7 @@ export async function runAssistant(
               .reverse(),
             3,
             accountCurrency,
+            inventoryScope,
           ).then(dropTwinMentions)
         : Promise.resolve(null);
       const lastLeadBody = newestInbound === null
@@ -788,7 +904,7 @@ export async function runAssistant(
       const namedHomePromise = hintsActive
         && decisionModel !== undefined
         && lastLeadBody !== undefined
-        ? findMentionedHomes(deps.db, job.accountId, [lastLeadBody], 3).then(dropTwinMentions)
+        ? findMentionedHomes(deps.db, job.accountId, [lastLeadBody], 3, undefined, inventoryScope).then(dropTwinMentions)
         : Promise.resolve(null);
       const [hintResult, homesResult, namedResult, historyGateResult] = await Promise.all([
         hintPromise,
@@ -819,7 +935,7 @@ export async function runAssistant(
       ) {
         namedHomeId = namedResult.homes[0]!.id;
       }
-      const leadLanguage = leadLanguageOf(context.messages);
+      const leadLanguage = leadLanguageOf(context.messages, context.lead.language, config.knobs.language);
       const hostSession = optOutPending ? null : await hostSessionForRun();
 
       let handedOff = false;
@@ -838,11 +954,11 @@ export async function runAssistant(
       let acted = false;
       const sharedLinks: MediaLink[] = [];
       let discardReason: string | null = null;
-      let bookedSlot: Slot | null = null;
+      let bookedSlot: VisitSlot | null = null;
       let bookedPropertyName: string | null = null;
       let bookedPropertyId: string | null = null;
-      let rescheduledSlot: Slot | null = null;
-      let cancelledSlot: Slot | null = null;
+      let rescheduledSlot: VisitSlot | null = null;
+      let cancelledSlot: VisitSlot | null = null;
       let fatal: unknown = null;
       let refusedReason: 'lead not active' | 'lease lost' | null = null;
       let lastOffers: ReplyOffers | null = null;
@@ -901,7 +1017,7 @@ export async function runAssistant(
         }
         if (slot === undefined) return refusal;
         // The free slot the write would take, which can differ from the hour the lead asked for.
-        const slotLocale = textLocale(leadLanguageOf(visibleMessages), renderLocale);
+        const slotLocale = textLocale(leadLanguageOf(visibleMessages, context.lead.language, config.knobs.language), renderLocale);
         return { ...refusal, slot: formatSlot(slot, slotLocale, action.timeZone) };
       }
 
@@ -929,7 +1045,7 @@ export async function runAssistant(
       input: unknown,
     ): Promise<CommandResult> {
       try {
-        return { ok: true, output: await executeQuery(deps.db, name, input, readCtx) };
+        return { ok: true, output: await executeQuery(deps.db, name, input, runReadCtx) };
       } catch (error) {
         if (error instanceof CommandError) return { ok: false, error: error.code };
         throw error;
@@ -1081,10 +1197,10 @@ export async function runAssistant(
     }
 
     const card = await dropTwinCard(leadCard(context, {
-      locale: textLocale(leadLanguageOf(context.messages), deps.locale ?? renderLocale),
+      locale: textLocale(leadLanguageOf(context.messages, context.lead.language, config.knobs.language), deps.locale ?? renderLocale),
       timeZone,
       labels: vocabulary.entries,
-    }));
+    }, propertyChanges));
     /** Homes on record: the card's homes still available, then homes this run returned. */
     async function homesOnRecord(): Promise<Array<{ property_id: string; name: string }>> {
       const homes = new Map<string, string>();
@@ -1149,7 +1265,7 @@ export async function runAssistant(
           // An empty search means "what do you have": the lead's own search goes first (so what we know orders the offer), then the search as sent fills the rest, so no home is hidden.
           const qualification = context.lead.qualification;
           const mainUse = needsMainUse(input, qualification)
-            ? await mainUseOfAccount(deps.db, job.accountId)
+            ? await mainUseOfAccount(deps.db, job.accountId, inventoryScope)
             : undefined;
           const open = openSearch(input, { qualification, currency: accountCurrency, mainUse });
           let openedOutput: { items: unknown[] } | null = null;
@@ -1251,15 +1367,14 @@ export async function runAssistant(
       // Booking resolves time in code, not in the model: the lead's requested
       // time is snapped onto real availability (docs/domains/assistant.md).
       book_appointment: tool({
-        description:
-          'Reserva la visita a la hora que pide el lead; el código la ajusta a un hueco libre real. Si la visita es por un inmueble que mostraste, pasa su property_id; omitirlo usa la propiedad anclada del lead.',
-        inputSchema: z.object({
-          requested_at: z.string().regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/),
-          property_id: z.uuid().optional(),
-        }),
-        execute: guarded(async ({ requested_at, property_id }) => {
+        description: bookDescription(config.knobs.meeting_modes),
+        inputSchema: bookInputFor(config.knobs.meeting_modes),
+        execute: guarded(async (args) => {
+          const { requested_at, property_id } = args;
+          // Only an agent that allows online meetings reads the mode; an online meeting is never at a home.
+          const bookMode = meetingModeOf(config.knobs.meeting_modes, (args as { mode?: MeetingMode }).mode);
           // A visit needs a home to go to; a lead who saw several has not chosen one yet.
-          if (property_id === undefined && context.lead.anchorPropertyId === null) {
+          if (bookMode === 'in_person' && property_id === undefined && context.lead.anchorPropertyId === null) {
             const homes = await homesOnRecord();
             if (homes.length > 0) return { ok: false, error: 'which_home', homes };
           }
@@ -1277,6 +1392,7 @@ export async function runAssistant(
               job.accountId,
               visibleMessages.map((message) => message.body).reverse(),
               bookedHome,
+              inventoryScope,
             );
             if (named.length > 0) {
               const homes = (await dropTwinRows(named)).slice(0, 5)
@@ -1286,7 +1402,8 @@ export async function runAssistant(
           }
           const snapped = await visits.snapVisit(requested_at, 60);
           if (!snapped.ok) return snapped;
-          const refusal = await visitRefusal({ kind: 'book', timeZone, startsAt: snapped.startsAt }, snapped);
+          const online = bookMode === 'online';
+          const refusal = await visitRefusal({ kind: 'book', timeZone, startsAt: snapped.startsAt, online }, snapped);
           if (refusal !== null) return refusal;
           if (await refuseIfTakenOver()) return { ok: false, error: 'not_active' };
           const result = await runCommand('appointment.book', {
@@ -1294,11 +1411,12 @@ export async function runAssistant(
             starts_at: snapped.startsAt.toISOString(),
             duration_minutes: 60,
             ...(property_id === undefined ? {} : { property_id }),
+            ...(online ? { mode: 'online' } : {}),
           });
           if (result.ok) {
             acted = true;
             booked = true;
-            bookedSlot = { startsAt: snapped.startsAt, endsAt: snapped.endsAt };
+            bookedSlot = { startsAt: snapped.startsAt, endsAt: snapped.endsAt, timeZone, online };
             bookedPropertyName = property_id === undefined
               ? (anchoredPropertyBrief as { name?: string } | null)?.name ?? null
               : propertyName;
@@ -1321,7 +1439,8 @@ export async function runAssistant(
           const durationMinutes = Math.round(
             (visit.endsAt.getTime() - visit.startsAt.getTime()) / 60_000,
           );
-          const snapped = await visits.snapVisit(requested_at, durationMinutes, activity_id);
+          // The move reads its times on the calendar the visit is booked on, not the agent's.
+          const snapped = await visits.snapVisit(requested_at, durationMinutes, activity_id, visit);
           if (!snapped.ok) return snapped;
           if (snapped.startsAt.getTime() === visit.startsAt.getTime()) {
             return {
@@ -1331,7 +1450,7 @@ export async function runAssistant(
             };
           }
           const refusal = await visitRefusal(
-            { kind: 'move', timeZone, to: snapped.startsAt },
+            { kind: 'move', timeZone: visit.timeZone, to: snapped.startsAt, online: visit.online },
             snapped,
           );
           if (refusal !== null) return refusal;
@@ -1348,10 +1467,10 @@ export async function runAssistant(
               startsAt: new Date(output.starts_at),
               endsAt: new Date(output.ends_at),
             };
-            rescheduledSlot = moved;
+            rescheduledSlot = { ...moved, timeZone: visit.timeZone, online: visit.online };
             // A visit booked in this run and moved in it is one confirmation: the booking at its final time.
             if (activity_id === bookedActivityId) {
-              bookedSlot = moved;
+              bookedSlot = rescheduledSlot;
               movedBookedVisit = true;
             }
           }
@@ -1364,7 +1483,7 @@ export async function runAssistant(
         execute: guarded(async ({ activity_id }) => {
           const visit = await visits.ownUpcomingVisit(activity_id);
           if (!visit) return { ok: false, error: 'unknown_appointment' };
-          const refusal = await visitRefusal({ kind: 'cancel', timeZone });
+          const refusal = await visitRefusal({ kind: 'cancel', timeZone: visit.timeZone, online: visit.online });
           if (refusal !== null) return refusal;
           if (await refuseIfTakenOver()) return { ok: false, error: 'not_active' };
           const result = await runCommand('appointment.cancel', { activity_id });
@@ -1657,6 +1776,7 @@ export async function runAssistant(
 
     let movePrompt: ReplyMove | undefined;
     let otherTimezone = false;
+    let callOtherTimezone = false;
     let moveRan = false;
     let codeMessages: ModelMessage[] = [];
     const newestOutbound = [...visibleMessages]
@@ -1677,6 +1797,7 @@ export async function runAssistant(
         model: deps.model,
         messages: visibleMessages,
         timeZone,
+        online: config.knobs.meeting_modes.includes('online'),
         ...(signal === undefined ? {} : { abortSignal: signal }),
       });
       if (readingResult !== null) {
@@ -1695,11 +1816,18 @@ export async function runAssistant(
           timeZone,
           offered,
         });
-        const move = nextVisitMove({ reading: readingResult.reading, resolved, home });
+        // Both modes and no mode said: code never books a time in person by itself; the model asks once.
+        const bothModes = config.knobs.meeting_modes.includes('online') && config.knobs.meeting_modes.includes('in_person');
+        const modeUnknown = bothModes && readingResult.reading.mode === 'unknown' && resolved.kind === 'exact';
+        const move = modeUnknown ? null : nextVisitMove({ reading: readingResult.reading, resolved, home });
         if (resolved.kind === 'unclear' && resolved.ask === 'which_timezone') otherTimezone = true;
+        // A call returns before the zone check; its hour still needs converting before any tool.
+        if (resolved.kind === 'call' && readingResult.reading.other_timezone && readingResult.reading.hour !== null) callOtherTimezone = true;
         if (
           resolved.kind === 'exact'
           && home === null
+          && !modeUnknown
+          && readingResult.reading.mode !== 'online'
           && readingResult.reading.intent !== 'change_visit'
           && readingResult.reading.intent !== 'cancel_visit'
         ) {
@@ -1774,6 +1902,7 @@ export async function runAssistant(
             const input: Record<string, unknown> = {
               requested_at: move.requested_at,
               ...(move.property_id === undefined ? {} : { property_id: move.property_id }),
+              ...(move.mode === undefined ? {} : { mode: move.mode }),
             };
             const result = await executeOf(offerTrackedTools.book_appointment)(
               input,
@@ -1782,7 +1911,7 @@ export async function runAssistant(
             codeMessages = codeMoveMessages(toolCallId, 'book_appointment', input, result);
             const resultRecord = recordOf(result);
             if (booked) {
-              movePrompt = { kind: 'booked' };
+              movePrompt = (bookedSlot as VisitSlot | null)?.online === true ? { kind: 'booked', online: true } : { kind: 'booked' };
             } else if (
               resultRecord?.error === 'not_available'
               && recordOf(resultRecord.options) !== null
@@ -1888,7 +2017,7 @@ export async function runAssistant(
           card,
           memory: context.memory,
           locale: deps.locale ?? renderLocale,
-          timeZone: me.account.timezone,
+          timeZone,
           optOutPending,
           knobs: config.knobs,
           purpose: job.purpose,
@@ -1928,10 +2057,11 @@ export async function runAssistant(
           qualification: context.lead.qualification,
           memory: context.memory,
           locale: deps.locale ?? renderLocale,
-          timeZone: me.account.timezone,
+          timeZone,
           leadLanguage,
           channel: replyChannel,
           optOutPending,
+          ...(card.cambios === undefined ? {} : { homeChanges: true }),
           knobs: config.knobs,
           purpose: job.purpose,
           visitStartsAt: job.visitStartsAt,
@@ -1942,7 +2072,9 @@ export async function runAssistant(
           ...(historyShown ? { log: context.log } : {}),
           ...(hints === undefined ? {} : { hints }),
           ...(movePrompt === undefined ? {} : { move: movePrompt }),
+          ...(inventoryScopeIsEmpty(inventoryScope) ? {} : { partialInventory: true }),
           ...(otherTimezone ? { otherTimezone: true } : {}),
+          ...(callOtherTimezone ? { callOtherTimezone: true } : {}),
           ...(job.purpose === 'reply' ? { askedTwice: topicsAskedTwice(visibleMessages) } : {}),
           ...(job.purpose === 'follow_up'
             ? {
@@ -1971,7 +2103,10 @@ export async function runAssistant(
       }));
       modelReply = completion.text.trim();
     } catch (error) {
-      const status = unavailableStatus(error);
+      // A reply the lead has waited on past the limit goes to a person; a younger one throws so the outbox retries.
+      const waited = job.purpose === 'reply' && newestInbound !== null
+        && now().getTime() - newestInbound.createdAt.getTime() > MODEL_OUTAGE_HANDOFF_MS;
+      const status = unavailableStatus(error) ?? (waited ? retryableModelFailure(error) : null);
       if (status === null) throw error;
       handedOff = true;
       if (handoffReason === null) handoffReason = `model unavailable: ${status}`;
@@ -2282,6 +2417,7 @@ export async function runAssistant(
               ...(input.allowFixedLine === undefined
                 ? {}
                 : { allowFixedLine: input.allowFixedLine }),
+              visitChanged: booked || rescheduled || cancelled,
               newestInbound,
               anchorExtra: input.anchorExtra(canGuard),
             });
@@ -2305,16 +2441,16 @@ export async function runAssistant(
       }
 
       // Confirmations of real actions are written by code from the tool result, never by the model.
-      const language = leadLanguageOf(context.messages);
+      const language = leadLanguageOf(context.messages, context.lead.language, config.knobs.language);
       const confirmations = [
         booked && bookedSlot
-          ? bookedConfirmation(bookedSlot, bookedPropertyName, renderLocale, timeZone, language)
+          ? bookedConfirmation(bookedSlot, bookedPropertyName, renderLocale, bookedSlot.timeZone, language, bookedSlot.online)
           : null,
         rescheduled && rescheduledSlot && !movedBookedVisit
-          ? rescheduledConfirmation(rescheduledSlot, renderLocale, timeZone, language)
+          ? rescheduledConfirmation(rescheduledSlot, renderLocale, rescheduledSlot.timeZone, language, rescheduledSlot.online)
           : null,
         cancelled && cancelledSlot
-          ? cancelledConfirmation(cancelledSlot, renderLocale, timeZone, language)
+          ? cancelledConfirmation(cancelledSlot, renderLocale, cancelledSlot.timeZone, language, cancelledSlot.online)
           : null,
       ].filter((line): line is string => line !== null);
       // An unbacked claim never reaches the lead: the model's text is dropped and a human takes over,
@@ -2443,8 +2579,8 @@ export async function runAssistant(
       }
 
       if (runHandoff !== null) {
-        // A proactive send that crosses 21:00 during generation is retried, and the due
-        // event defers it to the next 09:00; inbound replies are exempt. A booked visit or
+        // A proactive send that lands in the quiet hours during generation is retried, and the due
+        // event defers it to the next window end; inbound replies are exempt. A booked visit or
         // a handoff sends its confirmation like a reply.
         // shortcut: the external transport delivers its queued sends without this check, add it when a real sender lands.
         if (
@@ -2454,7 +2590,7 @@ export async function runAssistant(
           && !rescheduled
           && !cancelled
           && !handedOff
-          && nextSendableAt(now(), timeZone, resolveQuietHours(config.knobs)).getTime() > now().getTime()
+          && nextSendableAt(now(), accountTimeZone, resolveQuietHours(config.knobs)).getTime() > now().getTime()
         ) {
           throw new RetryableError('assistant quiet hours');
         }
@@ -2518,16 +2654,17 @@ export async function runAssistant(
 
       let messageId: string | undefined;
       if (replied) {
-        // A proactive send that crosses 21:00 during generation is retried, and the due
-        // event defers it to the next 09:00; inbound replies are exempt.
+        // A proactive send that lands in the quiet hours during generation is retried, and the due
+        // event defers it to the next window end; inbound replies are exempt.
         // shortcut: the external transport delivers its queued sends without this check, add it when a real sender lands.
         if (
           job.purpose !== 'reply'
+          && job.leadWaiting !== true
           && !booked
           && !rescheduled
           && !cancelled
           && !handedOff
-          && nextSendableAt(now(), timeZone, resolveQuietHours(config.knobs)).getTime() > now().getTime()
+          && nextSendableAt(now(), accountTimeZone, resolveQuietHours(config.knobs)).getTime() > now().getTime()
         ) {
           throw new RetryableError('assistant quiet hours');
         }

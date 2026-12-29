@@ -43,6 +43,7 @@ describe('account scope', () => {
         accountId: accountA,
         key: 'idem-1',
         command: 'account.create',
+        inputHash: 'hash',
         result: { ok: true },
       });
       expect(await tx.select().from(idempotencyKeys)).toHaveLength(1);
@@ -64,6 +65,7 @@ describe('account scope', () => {
           accountId: accountA,
           key: 'idem-system',
           command: 'account.create',
+          inputHash: 'hash',
           result: { ok: true },
         });
       }),
@@ -79,6 +81,7 @@ describe('account scope', () => {
           accountId: accountA,
           key: 'idem-2',
           command: 'account.create',
+          inputHash: 'hash',
           result: { ok: true },
         });
       }),

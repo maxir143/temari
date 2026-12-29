@@ -1074,3 +1074,35 @@ describe('listening trigger', () => {
     expect(await outbound(seeded.db)).toEqual([]);
   });
 });
+
+describe('listening move on the visit calendar', () => {
+  it('moves a visit booked on a named calendar in that calendar time', async () => {
+    const seeded = await seed({ body: '¿Lo pasamos al viernes a las 10?' });
+    const calendarId = newId();
+    await seeded.db.insert(schema.calendars).values({
+      id: calendarId, accountId: ACCOUNT, name: 'madrid', timezone: 'Europe/Madrid',
+    });
+    await seeded.db.insert(schema.agentAvailability).values([1, 2, 3, 4, 5].map((weekday) => ({
+      id: newId(), accountId: ACCOUNT, calendarId, weekday, startMinute: 540, endMinute: 1080,
+      timezone: 'Europe/Madrid',
+    })));
+    await seeded.db.update(schema.activities).set({ calendarId })
+      .where(eq(schema.activities.id, seeded.activityId));
+    const model = modelWith(
+      toolStep([toolCall('reschedule_appointment', {
+        activity_id: seeded.activityId,
+        requested_at: '2030-01-18T10:00',
+      })]),
+      textStep('Listo, te espero el viernes.'),
+    );
+
+    await runListening({ db: seeded.db, model, modelId: MODEL_ID }, jobFor(seeded));
+
+    // 10:00 in Madrid is 09:00 UTC; the account default calendar would book 10:00 UTC.
+    const moved = await activityOf(seeded.db, seeded.activityId);
+    expect(moved.startsAt.toISOString()).toBe('2030-01-18T09:00:00.000Z');
+    const sent = await outbound(seeded.db);
+    expect(sent.map((message) => message.body).join('\n')).toContain('Visita reagendada:');
+    expect(sent.map((message) => message.body).join('\n')).toContain('10:00');
+  });
+});

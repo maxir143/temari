@@ -23,6 +23,8 @@ Core authenticates API keys only. The operator key bootstraps accounts and can a
 - **RLS fails closed when `app.account_id` is unset** — a missing scope must hide rows, not expose them.
 - **An idempotency key belongs to one Account and one Command; a stored result replays only within 24h and an older row is overwritten** — retries must replay the same result, never a different write, for a bounded window.
 - **MCP derives its idempotency key server-side as `mcp:` + sha256(api_key_id, JSON-RPC request id, tool, canonical args)** — JSON-RPC ids restart per connection, so the key id and args keep one session's retry from replaying another's result.
+- **For `api_key` and `operator` callers, a repeated key with another body is a 409 `idempotency_conflict`; the body is compared as canonical JSON (keys sorted, undefined dropped), so key order never matters** — a retry with a changed payload must not silently return the first write's result. Worker and assistant keys skip this check, because their retries may carry other model text and must replay.
+- **The API documents `Idempotency-Key` (1 to 200 characters) on every command route and `X-Account` (operator key only) on every command and query route** — clients see both headers in `/openapi.json`; runtime behaviour is unchanged.
 - **A one-time secret output is never replayed from an idempotency row** — `account.create`, `apikey.issue` and other secret-returning commands show the secret once or fail as a conflict.
 
 ## Decisions

@@ -107,7 +107,7 @@ function dateWords(t: number, locale: string, timeZone: string): string {
   return formatDay(t, locale, timeZone);
 }
 
-function clock(t: number, locale: string, timeZone: string): string {
+export function clock(t: number, locale: string, timeZone: string): string {
   return new Intl.DateTimeFormat(locale, {
     timeZone,
     hour: '2-digit',

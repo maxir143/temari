@@ -86,6 +86,12 @@ export const assistantConfigs = pgTable('assistant_configs', {
   paceCustom: jsonb('pace_custom').$type<NonNullable<AssistantKnobs['pace_custom']>>(),
   noticeMinutes: integer('notice_minutes'),
   quietHours: jsonb('quiet_hours').$type<NonNullable<AssistantKnobs['quiet_hours']>>(),
+  language: text('language'),
+  country: text('country'),
+  calendar: text('calendar'),
+  meetingModes: text('meeting_modes').array().notNull().default(['in_person']),
+  inventoryTags: text('inventory_tags').array().notNull().default([]),
+  hostServers: text('host_servers').array(),
   isActive: boolean('is_active').notNull().default(false),
   createdBy: jsonb('created_by').$type<Actor>().notNull(),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -144,6 +150,15 @@ export const assistantConfigs = pgTable('assistant_configs', {
     'assistant_configs_handoff_message_check',
     sql`${t.handoffMessageMode} = 'off' or (${t.handoffMessage} is not null and char_length(${t.handoffMessage}) between 1 and 500)`,
   ),
+  check('assistant_configs_language_check', sql`${t.language} is null or ${t.language} in ('es', 'en')`),
+  check('assistant_configs_country_check', sql`${t.country} is null or ${t.country} in ('MX', 'ES')`),
+  check('assistant_configs_calendar_check', sql`${t.calendar} is null or ${t.calendar} ~ '^[a-z0-9_]{1,40}$'`),
+  check(
+    'assistant_configs_meeting_modes_check',
+    sql`${t.meetingModes} <@ array['in_person','online']::text[] and cardinality(${t.meetingModes}) >= 1`,
+  ),
+  check('assistant_configs_inventory_tags_check', sql`cardinality(${t.inventoryTags}) <= 10`),
+  check('assistant_configs_host_servers_check', sql`${t.hostServers} is null or cardinality(${t.hostServers}) <= 10`),
   check('assistant_configs_version_check', sql`${t.version} >= 1`),
   check('assistant_configs_playbook_check', sql`${t.playbook} ~ '^[a-z0-9_]{1,40}$'`),
   check('assistant_configs_required_fields_nonempty_check', sql`cardinality(${t.requiredFields}) >= 1`),
@@ -231,11 +246,29 @@ export const knowledgeNotes = pgTable('knowledge_notes', {
   index('knowledge_notes_account_updated_at_idx').on(t.accountId, t.updatedAt),
 ]);
 
+/** A named calendar: timezone and capacity; its hours are agent_availability rows. Null on a row means the account default calendar. */
+export const calendars = pgTable('calendars', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id').notNull().references(() => accounts.id),
+  name: text('name').notNull(),
+  timezone: text('timezone').notNull(),
+  visitCapacity: integer('visit_capacity').notNull().default(1),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  tenantIsolation(),
+  check('calendars_name_check', sql`${t.name} ~ '^[a-z0-9_]{1,40}$'`),
+  check('calendars_visit_capacity_check', sql`${t.visitCapacity} between 1 and 50`),
+  unique('calendars_account_name_key').on(t.accountId, t.name),
+]);
+
 export const agentAvailability = pgTable('agent_availability', {
   id: uuid('id').primaryKey(),
   accountId: uuid('account_id')
     .notNull()
     .references(() => accounts.id),
+  // Null means the account default calendar.
+  calendarId: uuid('calendar_id').references(() => calendars.id),
   weekday: smallint('weekday').notNull(),
   startMinute: integer('start_minute').notNull(),
   endMinute: integer('end_minute').notNull(),
@@ -247,9 +280,9 @@ export const agentAvailability = pgTable('agent_availability', {
   check('agent_availability_start_minute_check', sql`${t.startMinute} between 0 and 1440`),
   check('agent_availability_end_minute_check', sql`${t.endMinute} between 0 and 1440`),
   check('agent_availability_range_check', sql`${t.startMinute} < ${t.endMinute}`),
-  unique('agent_availability_account_weekday_start_key').on(
-    t.accountId, t.weekday, t.startMinute,
-  ),
+  unique('agent_availability_account_calendar_weekday_start_key').on(
+    t.accountId, t.calendarId, t.weekday, t.startMinute,
+  ).nullsNotDistinct(),
 ]);
 
 export const apiKeys = pgTable('api_keys', {
@@ -275,6 +308,7 @@ export const idempotencyKeys = pgTable(
       .references(() => accounts.id),
     key: text('key').notNull(),
     command: text('command').notNull(),
+    inputHash: text('input_hash').notNull(),
     result: jsonb('result').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -293,6 +327,11 @@ export const leads = pgTable('leads', {
   agentName: text('agent_name'),
   // Host-anchored property for the lead; null means no anchor.
   anchorPropertyId: uuid('anchor_property_id').references(() => properties.id),
+  // Host-declared language; null until the lead or the host says one.
+  language: text('language').$type<'es' | 'en'>(),
+  // Scope: the chat only sees properties with these tags, or the one property; empty means no scope.
+  scopeTags: text('scope_tags').array().notNull().default([]),
+  scopePropertyId: uuid('scope_property_id').references(() => properties.id),
   stage: text('stage').notNull().default('new'),
   assistantState: text('assistant_state').notNull().default('active'),
   assistantRunId: uuid('assistant_run_id'),
@@ -309,6 +348,7 @@ export const leads = pgTable('leads', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   tenantIsolation(),
+  check('leads_language_check', sql`${t.language} is null or ${t.language} in ('es', 'en')`),
   check('leads_playbook_check', sql`${t.playbook} is null or ${t.playbook} ~ '^[a-z0-9_]{1,40}$'`),
   check('leads_stage_check', sql`${t.stage} in ('new', 'contacted', 'appointment', 'trash', 'discarded')`),
   check(
@@ -345,6 +385,10 @@ export const activities = pgTable('activities', {
   propertyId: uuid('property_id')
     .references(() => properties.id),
   kind: text('kind').notNull(),
+  mode: text('mode').notNull().default('in_person'),
+  meetingUrl: text('meeting_url'),
+  // Null means the account default calendar.
+  calendarId: uuid('calendar_id').references(() => calendars.id),
   status: text('status').notNull(),
   outcome: text('outcome'),
   startsAt: timestamp('starts_at', { withTimezone: true }).notNull(),
@@ -363,6 +407,8 @@ export const activities = pgTable('activities', {
   check('activities_kind_check', sql`${t.kind} in ('call', 'appointment', 'notification')`),
   check('activities_lead_kind_check', sql`${t.kind} = 'appointment' or ${t.leadId} is not null`),
   check('activities_property_kind_check', sql`${t.kind} = 'appointment' or ${t.propertyId} is null`),
+  check('activities_mode_check', sql`${t.mode} in ('in_person', 'online')`),
+  check('activities_mode_kind_check', sql`${t.mode} = 'in_person' or ${t.kind} = 'appointment'`),
   check('activities_status_check', sql`${t.status} in ('scheduled', 'done', 'cancelled')`),
   check('activities_outcome_check', sql`${t.outcome} is null or ${t.outcome} in ('held', 'no_show')`),
   check(
@@ -876,6 +922,7 @@ export const properties = pgTable(
     name: text('name').notNull(),
     description: text('description'),
     media: jsonb('media').$type<MediaLink[]>().notNull().default([]),
+    tags: text('tags').array().notNull().default([]),
     active: boolean('active').notNull().default(false),
     latitude: doublePrecision('latitude'),
     longitude: doublePrecision('longitude'),
@@ -941,10 +988,37 @@ export const properties = pgTable(
     check('properties_ref_pair_check', sql`(${t.refSource} is null) = (${t.refId} is null)`),
     unique('properties_account_ref_key').on(t.accountId, t.refSource, t.refId),
     index('properties_account_active_idx').on(t.accountId, t.active),
+    index('properties_tags_gin_idx').using('gin', t.tags),
     index('properties_parent_id_idx').on(t.parentId),
     index('properties_project_id_idx').on(t.projectId),
   ],
 );
+
+/** One recorded change of a price, availability or delivery field; read back into the lead card on the next reply. */
+export const propertyChanges = pgTable('property_changes', {
+  id: uuid('id').primaryKey(),
+  accountId: uuid('account_id').notNull().references(() => accounts.id),
+  propertyId: uuid('property_id').notNull().references(() => properties.id),
+  field: text('field').notNull(),
+  operation: text('operation'),
+  rentalPeriod: text('rental_period'),
+  oldValue: jsonb('old_value'),
+  newValue: jsonb('new_value'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  tenantIsolation(),
+  check('property_changes_field_check', sql`${t.field} in ('price', 'active', 'delivery')`),
+  check('property_changes_operation_check', sql`${t.operation} is null or ${t.operation} in ('sale', 'rental')`),
+  check(
+    'property_changes_rental_period_check',
+    sql`${t.rentalPeriod} is null or ${t.rentalPeriod} in ('month', 'week', 'night')`,
+  ),
+  index('property_changes_account_property_created_idx').on(
+    t.accountId,
+    t.propertyId,
+    sql`${t.createdAt} desc`,
+  ),
+]);
 
 export const propertyOperations = pgTable(
   'property_operations',

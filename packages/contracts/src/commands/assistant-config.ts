@@ -1,9 +1,14 @@
 import { z } from 'zod';
 import { checkTemplateVars, PRESENTATION_VARS } from '../template.ts';
+import { Country, Language, MeetingMode, PropertyTag } from '../common.ts';
 
 /** Playbook slug naming a set of assistant config versions. */
 export const PlaybookName = z.string().regex(/^[a-z0-9_]{1,40}$/);
 export type PlaybookName = z.infer<typeof PlaybookName>;
+
+/** Slug of a named calendar; the calendar itself is checked where it is used. */
+export const CalendarName = z.string().regex(/^[a-z0-9_]{1,40}$/);
+export type CalendarName = z.infer<typeof CalendarName>;
 
 export const AssistantGoal = z.enum(['book_visit', 'qualify_only', 'qualify_then_handoff']);
 export type AssistantGoal = z.infer<typeof AssistantGoal>;
@@ -71,31 +76,25 @@ const PaceCustom = z.object({
   max_steps: z.int().min(2).max(12),
 });
 
+/** An IANA zone name the runtime accepts; a bad one would throw on every send. */
+function isTimeZone(value: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: value });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const QuietHours = z.object({
   start: z.string().regex(TIME_OF_DAY, 'start must be HH:MM'),
   end: z.string().regex(TIME_OF_DAY, 'end must be HH:MM'),
+  timezone: z.string().refine(isTimeZone, 'timezone must be an IANA name').optional(),
 }).superRefine((value, ctx) => {
-  if (!TIME_OF_DAY.test(value.start) || !TIME_OF_DAY.test(value.end)) return;
-  const start = minutesOf(value.start);
-  const end = minutesOf(value.end);
-  if (end < 9 * 60) {
+  if (TIME_OF_DAY.test(value.start) && TIME_OF_DAY.test(value.end) && value.start === value.end) {
     ctx.addIssue({
       code: 'custom',
-      message: 'end must be 09:00 or later; quiet hours can only be stricter than the default',
-      path: ['end'],
-    });
-  }
-  if (start > 21 * 60) {
-    ctx.addIssue({
-      code: 'custom',
-      message: 'start must be 21:00 or earlier; quiet hours can only be stricter than the default',
-      path: ['start'],
-    });
-  }
-  if (start - end < 60) {
-    ctx.addIssue({
-      code: 'custom',
-      message: 'end must be at least 60 minutes before start',
+      message: 'start and end must differ',
       path: ['end'],
     });
   }
@@ -132,8 +131,27 @@ const knobFields = {
     'Overrides scheduling with a custom booking notice in minutes; null returns to the preset.',
   ),
   quiet_hours: QuietHours.nullable().describe(
-    'Overrides the default quiet hours as HH:MM in the account timezone; sends are allowed from `end` to `start`, `end` is 09:00 or later, `start` is 21:00 or earlier, and at least 60 minutes separate them. Null returns to the default.',
+    'Hours held for proactive sends (first contact, follow-ups, rebook, visit reminders) as HH:MM from `start` to `end`, local time, wrapping midnight when `start` is after `end`; `timezone` (IANA) defaults to the account timezone. Null means no gate: the agent works 24/7. Replies are never held.',
   ),
+  language: Language.nullable().describe(
+    'Language the agent writes in. Null means Spanish until the lead writes in another language. Use when this use case serves English-speaking leads.',
+  ),
+  country: Country.nullable().describe(
+    'Market for tone, currency and locale. Null means the account country. Use when this use case serves another market than the account.',
+  ),
+  calendar: CalendarName.nullable().describe(
+    'Named calendar this agent books visits on. Null means the account default calendar. Use when this use case has its own hours or visit capacity.',
+  ),
+  meeting_modes: z.array(MeetingMode).min(1)
+    .refine((modes) => new Set(modes).size === modes.length, { message: 'meeting_modes must be unique' })
+    .describe('Visit formats the agent may offer: in_person, online, or both. Use online when this use case visits by video call.'),
+  inventory_tags: z.array(PropertyTag).max(10)
+    .refine((tags) => new Set(tags).size === tags.length, { message: 'inventory_tags must be unique' })
+    .describe('Property tags the agent may show; a home with any of them is in scope. Empty means every home. Use to limit an agent to one business line, such as fractional homes.'),
+  host_servers: z.array(z.string().trim().min(1).max(40)).max(10)
+    .refine((servers) => new Set(servers).size === servers.length, { message: 'host_servers must be unique' })
+    .nullable()
+    .describe('Host MCP server names the agent may call. Null means every active server; an empty list means none. Use to keep a use case away from host tools it should not touch.'),
 };
 
 /** The closed knob set. `tone: null` means "from the account country": MX warm, ES neutral. */
@@ -157,6 +175,12 @@ export const AssistantKnobs = z.object({
   pace_custom: knobFields.pace_custom.default(null),
   notice_minutes: knobFields.notice_minutes.default(null),
   quiet_hours: knobFields.quiet_hours.default(null),
+  language: knobFields.language.default(null),
+  country: knobFields.country.default(null),
+  calendar: knobFields.calendar.default(null),
+  meeting_modes: knobFields.meeting_modes.default(['in_person']),
+  inventory_tags: knobFields.inventory_tags.default([]),
+  host_servers: knobFields.host_servers.default(null),
 }).superRefine((knobs, ctx) => {
   if (knobs.handoff_message_mode !== 'off' && knobs.handoff_message === null) {
     ctx.addIssue({
@@ -184,9 +208,6 @@ export const PLAYBOOK_TEMPLATES: Record<'webchat_profile' | 'property_visit' | '
   property_visit: { ...DEFAULT_ASSISTANT_KNOBS, goal: 'book_visit', opener: 'assistant', offer_scope: 'listing', scheduling: 'same_day' },
   property_info: { ...DEFAULT_ASSISTANT_KNOBS, goal: 'qualify_then_handoff', opener: 'lead', offer_scope: 'listing' },
 };
-
-/** Every day, local to the account timezone: proactive sends stay inside [start, end). */
-export const QUIET_HOURS = { start: '21:00', end: '09:00' } as const;
 
 /**
  * Preset values are ceilings the worker reads; a panel shows the name, never the
@@ -229,11 +250,9 @@ export function resolveNoticeMinutes(knobs: AssistantKnobs): number {
   return knobs.notice_minutes ?? SCHEDULING_PRESETS[knobs.scheduling].notice_minutes;
 }
 
-export function resolveQuietHours(knobs: AssistantKnobs): {
-  start: string;
-  end: string;
-} {
-  return knobs.quiet_hours ?? QUIET_HOURS;
+/** The proactive-send gate, or null when the implementor set none. */
+export function resolveQuietHours(knobs: AssistantKnobs): AssistantKnobs['quiet_hours'] {
+  return knobs.quiet_hours;
 }
 
 export const OFFERS_MODES = {

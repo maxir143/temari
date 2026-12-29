@@ -1,4 +1,4 @@
-import type { AssistantContext } from '@temari/core';
+import type { AssistantContext, PropertyChange } from '@temari/core';
 import { describe, expect, it } from 'vitest';
 import { handoffNote, leadCard } from './lead-card.ts';
 import { REPLY_PROMPT } from './prompts.ts';
@@ -747,5 +747,86 @@ describe('handoffNote', () => {
 
   it('returns no note when no line has data', () => {
     expect(handoffNote(context(), options, { note: null, questions: [] })).toBeNull();
+  });
+});
+
+describe('cambios on the card', () => {
+  const changedAt = new Date('2026-12-20T15:30:00Z');
+  const priceChange = (overrides: Partial<PropertyChange> = {}): PropertyChange => ({
+    property_id: 'home-1',
+    field: 'price',
+    operation: 'sale',
+    rental_period: null,
+    old_value: { amount: 3_000_000, currency: 'MXN', on_request: false },
+    new_value: { amount: 2_800_000, currency: 'MXN', on_request: false },
+    changed_at: changedAt,
+    ...overrides,
+  });
+  const interested = context({
+    interests: [{ property_id: 'home-1', name: 'Casa Azul', place: null, active: true, interested: true, offered: false }],
+  });
+  const options = { locale: 'es-MX' as const, timeZone: 'America/Mexico_City', labels };
+
+  it('shows the change of a home on the card with old and new price and when', () => {
+    const card = leadCard(interested, options, [priceChange()]);
+
+    expect(card.cambios).toEqual([{
+      property_id: 'home-1',
+      nombre: 'Casa Azul',
+      que: 'precio venta',
+      antes: '3,000,000 MXN',
+      ahora: '2,800,000 MXN',
+      cuando: new Intl.DateTimeFormat('es-MX', {
+        dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Mexico_City',
+      }).format(changedAt),
+    }]);
+  });
+
+  it('has no section without changes or with a change of a home outside the card', () => {
+    expect(leadCard(interested, options)).not.toHaveProperty('cambios');
+    expect(leadCard(interested, options, [priceChange({ property_id: 'home-9' })])).not.toHaveProperty('cambios');
+  });
+
+  it('shows a sold home as ya_no_disponible plus its availability change', () => {
+    const soldContext = context({
+      interests: [{ property_id: 'home-1', name: 'Casa Azul', place: null, active: false, interested: true, offered: false }],
+    });
+    const card = leadCard(soldContext, options, [{
+      ...priceChange(),
+      field: 'active',
+      operation: null,
+      old_value: true,
+      new_value: false,
+    }]);
+
+    expect(card.viviendas).toEqual([expect.objectContaining({ property_id: 'home-1', estado: 'ya_no_disponible' })]);
+    expect(card.cambios).toEqual([expect.objectContaining({
+      que: 'disponibilidad', antes: 'disponible', ahora: 'no disponible',
+    })]);
+  });
+
+  it('shows the anchor home even when the card does not list it, at most five, newest first', () => {
+    const anchored = context({
+      lead: { ...context().lead, anchorPropertyId: 'anchor' },
+      interests: interested.interests,
+    });
+    const many = Array.from({ length: 7 }, (_, index) => priceChange({
+      property_id: index === 0 ? 'anchor' : 'home-1',
+      changed_at: new Date(changedAt.getTime() - index * 60_000),
+    }));
+
+    const card = leadCard(anchored, options, many);
+
+    expect(card.cambios).toHaveLength(5);
+    expect(card.cambios![0]).toMatchObject({ property_id: 'anchor' });
+    expect(card.cambios![0]).not.toHaveProperty('nombre');
+  });
+
+  it('writes the date of the change in English for an en-US card', () => {
+    const card = leadCard(interested, { ...options, locale: 'en-US' }, [priceChange()]);
+
+    expect(card.cambios![0]!.cuando).toBe(new Intl.DateTimeFormat('en-US', {
+      dateStyle: 'medium', timeStyle: 'short', hourCycle: 'h23', timeZone: 'America/Mexico_City',
+    }).format(changedAt));
   });
 });

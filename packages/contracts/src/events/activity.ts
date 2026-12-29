@@ -1,5 +1,7 @@
 import { z } from 'zod';
 import { VisitOutcome } from '../commands/activity.ts';
+import { CalendarName } from '../commands/assistant-config.ts';
+import { MeetingMode } from '../common.ts';
 
 export const appointmentBookedV1 = {
   type: 'temari.appointment.booked.v1',
@@ -13,6 +15,9 @@ export const appointmentBookedV1 = {
     ends_at: z.iso.datetime({ offset: true }),
     ref_source: z.string().nullable(),
     ref_id: z.string().nullable(),
+    mode: MeetingMode.optional(),
+    meeting_url: z.string().nullable().optional(),
+    calendar: CalendarName.nullable().optional(),
   }),
 } as const;
 
@@ -30,6 +35,9 @@ export const appointmentUpdatedV1 = {
     previous_starts_at: z.iso.datetime({ offset: true }),
     ref_source: z.string().nullable(),
     ref_id: z.string().nullable(),
+    mode: MeetingMode.optional(),
+    meeting_url: z.string().nullable().optional(),
+    calendar: CalendarName.nullable().optional(),
   }),
 } as const;
 

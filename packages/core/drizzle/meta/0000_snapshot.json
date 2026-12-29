@@ -1,5 +1,5 @@
 {
-  "id": "c2d47d8c-3e27-4856-9540-721b7d9a003d",
+  "id": "ca65e94c-6245-4e59-97a2-80eb980309ed",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -430,6 +430,25 @@
           "primaryKey": false,
           "notNull": true
         },
+        "mode": {
+          "name": "mode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'in_person'"
+        },
+        "meeting_url": {
+          "name": "meeting_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "calendar_id": {
+          "name": "calendar_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "status": {
           "name": "status",
           "type": "text",
@@ -580,6 +599,19 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
+        },
+        "activities_calendar_id_calendars_id_fk": {
+          "name": "activities_calendar_id_calendars_id_fk",
+          "tableFrom": "activities",
+          "tableTo": "calendars",
+          "columnsFrom": [
+            "calendar_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -618,6 +650,14 @@
         "activities_property_kind_check": {
           "name": "activities_property_kind_check",
           "value": "\"activities\".\"kind\" = 'appointment' or \"activities\".\"property_id\" is null"
+        },
+        "activities_mode_check": {
+          "name": "activities_mode_check",
+          "value": "\"activities\".\"mode\" in ('in_person', 'online')"
+        },
+        "activities_mode_kind_check": {
+          "name": "activities_mode_kind_check",
+          "value": "\"activities\".\"mode\" = 'in_person' or \"activities\".\"kind\" = 'appointment'"
         },
         "activities_status_check": {
           "name": "activities_status_check",
@@ -661,6 +701,12 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
+        },
+        "calendar_id": {
+          "name": "calendar_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         },
         "weekday": {
           "name": "weekday",
@@ -708,15 +754,29 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
+        },
+        "agent_availability_calendar_id_calendars_id_fk": {
+          "name": "agent_availability_calendar_id_calendars_id_fk",
+          "tableFrom": "agent_availability",
+          "tableTo": "calendars",
+          "columnsFrom": [
+            "calendar_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
       "uniqueConstraints": {
-        "agent_availability_account_weekday_start_key": {
-          "name": "agent_availability_account_weekday_start_key",
-          "nullsNotDistinct": false,
+        "agent_availability_account_calendar_weekday_start_key": {
+          "name": "agent_availability_account_calendar_weekday_start_key",
+          "nullsNotDistinct": true,
           "columns": [
             "account_id",
+            "calendar_id",
             "weekday",
             "start_minute"
           ]
@@ -998,6 +1058,44 @@
           "primaryKey": false,
           "notNull": false
         },
+        "language": {
+          "name": "language",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "country": {
+          "name": "country",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "calendar": {
+          "name": "calendar",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "meeting_modes": {
+          "name": "meeting_modes",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{\"in_person\"}'"
+        },
+        "inventory_tags": {
+          "name": "inventory_tags",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'"
+        },
+        "host_servers": {
+          "name": "host_servers",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": false
+        },
         "is_active": {
           "name": "is_active",
           "type": "boolean",
@@ -1146,6 +1244,30 @@
           "name": "assistant_configs_handoff_message_check",
           "value": "\"assistant_configs\".\"handoff_message_mode\" = 'off' or (\"assistant_configs\".\"handoff_message\" is not null and char_length(\"assistant_configs\".\"handoff_message\") between 1 and 500)"
         },
+        "assistant_configs_language_check": {
+          "name": "assistant_configs_language_check",
+          "value": "\"assistant_configs\".\"language\" is null or \"assistant_configs\".\"language\" in ('es', 'en')"
+        },
+        "assistant_configs_country_check": {
+          "name": "assistant_configs_country_check",
+          "value": "\"assistant_configs\".\"country\" is null or \"assistant_configs\".\"country\" in ('MX', 'ES')"
+        },
+        "assistant_configs_calendar_check": {
+          "name": "assistant_configs_calendar_check",
+          "value": "\"assistant_configs\".\"calendar\" is null or \"assistant_configs\".\"calendar\" ~ '^[a-z0-9_]{1,40}$'"
+        },
+        "assistant_configs_meeting_modes_check": {
+          "name": "assistant_configs_meeting_modes_check",
+          "value": "\"assistant_configs\".\"meeting_modes\" <@ array['in_person','online']::text[] and cardinality(\"assistant_configs\".\"meeting_modes\") >= 1"
+        },
+        "assistant_configs_inventory_tags_check": {
+          "name": "assistant_configs_inventory_tags_check",
+          "value": "cardinality(\"assistant_configs\".\"inventory_tags\") <= 10"
+        },
+        "assistant_configs_host_servers_check": {
+          "name": "assistant_configs_host_servers_check",
+          "value": "\"assistant_configs\".\"host_servers\" is null or cardinality(\"assistant_configs\".\"host_servers\") <= 10"
+        },
         "assistant_configs_version_check": {
           "name": "assistant_configs_version_check",
           "value": "\"assistant_configs\".\"version\" >= 1"
@@ -1157,6 +1279,107 @@
         "assistant_configs_required_fields_nonempty_check": {
           "name": "assistant_configs_required_fields_nonempty_check",
           "value": "cardinality(\"assistant_configs\".\"required_fields\") >= 1"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.calendars": {
+      "name": "calendars",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "name": {
+          "name": "name",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "timezone": {
+          "name": "timezone",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "visit_capacity": {
+          "name": "visit_capacity",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 1
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "calendars_account_id_accounts_id_fk": {
+          "name": "calendars_account_id_accounts_id_fk",
+          "tableFrom": "calendars",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "calendars_account_name_key": {
+          "name": "calendars_account_name_key",
+          "nullsNotDistinct": false,
+          "columns": [
+            "account_id",
+            "name"
+          ]
+        }
+      },
+      "policies": {
+        "tenant_isolation": {
+          "name": "tenant_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "temari_app"
+          ],
+          "using": "account_id = nullif(current_setting('app.account_id', true), '')::uuid",
+          "withCheck": "account_id = nullif(current_setting('app.account_id', true), '')::uuid"
+        }
+      },
+      "checkConstraints": {
+        "calendars_name_check": {
+          "name": "calendars_name_check",
+          "value": "\"calendars\".\"name\" ~ '^[a-z0-9_]{1,40}$'"
+        },
+        "calendars_visit_capacity_check": {
+          "name": "calendars_visit_capacity_check",
+          "value": "\"calendars\".\"visit_capacity\" between 1 and 50"
         }
       },
       "isRLSEnabled": false
@@ -1926,6 +2149,12 @@
         },
         "command": {
           "name": "command",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "input_hash": {
+          "name": "input_hash",
           "type": "text",
           "primaryKey": false,
           "notNull": true
@@ -3437,6 +3666,25 @@
           "primaryKey": false,
           "notNull": false
         },
+        "language": {
+          "name": "language",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "scope_tags": {
+          "name": "scope_tags",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'"
+        },
+        "scope_property_id": {
+          "name": "scope_property_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        },
         "stage": {
           "name": "stage",
           "type": "text",
@@ -3586,6 +3834,19 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
+        },
+        "leads_scope_property_id_properties_id_fk": {
+          "name": "leads_scope_property_id_properties_id_fk",
+          "tableFrom": "leads",
+          "tableTo": "properties",
+          "columnsFrom": [
+            "scope_property_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
       "compositePrimaryKeys": {},
@@ -3603,6 +3864,10 @@
         }
       },
       "checkConstraints": {
+        "leads_language_check": {
+          "name": "leads_language_check",
+          "value": "\"leads\".\"language\" is null or \"leads\".\"language\" in ('es', 'en')"
+        },
         "leads_playbook_check": {
           "name": "leads_playbook_check",
           "value": "\"leads\".\"playbook\" is null or \"leads\".\"playbook\" ~ '^[a-z0-9_]{1,40}$'"
@@ -4553,6 +4818,13 @@
           "notNull": true,
           "default": "'[]'::jsonb"
         },
+        "tags": {
+          "name": "tags",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'"
+        },
         "active": {
           "name": "active",
           "type": "boolean",
@@ -4695,6 +4967,21 @@
           "method": "btree",
           "with": {}
         },
+        "properties_tags_gin_idx": {
+          "name": "properties_tags_gin_idx",
+          "columns": [
+            {
+              "expression": "tags",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "gin",
+          "with": {}
+        },
         "properties_parent_id_idx": {
           "name": "properties_parent_id_idx",
           "columns": [
@@ -4835,6 +5122,153 @@
         "properties_ref_pair_check": {
           "name": "properties_ref_pair_check",
           "value": "(\"properties\".\"ref_source\" is null) = (\"properties\".\"ref_id\" is null)"
+        }
+      },
+      "isRLSEnabled": false
+    },
+    "public.property_changes": {
+      "name": "property_changes",
+      "schema": "",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "account_id": {
+          "name": "account_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "property_id": {
+          "name": "property_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "field": {
+          "name": "field",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "operation": {
+          "name": "operation",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "rental_period": {
+          "name": "rental_period",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "old_value": {
+          "name": "old_value",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "new_value": {
+          "name": "new_value",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "now()"
+        }
+      },
+      "indexes": {
+        "property_changes_account_property_created_idx": {
+          "name": "property_changes_account_property_created_idx",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "property_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "\"created_at\" desc",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "property_changes_account_id_accounts_id_fk": {
+          "name": "property_changes_account_id_accounts_id_fk",
+          "tableFrom": "property_changes",
+          "tableTo": "accounts",
+          "columnsFrom": [
+            "account_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "property_changes_property_id_properties_id_fk": {
+          "name": "property_changes_property_id_properties_id_fk",
+          "tableFrom": "property_changes",
+          "tableTo": "properties",
+          "columnsFrom": [
+            "property_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {
+        "tenant_isolation": {
+          "name": "tenant_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "temari_app"
+          ],
+          "using": "account_id = nullif(current_setting('app.account_id', true), '')::uuid",
+          "withCheck": "account_id = nullif(current_setting('app.account_id', true), '')::uuid"
+        }
+      },
+      "checkConstraints": {
+        "property_changes_field_check": {
+          "name": "property_changes_field_check",
+          "value": "\"property_changes\".\"field\" in ('price', 'active', 'delivery')"
+        },
+        "property_changes_operation_check": {
+          "name": "property_changes_operation_check",
+          "value": "\"property_changes\".\"operation\" is null or \"property_changes\".\"operation\" in ('sale', 'rental')"
+        },
+        "property_changes_rental_period_check": {
+          "name": "property_changes_rental_period_check",
+          "value": "\"property_changes\".\"rental_period\" is null or \"property_changes\".\"rental_period\" in ('month', 'week', 'night')"
         }
       },
       "isRLSEnabled": false

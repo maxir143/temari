@@ -5,7 +5,7 @@ import { resolveVisitTime, type VisitTimeResult, type VisitTimeUnclear } from '.
 export type VisitMoveHome = { id: string; anchored: boolean };
 
 export type VisitMove =
-  | { move: 'book'; requested_at: string; property_id?: string }
+  | { move: 'book'; requested_at: string; property_id?: string; mode?: 'online' }
   | {
     move: 'offer';
     day?: string;
@@ -37,11 +37,13 @@ export function nextVisitMove({
   if (reading.intent === 'change_visit' || reading.intent === 'cancel_visit') return null;
   switch (resolved.kind) {
     case 'exact':
-      if (home === null) return null;
+      // An online meeting needs no home; a visit needs one the chat names.
+      if (home === null && reading.mode !== 'online') return null;
       return {
         move: 'book',
         requested_at: resolved.requested_at,
-        ...(home.anchored ? {} : { property_id: home.id }),
+        ...(home === null || home.anchored ? {} : { property_id: home.id }),
+        ...(reading.mode === 'online' ? { mode: 'online' as const } : {}),
       };
     case 'window':
       return {

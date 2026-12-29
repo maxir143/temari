@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MetadataPatch, RefId, RefSource, withRefPair } from '../common.ts';
+import { MetadataPatch, PropertyTag, RefId, RefSource, withRefPair } from '../common.ts';
 import { MediaLink } from '../message.ts';
 import {
   CanonicalSpecInput,
@@ -39,6 +39,10 @@ export const propertyUpsert = {
     delivery: PropertyDelivery.nullable().optional(),
     financials: PropertyFinancials.optional(),
     specs: z.array(CanonicalSpecInput).max(100).optional(),
+    /** Omitted keeps the stored tags; given replaces the whole list; [] clears it. */
+    tags: z.array(PropertyTag).max(20)
+      .refine((tags) => new Set(tags).size === tags.length, { message: 'tags must be unique' })
+      .optional(),
   })).superRefine(
     (value, ctx) => {
       if (value.subtype !== undefined && value.subtype !== null && !subtypeAllowed(value.kind, value.subtype)) {

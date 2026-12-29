@@ -9,9 +9,10 @@ import { foldSql, foldWordsSql } from '../db/fold.ts';
 import { properties, propertyOperations, propertySpecs } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import {
-  loadActivePlaces, loadZones, placeTupleMatchSql, resolveLocations,
+  loadActivePlaces, loadZones, placeTupleMatchSql, resolveLocations, zonesOverPlaces,
 } from '../inventory/places.ts';
 import { effectivePlaceLateralSql, loadProperty, propertyFilters } from '../inventory/property.ts';
+import { inventoryScopeIsEmpty, inventoryScopeSql, type InventoryScope } from '../inventory/scope.ts';
 import type { Tx } from '../pipeline.ts';
 import { encodeCursor, requireCursor } from './cursor.ts';
 import type { QueryHandler } from './pipeline.ts';
@@ -26,7 +27,7 @@ const CARD_SPEC_KEYS = ['bedrooms', 'bathrooms', 'built_area', 'lot_area'] as co
  * A child only offers when it is active; prices are the minimum per offer.
  */
 export async function rollupFor(
-  tx: Tx, accountId: string, ids: readonly string[],
+  tx: Tx, accountId: string, ids: readonly string[], scope?: InventoryScope,
 ): Promise<Map<string, Rollup>> {
   const rollups = new Map<string, Rollup>();
   if (ids.length === 0) return rollups;
@@ -45,6 +46,7 @@ export async function rollupFor(
   ).where(and(
     eq(properties.accountId, accountId),
     inArray(properties.parentId, [...ids]),
+    inventoryScopeSql(scope),
   ));
 
   type Acc = {
@@ -95,20 +97,20 @@ const Cursor = z.object({ updated_at: z.iso.datetime(), id: z.uuid() });
 
 /** Rollup for a container kind, else null: the one rule both get and brief share. */
 export async function containerRollup(
-  tx: Tx, accountId: string, row: { id: string; kind: string },
+  tx: Tx, accountId: string, row: { id: string; kind: string }, scope?: InventoryScope,
 ): Promise<Rollup | null> {
   return (CONTAINER_KINDS as readonly string[]).includes(row.kind)
-    ? (await rollupFor(tx, accountId, [row.id])).get(row.id)
+    ? (await rollupFor(tx, accountId, [row.id], scope)).get(row.id)
       ?? { units_total: 0, units_available: 0, from_prices: [] }
     : null;
 }
 
 export const propertyGetHandler: QueryHandler = async (tx, input, ctx) => {
   const parsed = propertyGet.input.parse(input);
-  const found = await loadProperty(tx, ctx.accountId!, parsed.property_id);
+  const found = await loadProperty(tx, ctx.accountId!, parsed.property_id, ctx.inventoryScope);
   if (!found) throw new CommandError('not_found', 'property_not_found');
   const { row } = found;
-  const rollup = await containerRollup(tx, ctx.accountId, row);
+  const rollup = await containerRollup(tx, ctx.accountId, row, ctx.inventoryScope);
   return {
     rollup,
     id: row.id,
@@ -123,6 +125,7 @@ export const propertyGetHandler: QueryHandler = async (tx, input, ctx) => {
     ref_source: row.refSource,
     ref_id: row.refId,
     ...(parsed.include_metadata === true ? { metadata: row.metadata } : {}),
+    tags: row.tags,
     media: row.media,
     location: {
       latitude: found.location.latitude,
@@ -151,7 +154,7 @@ export const propertyGetHandler: QueryHandler = async (tx, input, ctx) => {
 
 export const propertyListHandler: QueryHandler = async (tx, input, ctx) => {
   const parsed = propertyList.input.parse(input);
-  const where = propertyFilters(ctx.accountId!, parsed);
+  const where = propertyFilters(ctx.accountId!, parsed, ctx.inventoryScope);
   if (parsed.cursor) {
     const cursor = requireCursor(Cursor, parsed.cursor);
     where.push(sql`(properties.updated_at, properties.id) < (
@@ -172,6 +175,7 @@ export const propertyListHandler: QueryHandler = async (tx, input, ctx) => {
     refSource: properties.refSource,
     refId: properties.refId,
     metadata: properties.metadata,
+    tags: properties.tags,
     latitude: properties.latitude,
     longitude: properties.longitude,
     state: properties.state,
@@ -191,7 +195,7 @@ export const propertyListHandler: QueryHandler = async (tx, input, ctx) => {
   const containerIds = page
     .filter((row) => (CONTAINER_KINDS as readonly string[]).includes(row.kind))
     .map((row) => row.id);
-  const rollups = await rollupFor(tx, ctx.accountId, containerIds);
+  const rollups = await rollupFor(tx, ctx.accountId, containerIds, ctx.inventoryScope);
   return {
     items: page.map((row) => ({
       rollup: (CONTAINER_KINDS as readonly string[]).includes(row.kind)
@@ -209,6 +213,7 @@ export const propertyListHandler: QueryHandler = async (tx, input, ctx) => {
       ref_source: row.refSource,
       ref_id: row.refId,
       ...(parsed.include_metadata === true ? { metadata: row.metadata } : {}),
+      tags: row.tags,
       location: {
         latitude: row.latitude,
         longitude: row.longitude,
@@ -248,10 +253,11 @@ const EMPTY_ROLLUP: Rollup = { units_total: 0, units_available: 0, from_prices: 
 export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
   const parsed = propertySearch.input.parse(input);
   const accountId = ctx.accountId;
-  const { label } = await loadLabels(tx, accountId);
+  const { label } = await loadLabels(tx, accountId, ctx.country);
   const where: SQL[] = [
     eq(properties.accountId, accountId),
     eq(properties.active, true),
+    inventoryScopeSql(ctx.inventoryScope),
   ];
   if (parsed.kind) where.push(eq(properties.kind, parsed.kind));
   if (parsed.subtype) where.push(eq(properties.subtype, parsed.subtype));
@@ -281,10 +287,12 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
   let locationResults: LocationMatch[] | undefined;
   if (parsed.locations) {
     const [places, zoneRows] = await Promise.all([
-      loadActivePlaces(tx, accountId),
+      loadActivePlaces(tx, accountId, ctx.inventoryScope),
       loadZones(tx, accountId),
     ]);
-    const resolutions = await resolveLocations(tx, accountId, parsed.locations, places, zoneRows);
+    // a zone with no member place inside the scope is not a place the search can name
+    const scopedZones = inventoryScopeIsEmpty(ctx.inventoryScope) ? zoneRows : zonesOverPlaces(zoneRows, places);
+    const resolutions = await resolveLocations(tx, accountId, parsed.locations, places, scopedZones);
     locationResults = resolutions.map(({ text, matched, names, suggestions }) => ({
       text, matched, names, suggestions,
     }));
@@ -372,7 +380,7 @@ export const propertySearchHandler: QueryHandler = async (tx, input, ctx) => {
         eq(propertySpecs.scope, 'unit'),
         inArray(propertySpecs.key, [...CARD_SPEC_KEYS]),
       )) : [],
-    rollupFor(tx, accountId, containerIds),
+    rollupFor(tx, accountId, containerIds, ctx.inventoryScope),
   ]);
   const opsById = new Map<string, Array<{
     type: string; price: number | null; price_on_request: boolean; currency: string;

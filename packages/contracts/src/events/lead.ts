@@ -14,6 +14,7 @@ export const leadIngestedV1 = {
     ref_source: z.string().nullable(),
     ref_id: z.string().nullable(),
     first_contact: z.boolean().optional(),
+    lead_waiting: z.boolean().optional(),
   }),
 } as const;
 

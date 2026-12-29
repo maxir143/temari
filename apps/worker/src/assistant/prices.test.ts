@@ -312,3 +312,70 @@ describe('apostrophe thousands (ITER-68)', () => {
     expect(unbackedPrices('El precio es $21’750,000.', ['21,000,000 MXN'])).toHaveLength(1);
   });
 });
+
+describe('changed prices', () => {
+  /** A chat that quoted 3,000,000 and a change from 3,000,000 to 2,800,000. */
+  function sourcesWithChange(): ReturnType<typeof createPriceSources> {
+    const sources = createPriceSources();
+    sources.addHistory('Te comparto la casa en $3,000,000 MXN.');
+    sources.addPriceSteps([{ from: 3_000_000, to: 2_800_000 }]);
+    return sources;
+  }
+
+  it('refuses an old amount that only the chat history gave', () => {
+    const sources = sourcesWithChange();
+
+    expect(sources.unbacked('Costaba $3,000,000 MXN.').map((amount) => amount.value)).toEqual([3_000_000]);
+    expect(sources.unbacked('Ahora cuesta $2,800,000 MXN.')).toEqual([]);
+  });
+
+  it('accepts "de X a Y" and "from X to Y" with the change amounts', () => {
+    const sources = sourcesWithChange();
+
+    expect(sources.unbacked('Bajó de $3,000,000 MXN a $2,800,000 MXN.')).toEqual([]);
+    expect(sources.unbacked('It went from $3,000,000 MXN to $2,800,000 MXN.')).toEqual([]);
+  });
+
+  it('refuses the old amount when the new one is only in another sentence', () => {
+    const sources = sourcesWithChange();
+
+    expect(sources.unbacked('Antes costaba $3,000,000 MXN. Ahora $2,800,000 MXN.').map((amount) => amount.value))
+      .toEqual([3_000_000]);
+  });
+
+  it('keeps an amount that is no change old backed by the chat history', () => {
+    const sources = createPriceSources();
+    sources.addHistory('La renta es $25,000 MXN.');
+    sources.addPriceSteps([{ from: 3_000_000, to: 2_800_000 }]);
+
+    expect(sources.unbacked('Renta de $25,000 MXN.')).toEqual([]);
+  });
+
+  it('keeps an old amount that another source gave backed', () => {
+    const sources = createPriceSources();
+    sources.addHistory('Te comparto la casa en $3,000,000 MXN.');
+    sources.addFreeText('precio de lista 3,000,000 MXN');
+    sources.addPriceSteps([{ from: 3_000_000, to: 2_800_000 }]);
+
+    expect(sources.unbacked('Costaba $3,000,000 MXN.')).toEqual([]);
+  });
+
+  it('refuses the middle price of two steps', () => {
+    const sources = createPriceSources();
+    sources.addHistory('Estaba en $3,000,000 MXN, luego en $2,900,000 MXN.');
+    sources.addPriceSteps([{ from: 3_000_000, to: 2_900_000 }, { from: 2_900_000, to: 2_800_000 }]);
+
+    expect(sources.unbacked('Costaba $2,900,000 MXN.').map((amount) => amount.value)).toEqual([2_900_000]);
+    expect(sources.unbacked('Ahora $2,800,000 MXN.')).toEqual([]);
+  });
+
+  it('accepts the old price the steps return to, and "de X a Y" from a replaced price', () => {
+    const sources = createPriceSources();
+    sources.addHistory('Te comparto la casa en $3,000,000 MXN y luego en $2,900,000 MXN.');
+    sources.addPriceSteps([{ from: 3_000_000, to: 2_900_000 }, { from: 2_900_000, to: 3_000_000 }]);
+
+    expect(sources.unbacked('Sigue en $3,000,000 MXN.')).toEqual([]);
+    expect(sources.unbacked('Costaba $2,900,000 MXN.').map((amount) => amount.value)).toEqual([2_900_000]);
+    expect(sources.unbacked('Bajó de $2,900,000 MXN a $3,000,000 MXN.')).toEqual([]);
+  });
+});

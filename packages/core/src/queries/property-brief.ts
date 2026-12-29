@@ -15,14 +15,14 @@ import type { QueryHandler } from './pipeline.ts';
  * Label function from the account's vocabulary in the account's locale. Every
  * catalog key has a base entry, so the fallback only fires when the base
  * dictionary drifts. A `fallback` value (the raw enum value) takes precedence
- * over the key itself.
+ * over the key itself. A `country` (a run's market) wins over the account's.
  */
 export async function loadLabels(
-  tx: Tx, accountId: string,
+  tx: Tx, accountId: string, country?: string,
 ): Promise<{ label: (key: string, fallback?: string) => string; locale: VocabularyLocale }> {
   const [account] = await tx.select({ country: accounts.country })
     .from(accounts).where(eq(accounts.id, accountId)).limit(1);
-  const locale = localeForCountry(account?.country ?? 'MX');
+  const locale = localeForCountry(country ?? account?.country ?? 'MX');
   const { entries } = await loadVocabulary(tx, accountId, locale);
   const labels = new Map(entries.map((entry) => [entry.key, entry.label]));
   return { label: (key: string, fallback?: string): string => labels.get(key) ?? fallback ?? key, locale };
@@ -30,12 +30,12 @@ export async function loadLabels(
 
 export const propertyBriefHandler: QueryHandler = async (tx, input, ctx) => {
   const parsed = propertyBrief.input.parse(input);
-  const found = await loadProperty(tx, ctx.accountId!, parsed.property_id);
+  const found = await loadProperty(tx, ctx.accountId!, parsed.property_id, ctx.inventoryScope);
   // The lead-facing assistant reads active inventory only (docs/domains/assistant.md).
   if (!found || !found.row.active) throw new CommandError('not_found', 'property_not_found');
-  const { label, locale } = await loadLabels(tx, ctx.accountId!);
+  const { label, locale } = await loadLabels(tx, ctx.accountId!, ctx.country);
   const { row } = found;
-  const rollup = await containerRollup(tx, ctx.accountId!, row);
+  const rollup = await containerRollup(tx, ctx.accountId!, row, ctx.inventoryScope);
   const delivery = found.delivery.stage === null ? null : {
     stage: found.delivery.stage,
     stage_label: label(`delivery_stage.${found.delivery.stage}`),

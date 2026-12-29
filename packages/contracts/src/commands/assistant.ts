@@ -37,11 +37,17 @@ export const qualificationFields = z.object({
 });
 
 /** If both kind and subtype are set, the subtype must belong to that kind's list. */
-const kindSubtypeRefine = (value: { kind?: PropertyKind; subtype?: string }, ctx: z.RefinementCtx) => {
+export const kindSubtypeRefine = (value: { kind?: PropertyKind; subtype?: string }, ctx: z.RefinementCtx) => {
   if (value.kind !== undefined && value.subtype !== undefined && !subtypeAllowed(value.kind, value.subtype)) {
     ctx.addIssue({ code: 'custom', message: `subtype ${value.subtype} is not allowed for kind ${value.kind}`, path: ['subtype'] });
   }
 };
+
+/** Qualification fields with the same checks lead.qualify applies, without lead_id. */
+export const qualificationPatch = qualificationFields.superRefine(kindSubtypeRefine).refine(
+  (value) => QualificationFields.some((field) => value[field] !== undefined),
+  { message: 'at least one qualification field is required' },
+);
 
 export const leadQualify = {
   name: 'lead.qualify',

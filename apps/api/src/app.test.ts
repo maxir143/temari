@@ -304,6 +304,38 @@ describe('api app', () => {
     expect(tooLong.status).toBe(400);
   });
 
+  it('refuses a repeated Idempotency-Key with another body and replays the same body', async () => {
+    const key = (await createTestAccount(db)).apiKey;
+    const headers = { ...json, Authorization: `Bearer ${key}`, 'Idempotency-Key': 'setting-once' };
+    const post = (setting: string) => app.request('/v1/commands/account.first_contact_set', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ setting }),
+    });
+
+    expect((await post('auto')).status).toBe(200);
+    const other = await post('off');
+    expect(other.status).toBe(409);
+    expect(await other.json()).toEqual({ error: 'idempotency_conflict' });
+    const replay = await post('auto');
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toEqual({ setting: 'auto' });
+  });
+
+  it('documents Idempotency-Key on commands and X-Account on commands and queries in OpenAPI', async () => {
+    const doc = (await (await app.request('/openapi.json')).json()) as {
+      paths?: Record<string, Record<string, { parameters?: { name: string; in: string }[] }>>;
+    };
+    const names = (path: string) => (doc.paths?.[path]?.post?.parameters ?? [])
+      .filter((parameter) => parameter.in === 'header')
+      .map((parameter) => parameter.name);
+
+    expect(names('/v1/commands/account.first_contact_set')).toEqual(
+      expect.arrayContaining(['Idempotency-Key', 'X-Account']),
+    );
+    expect(names('/v1/queries/lead.get')).toEqual(['X-Account']);
+  });
+
   it('rejects a key without the required scope and a revoked key', async () => {
     const ownerKey = (await createTestAccount(db)).apiKey;
     const ownerHeaders = { ...json, Authorization: `Bearer ${ownerKey}` };

@@ -8,6 +8,7 @@ import {
   type MediaLink,
   type MessageCategory,
 } from '@temari/contracts';
+import { createHash } from 'node:crypto';
 import { and, eq, sql } from 'drizzle-orm';
 import type { Db } from './db/client.ts';
 import { chunks } from './db/chunks.ts';
@@ -18,6 +19,7 @@ import { newId } from './ids.ts';
 import { withAccount, withSystem, type Tx } from './db/scope.ts';
 import { defaultHandlers } from './commands/index.ts';
 import { resolveLeadId, resolveLeadInput } from './leads/merge.ts';
+import type { InventoryScope } from './inventory/scope.ts';
 
 export type { Tx } from './db/scope.ts';
 
@@ -27,6 +29,8 @@ export type CommandContext = {
   correlationId: string;
   idempotencyKey?: string;
   scopes?: Scope[];
+  /** Internal only: our code, from loadInventoryScope, limits the homes the reads return. */
+  inventoryScope?: InventoryScope;
   /** Internal only: our code, never the model or a public input, sets a message category. */
   automation?: { category: MessageCategory; activityId?: string; offeredTimes?: string[] };
   /** Internal only: re-check the reply/follow-up anchor inside the send transaction. */
@@ -58,6 +62,24 @@ export type CommandContext = {
 };
 
 export const IDEMPOTENCY_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** Keys sorted at every level and undefined dropped, so the same input always hashes the same. */
+function canonicalJson(value: unknown): string {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(',')}]`;
+  const object = value as Record<string, unknown>;
+  const entries = Object.keys(object)
+    .sort()
+    .filter((key) => object[key] !== undefined)
+    .map((key) => `${JSON.stringify(key)}:${canonicalJson(object[key])}`);
+  return `{${entries.join(',')}}`;
+}
+
+/**
+ * Only api_key and operator callers get a body check: worker retries under a key may carry
+ * other model text (listen, schedule, fan-out), and those must keep replaying the stored result.
+ */
+const BODY_CHECKED_ACTORS = new Set<Actor['type']>(['api_key', 'operator']);
 
 /** One-time secrets must never be replayed or stored in the idempotency result. */
 const SECRET_OUTPUT_COMMANDS = new Set<CommandName>([
@@ -149,6 +171,7 @@ async function executeOnce(
   const idempotency = ctx.idempotencyKey && ctx.accountId ? {
     key: ctx.idempotencyKey,
     accountId: ctx.accountId,
+    inputHash: createHash('sha256').update(canonicalJson(parsedInput.data)).digest('hex'),
   } : null;
 
   const run = async (tx: Tx): Promise<unknown> => {
@@ -156,6 +179,7 @@ async function executeOnce(
       const [existing] = await tx
         .select({
           command: idempotencyKeys.command,
+          inputHash: idempotencyKeys.inputHash,
           result: idempotencyKeys.result,
           createdAt: idempotencyKeys.createdAt,
         })
@@ -175,6 +199,12 @@ async function executeOnce(
           );
         }
         if (existing.createdAt.getTime() > Date.now() - IDEMPOTENCY_TTL_MS) {
+          if (BODY_CHECKED_ACTORS.has(ctx.actor.type) && existing.inputHash !== idempotency.inputHash) {
+            throw new CommandError(
+              'idempotency_conflict',
+              `Idempotency key ${idempotency.key} was used with another body`,
+            );
+          }
           if (SECRET_OUTPUT_COMMANDS.has(name)) {
             throw new CommandError('idempotency_conflict', 'one-time secret cannot be replayed');
           }

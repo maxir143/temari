@@ -5,6 +5,7 @@ import { accounts, properties, propertyOperations } from '../db/schema.ts';
 import { withAccount, type Tx } from '../db/scope.ts';
 import { placeWords } from '../inventory/place-words.ts';
 import { effectivePlaceLateralSql } from '../inventory/property.ts';
+import { inventoryScopeSql, type InventoryScope } from '../inventory/scope.ts';
 import { topUse } from './main-use.ts';
 
 /** Words of a folded name or text; an ordinal mark (º, ª, with an optional dot) is one space before placeWords sees it. */
@@ -188,7 +189,9 @@ function spreadHomes(homes: HomeRow[], limit: number): HomeRow[] {
 }
 
 /** Every active home of the account, search order. */
-async function readHomes(tx: Tx, accountId: string, currency?: string): Promise<HomeRow[]> {
+async function readHomes(
+  tx: Tx, accountId: string, currency?: string, scope?: InventoryScope,
+): Promise<HomeRow[]> {
   // shortcut: reads every active home of the account per reply, filter in SQL when an account passes ~10,000 homes.
   const rows = await tx.select({
     id: properties.id,
@@ -207,7 +210,9 @@ async function readHomes(tx: Tx, accountId: string, currency?: string): Promise<
     cityFold: sql<string | null>`${foldSql(sql`place.city`)}`,
   }).from(properties)
     .leftJoinLateral(sql`${effectivePlaceLateralSql()} as place`, sql`true`)
-    .where(and(eq(properties.accountId, accountId), eq(properties.active, true)))
+    .where(and(
+      eq(properties.accountId, accountId), eq(properties.active, true), inventoryScopeSql(scope),
+    ))
     .orderBy(desc(properties.updatedAt), desc(properties.id));
 
   return rows.map((row) => ({
@@ -239,9 +244,10 @@ export async function findMentionedHomes(
   texts: string[],
   limit = 3,
   currency?: string,
+  scope?: InventoryScope,
 ): Promise<MentionedHomes> {
   return withAccount(db, accountId, async (tx) => {
-    const homes = await readHomes(tx, accountId, currency);
+    const homes = await readHomes(tx, accountId, currency, scope);
     const capped = Math.max(0, limit);
 
     const textFolds = await foldTexts(tx, accountId, texts);
@@ -282,9 +288,10 @@ export async function findNamedHomes(
   accountId: string,
   texts: string[],
   targetId: string,
+  scope?: InventoryScope,
 ): Promise<MentionedHome[]> {
   return withAccount(db, accountId, async (tx) => {
-    const homes = await readHomes(tx, accountId);
+    const homes = await readHomes(tx, accountId, undefined, scope);
     const textFolds = await foldTexts(tx, accountId, texts);
     for (const textFold of textFolds) {
       const textWords = wordsOf(textFold);

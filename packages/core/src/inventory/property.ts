@@ -2,18 +2,60 @@ import {
   parentKindAllowed, projectMemberAllowed, propertyUpsert,
   type PropertyKind,
 } from '@temari/contracts';
-import { and, asc, eq, getTableColumns, or, sql, type SQL } from 'drizzle-orm';
+import { and, asc, eq, getTableColumns, gte, inArray, or, sql, type SQL } from 'drizzle-orm';
 import type { z } from 'zod';
+import type { Db } from '../db/client.ts';
 import {
-  projects, properties, propertyCharges, propertyOperations, propertySpecs,
+  projects, properties, propertyCharges, propertyChanges, propertyOperations, propertySpecs,
 } from '../db/schema.ts';
+import { withAccount } from '../db/scope.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
 import { cleanMetadata, mergeMetadata } from '../metadata.ts';
 import type { CommandContext, EmittedEvent, Tx } from '../pipeline.ts';
 import { canonicalHash } from '../serialization.ts';
+import { inventoryScopeSql, type InventoryScope } from './scope.ts';
 
 type UpsertInput = z.infer<typeof propertyUpsert.input>;
+type ChangeRow = Omit<typeof propertyChanges.$inferInsert, 'id' | 'accountId' | 'propertyId'>;
+type PriceOp = {
+  type: string; rental_period: string | null; price: string | null;
+  price_on_request: boolean; currency: string;
+};
+
+/** One change per operation (type and rental period) whose amount, currency or on-request flag moved. */
+function priceChangeRows(before: PriceOp[], after: PriceOp[]): ChangeRow[] {
+  const snapshot = (op: PriceOp) => ({
+    amount: op.price === null ? null : Number(op.price),
+    currency: op.currency,
+    on_request: op.price_on_request,
+  });
+  const key = (op: PriceOp) => `${op.type}|${op.rental_period ?? ''}`;
+  const old = new Map(before.map((op) => [key(op), op]));
+  const next = new Map(after.map((op) => [key(op), op]));
+  const rows: ChangeRow[] = [];
+  for (const k of new Set([...old.keys(), ...next.keys()])) {
+    const prior = old.get(k);
+    const current = next.get(k);
+    const oldValue = prior ? snapshot(prior) : null;
+    const newValue = current ? snapshot(current) : null;
+    if (canonicalHash(oldValue) === canonicalHash(newValue)) continue;
+    const ref = (current ?? prior)!;
+    rows.push({
+      field: 'price', operation: ref.type, rentalPeriod: ref.rental_period, oldValue, newValue,
+    });
+  }
+  return rows;
+}
+
+/** The delivery fields a change row records: stage, date and precision (finish is not tracked). */
+function deliveryValue(delivery: {
+  stage: string | null; date: string | null; date_precision: string | null;
+} | null) {
+  return delivery === null || delivery.stage === null
+    ? null
+    : { stage: delivery.stage, date: delivery.date, date_precision: delivery.date_precision };
+}
 
 async function validateParentAndProject(
   tx: Tx, accountId: string, input: Pick<UpsertInput, 'parent_id' | 'project_id' | 'kind'>,
@@ -100,6 +142,7 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
   });
 
   const fields: string[] = [];
+  const changes: ChangeRow[] = [];
   const patch: Partial<typeof properties.$inferInsert> = {};
   if (existing.kind !== input.kind) throw new CommandError('invalid_input', 'kind_is_immutable');
   if (!lifecycleScope && existing.name !== input.name) {
@@ -109,6 +152,7 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     && observed !== null && observed < existing.lifecycleObservedAt;
   if (input.active !== undefined && !activeStale && existing.active !== input.active) {
     patch.active = input.active; fields.push('active');
+    changes.push({ field: 'active', oldValue: existing.active, newValue: input.active });
   }
   if (!lifecycleScope) {
     if (Object.hasOwn(input, 'use') && existing.use !== input.use) {
@@ -180,7 +224,15 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
         patch.deliveryDatePrecision = next?.date_precision ?? null;
         patch.deliveryFinish = next?.finish ?? null;
         fields.push('delivery');
+        const before = deliveryValue(current);
+        const after = deliveryValue(next);
+        if (canonicalHash(before) !== canonicalHash(after)) {
+          changes.push({ field: 'delivery', oldValue: before, newValue: after });
+        }
       }
+    }
+    if (input.tags !== undefined && canonicalHash(existing.tags) !== canonicalHash(input.tags)) {
+      patch.tags = input.tags; fields.push('tags');
     }
   }
   let finalRefSource = existing.refSource;
@@ -249,6 +301,7 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
       }))
       .sort((a, b) => canonicalHash(a).localeCompare(canonicalHash(b)));
     if (canonicalHash(current) !== canonicalHash(next)) {
+      changes.push(...priceChangeRows(current, next));
       await tx.delete(propertyOperations).where(and(
         eq(propertyOperations.propertyId, propertyId), eq(propertyOperations.accountId, accountId),
       ));
@@ -357,6 +410,11 @@ export async function upsertProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
       eq(properties.id, propertyId), eq(properties.accountId, accountId),
     ));
   }
+  if (changes.length > 0) {
+    await tx.insert(propertyChanges).values(changes.map((change) => ({
+      id: newId(), accountId, propertyId, ...change,
+    })));
+  }
 
   const events: EmittedEvent[] = fields.length > 0 ? [{
     type: 'temari.property.updated.v1',
@@ -411,6 +469,7 @@ export async function createProperty(tx: Tx, input: UpsertInput, ctx: CommandCon
     deliveryDatePrecision: input.delivery?.date_precision ?? (input.delivery?.date != null ? 'day' : null),
     deliveryFinish: input.delivery?.finish ?? null,
     metadata: cleanMetadata(input.metadata),
+    tags: input.tags ?? [],
     refSource: ref?.source ?? null,
     refId: ref?.id ?? null,
     detailObservedAt: observed && !lifecycleScope ? observed : null,
@@ -510,7 +569,9 @@ export function effectivePlaceLateralSql(): SQL {
 }
 
 /** Read helpers for the query handlers. Group specs, delivery, location and places inherit from the parent at read time. */
-export async function loadProperty(tx: Tx, accountId: string, propertyId: string) {
+export async function loadProperty(
+  tx: Tx, accountId: string, propertyId: string, scope?: InventoryScope,
+) {
   const [record] = await tx.select({
     ...getTableColumns(properties),
     effectiveState: sql<string | null>`place.state`,
@@ -520,6 +581,7 @@ export async function loadProperty(tx: Tx, accountId: string, propertyId: string
     .leftJoinLateral(sql`${effectivePlaceLateralSql()} as place`, sql`true`)
     .where(and(
       eq(properties.id, propertyId), eq(properties.accountId, accountId),
+      inventoryScopeSql(scope),
     )).limit(1);
   if (!record) return null;
   const { effectiveState, effectiveCity, effectiveNeighborhood, ...row } = record;
@@ -628,14 +690,108 @@ export async function loadProperty(tx: Tx, accountId: string, propertyId: string
 
 export function propertyFilters(accountId: string, filters: {
   kind?: string; active?: boolean; ref_source?: string;
-  use?: string; subtype?: string; project_id?: string;
-}): SQL[] {
-  const where: SQL[] = [eq(properties.accountId, accountId)];
+  use?: string; subtype?: string; project_id?: string; tag?: string;
+}, scope?: InventoryScope): SQL[] {
+  const where: SQL[] = [eq(properties.accountId, accountId), inventoryScopeSql(scope)];
   if (filters.kind) where.push(eq(properties.kind, filters.kind));
   if (filters.active !== undefined) where.push(eq(properties.active, filters.active));
   if (filters.use) where.push(eq(properties.use, filters.use));
   if (filters.subtype) where.push(eq(properties.subtype, filters.subtype));
   if (filters.project_id) where.push(eq(properties.projectId, filters.project_id));
   if (filters.ref_source) where.push(eq(properties.refSource, filters.ref_source));
+  if (filters.tag) where.push(sql`${properties.tags} @> array[${filters.tag}]::text[]`);
   return where;
+}
+
+export type PropertyChange = {
+  property_id: string;
+  field: 'price' | 'active' | 'delivery';
+  operation: 'sale' | 'rental' | null;
+  rental_period: 'month' | 'week' | 'night' | null;
+  old_value: unknown;
+  new_value: unknown;
+  changed_at: Date;
+};
+
+/**
+ * Every recorded change step of the given homes since `since`, oldest first, with no limit:
+ * one row per step, so a price check sees each old amount. A unit also reads the delivery
+ * steps of the parent it inherits delivery from.
+ */
+export async function loadPropertyChangeSteps(
+  db: Db, accountId: string, propertyIds: string[], since: Date,
+): Promise<PropertyChange[]> {
+  if (propertyIds.length === 0) return [];
+  return withAccount(db, accountId, async (tx) => {
+    const homes = await tx.select({
+      id: properties.id,
+      parentId: properties.parentId,
+      deliveryStage: properties.deliveryStage,
+    }).from(properties).where(and(
+      eq(properties.accountId, accountId), inArray(properties.id, propertyIds),
+    ));
+    const parentIds = homes.flatMap((home) => (home.parentId ? [home.parentId] : []));
+    const rows = await tx.select().from(propertyChanges).where(and(
+      eq(propertyChanges.accountId, accountId),
+      gte(propertyChanges.createdAt, since),
+      inArray(propertyChanges.propertyId, [...propertyIds, ...parentIds]),
+    )).orderBy(asc(propertyChanges.createdAt), asc(propertyChanges.id));
+
+    return rows.flatMap((row) => {
+      const targets = [
+        ...(homes.some((home) => home.id === row.propertyId) ? [row.propertyId] : []),
+        ...(row.field === 'delivery'
+          ? homes.filter((home) => home.parentId === row.propertyId && home.deliveryStage === null)
+            .map((home) => home.id)
+          : []),
+      ];
+      return targets.map((target) => ({
+        property_id: target,
+        field: row.field as PropertyChange['field'],
+        operation: row.operation as PropertyChange['operation'],
+        rental_period: row.rentalPeriod as PropertyChange['rental_period'],
+        old_value: row.oldValue,
+        new_value: row.newValue,
+        changed_at: row.createdAt,
+      }));
+    });
+  });
+}
+
+/**
+ * Folds change steps (oldest first) per home, field and operation to the oldest old value and
+ * the newest new value; a fold that went back to its start drops out. Newest first.
+ */
+export function foldPropertyChanges(steps: readonly PropertyChange[]): PropertyChange[] {
+  const folds = new Map<string, PropertyChange[]>();
+  for (const step of steps) {
+    const key = [step.property_id, step.field, step.operation ?? '', step.rental_period ?? ''].join('|');
+    folds.set(key, [...(folds.get(key) ?? []), step]);
+  }
+  return [...folds.values()].flatMap((list) => {
+    const oldest = list[0]!;
+    const newest = list.at(-1)!;
+    if (canonicalHash(oldest.old_value) === canonicalHash(newest.new_value)) return [];
+    return [{
+      property_id: oldest.property_id,
+      field: oldest.field,
+      operation: oldest.operation,
+      rental_period: oldest.rental_period,
+      old_value: oldest.old_value,
+      new_value: newest.new_value,
+      changed_at: newest.changed_at,
+    }];
+  }).sort((a, b) => b.changed_at.getTime() - a.changed_at.getTime());
+}
+
+/**
+ * Recorded changes of the given homes since `since`, newest first, at most 20. A change set
+ * folds to the oldest old value and the newest new value per home, field and operation, and
+ * a fold that went back to its start drops out. A unit also reads the delivery changes of
+ * the parent it inherits delivery from.
+ */
+export async function loadPropertyChanges(
+  db: Db, accountId: string, propertyIds: string[], since: Date,
+): Promise<PropertyChange[]> {
+  return foldPropertyChanges(await loadPropertyChangeSteps(db, accountId, propertyIds, since)).slice(0, 20);
 }

@@ -46,6 +46,12 @@ export async function loadConversationConfig(
         paceCustom: assistantConfigs.paceCustom,
         noticeMinutes: assistantConfigs.noticeMinutes,
         quietHours: assistantConfigs.quietHours,
+        language: assistantConfigs.language,
+        country: assistantConfigs.country,
+        calendar: assistantConfigs.calendar,
+        meetingModes: assistantConfigs.meetingModes,
+        inventoryTags: assistantConfigs.inventoryTags,
+        hostServers: assistantConfigs.hostServers,
       })
       .from(conversations)
       .leftJoin(assistantConfigs, eq(conversations.assistantConfigId, assistantConfigs.id))

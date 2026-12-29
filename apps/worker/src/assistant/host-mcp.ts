@@ -189,8 +189,12 @@ export function createHostToolsLoader(config: HostToolsLoaderConfig) {
     }
   }
 
-  return async function load(accountId: string): Promise<HostToolsSession> {
-    const servers = await loadActiveMcpServers(db, accountId);
+  /** `hostServers`: null = every active server, a list = those names, [] = none (no read, no connection). */
+  return async function load(accountId: string, hostServers: string[] | null = null): Promise<HostToolsSession> {
+    const servers = hostServers !== null && hostServers.length === 0
+      ? []
+      : (await loadActiveMcpServers(db, accountId))
+        .filter((server) => hostServers === null || hostServers.includes(server.name));
     const opened = (await Promise.all(servers.map((server) => openServer(server))))
       .filter((session): session is OpenedServer => session !== null);
     const tools: Record<string, Tool> = {};

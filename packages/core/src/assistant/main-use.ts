@@ -3,6 +3,7 @@ import { and, count, eq, isNotNull } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import { properties } from '../db/schema.ts';
 import { withAccount } from '../db/scope.ts';
+import { inventoryScopeSql, type InventoryScope } from '../inventory/scope.ts';
 
 /**
  * The use most active homes of the account have, or null when no active home has a use or the top
@@ -21,6 +22,7 @@ export function topUse(counts: readonly UseCount[]): (typeof PROPERTY_USES)[numb
 export async function mainUseOfAccount(
   db: Db,
   accountId: string,
+  scope?: InventoryScope,
 ): Promise<(typeof PROPERTY_USES)[number] | null> {
   return withAccount(db, accountId, async (tx) => {
     const rows = await tx.select({ use: properties.use, homes: count() })
@@ -29,6 +31,7 @@ export async function mainUseOfAccount(
         eq(properties.accountId, accountId),
         eq(properties.active, true),
         isNotNull(properties.use),
+        inventoryScopeSql(scope),
       ))
       .groupBy(properties.use);
     return topUse(rows);

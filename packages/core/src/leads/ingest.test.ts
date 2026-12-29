@@ -690,4 +690,74 @@ describe('lead.ingest', () => {
     })).rejects.toMatchObject({ code: 'invalid_input', message: 'property not found' });
     expect(await db.select().from(leads)).toEqual([]);
   });
+
+  it('stores language, scope and qualification on create and returns them from lead.get', async () => {
+    const propertyId = await seedProperty(accountA, { ref_source: 'host-app', ref_id: 'listing-3' });
+    const result = await ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      language: 'en',
+      scope: { tags: ['fractional'], property: { ref_source: 'host-app', ref_id: 'listing-3' } },
+      qualification: { budget_max: 900000, currency: 'USD' },
+      lead_waiting: true,
+    });
+    const got = await executeQuery(db, 'lead.get', {
+      lead_id: result.output.lead_id,
+    }, context(accountA)) as { language: string | null; scope: { tags: string[]; property_id: string | null }; qualification: Record<string, unknown> };
+    expect(got.language).toBe('en');
+    expect(got.scope).toEqual({ tags: ['fractional'], property_id: propertyId });
+    expect(got.qualification).toMatchObject({ budget_max: 900000, currency: 'USD' });
+    expect(result.events.map((event) => event.type)).toEqual(['temari.lead.ingested.v1', 'temari.lead.qualified.v1']);
+    expect(result.events[0]!.data).toMatchObject({ lead_waiting: true });
+    expect(result.events[1]!.data).toMatchObject({ fields: ['budget_max', 'currency'] });
+  });
+
+  it('keeps language, scope and qualification when a reinquiry omits them, replaces the scope and clears it on null', async () => {
+    const propertyId = await seedProperty(accountA);
+    const contacts = [{ kind: 'phone' as const, value: '55 1234 5678' }];
+    const lead = await ingest(db, accountA, {
+      contacts,
+      source: 'api',
+      language: 'en',
+      scope: { tags: ['fractional'] },
+      qualification: { budget_max: 900000 },
+    });
+    const leadId = lead.output.lead_id;
+    const read = () => executeQuery(db, 'lead.get', { lead_id: leadId }, context(accountA)) as Promise<{
+      language: string | null; scope: { tags: string[]; property_id: string | null }; qualification: Record<string, unknown>;
+    }>;
+
+    const kept = await ingest(db, accountA, { contacts, source: 'api' });
+    expect(kept.events.map((event) => event.type)).toEqual(['temari.lead.reinquired.v1']);
+    expect(await read()).toMatchObject({ language: 'en', scope: { tags: ['fractional'], property_id: null }, qualification: { budget_max: 900000 } });
+
+    const later = await ingest(db, accountA, { contacts, source: 'api', qualification: { timing: 'soon' } });
+    expect(later.events.map((event) => event.type)).toEqual(['temari.lead.reinquired.v1', 'temari.lead.qualified.v1']);
+    expect(await read()).toMatchObject({ qualification: { budget_max: 900000, timing: 'soon' } });
+
+    await ingest(db, accountA, { contacts, source: 'api', scope: { property: { property_id: propertyId } } });
+    expect((await read()).scope).toEqual({ tags: [], property_id: propertyId });
+
+    await ingest(db, accountA, { contacts, source: 'api', scope: null });
+    expect((await read()).scope).toEqual({ tags: [], property_id: null });
+  });
+
+  it('refuses a scope property of another account and writes nothing', async () => {
+    const otherAccountProperty = await seedProperty(accountB, { ref_source: 'host-app', ref_id: 'listing-scope-b' });
+    await expect(ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      scope: { property: { property_id: otherAccountProperty } },
+    })).rejects.toMatchObject({ code: 'invalid_input', message: 'property not found' });
+    expect(await db.select().from(leads)).toEqual([]);
+  });
+
+  it('refuses a qualification with budget_min above budget_max and creates no lead', async () => {
+    await expect(ingest(db, accountA, {
+      contacts: [{ kind: 'phone', value: '55 1234 5678' }],
+      source: 'api',
+      qualification: { budget_min: 500, budget_max: 100 },
+    })).rejects.toMatchObject({ code: 'invalid_input', message: 'budget_min must not exceed budget_max' });
+    expect(await db.select().from(leads)).toEqual([]);
+  });
 });

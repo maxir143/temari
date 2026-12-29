@@ -256,6 +256,9 @@ describe('activities and agent availability', () => {
         ends_at: result.ends_at,
         ref_source: null,
         ref_id: null,
+        mode: 'in_person',
+        meeting_url: null,
+        calendar: null,
       });
 
       const [stageEvent] = await db.select().from(outbox)
@@ -849,6 +852,9 @@ describe('activities and agent availability', () => {
         previous_starts_at: new Date(MX_MONDAY).toISOString(),
         ref_source: null,
         ref_id: null,
+        mode: 'in_person',
+        meeting_url: null,
+        calendar: null,
       });
     });
 

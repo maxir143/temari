@@ -7,7 +7,8 @@ import { resolveLeadInput } from '../leads/merge.ts';
 import type { CommandContext } from '../pipeline.ts';
 import { defaultQueryHandlers } from './index.ts';
 
-export type QueryContext = CommandContext & { accountId: string };
+/** `country` is the market a run reads for, when it is not the account's own. */
+export type QueryContext = CommandContext & { accountId: string; country?: string };
 
 /** Input is `any` because the pipeline narrows it with the query contract first. */
 export type QueryHandler = (tx: Tx, input: any, ctx: QueryContext) => Promise<unknown>;
@@ -17,7 +18,7 @@ export async function executeQuery(
   db: Db,
   name: QueryName,
   rawInput: unknown,
-  ctx: CommandContext,
+  ctx: CommandContext & { country?: string },
   handlers: Partial<Record<QueryName, QueryHandler>> = defaultQueryHandlers,
 ): Promise<unknown> {
   if (!Object.hasOwn(queries, name)) {

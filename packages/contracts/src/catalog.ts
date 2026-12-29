@@ -4,6 +4,7 @@ import {
 import {
   appointmentBook, appointmentCancel, appointmentOutcome, appointmentUpdate, availabilitySet, callLog,
 } from './commands/activity.ts';
+import { calendarDelete, calendarSet } from './commands/calendar.ts';
 import { modelSlotClear, modelSlotSet } from './commands/model-slot.ts';
 import { propertyUpsert } from './commands/property.ts';
 import { projectUpsert } from './commands/project.ts';
@@ -32,6 +33,7 @@ import {
   conversationAssistantRepin,
 } from './commands/assistant-config.ts';
 import { laneResume } from './commands/lane.ts';
+import { eventRetry } from './commands/event.ts';
 import { messageDelivery, messageLog, messageMediaDescribe, messageReceive, messageReply, messageSendEmail, messageTyping } from './commands/message.ts';
 import {
   conversationEnsure, conversationListenSet, conversationRemember, conversationTag, conversationUntag,
@@ -41,7 +43,7 @@ import { connectionCreate, connectionDisable } from './commands/connection.ts';
 import { inboundLoad, inboundReplay, inboundTransform } from './commands/inbound.ts';
 import { leadOptIn, leadOptOut, leadOptOutResolve } from './commands/lead-opt-out.ts';
 import {
-  leadContactSave, leadDiscard, leadIngest, leadInterestSave, leadLog, leadMerge, leadQuestionAnswer,
+  leadContactSave, leadDiscard, leadIngest, leadInterestSave, leadLog, leadMerge, leadPurge, leadQuestionAnswer,
   leadQuestionSave, leadReopen, leadTrash,
 } from './commands/lead.ts';
 import { webhookCreate, webhookDelete, webhookFanout } from './commands/webhook.ts';
@@ -62,8 +64,10 @@ import { csvFileGet, csvFileList } from './queries/csv-file.ts';
 import { importRecords } from './queries/import.ts';
 import { secretGet, secretList } from './queries/secret.ts';
 import { availabilityList } from './queries/availability.ts';
+import { calendarList } from './queries/calendar.ts';
 import { connectionList } from './queries/connection.ts';
 import { laneList } from './queries/lane-list.ts';
+import { eventFailedList } from './queries/event-failed-list.ts';
 import { eventList } from './queries/event-list.ts';
 import { leadGet } from './queries/lead-get.ts';
 import { leadLogList } from './queries/lead-log-list.ts';
@@ -132,6 +136,8 @@ export const commands = {
   [mcpServerDelete.name]: mcpServerDelete,
   [metadataSet.name]: metadataSet,
   [availabilitySet.name]: availabilitySet,
+  [calendarSet.name]: calendarSet,
+  [calendarDelete.name]: calendarDelete,
   [callLog.name]: callLog,
   [appointmentBook.name]: appointmentBook,
   [appointmentCancel.name]: appointmentCancel,
@@ -159,6 +165,7 @@ export const commands = {
   [leadDiscard.name]: leadDiscard,
   [leadReopen.name]: leadReopen,
   [leadMerge.name]: leadMerge,
+  [leadPurge.name]: leadPurge,
   [leadOptOut.name]: leadOptOut,
   [leadOptIn.name]: leadOptIn,
   [leadOptOutResolve.name]: leadOptOutResolve,
@@ -190,6 +197,7 @@ export const commands = {
   [webhookDelete.name]: webhookDelete,
   [webhookFanout.name]: webhookFanout,
   [laneResume.name]: laneResume,
+  [eventRetry.name]: eventRetry,
   [assistantConfigCreate.name]: assistantConfigCreate,
   [assistantConfigOverwrite.name]: assistantConfigOverwrite,
   [assistantConfigSetActive.name]: assistantConfigSetActive,
@@ -215,8 +223,10 @@ export const queries = {
   [knowledgeList.name]: knowledgeList,
   [knowledgeSearch.name]: knowledgeSearch,
   [availabilityList.name]: availabilityList,
+  [calendarList.name]: calendarList,
   [connectionList.name]: connectionList,
   [eventList.name]: eventList,
+  [eventFailedList.name]: eventFailedList,
   [leadList.name]: leadList,
   [leadGet.name]: leadGet,
   [leadLogList.name]: leadLogList,

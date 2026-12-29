@@ -1,4 +1,4 @@
-import type { AssistantContext } from '@temari/core';
+import type { AssistantContext, PropertyChange } from '@temari/core';
 import { newestNotes } from './memory.ts';
 
 export type LeadCardLabel = { key: string; label: string };
@@ -20,6 +20,15 @@ export type LeadCardEstado =
 
 export type LeadCardVisitResult = 'visitada' | 'no_asistio' | 'visita_cancelada' | 'desconocido';
 
+export type LeadCardChange = {
+  property_id: string;
+  nombre?: string;
+  que: string;
+  antes?: string;
+  ahora?: string;
+  cuando: string;
+};
+
 export type LeadCard = {
   contacto_guardado?: { nombre?: string; correo?: string; telefono?: string };
   busca?: {
@@ -37,6 +46,7 @@ export type LeadCard = {
     lugar?: string;
     estado: LeadCardEstado;
   }>;
+  cambios?: LeadCardChange[];
   visitas?: {
     proximas?: Array<{ activity_id: string; fecha: string; vivienda?: string }>;
     pasadas?: Array<{ fecha: string; vivienda?: string; resultado: LeadCardVisitResult }>;
@@ -51,6 +61,12 @@ const MAX_ANSWERS_CHARS = 1_500;
 const MAX_QUESTION_CHARS = 200;
 const MAX_HOMES = 5;
 const MAX_PAST_VISITS = 3;
+const MAX_CHANGES = 5;
+const RENTAL_PERIOD: Record<'month' | 'week' | 'night', string> = {
+  month: 'mensual',
+  week: 'semanal',
+  night: 'por noche',
+};
 
 const VISIT_RESULT: Record<'held' | 'no_show' | 'cancelled' | 'unknown', LeadCardVisitResult> = {
   held: 'visitada',
@@ -93,6 +109,55 @@ function cutAtWord(text: string, max: number): string {
   const head = text.slice(0, max);
   const lastSpace = head.lastIndexOf(' ');
   return (lastSpace > 0 ? head.slice(0, lastSpace) : head).trimEnd();
+}
+
+/** The amount of a price change snapshot, null when it has none (on request or no row). */
+export function priceAmount(value: unknown): number | null {
+  if (value === null || typeof value !== 'object') return null;
+  return amount((value as { amount?: unknown }).amount) ?? null;
+}
+
+function priceText(value: unknown): string | undefined {
+  if (value === null || typeof value !== 'object') return undefined;
+  const snapshot = value as { currency?: unknown; on_request?: unknown };
+  const number = priceAmount(value);
+  if (snapshot.on_request === true || number === null) return 'a consultar';
+  const currency = cleanText(snapshot.currency);
+  return currency === undefined ? formatAmount(number) : `${formatAmount(number)} ${currency}`;
+}
+
+function deliveryText(value: unknown): string | undefined {
+  if (value === null || typeof value !== 'object') return undefined;
+  const delivery = value as { stage?: unknown; date?: unknown };
+  const text = [cleanText(delivery.stage), cleanText(delivery.date)]
+    .filter((part): part is string => part !== undefined)
+    .join(' ');
+  return text === '' ? undefined : text;
+}
+
+function changeParts(change: PropertyChange): Pick<LeadCardChange, 'que' | 'antes' | 'ahora'> {
+  if (change.field === 'price') {
+    const operation = change.operation === 'sale'
+      ? ' venta'
+      : change.operation === 'rental'
+        ? ` renta${change.rental_period === null ? '' : ` ${RENTAL_PERIOD[change.rental_period]}`}`
+        : '';
+    return { que: `precio${operation}`, antes: priceText(change.old_value), ahora: priceText(change.new_value) };
+  }
+  if (change.field === 'active') {
+    const flag = (value: unknown) => typeof value === 'boolean'
+      ? (value ? 'disponible' : 'no disponible')
+      : undefined;
+    return { que: 'disponibilidad', antes: flag(change.old_value), ahora: flag(change.new_value) };
+  }
+  return { que: 'entrega', antes: deliveryText(change.old_value), ahora: deliveryText(change.new_value) };
+}
+
+/** The changes the card shows: those of the homes it lists and the anchor, newest first, at most five. */
+export function changesOnCard(context: AssistantContext, changes: readonly PropertyChange[]): PropertyChange[] {
+  const ids = new Set(buildHomes(context).map((home) => home.property_id));
+  if (context.lead.anchorPropertyId !== null) ids.add(context.lead.anchorPropertyId);
+  return changes.filter((change) => ids.has(change.property_id)).slice(0, MAX_CHANGES);
 }
 
 function buildHomes(context: AssistantContext): NonNullable<LeadCard['viviendas']> {
@@ -202,15 +267,26 @@ function trimToCap(card: LeadCard): LeadCard {
   if (card.visitas !== undefined && card.visitas.proximas === undefined && card.visitas.pasadas === undefined) {
     delete card.visitas;
   }
+  // Changes are the newest facts: only the oldest go, after everything else.
+  while (size() > MAX_CARD_CHARS && (card.cambios?.length ?? 0) > 0) {
+    card.cambios!.pop();
+    if (card.cambios!.length === 0) delete card.cambios;
+  }
   return card;
 }
 
 /**
  * The read model of one lead, computed fresh from the owning tables for every
  * reply: contacts, current search criteria, linked homes, visits and notes.
- * Compact (at most 1,500 JSON characters), Spanish, pure.
+ * Compact (at most 1,500 JSON characters), Spanish, pure. `changes` are the recorded
+ * changes since the last outbound message, already inside the scope; the card keeps the
+ * ones of its homes and the anchor as `cambios`.
  */
-export function leadCard(context: AssistantContext, options: LeadCardOptions): LeadCard {
+export function leadCard(
+  context: AssistantContext,
+  options: LeadCardOptions,
+  changes: readonly PropertyChange[] = [],
+): LeadCard {
   const labels = new Map(options.labels.map((entry) => [entry.key, entry.label]));
   const label = (key: string): string | undefined => labels.get(key);
   const qualification = context.lead.qualification;
@@ -322,10 +398,22 @@ export function leadCard(context: AssistantContext, options: LeadCardOptions): L
   // Newest first: drop the oldest until the answers fit, never the newest one.
   while (answers.length > 1 && JSON.stringify(answers).length > MAX_ANSWERS_CHARS) answers.pop();
 
+  const cambios = changesOnCard(context, changes).map((change): LeadCardChange => {
+    const nombre = viviendas.find((home) => home.property_id === change.property_id)?.nombre
+      ?? cleanText(context.interests.find((row) => row.property_id === change.property_id)?.name);
+    return {
+      property_id: change.property_id,
+      ...(nombre === undefined ? {} : { nombre }),
+      ...changeParts(change),
+      cuando: formatDateTime.format(change.changed_at),
+    };
+  });
+
   const card: LeadCard = {
     ...(Object.keys(contactoGuardado).length === 0 ? {} : { contacto_guardado: contactoGuardado }),
     ...(Object.keys(busca).length === 0 ? {} : { busca }),
     ...(viviendas.length === 0 ? {} : { viviendas }),
+    ...(cambios.length === 0 ? {} : { cambios }),
     ...(Object.keys(visitas).length === 0 ? {} : { visitas }),
     ...(notas.length === 0 ? {} : { notas }),
   };

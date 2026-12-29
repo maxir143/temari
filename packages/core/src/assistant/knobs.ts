@@ -24,6 +24,12 @@ export type KnobColumns = {
   paceCustom: AssistantKnobs['pace_custom'];
   noticeMinutes: number | null;
   quietHours: AssistantKnobs['quiet_hours'];
+  language: string | null;
+  country: string | null;
+  calendar: string | null;
+  meetingModes: string[];
+  inventoryTags: string[];
+  hostServers: string[] | null;
 };
 
 export function knobsToColumns(knobs: AssistantKnobs): KnobColumns {
@@ -47,6 +53,12 @@ export function knobsToColumns(knobs: AssistantKnobs): KnobColumns {
     paceCustom: knobs.pace_custom,
     noticeMinutes: knobs.notice_minutes,
     quietHours: knobs.quiet_hours,
+    language: knobs.language,
+    country: knobs.country,
+    calendar: knobs.calendar,
+    meetingModes: knobs.meeting_modes,
+    inventoryTags: knobs.inventory_tags,
+    hostServers: knobs.host_servers,
   };
 }
 
@@ -72,5 +84,11 @@ export function columnsToKnobs(row: KnobColumns): AssistantKnobs {
     pace_custom: row.paceCustom,
     notice_minutes: row.noticeMinutes,
     quiet_hours: row.quietHours,
+    language: row.language as AssistantKnobs['language'],
+    country: row.country as AssistantKnobs['country'],
+    calendar: row.calendar,
+    meeting_modes: row.meetingModes as AssistantKnobs['meeting_modes'],
+    inventory_tags: row.inventoryTags,
+    host_servers: row.hostServers,
   };
 }

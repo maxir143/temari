@@ -7,6 +7,7 @@ import {
   bookBusyTime,
   createAccount,
   createAssistantConfig,
+  createCalendar,
   createConversation,
   createKnowledgeNote,
   createLead,
@@ -18,6 +19,7 @@ import {
   logMessage,
   askLeadQuestion,
   saveLeadInterest,
+  setAvailability,
   setChatModel,
   setFirstContact,
   trashLead,
@@ -210,6 +212,147 @@ const mxBroker: Scenario = {
   },
 };
 
+/**
+ * One Mexican account with four agents: Mexican homes in Spanish, Spanish homes in English on
+ * their own calendar with online visits, one building with units, and fractional homes only.
+ * Each agent has one lead, with that lead's scope and language.
+ */
+const mxMultiAgent: Scenario = {
+  seed: 3003,
+  refDate: '2026-06-01T12:00:00.000Z',
+  locale: 'es_MX',
+  country: 'MX',
+  timezone: 'America/Mexico_City',
+  async run(ctx) {
+    const weekdays = [1, 2, 3, 4, 5, 6].map((weekday) => ({ weekday, start_minute: 540, end_minute: 1080 }));
+    await setAvailability(ctx, 'America/Mexico_City', weekdays);
+    await createCalendar(ctx, {
+      name: 'madrid',
+      timezone: 'Europe/Madrid',
+      slots: [1, 2, 3, 4, 5].flatMap((weekday) => [
+        { weekday, start_minute: 600, end_minute: 840 },
+        { weekday, start_minute: 960, end_minute: 1140 },
+      ]),
+    });
+
+    await createAssistantConfig(ctx, {
+      playbook: 'mx_sales',
+      knobs: { ...PLAYBOOK_TEMPLATES.property_visit, language: 'es', inventory_tags: ['mexico'] },
+      activation: 'add',
+    });
+    await createAssistantConfig(ctx, {
+      playbook: 'es_online',
+      knobs: {
+        ...PLAYBOOK_TEMPLATES.property_visit,
+        language: 'en',
+        country: 'ES',
+        calendar: 'madrid',
+        meeting_modes: ['online'],
+        inventory_tags: ['espana'],
+      },
+      activation: 'add',
+    });
+    await createAssistantConfig(ctx, {
+      playbook: 'building',
+      knobs: { ...PLAYBOOK_TEMPLATES.property_visit, language: 'es', inventory_tags: ['mexico'] },
+      activation: 'add',
+    });
+    await createAssistantConfig(ctx, {
+      playbook: 'fractional',
+      knobs: { ...PLAYBOOK_TEMPLATES.property_visit, language: 'es', inventory_tags: ['fractional'] },
+      activation: 'add',
+    });
+
+    const mexicanHomes = [
+      await createProperty(ctx, { tags: ['mexico'] }),
+      await createProperty(ctx, { tags: ['mexico'] }),
+    ];
+    const building = await createProperty(ctx, {
+      name: 'Edificio Álamos 45',
+      kind: 'building',
+      subtype: null,
+      tags: ['mexico'],
+    });
+    const units: PropertyHandle[] = [];
+    for (const [i, name] of ['Departamento 101', 'Departamento 102', 'Departamento 201'].entries()) {
+      units.push(await createProperty(ctx, {
+        name,
+        kind: 'unit',
+        subtype: 'apartment',
+        parentId: building.propertyId,
+        price: 3_200_000 + i * 150_000,
+      }));
+    }
+    const fractionalHome = await createProperty(ctx, {
+      name: 'Casa Jardines del Pedregal',
+      tags: ['fractional'],
+      price: 4_800_000,
+    });
+    const spanishHomes = [
+      await createProperty(ctx, {
+        name: 'Adosado en Chamberí',
+        subtype: 'townhouse',
+        tags: ['espana'],
+        currency: 'EUR',
+        price: 520_000,
+        location: {
+          state: 'Comunidad de Madrid',
+          city: 'Madrid',
+          neighborhood: 'Chamberí',
+          address: 'Calle de Trafalgar 14',
+          latitude: 40.4374,
+          longitude: -3.7035,
+        },
+      }),
+      await createProperty(ctx, {
+        name: 'Chalet en Salamanca',
+        subtype: 'detached',
+        tags: ['espana'],
+        currency: 'EUR',
+        price: 890_000,
+        location: {
+          state: 'Comunidad de Madrid',
+          city: 'Madrid',
+          neighborhood: 'Salamanca',
+          address: 'Calle de Serrano 60',
+          latitude: 40.4262,
+          longitude: -3.6843,
+        },
+      }),
+    ];
+
+    const leads = {
+      new: [
+        await createLead(ctx, { playbook: 'mx_sales', language: 'es' }),
+        await createLead(ctx, { playbook: 'es_online', language: 'en' }),
+        await createLead(ctx, {
+          playbook: 'building',
+          language: 'es',
+          scope: { property: { property_id: building.propertyId } },
+        }),
+        await createLead(ctx, {
+          playbook: 'fractional',
+          language: 'es',
+          scope: { tags: ['fractional'] },
+        }),
+      ],
+      contacted: [] as LeadHandle[],
+      appointment: [] as LeadHandle[],
+      trash: [] as LeadHandle[],
+    };
+    return {
+      projects: [],
+      properties: [...mexicanHomes, building, ...units, fractionalHome, ...spanishHomes],
+      zones: [],
+      leads,
+      interests: [],
+      leadLogs: [],
+      conversations: [],
+      knowledgeNotes: [],
+    };
+  },
+};
+
 /** A fresh Spanish account with nothing in it: onboarding and empty states. */
 const esEmpty: Scenario = {
   seed: 2002,
@@ -220,7 +363,7 @@ const esEmpty: Scenario = {
   run: async () => empty,
 };
 
-export const scenarios = { 'mx-broker': mxBroker, 'es-empty': esEmpty } as const;
+export const scenarios = { 'mx-broker': mxBroker, 'mx-multi-agent': mxMultiAgent, 'es-empty': esEmpty } as const;
 export type ScenarioName = keyof typeof scenarios;
 
 /** Seed account email for e2e and dev: the seed prints this account's email and API key. */

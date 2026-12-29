@@ -141,6 +141,29 @@ export async function setHumanReply(
   await run(ctx, 'account.human_reply_set', { setting });
 }
 
+export type WeeklySlot = { weekday: number; start_minute: number; end_minute: number };
+
+/** Sets the account's default weekly hours through the command, like the panel does. */
+export async function setAvailability(ctx: SeedContext, timezone: string, slots: WeeklySlot[]): Promise<void> {
+  await run(ctx, 'availability.set', { timezone, slots });
+}
+
+export type CalendarHandle = { calendarId: string; name: string };
+
+/** Creates a named calendar with its own hours and visit capacity through the command. */
+export async function createCalendar(
+  ctx: SeedContext,
+  input: { name: string; timezone: string; visitCapacity?: number; slots: WeeklySlot[] },
+): Promise<CalendarHandle> {
+  const out = await run(ctx, 'calendar.set', {
+    name: input.name,
+    timezone: input.timezone,
+    ...(input.visitCapacity === undefined ? {} : { visit_capacity: input.visitCapacity }),
+    slots: input.slots,
+  });
+  return { calendarId: out.calendar_id, name: input.name };
+}
+
 export type ProjectHandle = { projectId: string; name: string };
 
 export async function createProject(
@@ -196,6 +219,13 @@ export async function createProperty(
     projectId?: string;
     price?: number;
     media?: MediaLink[];
+    kind?: 'house' | 'building' | 'unit';
+    subtype?: string | null;
+    parentId?: string;
+    tags?: string[];
+    /** Replaces the default place and coordinates; the currency follows it. */
+    location?: Record<string, unknown>;
+    currency?: string;
     ref_source?: string;
     ref_id?: string;
     metadata?: Record<string, unknown>;
@@ -208,16 +238,19 @@ export async function createProperty(
     'Roma Norte', 'La Condesa', 'Polanco', 'Del Valle', 'Coyoacán',
     'Juárez', 'Santa Fe', 'Nápoles', 'Escandón', 'San Ángel',
   ]);
+  const kind = overrides.kind ?? 'house';
   const out = await run(ctx, 'property.upsert', {
     ...refOverrides(overrides),
-    kind: 'house',
-    subtype: 'detached',
+    kind,
+    subtype: overrides.subtype === undefined ? (kind === 'house' ? 'detached' : null) : overrides.subtype,
     name,
     description: faker.lorem.sentences(2),
     ...(overrides.media === undefined ? {} : { media: overrides.media }),
+    ...(overrides.parentId === undefined ? {} : { parent_id: overrides.parentId }),
+    ...(overrides.tags === undefined ? {} : { tags: overrides.tags }),
     active: true,
     project_id: overrides.projectId ?? null,
-    location: {
+    location: overrides.location ?? {
       state: 'Ciudad de México',
       city: 'Ciudad de México',
       neighborhood,
@@ -226,7 +259,7 @@ export async function createProperty(
       longitude: faker.location.longitude({ min: -99.3, max: -99.0 }),
     },
     financials: {
-      operations: [{ type: 'sale', price, currency: COUNTRY[ctx.country].currency }],
+      operations: [{ type: 'sale', price, currency: overrides.currency ?? COUNTRY[ctx.country].currency }],
     },
     specs: [
       { key: 'bedrooms', scope: 'unit', value: faker.number.int({ min: 1, max: 5 }) },
@@ -234,7 +267,13 @@ export async function createProperty(
       { key: 'built_area', scope: 'unit', value: faker.number.int({ min: 60, max: 400 }) },
     ],
   });
-  return { propertyId: out.property_id, name, price, projectId: overrides.projectId ?? null, neighborhood };
+  return {
+    propertyId: out.property_id,
+    name,
+    price,
+    projectId: overrides.projectId ?? null,
+    neighborhood: (overrides.location?.neighborhood as string | undefined) ?? neighborhood,
+  };
 }
 
 export type LeadHandle = { leadId: string; name: string; phone: string; email: string };
@@ -243,6 +282,9 @@ export async function createLead(
   ctx: SeedContext,
   overrides: {
     name?: string;
+    playbook?: string;
+    language?: 'es' | 'en';
+    scope?: { tags?: string[]; property?: { property_id: string } };
     ref_source?: string;
     ref_id?: string;
     metadata?: Record<string, unknown>;
@@ -259,6 +301,9 @@ export async function createLead(
     name,
     contacts: [{ kind: 'phone', value: phone }, { kind: 'email', value: email }],
     source: 'manual',
+    ...(overrides.playbook === undefined ? {} : { playbook: overrides.playbook }),
+    ...(overrides.language === undefined ? {} : { language: overrides.language }),
+    ...(overrides.scope === undefined ? {} : { scope: overrides.scope }),
     ...refOverrides(overrides),
   });
   return { leadId: out.lead_id, name, phone, email };

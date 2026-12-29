@@ -38,7 +38,7 @@ export const leadInterestSaveHandler: Handler = async (tx, input, ctx) => {
     assertAssistantStateAllows(lead, true);
   }
 
-  const propertyId = await accountPropertyIdById(tx, accountId, parsed.property_id);
+  const propertyId = await accountPropertyIdById(tx, accountId, parsed.property_id, ctx.inventoryScope);
   const time = parsed.kind === 'interested' ? { interestedAt: now } : { offeredAt: now };
   await tx.insert(leadInterests)
     .values({ accountId, leadId: lead.id, propertyId, ...time, createdAt: now, updatedAt: now })

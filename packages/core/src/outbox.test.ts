@@ -212,7 +212,7 @@ describe('outbox', () => {
     expect(reclaimed?.envelope.data).toEqual(internal.data);
   });
 
-  it('scrubs internal payloads when a delivery terminally fails', async () => {
+  it('keeps the envelope when a delivery terminally fails, so event.retry can send it again', async () => {
     const internal = EventEnvelope.parse({
       specversion: '1.0',
       id: eventId,
@@ -231,6 +231,28 @@ describe('outbox', () => {
 
     const row = await eventRow(db);
     expect(row?.status).toBe('failed');
+    expect(row?.envelope.data).toEqual(internal.data);
+  });
+
+  it('scrubs internal payloads once a delivery is done', async () => {
+    const internal = EventEnvelope.parse({
+      specversion: '1.0',
+      id: eventId,
+      type: 'temari.csv.file_load.v1',
+      source: `temari/accounts/${accountId}`,
+      subject: `csv_file/${eventId}`,
+      time: '2026-12-03T18:00:00Z',
+      data: { file_id: eventId },
+      temariactor: { type: 'system', id: 'test_runner' },
+      temaricorrelation: 'cmd_test_correlation',
+    });
+    await db.update(outbox).set({ type: internal.type, envelope: internal });
+
+    const [claimed] = await claimBatch(db, 10);
+    await markDone(db, eventId, claimed!.lockedAt!);
+
+    const row = await eventRow(db);
+    expect(row?.status).toBe('done');
     expect(row?.envelope.data).toBeNull();
   });
 

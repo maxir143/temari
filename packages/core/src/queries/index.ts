@@ -4,10 +4,12 @@ import { appointmentListHandler } from './appointment-list.ts';
 import { assistantConfigListHandler } from './assistant-config-list.ts';
 import { apikeyListHandler } from './apikey-list.ts';
 import { availabilityListHandler } from './availability-list.ts';
+import { calendarListHandler } from './calendar-list.ts';
 import { connectionListHandler } from './connection-list.ts';
 import { csvMappingListHandler } from './csv-mapping-list.ts';
 import { csvFileGetHandler } from './csv-file-get.ts';
 import { csvFileListHandler } from './csv-file-list.ts';
+import { eventFailedListHandler } from './event-failed-list.ts';
 import { eventListHandler } from './event-list.ts';
 import { importRecordsHandler } from './import-records.ts';
 import { laneListHandler } from './lane-list.ts';
@@ -52,12 +54,14 @@ export const defaultQueryHandlers = {
   'knowledge.search': knowledgeSearchHandler,
   'mcp_server.list': mcpServerListHandler,
   'availability.list': availabilityListHandler,
+  'calendar.list': calendarListHandler,
   'connection.list': connectionListHandler,
   'csv_mapping.list': csvMappingListHandler,
   'csv_file.list': csvFileListHandler,
   'csv_file.get': csvFileGetHandler,
   'import.records': importRecordsHandler,
   'event.list': eventListHandler,
+  'event.failed_list': eventFailedListHandler,
   'lead.list': leadListHandler,
   'lead.get': leadGetHandler,
   'lead.log_list': leadLogListHandler,

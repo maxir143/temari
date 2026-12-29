@@ -5,6 +5,18 @@ export const Email = z.string().trim().toLowerCase().pipe(z.email().max(254));
 
 export const Country = z.enum(['MX', 'ES']);
 
+/** Language an agent or lead writes in. */
+export const Language = z.enum(['es', 'en']);
+export type Language = z.infer<typeof Language>;
+
+/** Visit formats: at a property or by video call. */
+export const MeetingMode = z.enum(['in_person', 'online']);
+export type MeetingMode = z.infer<typeof MeetingMode>;
+
+/** Host-defined tag on a property (for example `fractional`); a unit also carries its parent's tags. */
+export const PropertyTag = z.string().regex(/^[a-z0-9_-]{1,40}$/);
+export type PropertyTag = z.infer<typeof PropertyTag>;
+
 /** Per-account first-contact policy: auto starts the conversation, off only answers inbound. */
 export const FirstContact = z.enum(['auto', 'off']);
 export type FirstContact = z.infer<typeof FirstContact>;

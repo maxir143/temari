@@ -8,7 +8,12 @@ Terms are defined in [glossary](../glossary.md). An [Activity](../glossary.md) i
 - **An appointment lasts 15–240 minutes and defaults to 60** — why: TODO(owner).
 - **An Account has at most 50 availability slots and they may not overlap** — why: TODO(owner).
 - **An appointment must start and end inside one availability slot in that slot's timezone** — brokers think in local working hours, not UTC.
-- **Scheduled appointments may overlap only up to the account's visit capacity (1–50, default 1)** — a double-booked calendar breaks the promise made to the lead.
+- **Scheduled appointments may overlap only up to their calendar's visit capacity (1–50, default 1; the default calendar uses the account's)** — a double-booked calendar breaks the promise made to the lead.
+- **Calendars are independent: a visit counts only against its own calendar, so one person on two calendars can be double-booked** — each calendar has its own hours and capacity by design; one-visit-per-lead still spans all calendars.
+- **`calendar.set` creates or fully replaces a named calendar (name slug, timezone, `visit_capacity` default 1, slots checked like `availability.set`); at most 20 per account** — agents pick a calendar by name, the default stays untouched.
+- **`calendar.delete` is refused with `conflict` while an assistant config uses the calendar or a scheduled future appointment sits on it; past appointments of a deleted calendar read as the default calendar** — the history keeps its rows, but the calendar name is gone.
+- **A booking takes the named `calendar`, else the lead's pinned agent calendar, else the default; `appointment.update` keeps the visit on its calendar** — the agent per use case books on its own hours without naming them every time.
+- **`appointment.book` and `update` take `mode` (`in_person` default | `online`) and `meeting_url` (https, max 2000); a link needs `online`, and changing to `in_person` clears it** — an online visit carries its link, an in-person visit never shows a stale one.
 - **Booking serializes on the account row** — one row lock per account is enough because availability, visit capacity and appointments are all account-scoped.
 - **Every appointment path locks in one order: account, then lead, then activity; the account lock is `for no key update`** — one order prevents deadlocks between booking, update, outcome and reminder sends, while `no key update` still serializes bookings without blocking the key-share lock an insert or send takes on the account row.
 - **A slot ending at minute 1440 means local midnight** — the end belongs to the next day, so it must not be read as 00:00 of the starting day.
@@ -48,7 +53,7 @@ Terms are defined in [glossary](../glossary.md). An [Activity](../glossary.md) i
 ### Availability is account-level, checked at booking
 
 - **Problem:** a 09:00–17:00 slot in Mexico City is a different UTC window on different dates, and the account calendar must not depend on the client's local clock.
-- **Choice:** one calendar per account: store weekday, local start/end minutes and an IANA timezone; resolve the requested instant in that timezone, lock the account row and count overlapping scheduled appointments against `visit_capacity` inside one transaction. Agent assignment is host business, carried in appointment metadata.
+- **Choice:** the account has a default calendar and any number of named calendars: store weekday, local start/end minutes and an IANA timezone per slot; resolve the requested instant in that timezone, lock the account row and count overlapping scheduled appointments of the same calendar against its `visit_capacity` inside one transaction. Agent assignment is host business, carried in appointment metadata.
 - **Keep aligned:** [availability contract](../../packages/contracts/src/commands/activity.ts), [booking handler](../../packages/core/src/commands/appointment-book.ts), [slot helper](../../packages/core/src/assistant/slots.ts).
 
 ### Known limit: DST fall-back slot
@@ -56,3 +61,4 @@ Terms are defined in [glossary](../glossary.md). An [Activity](../glossary.md) i
 - **Problem:** on a DST fall-back night, `findOpenSlots` resolves an ambiguous wall-clock end to the later instant, so that one slot spans two real hours and may be hidden by a nearby booking. Conservative (never double-books); fix if brokers book across 01:00–03:00 on that night.
 - **Choice:** keep the conservative resolution until a broker reports bookings in that window; booking still checks real instants and rejects overlaps.
 - **Keep aligned:** [slot helper](../../packages/core/src/assistant/slots.ts), [booking handler](../../packages/core/src/commands/appointment-book.ts).
+- **A reminder for an online meeting says `reunión en línea` or `online meeting` and adds `Entra aquí` / `Join here` with the link only when the meeting stores one** — the lead gets the link the team actually sent, never an empty promise.

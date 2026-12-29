@@ -7,6 +7,7 @@ import { newId } from '../ids.ts';
 import { cleanMetadata, mergeMetadata } from '../metadata.ts';
 import type { CommandContext, EmittedEvent, Tx } from '../pipeline.ts';
 import { pickPin } from '../conversations/conversation.ts';
+import { mergeQualification } from '../commands/lead-qualify.ts';
 import { pickPrimaryContacts } from './contacts.ts';
 import { normalizeEmail, normalizePhone } from './normalize.ts';
 
@@ -114,6 +115,28 @@ async function applyStrategy(
   return { refSource, refId };
 }
 
+/** A property by id or by host ref, resolved in the account. */
+async function resolveProperty(
+  tx: Tx,
+  accountId: string,
+  anchor: NonNullable<Input['property']>,
+): Promise<string> {
+  const where = 'property_id' in anchor
+    ? and(eq(properties.accountId, accountId), eq(properties.id, anchor.property_id))
+    : and(
+      eq(properties.accountId, accountId),
+      eq(properties.refSource, anchor.ref_source),
+      eq(properties.refId, anchor.ref_id),
+    );
+  const [property] = await tx
+    .select({ id: properties.id })
+    .from(properties)
+    .where(where)
+    .limit(1);
+  if (!property) throw new CommandError('invalid_input', 'property not found');
+  return property.id;
+}
+
 export async function ingestLead(
   tx: Tx,
   input: Input,
@@ -146,23 +169,18 @@ export async function ingestLead(
     ? null
     : input.playbook;
 
-  let anchorPropertyId: string | null = null;
-  if (input.property !== undefined) {
-    const where = 'property_id' in input.property
-      ? and(eq(properties.accountId, accountId), eq(properties.id, input.property.property_id))
-      : and(
-        eq(properties.accountId, accountId),
-        eq(properties.refSource, input.property.ref_source),
-        eq(properties.refId, input.property.ref_id),
-      );
-    const [property] = await tx
-      .select({ id: properties.id })
-      .from(properties)
-      .where(where)
-      .limit(1);
-    if (!property) throw new CommandError('invalid_input', 'property not found');
-    anchorPropertyId = property.id;
-  }
+  const anchorPropertyId = input.property === undefined
+    ? null
+    : await resolveProperty(tx, accountId, input.property);
+  // Undefined keeps the stored scope; null or an object replaces it whole.
+  const scope = input.scope === undefined
+    ? undefined
+    : {
+      tags: input.scope?.tags ?? [],
+      propertyId: input.scope?.property === undefined
+        ? null
+        : await resolveProperty(tx, accountId, input.scope.property),
+    };
 
   const contacts: NormalizedContact[] = [];
   const seen = new Set<string>();
@@ -222,11 +240,26 @@ export async function ingestLead(
         refId: leads.refId,
         playbook: leads.playbook,
         agentName: leads.agentName,
+        qualification: leads.qualification,
       })
       .from(leads)
       .where(and(eq(leads.id, matchedLeadId), eq(leads.accountId, accountId)))
       .limit(1)
       .for('update');
+  // Same rules and budget check as lead.qualify; the saved fields become a lead.qualified event.
+  const qualified = input.qualification === undefined
+    ? null
+    : mergeQualification(stored?.qualification ?? {}, input.qualification);
+  const qualifiedEvent = (leadId: string, refSource: string | null, refId: string | null): EmittedEvent[] => (
+    qualified === null
+      ? []
+      : [{
+        type: 'temari.lead.qualified.v1',
+        accountId,
+        subject: `lead/${leadId}`,
+        data: { lead_id: leadId, ref_source: refSource, ref_id: refId, fields: qualified.fields },
+      }]
+  );
   const inquiryId = newId();
   const inquiry = {
     id: inquiryId,
@@ -248,6 +281,10 @@ export async function ingestLead(
       playbook: storedPlaybook,
       agentName: input.agent_name ?? null,
       anchorPropertyId,
+      language: input.language ?? null,
+      scopeTags: scope?.tags ?? [],
+      scopePropertyId: scope?.propertyId ?? null,
+      qualification: (qualified?.qualification ?? {}) as typeof leads.$inferInsert.qualification,
       replyUntil: input.reply_until === undefined ? null : new Date(input.reply_until),
       context: input.context ?? null,
       metadata,
@@ -288,8 +325,9 @@ export async function ingestLead(
           ref_source: ref?.source ?? null,
           ref_id: ref?.id ?? null,
           ...(input.first_contact === undefined ? {} : { first_contact: input.first_contact }),
+          ...(input.lead_waiting === undefined ? {} : { lead_waiting: input.lead_waiting }),
         },
-      }],
+      }, ...qualifiedEvent(leadId, ref?.source ?? null, ref?.id ?? null)],
     };
   }
 
@@ -338,6 +376,18 @@ export async function ingestLead(
         .where(eq(conversations.id, session.id));
     }
   }
+  if (input.language !== undefined || scope !== undefined || qualified !== null) {
+    await tx.update(leads)
+      .set({
+        ...(input.language === undefined ? {} : { language: input.language }),
+        ...(scope === undefined ? {} : { scopeTags: scope.tags, scopePropertyId: scope.propertyId }),
+        ...(qualified === null
+          ? {}
+          : { qualification: qualified.qualification as typeof leads.$inferInsert.qualification }),
+        updatedAt: new Date(),
+      })
+      .where(eq(leads.id, leadId));
+  }
   if (input.reply_until !== undefined || input.context !== undefined) {
     await tx.update(leads)
       .set({
@@ -371,6 +421,6 @@ export async function ingestLead(
         ref_id: writtenRef.refId,
         conflict_lead_ids: conflictLeadIds,
       },
-    }],
+    }, ...qualifiedEvent(leadId, writtenRef.refSource, writtenRef.refId)],
   };
 }

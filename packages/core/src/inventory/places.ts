@@ -8,6 +8,7 @@ import {
   sameWords, startsWithWords, stripWordPrefix, stripWordSuffix,
 } from './place-words.ts';
 import { effectivePlaceLateralSql } from './property.ts';
+import { inventoryScopeSql, type InventoryScope } from './scope.ts';
 
 export const PLACE_KEYS = ['state', 'city', 'neighborhood'] as const;
 type PlaceKey = (typeof PLACE_KEYS)[number];
@@ -54,7 +55,7 @@ function routed(hit: LocationResolution, route: MatchRoute): LocationResolution 
  * with folded values and property count, computed once per query. The set of
  * distinct places is small; the set of properties is not.
  */
-export function activePlacesCteSql(accountId: string): SQL {
+export function activePlacesCteSql(accountId: string, scope?: InventoryScope): SQL {
   return sql`active_places as materialized (
     select
       p.state,
@@ -86,6 +87,7 @@ export function activePlacesCteSql(accountId: string): SQL {
         left join lateral ${effectivePlaceLateralSql()} as eff on true
         where properties.account_id = ${accountId}
           and properties.active = true
+          and ${inventoryScopeSql(scope)}
           and (eff.state is not null or eff.city is not null or eff.neighborhood is not null)
       ) ep
       group by ep.state, ep.city, ep.neighborhood
@@ -112,9 +114,11 @@ type RawPlaceRow = {
   active_properties: number | string;
 };
 
-export async function loadActivePlaces(tx: Tx, accountId: string): Promise<PlaceEntry[]> {
+export async function loadActivePlaces(
+  tx: Tx, accountId: string, scope?: InventoryScope,
+): Promise<PlaceEntry[]> {
   const result = await tx.execute(sql`
-    with ${activePlacesCteSql(accountId)}
+    with ${activePlacesCteSql(accountId, scope)}
     select
       state, city, neighborhood,
       state_fold, city_fold, neighborhood_fold,
@@ -137,6 +141,17 @@ export async function loadActivePlaces(tx: Tx, accountId: string): Promise<Place
     neighborhoodLabelFold: row.neighborhood_label_fold,
     activeProperties: Number(row.active_properties),
   }));
+}
+
+/** The zones with a member that is one of the given places: the zone member rule, for a scoped search. */
+export function zonesOverPlaces(zoneRows: ZoneEntry[], places: PlaceEntry[]): ZoneEntry[] {
+  const foldsOf = (place: PlaceEntry) => ({
+    state: place.stateFold, city: place.cityFold, neighborhood: place.neighborhoodFold,
+  });
+  return zoneRows.filter((zone) => zone.memberFolds.some((member) => places.some((place) => {
+    const folds = foldsOf(place);
+    return PLACE_KEYS.every((key) => member[key] === undefined || folds[key] === member[key]);
+  })));
 }
 
 export async function loadZones(tx: Tx, accountId: string): Promise<ZoneEntry[]> {

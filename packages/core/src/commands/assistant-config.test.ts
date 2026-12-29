@@ -309,6 +309,64 @@ describe('assistant_config', () => {
     });
   });
 
+  it('round-trips the market knobs, clears them on overwrite and defaults them when omitted', async () => {
+    const db = await freshDb();
+    const market = {
+      language: 'en',
+      country: 'ES',
+      calendar: 'fractional',
+      meeting_modes: ['online'],
+      inventory_tags: ['fractional'],
+      host_servers: ['crm'],
+    };
+    await executeCommand(db, 'calendar.set', {
+      name: 'fractional',
+      timezone: 'Europe/Madrid',
+      slots: [],
+    }, settingsCtx(accountA, ['leads:write']));
+    const created = await executeCommand(db, 'assistant_config.create', {
+      knobs: { ...DEFAULT_ASSISTANT_KNOBS, ...market },
+    }, settingsCtx(accountA)) as { config_id: string };
+
+    const readKnobs = async () => {
+      const list = await executeQuery(db, 'assistant_config.list', {}, settingsCtx(accountA)) as {
+        items: Array<{ knobs: Record<string, unknown> }>;
+      };
+      return list.items[0]!.knobs;
+    };
+    expect(await readKnobs()).toMatchObject(market);
+
+    await executeCommand(db, 'assistant_config.overwrite', {
+      config_id: created.config_id,
+      knobs: {
+        language: null,
+        country: null,
+        calendar: null,
+        meeting_modes: ['in_person'],
+        inventory_tags: [],
+        host_servers: null,
+      },
+    }, settingsCtx(accountA));
+    expect(await readKnobs()).toMatchObject({
+      language: null,
+      country: null,
+      calendar: null,
+      meeting_modes: ['in_person'],
+      inventory_tags: [],
+      host_servers: null,
+    });
+
+    await executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountA));
+    expect(await readKnobs()).toMatchObject({
+      language: null,
+      country: null,
+      calendar: null,
+      meeting_modes: ['in_person'],
+      inventory_tags: [],
+      host_servers: null,
+    });
+  });
+
   it('forbids a caller without the settings scope (agent role)', async () => {
     const db = await freshDb();
     await expect(executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountA, ['leads:write', 'leads:read'])))

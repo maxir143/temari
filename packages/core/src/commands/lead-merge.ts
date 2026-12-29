@@ -328,6 +328,11 @@ export const leadMergeHandler: Handler = async (tx, input, ctx) => {
       playbook: survivor.playbook ?? merged.playbook,
       agentName: survivor.agentName ?? merged.agentName,
       anchorPropertyId: survivor.anchorPropertyId ?? merged.anchorPropertyId,
+      language: survivor.language ?? merged.language,
+      // The scope is one setting: tags of one lead never mix with the property of the other.
+      ...(survivor.scopeTags.length > 0 || survivor.scopePropertyId !== null
+        ? {}
+        : { scopeTags: merged.scopeTags, scopePropertyId: merged.scopePropertyId }),
       context: survivor.context ?? merged.context,
       qualification: fillRecord(asRecord(survivor.qualification), asRecord(merged.qualification)) as typeof leads.$inferInsert.qualification,
       metadata,

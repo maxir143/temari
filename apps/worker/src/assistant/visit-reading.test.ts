@@ -334,3 +334,37 @@ describe('readVisitMessage', () => {
     }
   });
 });
+
+describe('readVisitMessage modes', () => {
+  function modelReturning(mode: string) {
+    const systems: string[] = [];
+    const model = new MockLanguageModelV4({
+      modelId: 'mock',
+      doGenerate: async (options) => {
+        systems.push(JSON.stringify(options.prompt));
+        return {
+          content: [{ type: 'text' as const, text: JSON.stringify({ ...reading({ mode: mode as VisitReading['mode'] }) }) }],
+          finishReason: { unified: 'stop' as const, raw: 'stop' },
+          usage: { inputTokens: { total: 1, noCache: 1, cacheRead: 0, cacheWrite: 0 }, outputTokens: { total: 1, text: 1, reasoning: 0 } },
+          warnings: [],
+        };
+      },
+    });
+    return { model, systems };
+  }
+  const messages = [{ direction: 'inbound', body: 'Hola' }];
+
+  it('reads mode online when the agent allows online meetings', async () => {
+    const { model, systems } = modelReturning('online');
+    const result = await readVisitMessage({ model, messages, timeZone: 'America/Mexico_City', online: true });
+    expect(result?.reading.mode).toBe('online');
+    expect(systems[0]).toContain('mode online covers a video call');
+  });
+
+  it('rejects mode online for an in-person agent, so nothing is read from it', async () => {
+    const { model, systems } = modelReturning('online');
+    const result = await readVisitMessage({ model, messages, timeZone: 'America/Mexico_City' });
+    expect(result).toBeNull();
+    expect(systems[0]).not.toContain('mode online covers');
+  });
+});

@@ -111,9 +111,10 @@ export function createMcpServer(
 }
 
 const SETUP_GUIDE = `1. Configure the chat model: secret.set with the provider key, then model_slot.set with slot "chat".
-2. Set hours with availability.set and the overlap limit with account.visit_capacity_set.
+2. Set the default hours with availability.set and the overlap limit with account.visit_capacity_set; add named calendars with calendar.set for other hours or timezones.
 3. Subscribe to events with webhook.create.
 4. Add the first lead with lead.ingest, or upload a CSV with csv_file.upload and load it with csv_file.start.
+5. Define agents with assistant_config.create when one account serves more than one use case (see temari://agents).
 Check setup.status after each step: its steps are derived from the account's real state.
 Keys are issued and rotated by the operator through the HTTP API, outside this session; never ask for or print a key.`;
 
@@ -134,19 +135,25 @@ const DOMAIN_RESOURCES = {
     uri: 'temari://conversations',
     title: 'Conversations',
     description: 'Leads and messages',
-    body: 'lead.ingest creates the lead, lead.list lists leads, message.reply responds on the lead channel and lead.messages reads the history. setup.status summarizes what is configured.',
+    body: 'lead.ingest creates the lead, lead.list lists leads, message.reply responds on the lead channel and lead.messages reads the history. lead.ingest scope (tags or property) narrows the homes this lead\'s chat may see; scope null clears it. lead.handoff stops the assistant for one lead and lead.assistant_resume returns it. lead.purge erases a lead and its conversation, messages, activities and queued or failed events for a data-deletion request; it cannot be undone. setup.status summarizes what is configured.',
+  },
+  'agents-guide': {
+    uri: 'temari://agents',
+    title: 'Agents',
+    description: 'Assistant playbooks, settings and chat scope',
+    body: 'assistant_config.create saves a version of a playbook\'s settings (replace or add to the active set), assistant_config.overwrite patches one version, assistant_config.set_active picks the versions new conversations use and assistant_config.list compares them. Account settings are the defaults (country, timezone, default calendar, visit capacity, first contact, human reply); an agent setting overrides them (country, language, calendar, meeting_modes, inventory_tags, host_servers); a lead\'s scope narrows its chat further. inventory_tags empty means every home; host_servers null means every active server, an empty list none. The agent works 24/7 unless quiet_hours is set: a window holds proactive sends (not replies), with an optional timezone; a calendar\'s hours never hold a message, they only show when a person is back.',
   },
   'schedule-guide': {
     uri: 'temari://schedule',
     title: 'Schedule',
     description: 'Availability and appointments',
-    body: 'One calendar per account: availability.set defines the weekday hours and account.visit_capacity_set sets how many scheduled appointments may overlap (visit_capacity, default 1). appointment.book books a visit for a lead or, with force (api_key or operator), busy time or a visit outside availability; optional property_id or property_ref_source + property_ref_id default to the lead anchor. appointment.update reschedules or edits a scheduled visit by id or ref, with the same checks when its time or length changes; force stays api_key/operator only, and reminders follow the new time. appointment.cancel by id or ref frees a slot, appointment.list filters by range, status, lead, property or ref, and availability.list shows the calendar.',
+    body: 'The default calendar is set by availability.set (weekday hours) and account.visit_capacity_set (overlap, default 1). calendar.set adds named calendars with their own timezone, hours and visit_capacity (up to 20); calendar.delete is refused while an agent uses one or a future visit sits on it. appointment.book takes calendar, mode (in_person by default, or online) and meeting_url (https, online only); optional property_id or property_ref_source + property_ref_id default to the lead anchor. force (api_key or operator) books busy time or a visit outside availability. appointment.update reschedules or edits a scheduled visit by id or ref, keeps its calendar, and runs the same checks when its time or length changes; reminders follow the new time. appointment.cancel by id or ref frees a slot, appointment.list filters by range, status, lead, property or ref, availability.list shows the default calendar and calendar.list the named ones.',
   },
   'webhooks-guide': {
     uri: 'temari://webhooks',
     title: 'Webhooks',
     description: 'Subscriptions and events',
-    body: 'webhook.create stores the URL and returns the signing secret once; event.list shows delivered events and webhook.list shows active subscriptions; webhook.delete stops one.',
+    body: 'webhook.create stores the URL and returns the signing secret once; event.list returns the public event types a subscription can pick, webhook.list shows active subscriptions and webhook.delete stops one. event.failed_list shows events that ran out of retries (type, lane, last error, never the payload); event.retry sends one again.',
   },
 } as const;
 

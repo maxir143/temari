@@ -607,6 +607,27 @@ describe('lead.merge', () => {
     });
   });
 
+  it('keeps the survivor language and scope and fills the blanks from the merged lead', async () => {
+    const db = await freshDb();
+    const survivor = await seedLead(db, { leadPhone: '+525512345801', leadEmail: null });
+    const merged = await seedLead(db, { leadPhone: '+525512345802', leadEmail: null });
+    const propertyId = newId();
+    await db.insert(properties).values({
+      id: propertyId, accountId: accountA, kind: 'house', name: 'Casa Escopo', active: true,
+    });
+    await db.update(leads).set({ language: 'es' }).where(eq(leads.id, survivor.leadId));
+    await db.update(leads).set({ language: 'en', scopeTags: ['fractional'], scopePropertyId: propertyId })
+      .where(eq(leads.id, merged.leadId));
+
+    await merge(db, survivor.leadId, merged.leadId);
+
+    const read = await executeQuery(db, 'lead.get', {
+      lead_id: survivor.leadId,
+    }, context(accountA, userActor)) as { language: string | null; scope: { tags: string[]; property_id: string | null } };
+    expect(read.language).toBe('es');
+    expect(read.scope).toEqual({ tags: ['fractional'], property_id: propertyId });
+  });
+
   it('moves interests and keeps the latest of each time on the same property', async () => {
     const db = await freshDb();
     const survivor = await seedLead(db, { leadPhone: '+525512345811', leadEmail: null });

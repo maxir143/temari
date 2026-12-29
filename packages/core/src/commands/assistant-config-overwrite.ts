@@ -1,6 +1,7 @@
 import { AssistantKnobs, assistantConfigOverwrite } from '@temari/contracts';
 import { and, eq } from 'drizzle-orm';
 import { columnsToKnobs, knobsToColumns } from '../assistant/knobs.ts';
+import { namedCalendar } from '../calendar.ts';
 import { accounts, assistantConfigs, conversations } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { Handler } from '../pipeline.ts';
@@ -38,6 +39,7 @@ export const assistantConfigOverwriteHandler: Handler = async (tx, input, ctx) =
   if (!merged.success) {
     throw new CommandError('invalid_input', 'Invalid assistant knobs', merged.error.issues);
   }
+  if (parsed.knobs.calendar) await namedCalendar(tx, ctx.accountId, parsed.knobs.calendar);
   await tx.update(assistantConfigs).set({
     ...knobsToColumns(merged.data),
     updatedAt: new Date(),

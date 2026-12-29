@@ -31,7 +31,7 @@ export const setupStatusHandler: QueryHandler = async (tx, input, ctx) => {
   const [availability] = await tx
     .select({ id: agentAvailability.id })
     .from(agentAvailability)
-    .where(eq(agentAvailability.accountId, accountId))
+    .where(and(eq(agentAvailability.accountId, accountId), isNull(agentAvailability.calendarId)))
     .limit(1);
   const [webhook] = await tx
     .select({ id: webhookSubscriptions.id })
