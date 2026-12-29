@@ -77,7 +77,7 @@ const PaceCustom = z.object({
 });
 
 /** An IANA zone name the runtime accepts; a bad one would throw on every send. */
-function isTimeZone(value: string): boolean {
+export function isTimeZone(value: string): boolean {
   try {
     new Intl.DateTimeFormat('en-US', { timeZone: value });
     return true;
@@ -139,6 +139,9 @@ const knobFields = {
   country: Country.nullable().describe(
     'Market for tone, currency and locale. Null means the account country. Use when this use case serves another market than the account.',
   ),
+  timezone: z.string().refine(isTimeZone, 'timezone must be an IANA name').nullable().describe(
+    'IANA zone the agent writes hours in (for example Europe/Madrid). Null means the agent\'s calendar zone (the account zone when it has none). A chat\'s own timezone wins over this. Use when this agent serves leads in another zone than its calendar.',
+  ),
   calendar: CalendarName.nullable().describe(
     'Named calendar this agent books visits on. Null means the account default calendar. Use when this use case has its own hours or visit capacity.',
   ),
@@ -177,6 +180,7 @@ export const AssistantKnobs = z.object({
   quiet_hours: knobFields.quiet_hours.default(null),
   language: knobFields.language.default(null),
   country: knobFields.country.default(null),
+  timezone: knobFields.timezone.default(null),
   calendar: knobFields.calendar.default(null),
   meeting_modes: knobFields.meeting_modes.default(['in_person']),
   inventory_tags: knobFields.inventory_tags.default([]),

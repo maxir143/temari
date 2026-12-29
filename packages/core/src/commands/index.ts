@@ -52,6 +52,7 @@ import { leadAssistantClaimHandler } from './lead-assistant-claim.ts';
 import { leadAssistantReleaseHandler } from './lead-assistant-release.ts';
 import { leadAssistantResumeHandler } from './lead-assistant-resume.ts';
 import { leadHandoffHandler } from './lead-handoff.ts';
+import { leadHandoffCheckHandler } from './lead-handoff-check.ts';
 import { leadQualifyHandler } from './lead-qualify.ts';
 import { conversationAssistantRepinHandler } from './conversation-assistant-repin.ts';
 import { conversationListenSetHandler } from './conversation-listen-set.ts';
@@ -179,6 +180,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'assistant.schedule': assistantScheduleHandler,
     'lead.assistant_release': leadAssistantReleaseHandler,
     'lead.handoff': leadHandoffHandler,
+    'lead.handoff_check': leadHandoffCheckHandler,
     'lead.assistant_resume': leadAssistantResumeHandler,
     'token_usage.record': tokenUsageRecordHandler,
     'connection.create': connectionCreateHandler,

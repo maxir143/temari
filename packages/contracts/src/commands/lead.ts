@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { Email, Language, LeadSource, MetadataPatch, PropertyTag, RefId, RefSource, withRefPair } from '../common.ts';
-import { PlaybookName } from './assistant-config.ts';
+import { isTimeZone, PlaybookName } from './assistant-config.ts';
 import { qualificationPatch } from './assistant.ts';
 
 export const IngestStrategy = z.enum(['append', 'fill_blanks', 'overwrite']);
@@ -60,6 +60,9 @@ export const leadIngest = {
     ),
     language: Language.optional().describe(
       'Language the lead writes in. Absent keeps the stored value.',
+    ),
+    timezone: z.string().refine(isTimeZone, 'timezone must be an IANA name').nullable().optional().describe(
+      'IANA zone the lead is in; the chat writes hours in it before the agent\'s zone. Absent keeps the stored value; null clears it.',
     ),
     qualification: qualificationPatch.optional().describe(
       'Qualification saved in the same write as the inquiry, with the same rules as lead.qualify.',

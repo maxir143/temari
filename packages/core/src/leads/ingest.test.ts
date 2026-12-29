@@ -691,6 +691,23 @@ describe('lead.ingest', () => {
     expect(await db.select().from(leads)).toEqual([]);
   });
 
+  it('stores a lead timezone, keeps it when omitted, clears it on null and refuses an unknown zone', async () => {
+    const contacts = [{ kind: 'phone' as const, value: '55 1234 5678' }];
+    const lead = await ingest(db, accountA, { contacts, source: 'api', timezone: 'Europe/Madrid' });
+    const leadId = lead.output.lead_id;
+    const read = () => executeQuery(db, 'lead.get', { lead_id: leadId }, context(accountA)) as Promise<{ timezone: string | null }>;
+    expect(await read()).toMatchObject({ timezone: 'Europe/Madrid' });
+
+    await ingest(db, accountA, { contacts, source: 'api' });
+    expect(await read()).toMatchObject({ timezone: 'Europe/Madrid' });
+
+    await expect(ingest(db, accountA, { contacts, source: 'api', timezone: 'Mars/Olympus' })).rejects.toThrow();
+    expect(await read()).toMatchObject({ timezone: 'Europe/Madrid' });
+
+    await ingest(db, accountA, { contacts, source: 'api', timezone: null });
+    expect(await read()).toMatchObject({ timezone: null });
+  });
+
   it('stores language, scope and qualification on create and returns them from lead.get', async () => {
     const propertyId = await seedProperty(accountA, { ref_source: 'host-app', ref_id: 'listing-3' });
     const result = await ingest(db, accountA, {

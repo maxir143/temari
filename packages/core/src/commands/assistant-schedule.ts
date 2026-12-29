@@ -33,6 +33,8 @@ export const assistantScheduleHandler: Handler = async (tx, input, ctx) => {
         ...(parsed.after_message_id === undefined ? {} : { after_message_id: parsed.after_message_id }),
         ...(parsed.first_contact === undefined ? {} : { first_contact: parsed.first_contact }),
         ...(parsed.starts_at === undefined ? {} : { starts_at: parsed.starts_at }),
+        ...(parsed.handed_off_at === undefined ? {} : { handed_off_at: parsed.handed_off_at }),
+        ...(parsed.handoff_reason === undefined ? {} : { handoff_reason: parsed.handoff_reason }),
       },
       availableAt: new Date(parsed.at),
     }],

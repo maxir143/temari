@@ -5,6 +5,7 @@ import {
   assistantDueV1,
   DEFAULT_ASSISTANT_KNOBS,
   leadAssistantResumedV1,
+  leadHandedOffV1,
   leadIngestedV1,
   messageReceivedV1,
   accountFromSource,
@@ -25,6 +26,7 @@ import {
   withScheduledAppointment,
   loadConversationConfig,
   nextSendableAt,
+  nextTeamOpenAt,
   resolveLeadIdForAccount,
   type AssistantContext,
   type CommandContext,
@@ -35,13 +37,13 @@ import { RetryableError } from '@temari/adapters';
 import type { LanguageModel } from 'ai';
 import { runAssistant, type AssistantRunDeps, type AssistantRunResult } from './run.ts';
 import { runListening } from './listen.ts';
-import { formatDay, localDay, nextDay } from './scheduling.ts';
+import { formatDay, localDay, nextDay, zoneLabel } from './scheduling.ts';
 import { leadLanguageOf, type LeadLanguage } from './language.ts';
 
 type Subscriber = (envelope: EventEnvelope) => Promise<void>;
 
 export type AssistantModelSource = Pick<
-  AssistantRunDeps, 'model' | 'modelId' | 'slot' | 'provider' | 'decisionModel'
+  AssistantRunDeps, 'model' | 'modelId' | 'slot' | 'provider' | 'decisionModel' | 'consentModel'
 >;
 
 /** Tests pass a model directly; the worker resolves one per account and slot. */
@@ -60,11 +62,21 @@ export type AssistantSubscriberDeps = {
 type ResolvedFollowUp = ReturnType<typeof resolveFollowUp>;
 
 const VISIT_REMINDER_OFFSETS_HOURS = [24, 2] as const;
+/** A handed-off lead nobody answers is reported this long after the handoff, or after the team's next opening. */
+const HANDOFF_CHECK_MINUTES = 60;
 /** A lead waiting on the chat is answered at once, quiet hours included, for this long after the ingest. */
 const LEAD_WAITING_MS = 10 * 60_000;
 
 function handoffHoursFor(followUp: ResolvedFollowUp, step: number): number | null {
   return followUp.steps_hours.length === step ? followUp.handoff_after_hours : null;
+}
+
+/** The reminder's clock in the response timezone, with the zone's name after it when the zone is named. */
+function reminderClock(startsAt: Date, timeZone: string, language: LeadLanguage, zoneTagged: boolean): string {
+  const clock = new Intl.DateTimeFormat('es-MX', {
+    timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(startsAt);
+  return zoneTagged ? `${clock} (${zoneLabel(startsAt, timeZone, language === 'en' ? 'en' : 'es')})` : clock;
 }
 
 /** An online meeting's reminder; the link is added only when the visit has one. */
@@ -75,11 +87,10 @@ function onlineReminderBody(
   current: Date,
   language: LeadLanguage,
   link: string | null,
+  zoneTagged: boolean,
 ): string {
   const day = formatDay(startsAt.getTime(), language === 'en' ? 'en-US' : 'es-MX', timeZone);
-  const time = new Intl.DateTimeFormat('es-MX', {
-    timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).format(startsAt);
+  const time = reminderClock(startsAt, timeZone, language, zoneTagged);
   const en = language === 'en';
   // The link goes last, alone on its own line, so chat apps keep it whole.
   const linkBlock = link === null ? '' : `\n${en ? 'Join here' : 'Entra aquí'}:\n${link}`;
@@ -107,12 +118,11 @@ function visitReminderBody(
   current: Date,
   language: LeadLanguage,
   online: { link: string | null } | null = null,
+  zoneTagged = false,
 ): string {
-  if (online !== null) return onlineReminderBody(step, startsAt, timeZone, current, language, online.link);
+  if (online !== null) return onlineReminderBody(step, startsAt, timeZone, current, language, online.link, zoneTagged);
   const day = formatDay(startsAt.getTime(), language === 'en' ? 'en-US' : 'es-MX', timeZone);
-  const time = new Intl.DateTimeFormat('es-MX', {
-    timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).format(startsAt);
+  const time = reminderClock(startsAt, timeZone, language, zoneTagged);
   if (step === 0) {
     const visitDay = localDay(startsAt.getTime(), timeZone);
     const today = localDay(current.getTime(), timeZone);
@@ -508,12 +518,47 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     await startChain(accountId, envelope, lead_id, result, run.timezone);
   }
 
+  /** A lead was handed off to a person: schedule its one unanswered check. A human's own reply is already the answer. */
+  async function handoffCheck(envelope: EventEnvelope): Promise<void> {
+    const { lead_id, reason, repeat } = leadHandedOffV1.data.parse(envelope.data);
+    if (repeat || reason === 'human replied') return;
+    const accountId = accountFromSource(envelope.source);
+    if (!accountId) throw new Error('handoff event has no account');
+    const handedOffAt = new Date(envelope.time);
+    const opening = await nextTeamOpenAt(db, accountId, lead_id, handedOffAt);
+    const at = new Date((opening?.startsAt ?? handedOffAt).getTime() + HANDOFF_CHECK_MINUTES * 60_000);
+    await executeCommand(db, 'assistant.schedule', {
+      lead_id,
+      purpose: 'handoff_check',
+      step: 0,
+      handed_off_at: handedOffAt.toISOString(),
+      handoff_reason: reason,
+      at: at.toISOString(),
+    }, scheduleContext(accountId, envelope), handlers);
+  }
+
   /** A scheduled assistant step is due. */
   async function due(envelope: EventEnvelope): Promise<void> {
-    const { lead_id: eventLeadId, purpose, step, activity_id, silence_from, after_message_id, first_contact, starts_at } = assistantDueV1.data.parse(envelope.data);
+    const { lead_id: eventLeadId, purpose, step, activity_id, silence_from, after_message_id, first_contact, starts_at, handed_off_at, handoff_reason } = assistantDueV1.data.parse(envelope.data);
     const accountId = accountFromSource(envelope.source);
     if (!accountId) throw new Error('assistant event has no account');
     const lead_id = await resolveLeadIdForAccount(db, accountId, eventLeadId);
+
+    // The check reports a handoff nobody answered; it sends nothing to the lead.
+    if (purpose === 'handoff_check') {
+      if (handed_off_at === undefined || handoff_reason === undefined) return;
+      await executeCommand(db, 'lead.handoff_check', {
+        lead_id,
+        handed_off_at,
+        reason: handoff_reason,
+      }, {
+        accountId,
+        actor: { type: 'system', id: 'worker' },
+        correlationId: envelope.id,
+        idempotencyKey: `lead.handoff_check:${lead_id}:${handed_off_at}`,
+      }, handlers);
+      return;
+    }
 
     const current = now();
     const silenceFrom = new Date(silence_from ?? current.toISOString());
@@ -545,8 +590,9 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
         await executeCommand(tx, 'message.reply', {
           lead_id,
           body: visitReminderBody(
-            step, startsAt, appointment.calendarTimezone, current, leadLanguageOf(context.messages, context.lead.language, language),
+            step, startsAt, context.responseTimezone, current, leadLanguageOf(context.messages, context.lead.language, language),
             appointment.mode === 'online' ? { link: appointment.meetingUrl } : null,
+            context.responseTimezone !== appointment.calendarTimezone,
           ),
         }, {
           accountId,
@@ -659,6 +705,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
   return {
     'temari.message.received.v1': [listen, answer],
     'temari.lead.assistant_resumed.v1': [resume],
+    'temari.lead.handed_off.v1': [handoffCheck],
     'temari.lead.ingested.v1': [firstContact],
     'temari.assistant.due.v1': [due],
     'temari.appointment.booked.v1': [visitBooked],

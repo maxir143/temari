@@ -1643,9 +1643,11 @@ describe('visit reminder in a named calendar', () => {
     return calendarId;
   }
 
-  it('words the reminder in the visit calendar timezone, not the account timezone', async () => {
+  it('words the reminder in the chat timezone when the calendar matches it, without naming the zone', async () => {
     const seeded = await seed(db);
     const calendarId = await seedMadridCalendar();
+    // The chat is in Madrid, so the reminder reads the visit's own clock, 18:00 in Madrid.
+    await db.update(schema.leads).set({ timezone: 'Europe/Madrid' }).where(eq(schema.leads.id, seeded.leadId));
     const startsAt = new Date('2026-12-20T17:00:00.000Z'); // 18:00 in Madrid, 11:00 in Mexico City
     const activityId = await seedAppointment(db, seeded.leadId, { startsAt, calendarId });
 
@@ -1657,6 +1659,24 @@ describe('visit reminder in a named calendar', () => {
     expect(outbound).toHaveLength(1);
     expect(outbound[0]).toMatchObject({
       body: 'Hola, te recordamos tu visita de mañana, domingo 20 de diciembre a las 18:00. Si necesitas cambiarla, respóndenos por aquí.',
+    });
+  });
+
+  it('words the reminder in the response timezone without a chat zone and names that zone', async () => {
+    const seeded = await seed(db);
+    const calendarId = await seedMadridCalendar();
+    const startsAt = new Date('2026-12-20T17:00:00.000Z'); // 18:00 in Madrid, 11:00 in Mexico City
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt, calendarId });
+
+    await dueSubscriber(db, () => new Date('2026-12-19T16:00:00.000Z'))?.(dueEvent(seeded.leadId, {
+      purpose: 'visit_reminder', startsAt: startsAt.toISOString(), step: 0, activityId,
+    }));
+
+    // No chat zone: the account zone (Mexico City) is the response zone, so the visit reads 11:00 there.
+    const outbound = await outboundMessages(db);
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]).toMatchObject({
+      body: 'Hola, te recordamos tu visita de mañana, domingo 20 de diciembre a las 11:00 (hora de Ciudad de México). Si necesitas cambiarla, respóndenos por aquí.',
     });
   });
 
@@ -2356,5 +2376,113 @@ describe('online meeting reminder', () => {
     expect(await remind(seeded.leadId, activityId, startsAt)).toMatch(
       /^Hi, a reminder of your online meeting tomorrow, .* at 11:00\. If you need to change it, reply here\.\nJoin here:\nhttps:\/\/meet\.example\.com\/abc$/,
     );
+  });
+});
+
+describe('handoff check', () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await createTestDb();
+  });
+
+  function handedOff(leadId: string, time: string, reason = 'cliente pide agente'): EventEnvelope {
+    return EventEnvelope.parse({
+      specversion: '1.0',
+      id: newId(),
+      type: 'temari.lead.handed_off.v1',
+      source: `temari/accounts/${ACCOUNT}`,
+      subject: `lead/${leadId}`,
+      time,
+      data: {
+        lead_id: leadId, ref_source: null, ref_id: null, reason, note: null, repeat: false, tags: [],
+      },
+      temariactor: { type: 'system', id: 'test_runner' },
+      temaricorrelation: 'cmd_test',
+    });
+  }
+
+  function checkDue(leadId: string, handedOffAt: string): EventEnvelope {
+    return EventEnvelope.parse({
+      specversion: '1.0',
+      id: newId(),
+      type: 'temari.assistant.due.v1',
+      source: `temari/accounts/${ACCOUNT}`,
+      subject: `lead/${leadId}`,
+      time: new Date().toISOString(),
+      data: {
+        lead_id: leadId,
+        purpose: 'handoff_check',
+        step: 0,
+        handed_off_at: handedOffAt,
+        handoff_reason: 'cliente pide agente',
+      },
+      temariactor: { type: 'system', id: 'test_runner' },
+      temaricorrelation: 'cmd_test',
+    });
+  }
+
+  function handoffSubscriber(now: () => Date) {
+    return assistantSubscribers({ db, now })['temari.lead.handed_off.v1']?.[0];
+  }
+
+  async function checkRows(type: string, purpose?: string) {
+    return (await db.select().from(schema.outbox))
+      .filter((row) => row.type === type
+        && (purpose === undefined || (row.envelope.data as { purpose?: string }).purpose === purpose));
+  }
+
+  it('schedules one check an hour after an unanswered handoff, once per event', async () => {
+    const leadId = await seedNewLead(db, { assistantState: 'handoff' });
+    const event = handedOff(leadId, '2026-12-17T16:00:00.000Z');
+    await handoffSubscriber(() => new Date('2026-12-17T16:00:00.000Z'))?.(event);
+    await handoffSubscriber(() => new Date('2026-12-17T16:00:00.000Z'))?.(event);
+
+    const rows = await checkRows('temari.assistant.due.v1', 'handoff_check');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.availableAt.toISOString()).toBe('2026-12-17T17:00:00.000Z');
+  });
+
+  it('waits for the next team opening when the handoff falls outside hours', async () => {
+    const leadId = await seedNewLead(db, { assistantState: 'handoff' });
+    await executeCommand(db, 'availability.set', {
+      timezone: 'America/Mexico_City',
+      slots: [1, 2, 3, 4, 5].map((weekday) => ({ weekday, start_minute: 540, end_minute: 1080 })),
+    }, {
+      accountId: ACCOUNT,
+      actor: { type: 'api_key', id: 'test_key' },
+      correlationId: 'handoff_check_hours',
+      scopes: ['leads:write'],
+    });
+    // Saturday 10:00 in Mexico City: the team opens Monday at 09:00 (15:00Z).
+    await handoffSubscriber(() => new Date('2026-12-19T16:00:00.000Z'))?.(
+      handedOff(leadId, '2026-12-19T16:00:00.000Z'),
+    );
+
+    const [row] = await checkRows('temari.assistant.due.v1', 'handoff_check');
+    expect(row?.availableAt.toISOString()).toBe('2026-12-21T16:00:00.000Z');
+  });
+
+  it('schedules nothing for a human reply, a repeat or a handoff with no account', async () => {
+    const leadId = await seedNewLead(db, { assistantState: 'handoff' });
+    const now = () => new Date('2026-12-17T16:00:00.000Z');
+    await handoffSubscriber(now)?.(handedOff(leadId, '2026-12-17T16:00:00.000Z', 'human replied'));
+    expect(await checkRows('temari.assistant.due.v1', 'handoff_check')).toEqual([]);
+  });
+
+  it('emits the unanswered event when the check is due, and only once', async () => {
+    const leadId = await seedNewLead(db, { assistantState: 'handoff' });
+    const due = checkDue(leadId, '2026-12-17T16:00:00.000Z');
+    const subscriber = dueSubscriber(db, () => new Date('2026-12-17T17:00:00.000Z'));
+    await subscriber?.(due);
+    await subscriber?.(due);
+
+    const rows = await checkRows('temari.lead.handoff_unanswered.v1');
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.envelope.data).toMatchObject({
+      lead_id: leadId,
+      reason: 'cliente pide agente',
+      handed_off_at: '2026-12-17T16:00:00.000Z',
+    });
   });
 });

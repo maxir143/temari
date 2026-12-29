@@ -1088,6 +1088,8 @@ describe('listening move on the visit calendar', () => {
     })));
     await seeded.db.update(schema.activities).set({ calendarId })
       .where(eq(schema.activities.id, seeded.activityId));
+    // The chat is in Madrid, so 10:00 is Madrid's hour and the move keeps the visit's calendar.
+    await seeded.db.update(schema.leads).set({ timezone: 'Europe/Madrid' }).where(eq(schema.leads.id, seeded.leadId));
     const model = modelWith(
       toolStep([toolCall('reschedule_appointment', {
         activity_id: seeded.activityId,
@@ -1104,5 +1106,35 @@ describe('listening move on the visit calendar', () => {
     const sent = await outbound(seeded.db);
     expect(sent.map((message) => message.body).join('\n')).toContain('Visita reagendada:');
     expect(sent.map((message) => message.body).join('\n')).toContain('10:00');
+  });
+
+  it('reads the hour in the response timezone without a chat zone, keeps the visit on its calendar and names the zone', async () => {
+    const seeded = await seed({ body: '¿Lo pasamos al viernes a las 10?' });
+    const calendarId = newId();
+    await seeded.db.insert(schema.calendars).values({
+      id: calendarId, accountId: ACCOUNT, name: 'madrid', timezone: 'Europe/Madrid',
+    });
+    await seeded.db.insert(schema.agentAvailability).values([1, 2, 3, 4, 5].map((weekday) => ({
+      id: newId(), accountId: ACCOUNT, calendarId, weekday, startMinute: 540, endMinute: 1080,
+      timezone: 'Europe/Madrid',
+    })));
+    await seeded.db.update(schema.activities).set({ calendarId })
+      .where(eq(schema.activities.id, seeded.activityId));
+    // No chat zone: the account zone (UTC) is the response zone, so 10:00 is 10:00 UTC, which is 12:00 in Madrid.
+    const model = modelWith(
+      toolStep([toolCall('reschedule_appointment', {
+        activity_id: seeded.activityId,
+        requested_at: '2030-01-18T10:00',
+      })]),
+      textStep('Listo, te espero el viernes.'),
+    );
+
+    await runListening({ db: seeded.db, model, modelId: MODEL_ID }, jobFor(seeded));
+
+    const moved = await activityOf(seeded.db, seeded.activityId);
+    expect(moved.startsAt.toISOString()).toBe('2030-01-18T10:00:00.000Z');
+    expect(moved.calendarId).toBe(calendarId);
+    const sent = await outbound(seeded.db);
+    expect(sent.map((message) => message.body).join('\n')).toContain('10:00 (GMT+0)');
   });
 });

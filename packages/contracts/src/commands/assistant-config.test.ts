@@ -225,6 +225,13 @@ describe('assistant config knobs', () => {
     }
   });
 
+  it('takes an agent IANA timezone, defaults it to null and refuses an unknown zone', () => {
+    expect(AssistantKnobs.parse({ timezone: 'Europe/Madrid' }).timezone).toBe('Europe/Madrid');
+    expect(AssistantKnobs.parse({}).timezone).toBeNull();
+    expect(AssistantKnobsPatch.parse({ timezone: null })).toEqual({ timezone: null });
+    expect(AssistantKnobs.safeParse({ timezone: 'Mars/Olympus' }).success).toBe(false);
+  });
+
   it('defaults the market knobs to the account and the Spanish-speaking, in-person, all-homes agent', () => {
     expect(DEFAULT_ASSISTANT_KNOBS).toMatchObject({
       language: null,

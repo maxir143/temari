@@ -138,6 +138,25 @@ export function formatSlot(slot: Slot, locale: string, timeZone: string): string
   return `${dateWords(slot.startsAt.getTime(), locale, timeZone)}, ${clock(slot.startsAt.getTime(), locale, timeZone)}`;
 }
 
+/**
+ * The zone as a place in the reader's language ("hora de España", "Spain time"), from the
+ * first locale whose short generic name reads as a place; a zone with none (UTC) keeps its GMT offset.
+ */
+export function zoneLabel(t: Date, timeZone: string, language: 'es' | 'en'): string {
+  const locales = language === 'en' ? ['en', 'en-GB', 'en-AU', 'en-IN'] : ['es', 'es-MX', 'es-AR', 'es-US'];
+  for (const locale of locales) {
+    const name = new Intl.DateTimeFormat(locale, { timeZone, timeZoneName: 'shortGeneric' })
+      .formatToParts(t)
+      .find((part) => part.type === 'timeZoneName')?.value ?? '';
+    if (language === 'es' && name.startsWith('hora')) return name;
+    if (language === 'en' && name.endsWith(' Time')) return name.replace(/ Time$/, ' time');
+  }
+  const offset = new Intl.DateTimeFormat('en-US', { timeZone, timeZoneName: 'shortOffset' })
+    .formatToParts(t)
+    .find((part) => part.type === 'timeZoneName');
+  return offset?.value ?? timeZone;
+}
+
 export type OffersMode = 'one' | 'three' | 'five' | 'full_day';
 export type Offer = Slot | MergedRange;
 

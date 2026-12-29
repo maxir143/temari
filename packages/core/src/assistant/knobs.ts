@@ -25,6 +25,7 @@ export type KnobColumns = {
   noticeMinutes: number | null;
   quietHours: AssistantKnobs['quiet_hours'];
   language: string | null;
+  timezone: string | null;
   country: string | null;
   calendar: string | null;
   meetingModes: string[];
@@ -54,6 +55,7 @@ export function knobsToColumns(knobs: AssistantKnobs): KnobColumns {
     noticeMinutes: knobs.notice_minutes,
     quietHours: knobs.quiet_hours,
     language: knobs.language,
+    timezone: knobs.timezone,
     country: knobs.country,
     calendar: knobs.calendar,
     meetingModes: knobs.meeting_modes,
@@ -85,6 +87,7 @@ export function columnsToKnobs(row: KnobColumns): AssistantKnobs {
     notice_minutes: row.noticeMinutes,
     quiet_hours: row.quietHours,
     language: row.language as AssistantKnobs['language'],
+    timezone: row.timezone,
     country: row.country as AssistantKnobs['country'],
     calendar: row.calendar,
     meeting_modes: row.meetingModes as AssistantKnobs['meeting_modes'],

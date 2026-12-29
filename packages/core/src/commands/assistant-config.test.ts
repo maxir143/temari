@@ -367,6 +367,37 @@ describe('assistant_config', () => {
     });
   });
 
+  it('round-trips the agent timezone, keeps it on a patch without it, clears it on null and refuses an unknown zone', async () => {
+    const db = await freshDb();
+    const created = await executeCommand(db, 'assistant_config.create', {
+      knobs: { ...DEFAULT_ASSISTANT_KNOBS, timezone: 'Europe/Madrid' },
+    }, settingsCtx(accountA)) as { config_id: string };
+    const readTimezone = async () => {
+      const list = await executeQuery(db, 'assistant_config.list', {}, settingsCtx(accountA)) as {
+        items: Array<{ knobs: Record<string, unknown> }>;
+      };
+      return list.items[0]!.knobs.timezone;
+    };
+    expect(await readTimezone()).toBe('Europe/Madrid');
+
+    await executeCommand(db, 'assistant_config.overwrite', {
+      config_id: created.config_id,
+      knobs: { language: 'en' },
+    }, settingsCtx(accountA));
+    expect(await readTimezone()).toBe('Europe/Madrid');
+
+    await expect(executeCommand(db, 'assistant_config.overwrite', {
+      config_id: created.config_id,
+      knobs: { timezone: 'Mars/Olympus' },
+    }, settingsCtx(accountA))).rejects.toThrow();
+
+    await executeCommand(db, 'assistant_config.overwrite', {
+      config_id: created.config_id,
+      knobs: { timezone: null },
+    }, settingsCtx(accountA));
+    expect(await readTimezone()).toBeNull();
+  });
+
   it('forbids a caller without the settings scope (agent role)', async () => {
     const db = await freshDb();
     await expect(executeCommand(db, 'assistant_config.create', {}, settingsCtx(accountA, ['leads:write', 'leads:read'])))

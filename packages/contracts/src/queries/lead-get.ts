@@ -22,6 +22,7 @@ export const leadGet = {
     agent_name: z.string().nullable(),
     anchor_property_id: z.uuid().nullable(),
     language: Language.nullable(),
+    timezone: z.string().nullable(),
     scope: z.object({
       tags: z.array(PropertyTag),
       property_id: z.uuid().nullable(),

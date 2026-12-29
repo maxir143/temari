@@ -329,6 +329,7 @@ export const leadMergeHandler: Handler = async (tx, input, ctx) => {
       agentName: survivor.agentName ?? merged.agentName,
       anchorPropertyId: survivor.anchorPropertyId ?? merged.anchorPropertyId,
       language: survivor.language ?? merged.language,
+      timezone: survivor.timezone ?? merged.timezone,
       // The scope is one setting: tags of one lead never mix with the property of the other.
       ...(survivor.scopeTags.length > 0 || survivor.scopePropertyId !== null
         ? {}

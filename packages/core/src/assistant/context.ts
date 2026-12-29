@@ -2,14 +2,15 @@ import type { Actor, FirstContact, LeadLogCategory, MediaLink, MessageMeta } fro
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import {
-  accounts, activities, conversationMemories, conversations, leadContacts, leadInterests, leadLog, leadQuestions,
-  leads, messages, properties,
+  accounts, activities, assistantConfigs, conversationMemories, conversations, leadContacts, leadInterests, leadLog,
+  leadQuestions, leads, messages, properties,
 } from '../db/schema.ts';
-import { calendarOf } from '../calendar.ts';
+import { calendarOf, pinnedCalendar } from '../calendar.ts';
 import { withAccount, type Tx } from '../db/scope.ts';
 import { effectivePlaceLateralSql } from '../inventory/property.ts';
 import { inventoryScopeSql, loadInventoryScope } from '../inventory/scope.ts';
 import { publicPlace } from './hints.ts';
+import { resolveResponseTimezone } from './response-timezone.ts';
 
 export type AssistantContact = { kind: string; value: string };
 export type AssistantConversation = {
@@ -36,7 +37,10 @@ export type AssistantMessage = {
   meta: MessageMeta;
 };
 export type AssistantContext = {
+  /** The account zone; the calendar and send-gate paths read it. */
   timezone: string;
+  /** The zone hours are written in for this chat: chat, agent, calendar, then account. */
+  responseTimezone: string;
   firstContact: FirstContact;
   lead: {
     id: string;
@@ -49,6 +53,8 @@ export type AssistantContext = {
     anchorPropertyId: string | null;
     /** The lead's stored language; null until the lead or the host sets one. */
     language?: 'es' | 'en' | null;
+    /** The lead's stored IANA zone; null until the lead or the host sets one. */
+    timezone?: string | null;
   };
   contacts: AssistantContact[];
   conversations: AssistantConversation[];
@@ -756,6 +762,7 @@ async function readContext(
       context: leads.context,
       anchorPropertyId: leads.anchorPropertyId,
       language: leads.language,
+      timezone: leads.timezone,
     })
     .from(leads)
     .where(and(eq(leads.id, leadId), eq(leads.accountId, accountId)))
@@ -767,6 +774,13 @@ async function readContext(
     .where(eq(accounts.id, accountId))
     .limit(1);
   if (!account) return null;
+  const [pin] = await tx
+    .select({ timezone: assistantConfigs.timezone })
+    .from(conversations)
+    .leftJoin(assistantConfigs, eq(conversations.assistantConfigId, assistantConfigs.id))
+    .where(and(eq(conversations.accountId, accountId), eq(conversations.leadId, leadId)))
+    .limit(1);
+  const calendar = await pinnedCalendar(tx, accountId, leadId);
   const scope = await loadInventoryScope(tx, accountId, leadId);
   // An anchor outside the chat's scope is not offered to the model.
   const [anchor] = lead.anchorPropertyId === null ? [] : await tx.select({ id: properties.id })
@@ -1061,6 +1075,12 @@ async function readContext(
 
   return {
     timezone: account.timezone,
+    responseTimezone: resolveResponseTimezone({
+      chat: lead.timezone,
+      agent: pin?.timezone ?? null,
+      calendar: calendar.timezone,
+      account: account.timezone,
+    }),
     firstContact: account.firstContact,
     lead: {
       id: lead.id,
@@ -1072,6 +1092,7 @@ async function readContext(
       context: lead.context,
       anchorPropertyId: anchor?.id ?? null,
       language: lead.language,
+      timezone: lead.timezone,
     },
     contacts,
     conversations: conversationsForLead,

@@ -1,4 +1,5 @@
-import { experimental_decide, type Experimental_DecisionModel } from 'ai';
+import type { Experimental_DecisionModel, LanguageModel } from 'ai';
+import { chooseTraced, decideTraced } from './trace.ts';
 
 /** `online` marks an online meeting: a video call the lead asks for is then not a refusal. */
 export type VisitConsentAction =
@@ -265,11 +266,16 @@ function finite(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value);
 }
 
+/** A chat model without a decision model: one generateText call answers the same questions. */
+function isLanguageModel(model: Experimental_DecisionModel | LanguageModel): model is LanguageModel {
+  return typeof model === 'object' && 'doGenerate' in model;
+}
+
 /**
  * One decision call over the newest visible messages: does the last lead message
  * accept the planned visit action, and did the lead choose an hour. A book or move
- * whose named weekdays miss the planned day is refused without a call. Any failure
- * or the 4s timeout returns null.
+ * whose named weekdays miss the planned day is refused without a call. A decision
+ * model gets 4s; a chat model used instead gets 6s. Any failure or timeout returns null.
  */
 export async function leadAgreedToVisit({
   model,
@@ -278,7 +284,7 @@ export async function leadAgreedToVisit({
   now,
   abortSignal,
 }: {
-  model: Experimental_DecisionModel;
+  model: Experimental_DecisionModel | LanguageModel;
   messages: readonly { direction: string; body: string; createdAt?: Date }[];
   action: VisitConsentAction;
   now: Date;
@@ -333,30 +339,27 @@ export async function leadAgreedToVisit({
     lastLead.body,
   ].join('\n');
 
-  const timeout = AbortSignal.timeout(4000);
+  const timeout = AbortSignal.timeout(isLanguageModel(model) ? 6000 : 4000);
   const signal = abortSignal === undefined
     ? timeout
     : AbortSignal.any([abortSignal, timeout]);
 
+  const questions = {
+    does: {
+      type: 'choice' as const,
+      instructions: 'Decide what the last lead message does about the visit. Give a probability for every option.',
+      criteria: action.online === true ? ONLINE_DOES_CRITERIA : DOES_CRITERIA,
+    },
+    hour: {
+      type: 'choice' as const,
+      instructions: 'Decide whether the lead chose an hour for the visit anywhere in the chat. Give a probability for every option.',
+      criteria: HOUR_CRITERIA,
+    },
+  };
   try {
-    const result = await experimental_decide({
-      model,
-      state,
-      questions: {
-        does: {
-          type: 'choice',
-          instructions: 'Decide what the last lead message does about the visit. Give a probability for every option.',
-          criteria: action.online === true ? ONLINE_DOES_CRITERIA : DOES_CRITERIA,
-        },
-        hour: {
-          type: 'choice',
-          instructions: 'Decide whether the lead chose an hour for the visit anywhere in the chat. Give a probability for every option.',
-          criteria: HOUR_CRITERIA,
-        },
-      },
-      maxRetries: 0,
-      abortSignal: signal,
-    });
+    const result = isLanguageModel(model)
+      ? await chooseTraced('assistant.visit_consent', { model, state, questions, abortSignal: signal })
+      : await decideTraced('assistant.visit_consent', { model, state, questions, maxRetries: 0, abortSignal: signal });
     const does = result.answers.does?.type === 'choice'
       ? result.answers.does.probabilities
       : undefined;

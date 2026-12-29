@@ -29,7 +29,7 @@ Account settings are defaults. Agent settings (the playbook version a chat is pi
 | Setting | Account | Agent (`assistant_config` knob) | Chat (lead) |
 |---|---|---|---|
 | Country (tone, currency, locale) | `account.create` country | `country`; null means the account country | none |
-| Timezone | `account.create` timezone; `availability.set` and `calendar.set` take their own | none | none |
+| Timezone | `account.create` timezone; `availability.set` and `calendar.set` take their own | `timezone` (IANA); null means the calendar's | `lead.ingest` `timezone`; null clears it |
 | Calendar | default calendar from `availability.set` and `account.visit_capacity_set` | `calendar`; null means the default | none; a booking may name one per call |
 | Visit capacity | `account.visit_capacity_set` | named calendar `visit_capacity` (default 1) | none |
 | Language | none; Spanish until the lead writes otherwise | `language` | `lead.ingest` `language`; the lead's own words win |
@@ -44,11 +44,13 @@ Account settings are defaults. Agent settings (the playbook version a chat is pi
 - **The agent works 24/7 unless the implementor sets `quiet_hours`; a set window holds proactive sends (first contact, follow-ups, rebook, visit reminders) but never replies, and `lead_waiting` skips it** — why: the assistant has no clock of its own to protect; the implementor chooses when it stays quiet.
 - **A calendar's hours never hold a message** — why: the calendar is people's time for visits, calls and handoff response, not a gate on the assistant.
 - **When a lead is handed to a person outside the calendar's weekly hours, the handoff line says when the team is back, in the calendar's timezone; busy visits do not count; a run that booked, moved or cancelled a visit gets no team-back sentence** — why: the lead learns when to expect an answer, without a promise of one at that minute.
+- **A handoff nobody answers is reported once: `temari.lead.handoff_unanswered.v1` (`lead_id`, `reason`, `handed_off_at`) arrives an hour after the handoff, or after the team's next opening when it fell outside hours** — the host should reassign the lead or alert its own team; Temari sends the lead nothing and changes no state — why: the lead is lost after handoff when no person answers, and only the host can reach its people.
+- **The assistant writes hours in the chat's timezone, else the agent's, else its calendar's, else the account's; the lead is never asked** — why: the zone the lead states beats a guess, and the lead never has to answer a question about it.
 - **Language is read from the lead's inbound words first, then the lead's stored language, then the agent's language** — why: the lead writes in the language they actually use.
 
 ## Worked example 1: a public form to a booked visit
 
-Set up once: hours with `availability.set`, a chat model with `model_slot.set`, the first message with `account.first_contact_set` (it is off by default, so without it, or `first_contact` on the ingest, the assistant waits for the lead to write), and `webhook.create` for at least `temari.message.delivery_requested.v1`, `temari.appointment.booked.v1`, `temari.appointment.updated.v1`, `temari.appointment.cancelled.v1` and `temari.lead.handed_off.v1`.
+Set up once: hours with `availability.set`, a chat model with `model_slot.set`, the first message with `account.first_contact_set` (it is off by default, so without it, or `first_contact` on the ingest, the assistant waits for the lead to write), and `webhook.create` for at least `temari.message.delivery_requested.v1`, `temari.appointment.booked.v1`, `temari.appointment.updated.v1`, `temari.appointment.cancelled.v1` `temari.lead.handed_off.v1` and `temari.lead.handoff_unanswered.v1`.
 
 1. The form posts to the host, which calls `lead.ingest` with an `Idempotency-Key` equal to the form submission id, `source: "api"`, `ref_source` and `ref_id` for the submission, `playbook` (for example `web_mx`), `property` (by host ref), `language: "es"`, `scope` if the form limits the homes, `context` (what the visitor saw), `qualification` and `lead_waiting: true`. The response is `{ lead_id, created: true }`.
 2. The lead is created and `temari.lead.ingested.v1` is delivered to the host's subscription. `lead_waiting` is carried on that event.

@@ -47,6 +47,7 @@ export async function loadConversationConfig(
         noticeMinutes: assistantConfigs.noticeMinutes,
         quietHours: assistantConfigs.quietHours,
         language: assistantConfigs.language,
+        timezone: assistantConfigs.timezone,
         country: assistantConfigs.country,
         calendar: assistantConfigs.calendar,
         meetingModes: assistantConfigs.meetingModes,

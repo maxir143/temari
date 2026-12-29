@@ -10157,6 +10157,130 @@ describe('decision hints', () => {
       }
     });
 
+    it('refuses once a booking at the hour the lead gave for another place, then books that hour again', async () => {
+      const seeded = await seed({ agent: true });
+      await inboundEmail(seeded, 'Quiero visitar el lunes a las 10 hora de España');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      let step = 0;
+      const results: Array<Record<string, unknown> | undefined> = [];
+      const assistant = moveAssistant({
+        reading: visitReading({
+          intent: 'proposes_time', day_kind: 'weekday', weekday: 'monday', hour: 10, other_timezone: true,
+        }),
+        reply: (prompt) => {
+          step += 1;
+          results.push(toolResultFromPrompt(prompt, 'book_appointment'));
+          return step <= 2
+            ? toolStep([toolCall('book_appointment', { requested_at: '2030-01-07T10:00' })])
+            : textStep('Listo, te espero.');
+        },
+      });
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        await runAssistant({
+          db: seeded.db, model: assistant.model, modelId: MODEL_ID, decisionModel: decision.model,
+        }, jobFor(seeded));
+
+        expect(results[1]).toMatchObject({ ok: false, error: 'other_timezone' });
+        expect(String(results[1]?.hint)).toContain('conviértela');
+        expect(await seeded.db.select().from(schema.activities)).toHaveLength(1);
+      } finally {
+        log.mockRestore();
+      }
+    });
+
+    it('books a different hour than the one named for another place without a refusal', async () => {
+      const seeded = await seed({ agent: true });
+      await inboundEmail(seeded, 'Can we do Monday at 10 your time? I am in Madrid');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      const results: Array<Record<string, unknown> | undefined> = [];
+      const assistant = moveAssistant({
+        reading: visitReading({
+          intent: 'proposes_time', day_kind: 'weekday', weekday: 'monday', hour: 10, other_timezone: true,
+        }),
+        reply: (prompt) => {
+          results.push(toolResultFromPrompt(prompt, 'book_appointment'));
+          return results.length === 1
+            ? toolStep([toolCall('book_appointment', { requested_at: '2030-01-07T11:00' })])
+            : textStep('Listo, te espero.');
+        },
+      });
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        await runAssistant({
+          db: seeded.db, model: assistant.model, modelId: MODEL_ID, decisionModel: decision.model,
+        }, jobFor(seeded));
+
+        expect(results[1]).toMatchObject({ ok: true });
+      } finally {
+        log.mockRestore();
+      }
+    });
+
+    it('books the named hour at once when the lead named no other place', async () => {
+      const seeded = await seed({ agent: true });
+      await inboundEmail(seeded, 'Quiero visitar el lunes a las 10');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      const results: Array<Record<string, unknown> | undefined> = [];
+      const assistant = moveAssistant({
+        reading: visitReading({
+          intent: 'proposes_time', day_kind: 'weekday', weekday: 'monday', hour: 10, other_timezone: false,
+        }),
+        reply: (prompt) => {
+          results.push(toolResultFromPrompt(prompt, 'book_appointment'));
+          return results.length === 1
+            ? toolStep([toolCall('book_appointment', { requested_at: '2030-01-07T10:00' })])
+            : textStep('Listo, te espero.');
+        },
+      });
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        await runAssistant({
+          db: seeded.db, model: assistant.model, modelId: MODEL_ID, decisionModel: decision.model,
+        }, jobFor(seeded));
+
+        expect(results[1]).toMatchObject({ ok: true });
+      } finally {
+        log.mockRestore();
+      }
+    });
+
+    it('refuses a reschedule to the hour the lead gave for another place, once, after a booking in the same run', async () => {
+      const seeded = await seed({ agent: true });
+      await inboundEmail(seeded, 'Quiero visitar el lunes a las 10 hora de España');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      const results: Array<Record<string, unknown> | undefined> = [];
+      let step = 0;
+      const assistant = moveAssistant({
+        reading: visitReading({
+          intent: 'proposes_time', day_kind: 'weekday', weekday: 'monday', hour: 10, other_timezone: true,
+        }),
+        reply: (prompt) => {
+          step += 1;
+          if (step === 1) return toolStep([toolCall('book_appointment', { requested_at: '2030-01-07T11:00' })]);
+          if (step === 2) {
+            const bookedId = /"activity_id":"([^"]+)"/.exec(JSON.stringify(prompt))?.[1] ?? '';
+            return toolStep([toolCall('reschedule_appointment', {
+              activity_id: bookedId, requested_at: '2030-01-07T10:00',
+            })]);
+          }
+          results.push(toolResultFromPrompt(prompt, 'reschedule_appointment'));
+          return textStep('Listo, te espero.');
+        },
+      });
+      const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+      try {
+        await runAssistant({
+          db: seeded.db, model: assistant.model, modelId: MODEL_ID, decisionModel: decision.model,
+        }, jobFor(seeded));
+
+        expect(results[0]).toMatchObject({ ok: false, error: 'other_timezone' });
+        expect(await seeded.db.select().from(schema.activities)).toHaveLength(1);
+      } finally {
+        log.mockRestore();
+      }
+    });
+
     it('a free exact time without a known home makes no move', async () => {
       const seeded = await seed({ agent: true });
       await inboundEmail(seeded, 'Quiero visitar mañana a las 10');
@@ -12289,6 +12413,28 @@ function consentAnswer(options: { does: (typeof CONSENT_DOES)[number]; hour: 'ye
   };
 }
 
+/** A chat model with no decision model: the same consent answers as one structured reply. */
+function chatConsentModel(options: { does?: (typeof CONSENT_DOES)[number]; hour?: 'yes' | 'no'; fail?: boolean } = {}) {
+  let calls = 0;
+  const model = new MockLanguageModelV4({
+    modelId: MODEL_ID,
+    doGenerate: async () => {
+      calls += 1;
+      if (options.fail === true) throw new Error('consent unavailable');
+      return {
+        content: [{ type: 'text' as const, text: JSON.stringify({ does: options.does ?? 'accepts', hour: options.hour ?? 'yes' }) }],
+        finishReason: { unified: 'stop' as const, raw: 'stop' },
+        usage: {
+          inputTokens: { total: 7, noCache: 7, cacheRead: 0, cacheWrite: 0 },
+          outputTokens: { total: 3, text: 3, reasoning: 0 },
+        },
+        warnings: [],
+      };
+    },
+  });
+  return { model, calls: () => calls };
+}
+
 function consentModel(options: {
   does?: (typeof CONSENT_DOES)[number];
   hour?: 'yes' | 'no';
@@ -13339,8 +13485,114 @@ describe('handoff line and team hours', () => {
     expect(await handoffLineAt(seeded, at)).toBe('Un agente te contactará.');
   });
 
+  /** The lead's last message read as not interested (hint topic), then the model hands off at `at`. */
+  async function declinedHandoffBodyAt(seeded: Seed, at: Date): Promise<string | undefined> {
+    vi.setSystemTime(at);
+    const probabilities = Object.fromEntries(Object.keys(HINT_TOPICS).map((key) => [key, key === 'not_interested' ? 1 : 0]));
+    const decisionModel = new Experimental_DecisionMockModelV4({
+      doDecide: async () => ({
+        answers: { topic: { type: 'choice' as const, choice: 'not_interested', probabilities } },
+        usage: { inputTokens: 7, outputTokens: 3 },
+        warnings: [],
+      }),
+    });
+    try {
+      const result = await runAssistant({
+        db: seeded.db,
+        model: modelWith(toolStep([toolCall('handoff', { reason: 'asks_for_person' })])),
+        modelId: MODEL_ID,
+        decisionModel,
+      }, jobFor(seeded));
+      expect(result).toEqual({ status: 'handed_off' });
+    } finally {
+      vi.useRealTimers();
+    }
+    const outbound = (await seeded.db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound');
+    expect(outbound).toHaveLength(1);
+    return outbound[0]?.body;
+  }
+
+  it('answers a lead who said no with one fixed line and no contact promise', async () => {
+    const at = new Date('2026-12-19T02:00:00.000Z'); // Friday 20:00 Mexico City, outside the hours
+    const seeded = await seedWeekdayHours(at, 'es');
+    expect(await declinedHandoffBodyAt(seeded, at)).toBe('Entendido, gracias por avisar. Se lo paso al equipo.');
+  });
+
+  it('answers a lead who said no in English with one fixed line and no contact promise', async () => {
+    const at = new Date('2026-12-19T02:00:00.000Z'); // Friday 20:00 Mexico City, outside the hours
+    const seeded = await seedWeekdayHours(at, 'en');
+    expect(await declinedHandoffBodyAt(seeded, at)).toBe('Understood, thanks for telling us. I will let the team know.');
+  });
+
+  /** The lead's last message read as one topic (hint topic), then the model hands off at `at`. */
+  async function topicHandoffBodyAt(seeded: Seed, at: Date, topics: Record<string, number>): Promise<string | undefined> {
+    vi.setSystemTime(at);
+    const probabilities = Object.fromEntries(Object.keys(HINT_TOPICS).map((key) => [key, topics[key] ?? 0]));
+    const choice = Object.entries(probabilities).sort((a, b) => b[1] - a[1])[0]![0];
+    const decisionModel = new Experimental_DecisionMockModelV4({
+      doDecide: async () => ({
+        answers: { topic: { type: 'choice' as const, choice, probabilities } },
+        usage: { inputTokens: 7, outputTokens: 3 },
+        warnings: [],
+      }),
+    });
+    try {
+      const result = await runAssistant({
+        db: seeded.db,
+        model: modelWith(toolStep([toolCall('handoff', { reason: 'asks_for_person' })])),
+        modelId: MODEL_ID,
+        decisionModel,
+      }, jobFor(seeded));
+      expect(result).toEqual({ status: 'handed_off' });
+    } finally {
+      vi.useRealTimers();
+    }
+    const outbound = (await seeded.db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound');
+    expect(outbound).toHaveLength(1);
+    return outbound[0]?.body;
+  }
+
+  it('answers a complaint with an apology and no contact promise', async () => {
+    const at = new Date('2026-12-19T02:00:00.000Z'); // Friday 20:00 Mexico City, outside the hours
+    const seeded = await seedWeekdayHours(at, 'es');
+    expect(await topicHandoffBodyAt(seeded, at, { complaint: 0.9, other: 0.1 }))
+      .toBe('Lamento las molestias. Se lo paso al equipo.');
+  });
+
+  it('answers a complaint in English with an apology and no contact promise', async () => {
+    const at = new Date('2026-12-19T02:00:00.000Z'); // Friday 20:00 Mexico City, outside the hours
+    const seeded = await seedWeekdayHours(at, 'en');
+    expect(await topicHandoffBodyAt(seeded, at, { complaint: 0.9, other: 0.1 }))
+      .toBe('I am sorry about this. I will let the team know.');
+  });
+
+  it('answers a complaint and a no with the no line', async () => {
+    const at = new Date('2026-12-19T02:00:00.000Z'); // Friday 20:00 Mexico City, outside the hours
+    const seeded = await seedWeekdayHours(at, 'es');
+    expect(await topicHandoffBodyAt(seeded, at, { complaint: 0.5, not_interested: 0.3, other: 0.2 }))
+      .toBe('Entendido, gracias por avisar. Se lo paso al equipo.');
+  });
+
+  it('keeps the fixed line when complaint is not the top topic', async () => {
+    const at = new Date('2026-12-18T16:00:00.000Z'); // Friday 10:00 Mexico City, inside the hours
+    const seeded = await seedWeekdayHours(at, 'es');
+    expect(await topicHandoffBodyAt(seeded, at, { complaint: 0.3, interest_in_home: 0.7 }))
+      .toBe('Un agente te contactará.');
+  });
+
+  it('names the team hours in the chat timezone, not the calendar timezone', async () => {
+    const at = new Date('2026-12-19T02:00:00.000Z'); // Friday 20:00 Mexico City
+    const seeded = await seedWeekdayHours(at, 'es');
+    await seeded.db.update(schema.leads).set({ timezone: 'Europe/Madrid' }).where(eq(schema.leads.id, seeded.leadId));
+    expect(await handoffLineAt(seeded, at)).toBe(
+      'Un agente te contactará. El equipo vuelve el lunes 21 de diciembre a las 16:00.',
+    );
+  });
+
   /** A visit booked at `at`, then the model unavailable: the run hands off with the confirmation and the fixed line. */
-  async function bookedHandoffBodyAt(seeded: Seed, at: Date): Promise<string | undefined> {
+  async function bookedHandoffBodyAt(seeded: Seed, at: Date, requestedAt = '2030-01-07T11:15'): Promise<string | undefined> {
     vi.setSystemTime(at);
     try {
       let step = 0;
@@ -13348,7 +13600,7 @@ describe('handoff line and team hours', () => {
         modelId: MODEL_ID,
         doGenerate: async () => {
           step += 1;
-          if (step === 1) return toolStep([toolCall('book_appointment', { requested_at: '2030-01-07T11:15' })]);
+          if (step === 1) return toolStep([toolCall('book_appointment', { requested_at: requestedAt })]);
           throw apiError(503, 'unavailable', false);
         },
       });
@@ -13370,6 +13622,15 @@ describe('handoff line and team hours', () => {
     expect(body).toContain('Visita agendada:');
     expect(body?.endsWith('\n\nUn agente te contactará.')).toBe(true);
     expect(body).not.toContain('El equipo vuelve');
+  });
+
+  it('names the zone after a booked hour that is in another timezone than the calendar', async () => {
+    const at = new Date('2026-12-19T02:00:00.000Z'); // Friday 20:00 Mexico City
+    const seeded = await seedWeekdayHours(at, 'es');
+    await seeded.db.update(schema.leads).set({ timezone: 'Europe/Madrid' }).where(eq(schema.leads.id, seeded.leadId));
+    // 17:15 in Madrid is 10:15 in Mexico City, inside the calendar hours.
+    const body = await bookedHandoffBodyAt(seeded, at, '2030-01-07T17:15');
+    expect(body).toContain('Visita agendada: lunes 7 de enero, 17:15 (hora de España)');
   });
 
   it('keeps the fixed line without the team-back sentence after a booking outside the calendar hours in English', async () => {
@@ -13695,6 +13956,8 @@ describe('online meetings and named calendars', () => {
     const seeded = await seed({ agent: true });
     await inbound(seeded, 'Lo pasamos al miércoles a las 10');
     const calendarId = await seedCalendar(seeded, 'madrid', 'Europe/Madrid');
+    // The chat is in Madrid, so 10:00 is Madrid's hour; the visit keeps its own calendar.
+    await seeded.db.update(schema.leads).set({ timezone: 'Europe/Madrid' }).where(eq(schema.leads.id, seeded.leadId));
     const activityId = newId();
     await seeded.db.insert(schema.activities).values({
       id: activityId, accountId: ACCOUNT, leadId: seeded.leadId, calendarId, kind: 'appointment',
@@ -13714,6 +13977,31 @@ describe('online meetings and named calendars', () => {
     // 10:00 in Madrid is 08:00 UTC; the default calendar would have booked 10:00 UTC.
     expect(moved!.startsAt.toISOString()).toBe('2033-05-11T08:00:00.000Z');
     expect((await outboundBodies(seeded.db)).join('\n')).toMatch(/Visita reagendada: .*10:00/);
+  });
+
+  it('reads the move hour in the response timezone without a chat zone, keeps the visit on its calendar and names the zone', async () => {
+    const seeded = await seed({ agent: true });
+    await inbound(seeded, 'Lo pasamos al miércoles a las 10');
+    const calendarId = await seedCalendar(seeded, 'madrid', 'Europe/Madrid');
+    const activityId = newId();
+    await seeded.db.insert(schema.activities).values({
+      id: activityId, accountId: ACCOUNT, leadId: seeded.leadId, calendarId, kind: 'appointment',
+      status: 'scheduled', startsAt: new Date('2033-05-10T08:00:00.000Z'),
+      endsAt: new Date('2033-05-10T09:00:00.000Z'), createdBy: { type: 'api_key', id: 'test_key' },
+    });
+    // No chat zone: the account zone (Mexico City) is the response zone, so 09:00 is 15:00 UTC, 17:00 in Madrid, inside its hours.
+    const model = modelWith(
+      toolStep([toolCall('reschedule_appointment', { activity_id: activityId, requested_at: '2033-05-11T09:00' })]),
+      textStep('Listo, te espero el miércoles.'),
+    );
+
+    await runAssistant({ db: seeded.db, model, modelId: MODEL_ID }, jobFor(seeded));
+
+    const [moved] = (await seeded.db.select().from(schema.activities))
+      .filter((row) => row.id === activityId);
+    expect(moved!.startsAt.toISOString()).toBe('2033-05-11T15:00:00.000Z');
+    expect(moved!.calendarId).toBe(calendarId);
+    expect((await outboundBodies(seeded.db)).join('\n')).toContain('09:00 (hora de Ciudad de México)');
   });
 
   /** A home the lead is anchored to, so a visit at an exact time has a home to go to. */

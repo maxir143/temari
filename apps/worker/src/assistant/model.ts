@@ -10,6 +10,8 @@ export type AccountModel = {
   slot: ModelSlot;
   provider: SecretProvider;
   decisionModel?: Experimental_DecisionModel;
+  /** The chat model itself, for the lead's-yes check, only when there is no decision model. */
+  consentModel?: LanguageModel;
 };
 
 type Factory = (apiKey: string, baseUrl?: string) => (modelId: string) => LanguageModel;
@@ -61,12 +63,13 @@ export function createAssistantModelResolver(config: AssistantModelConfig) {
     const decisionModel = resolved.provider === 'openai' && !resolved.baseUrl
       ? createOpenAI({ apiKey: resolved.apiKey }).decisionModel('gpt-6-luna')
       : undefined;
+    const model = factory(resolved.apiKey, resolved.baseUrl)(resolved.modelId);
     return {
-      model: factory(resolved.apiKey, resolved.baseUrl)(resolved.modelId),
+      model,
       modelId: resolved.modelId,
       slot: resolved.slot,
       provider: resolved.provider,
-      ...(decisionModel === undefined ? {} : { decisionModel }),
+      ...(decisionModel === undefined ? { consentModel: model } : { decisionModel }),
     };
   };
 }

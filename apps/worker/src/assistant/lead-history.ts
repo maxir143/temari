@@ -9,7 +9,8 @@ import {
   type CommandContext,
   type Db,
 } from '@temari/core';
-import { experimental_decide, type Experimental_DecisionModel } from 'ai';
+import type { Experimental_DecisionModel } from 'ai';
+import { decideTraced } from './trace.ts';
 import { z } from 'zod';
 
 export const leadHistoryInput = z.object({
@@ -194,7 +195,7 @@ export async function refersToHistory({
     : AbortSignal.any([abortSignal, timeout]);
 
   try {
-    const result = await experimental_decide({
+    const result = await decideTraced('assistant.history_gate', {
       model,
       state,
       questions: {

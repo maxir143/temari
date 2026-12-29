@@ -38,6 +38,8 @@ source ./.env
 : "${POSTGRES_DB:?POSTGRES_DB is required in .env}"
 # The dev-only private-URL permission must not leak in from a local .env.
 export WEBHOOK_ALLOW_PRIVATE=
+# The e2e assistant runs on a model stub: its worker must not send traces to Langfuse.
+export LANGFUSE_PUBLIC_KEY= LANGFUSE_SECRET_KEY=
 # Dev auth is API keys: the seed prints the account email and key; tests use the operator key.
 # The API origin used by the tests; callers with a tunnel or shifted ports can override.
 export E2E_API_URL="${E2E_API_URL:-http://localhost:3100}"
