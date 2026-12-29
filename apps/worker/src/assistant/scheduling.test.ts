@@ -3,6 +3,7 @@ import {
   formatRange,
   formatSlot,
   mergeRanges,
+  zoneLabel,
   pickOffers,
   snapRequest,
   type Slot,
@@ -113,6 +114,23 @@ describe('formatRange / formatSlot', () => {
 
   it('formats a slot in en-US', () => {
     expect(formatSlot(slot(`${DAY}T11:00`), 'en-US', TZ)).toBe('Tuesday, December 15, 11:00');
+  });
+
+  it('names a zone as a place in Spanish and English, five zones and the GMT fallback', () => {
+    const may = new Date('2033-05-10T16:00:00.000Z');
+    const winter = new Date('2033-01-10T16:00:00.000Z');
+    expect(zoneLabel(may, 'America/Mexico_City', 'es')).toBe('hora de Ciudad de México');
+    expect(zoneLabel(may, 'America/Mexico_City', 'en')).toBe('Mexico City time');
+    expect(zoneLabel(winter, 'Europe/Madrid', 'es')).toBe('hora de España');
+    expect(zoneLabel(winter, 'Europe/Madrid', 'en')).toBe('Spain time');
+    expect(zoneLabel(may, 'America/Cancun', 'es')).toBe('hora de Cancún');
+    expect(zoneLabel(may, 'America/Cancun', 'en')).toBe('Cancún time');
+    expect(zoneLabel(may, 'Asia/Kolkata', 'es')).toBe('hora de India');
+    expect(zoneLabel(may, 'Asia/Kolkata', 'en')).toBe('India time');
+    expect(zoneLabel(may, 'America/Argentina/Buenos_Aires', 'es')).toBe('hora de Buenos Aires');
+    expect(zoneLabel(may, 'America/Argentina/Buenos_Aires', 'en')).toBe('Buenos Aires time');
+    expect(zoneLabel(may, 'UTC', 'es')).toBe('GMT+0');
+    expect(zoneLabel(may, 'UTC', 'en')).toBe('GMT+0');
   });
 
   it('uses the timezone for both date words and clock', () => {

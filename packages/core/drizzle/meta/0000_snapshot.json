@@ -1,5 +1,5 @@
 {
-  "id": "ca65e94c-6245-4e59-97a2-80eb980309ed",
+  "id": "ec671544-cdb2-494b-9e3f-7ed8a31f1f42",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1060,6 +1060,12 @@
         },
         "language": {
           "name": "language",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "timezone": {
+          "name": "timezone",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -3668,6 +3674,12 @@
         },
         "language": {
           "name": "language",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "timezone": {
+          "name": "timezone",
           "type": "text",
           "primaryKey": false,
           "notNull": false

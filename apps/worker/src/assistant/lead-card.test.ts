@@ -6,6 +6,7 @@ import { REPLY_PROMPT } from './prompts.ts';
 function context(overrides: Partial<AssistantContext> = {}): AssistantContext {
   return {
     timezone: 'America/Mexico_City',
+    responseTimezone: 'America/Mexico_City',
     firstContact: 'off',
     lead: {
       id: 'lead-1',

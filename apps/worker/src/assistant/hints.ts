@@ -1,4 +1,5 @@
-import { experimental_decide, type Experimental_DecisionModel } from 'ai';
+import type { Experimental_DecisionModel } from 'ai';
+import { decideTraced } from './trace.ts';
 
 /**
  * One entry per topic the decision model may tag on the last lead message.
@@ -107,7 +108,7 @@ export async function tagLastMessage({
     : AbortSignal.any([abortSignal, timeout]);
 
   try {
-    const result = await experimental_decide({
+    const result = await decideTraced('assistant.hint_topics', {
       model,
       state,
       questions: {

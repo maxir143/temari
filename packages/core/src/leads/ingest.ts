@@ -282,6 +282,7 @@ export async function ingestLead(
       agentName: input.agent_name ?? null,
       anchorPropertyId,
       language: input.language ?? null,
+      timezone: input.timezone ?? null,
       scopeTags: scope?.tags ?? [],
       scopePropertyId: scope?.propertyId ?? null,
       qualification: (qualified?.qualification ?? {}) as typeof leads.$inferInsert.qualification,
@@ -376,10 +377,11 @@ export async function ingestLead(
         .where(eq(conversations.id, session.id));
     }
   }
-  if (input.language !== undefined || scope !== undefined || qualified !== null) {
+  if (input.language !== undefined || input.timezone !== undefined || scope !== undefined || qualified !== null) {
     await tx.update(leads)
       .set({
         ...(input.language === undefined ? {} : { language: input.language }),
+        ...(input.timezone === undefined ? {} : { timezone: input.timezone }),
         ...(scope === undefined ? {} : { scopeTags: scope.tags, scopePropertyId: scope.propertyId }),
         ...(qualified === null
           ? {}

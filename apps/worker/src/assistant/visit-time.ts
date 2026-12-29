@@ -120,6 +120,12 @@ function applyMeridiem(hour: number, reading: VisitReading): number {
   return hour >= 1 && hour <= 7 ? hour + 12 : hour;
 }
 
+/** The clock hour and minute the lead named, after am/pm; null when no hour is named. */
+export function namedClock(reading: VisitReading): { hour: number; minute: number } | null {
+  const named = resolveHour(reading);
+  return named.kind === 'hour' ? { hour: named.hour, minute: named.minute } : null;
+}
+
 function resolveHour(reading: VisitReading): HourResult {
   if (reading.hour === null) return { kind: 'none' };
   return {

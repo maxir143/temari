@@ -35,4 +35,14 @@ describe('visit and online meeting confirmations', () => {
     expect(bookedConfirmation(SLOT, null, 'es-MX', 'Europe/Madrid', 'es')).toMatch(/18:00\./);
     expect(bookedConfirmation(SLOT, null, 'es-MX', MEXICO, 'es')).toMatch(/10:00\./);
   });
+
+  it('names the zone after the hour only when it is tagged, in Spanish and English', () => {
+    expect(bookedConfirmation(SLOT, null, 'es-MX', MEXICO, 'es', false, true))
+      .toMatch(/^Visita agendada: .*10:00 \(hora de Ciudad de México\)\.$/);
+    expect(rescheduledConfirmation(SLOT, 'es-MX', 'Europe/Madrid', 'en', false, true))
+      .toMatch(/^Visit rescheduled: .*18:00 \(Spain time\)\.$/);
+    expect(cancelledConfirmation(SLOT, 'es-MX', MEXICO, 'es', true, true))
+      .toMatch(/^Reunión en línea cancelada: .*10:00 \(hora de Ciudad de México\)\.$/);
+    expect(bookedConfirmation(SLOT, null, 'es-MX', MEXICO, 'en')).not.toContain('(');
+  });
 });

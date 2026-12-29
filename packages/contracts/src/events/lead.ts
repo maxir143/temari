@@ -149,6 +149,20 @@ export const leadHandedOffV1 = {
   }),
 } as const;
 
+/** A handed-off lead nobody answered: emitted once per handoff, about an hour after it (or after the team's next opening). */
+export const leadHandoffUnansweredV1 = {
+  type: 'temari.lead.handoff_unanswered.v1',
+  label: 'Derivado sin respuesta de una persona',
+  group: 'Leads',
+  data: z.object({
+    lead_id: z.uuid(),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
+    reason: z.string().min(1).max(500),
+    handed_off_at: z.iso.datetime({ offset: true }),
+  }),
+} as const;
+
 export const AssistantResumedCause = z.enum(['resume', 'no_show']);
 export type AssistantResumedCause = z.infer<typeof AssistantResumedCause>;
 

@@ -1,4 +1,4 @@
-import { Experimental_DecisionMockModelV4 } from 'ai/test';
+import { Experimental_DecisionMockModelV4, MockLanguageModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { leadAgreedToVisit, VIDEO_WORDS } from './visit-consent.ts';
 
@@ -670,5 +670,79 @@ describe('video words keep their refusal for in-person actions', () => {
     });
     expect(result?.agreed).toBe(true);
     expect(onState).toHaveBeenCalledTimes(1);
+  });
+});
+
+function chatModel(does: string, hour: 'yes' | 'no') {
+  return new MockLanguageModelV4({
+    doGenerate: async () => ({
+      content: [{ type: 'text' as const, text: JSON.stringify({ does, hour }) }],
+      finishReason: { unified: 'stop' as const, raw: 'stop' },
+      usage: {
+        inputTokens: { total: 11, noCache: 11, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 4, text: 4, reasoning: 0 },
+      },
+      warnings: [],
+    }),
+  });
+}
+
+describe('leadAgreedToVisit with a chat model and no decision model', () => {
+  it('agrees when the lead said yes to the planned visit, and records the tokens', async () => {
+    const result = await leadAgreedToVisit({
+      model: chatModel('accepts', 'yes'),
+      messages: LEAD_MESSAGES,
+      action: BOOK,
+      now: NOW,
+    });
+    expect(result).toEqual({ agreed: true, weekdayClash: false, usage: { inputTokens: 11, outputTokens: 4 } });
+  });
+
+  it('agrees with an English yes', async () => {
+    const result = await leadAgreedToVisit({
+      model: chatModel('accepts', 'yes'),
+      messages: [
+        { direction: 'outbound', body: 'Does Monday at 10 work for you?' },
+        { direction: 'inbound', body: 'Yes, Monday at 10 works for me' },
+      ],
+      action: BOOK,
+      now: NOW,
+    });
+    expect(result?.agreed).toBe(true);
+  });
+
+  it('does not agree when the lead only asks for information', async () => {
+    const result = await leadAgreedToVisit({
+      model: chatModel('no_decision', 'no'),
+      messages: LEAD_MESSAGES,
+      action: BOOK,
+      now: NOW,
+    });
+    expect(result?.agreed).toBe(false);
+  });
+
+  it('does not agree when the lead accepts but names no hour', async () => {
+    const result = await leadAgreedToVisit({
+      model: chatModel('accepts', 'no'),
+      messages: LEAD_MESSAGES,
+      action: BOOK,
+      now: NOW,
+    });
+    expect(result?.agreed).toBe(false);
+  });
+
+  it('returns null when the chat model fails', async () => {
+    const failing = new MockLanguageModelV4({
+      doGenerate: async () => {
+        throw new Error('model unavailable');
+      },
+    });
+    const result = await leadAgreedToVisit({
+      model: failing,
+      messages: LEAD_MESSAGES,
+      action: BOOK,
+      now: NOW,
+    });
+    expect(result).toBeNull();
   });
 });

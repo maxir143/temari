@@ -17,6 +17,7 @@ import {
   nextDay,
   pickOffers,
   snapRequest,
+  zoneLabel,
   type MergedRange,
   type Slot,
 } from './scheduling.ts';
@@ -46,11 +47,14 @@ type OfferPayload = {
   more_available?: true;
 };
 
-/** The calendar a visit sits on: its id (null = default) and the timezone its times are read in. */
+/** The calendar a visit sits on: its id (null = default) and the calendar's own timezone. */
 export type VisitCalendar = { calendarId: string | null; timeZone: string };
 
-/** A visit or online meeting as the confirmations read it: its times and its calendar's timezone. */
-export type VisitSlot = Slot & { timeZone: string; online: boolean };
+/**
+ * A visit or online meeting as the confirmations read it: its times, the response timezone its hour is
+ * written in, and whether that zone is named after the hour (it differs from the calendar's, or the lead named another place).
+ */
+export type VisitSlot = Slot & { timeZone: string; online: boolean; zoneTagged: boolean };
 
 export type OwnVisit = {
   startsAt: Date;
@@ -65,8 +69,9 @@ export function createVisitHelpers(input: {
   accountId: string;
   leadId: string;
   readCtx: CommandContext;
-  /** The agent's calendar: its timezone and its slots (null = account default). */
+  /** The agent's calendar: its slots (null = account default). */
   calendarId: string | null;
+  /** The response timezone: the zone the lead's days and hours are read and labeled in. */
   timeZone: string;
   locale: string;
   knobs: AssistantKnobs;
@@ -80,8 +85,8 @@ export function createVisitHelpers(input: {
   const rangeOffers = () => knobs.offers === 'five' || knobs.offers === 'full_day';
 
   /** Tool payload in the offers mode's shape: discrete slots for `one`/`three`,
-   * merged ranges for `five`/`full_day`. Labels in the account's locale and
-   * timezone. In `one`/`three`, `more_available` when the searched window
+   * merged ranges for `five`/`full_day`. Labels in the lead's locale and the
+   * response timezone. In `one`/`three`, `more_available` when the searched window
    * already shows more distinct starts than returned: `offerSlots` stops
    * early, so the rows in hand are enough to know, without searching more. */
   function offersPayload(slots: OpenSlot[], day?: string, zone = timeZone): OfferPayload {
@@ -108,7 +113,7 @@ export function createVisitHelpers(input: {
     };
   }
 
-  /** Start of a local day as an instant in the calendar's timezone. */
+  /** Start of a local day as an instant in the response timezone. */
   function dayStartOf(day: string, zone = timeZone): Date {
     return localInstant(`${day}T00:00`, zone);
   }
@@ -186,19 +191,19 @@ export function createVisitHelpers(input: {
 
   /**
    * Snaps a local requested time onto real availability (shared by booking and
-   * rescheduling). A visit being moved is excluded from the overlap count and is
-   * read on its own calendar, so a move keeps the calendar it was booked on.
+   * rescheduling). The hour is read in the response timezone; a visit being moved is
+   * excluded from the overlap count and searched on its own calendar, so a move keeps it.
    */
   async function snapVisit(
     requested_at: string,
     durationMinutes: number,
     excludeActivityId?: string,
-    onCalendar: VisitCalendar = { calendarId, timeZone },
+    onCalendar: { calendarId: string | null } = { calendarId },
   ): Promise<
     | { ok: true; startsAt: Date; endsAt: Date }
     | { ok: false; error: 'not_available'; options: OfferPayload }
   > {
-    const zone = onCalendar.timeZone;
+    const zone = timeZone;
     const requested = localInstant(requested_at, zone);
     const day = requested_at.slice(0, 10);
     const dayStart = dayStartOf(day, zone);
@@ -307,6 +312,12 @@ const LINK_LATER = {
   en: ' We will send you the link here.',
 } as const;
 
+/** The slot's label in the response timezone, with the zone's name after the hour when the zone is named. */
+function slotLabel(slot: Slot, leadLocale: string, timeZone: string, language: LeadLanguage, zoneTagged: boolean): string {
+  const label = formatSlot(slot, leadLocale, timeZone);
+  return zoneTagged ? `${label} (${zoneLabel(slot.startsAt, timeZone, language === 'en' ? 'en' : 'es')})` : label;
+}
+
 export function bookedConfirmation(
   slot: Slot,
   propertyName: string | null,
@@ -314,12 +325,13 @@ export function bookedConfirmation(
   timeZone: string,
   language: LeadLanguage,
   online = false,
+  zoneTagged = false,
 ): string {
   const leadLocale = textLocale(language, locale);
   const suffix = propertyName === null ? '' : `, ${propertyName}`;
   const lang = language === 'en' ? 'en' : 'es';
   const later = online ? LINK_LATER[lang] : '';
-  return `${WORDS[online ? 'online' : 'visit'][lang].booked}: ${formatSlot(slot, leadLocale, timeZone)}${suffix}.${later}`;
+  return `${WORDS[online ? 'online' : 'visit'][lang].booked}: ${slotLabel(slot, leadLocale, timeZone, language, zoneTagged)}${suffix}.${later}`;
 }
 
 export function rescheduledConfirmation(
@@ -328,10 +340,11 @@ export function rescheduledConfirmation(
   timeZone: string,
   language: LeadLanguage,
   online = false,
+  zoneTagged = false,
 ): string {
   const leadLocale = textLocale(language, locale);
   const lang = language === 'en' ? 'en' : 'es';
-  return `${WORDS[online ? 'online' : 'visit'][lang].rescheduled}: ${formatSlot(slot, leadLocale, timeZone)}.`;
+  return `${WORDS[online ? 'online' : 'visit'][lang].rescheduled}: ${slotLabel(slot, leadLocale, timeZone, language, zoneTagged)}.`;
 }
 
 export function cancelledConfirmation(
@@ -340,8 +353,9 @@ export function cancelledConfirmation(
   timeZone: string,
   language: LeadLanguage,
   online = false,
+  zoneTagged = false,
 ): string {
   const leadLocale = textLocale(language, locale);
   const lang = language === 'en' ? 'en' : 'es';
-  return `${WORDS[online ? 'online' : 'visit'][lang].cancelled}: ${formatSlot(slot, leadLocale, timeZone)}.`;
+  return `${WORDS[online ? 'online' : 'visit'][lang].cancelled}: ${slotLabel(slot, leadLocale, timeZone, language, zoneTagged)}.`;
 }

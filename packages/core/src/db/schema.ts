@@ -87,6 +87,7 @@ export const assistantConfigs = pgTable('assistant_configs', {
   noticeMinutes: integer('notice_minutes'),
   quietHours: jsonb('quiet_hours').$type<NonNullable<AssistantKnobs['quiet_hours']>>(),
   language: text('language'),
+  timezone: text('timezone'),
   country: text('country'),
   calendar: text('calendar'),
   meetingModes: text('meeting_modes').array().notNull().default(['in_person']),
@@ -329,6 +330,8 @@ export const leads = pgTable('leads', {
   anchorPropertyId: uuid('anchor_property_id').references(() => properties.id),
   // Host-declared language; null until the lead or the host says one.
   language: text('language').$type<'es' | 'en'>(),
+  // IANA zone the lead is in; null until the lead or the host says one. The chat's own zone wins over the agent's.
+  timezone: text('timezone'),
   // Scope: the chat only sees properties with these tags, or the one property; empty means no scope.
   scopeTags: text('scope_tags').array().notNull().default([]),
   scopePropertyId: uuid('scope_property_id').references(() => properties.id),

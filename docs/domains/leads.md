@@ -80,6 +80,7 @@ One [Lead](../glossary.md) per [Account](../glossary.md), found by any of its ph
 - **`lead.ingest` takes `language` (kept when absent), `scope` (replaces the whole stored scope; `null` clears it; absent keeps it) and `qualification` (the lead.qualify rules, saved in the same transaction with its `temari.lead.qualified.v1` event)** — a new lead's first message already knows its language, scope and qualification.
 - **A scope `property` resolves in the account like the anchor; an unknown or other-account property is `invalid_input`** — a scope on another account's home would leak that home.
 - **`lead.ingest` `lead_waiting` is carried on `temari.lead.ingested.v1` like `first_contact`** — the host reports whether the lead is looking at the chat now. A waiting first contact under 10 minutes old may send in quiet hours. A returning lead (`created: false`) gets no first contact; the host then sends the visitor's text with `message.receive`, which is answered at any hour.
+- **`lead.ingest` takes `timezone` (IANA; kept when absent, `null` clears it) and `lead.merge` keeps the survivor's, like `language`** — the zone the lead states is the lead's own fact, so it moves with the lead.
 - **`lead.merge` keeps the survivor's `language` and `scope`; a survivor without one takes it from the merged lead, and a scope moves whole** — tags of one lead mixed with the home of the other would make a scope nobody asked for.
 
 ## Lead stage

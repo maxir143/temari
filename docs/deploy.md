@@ -20,6 +20,7 @@ Temari ships no TLS. A self-hoster puts their own reverse proxy (Caddy, Traefik,
 - OTLP export of logs, metrics and traces happens only when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, and standard OpenTelemetry env vars such as `OTEL_EXPORTER_OTLP_HEADERS` apply — an unset endpoint exports nothing.
 - Metric names: `temari.http.requests`, `temari.http.duration`, `temari.outbox.processed`, `temari.lane.opened`, `temari.lane.closed` — alerts and dashboards bind to these names.
 - Langfuse tracing stays keyed on its own `LANGFUSE_*` env vars, independent of OTLP — either can be enabled without the other.
+- `LANGFUSE_TRACING_ENVIRONMENT` tags Langfuse traces: `dev` (default in compose) or `prod`; set `prod` on a production host so dev and prod traces can be filtered apart.
 
 ## Headless bootstrap
 

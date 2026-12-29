@@ -91,11 +91,12 @@ import {
   refersToHistory,
 } from './lead-history.ts';
 import { HOME_TOPIC_KEYS, tagLastMessage } from './hints.ts';
+import { traceRun } from './trace.ts';
 import { onlyCourtesy } from './courtesy.ts';
 import { readVisitMessage } from './visit-reading.ts';
 import { leadAgreedToVisit, type VisitConsentAction } from './visit-consent.ts';
 import { CLOSEST_NOTE, currencyOfCountry, needsMainUse, nearestHomes, openSearch, relaxedSearches, type SearchInput } from './closest-homes.ts';
-import { hourBoundsWithoutDay, resolveVisitTime } from './visit-time.ts';
+import { hourBoundsWithoutDay, namedClock, resolveVisitTime } from './visit-time.ts';
 import {
   knownDayOf,
   lastOfferedDay,
@@ -122,6 +123,8 @@ export type AssistantRunDeps = {
   model: LanguageModel;
   modelId: string;
   decisionModel?: Experimental_DecisionModel;
+  /** The chat model, used for the lead's-yes check only when there is no decision model. */
+  consentModel?: LanguageModel;
   // Mock-model tests and evals may omit these; the worker resolver always supplies them.
   slot?: ModelSlot;
   provider?: SecretProvider;
@@ -283,6 +286,18 @@ function fixedHandoffLine(language: LeadLanguage, back: { startsAt: Date; timezo
   return back === null ? line : `${line} ${teamBackSentence(language, back, locale)}`;
 }
 
+/** A handoff after the lead said no: no promise of contact (topic not_interested, never text matching). */
+const DECLINED_LINE = {
+  es: 'Entendido, gracias por avisar. Se lo paso al equipo.',
+  en: 'Understood, thanks for telling us. I will let the team know.',
+} as const;
+
+/** A handoff after the lead complains about the messages or the service: an apology, no contact promise. */
+const COMPLAINT_LINE = {
+  es: 'Lamento las molestias. Se lo paso al equipo.',
+  en: 'I am sorry about this. I will let the team know.',
+} as const;
+
 function fixedDiscardLine(language: LeadLanguage): string {
   return language === 'en'
     ? 'Thanks for letting me know. If you look for something later, we are here.'
@@ -402,7 +417,21 @@ type Generation = {
   bookedPropertyId: string | null;
 };
 
-export async function runAssistant(
+/** One Langfuse trace per run: the main call, the visit reading and the decisions sit under it. */
+export function runAssistant(
+  deps: AssistantRunDeps,
+  job: AssistantRunJob,
+): Promise<AssistantRunResult> {
+  return traceRun(`assistant.${job.purpose}`, {
+    traceName: `assistant.${job.purpose}`,
+    userId: job.accountId,
+    sessionId: job.leadId,
+    tags: [job.purpose],
+    metadata: { prompt_version: REPLY_PROMPT.version },
+  }, () => runAssistantTurn(deps, job));
+}
+
+async function runAssistantTurn(
   deps: AssistantRunDeps,
   job: AssistantRunJob,
 ): Promise<AssistantRunResult> {
@@ -487,10 +516,14 @@ export async function runAssistant(
     const runReadCtx: CommandContext & { country: string } = { ...readCtx, country };
     const vocabulary = await executeQuery(deps.db, 'vocabulary.get', { locale: renderLocale }, readCtx) as
       { entries: VocabEntry[] };
-    // The agent's calendar sets the run's clock, day words and slots; quiet hours keep the account timezone.
+    // The agent's calendar sets slots and capacity; the hours the lead reads and gets use the response timezone.
     const calendar = await loadLeadCalendar(deps.db, job.accountId, job.leadId);
-    const timeZone = calendar.timezone;
+    const timeZone = turn.context.responseTimezone;
     const accountTimeZone = me.account.timezone;
+
+    /** The newest lead message says no (hint topic not_interested), set when the run's hints arrive. */
+    let leadDeclined = false;
+    let leadComplained = false;
 
     type RunHandoffReply = NonNullable<CommandContext['handoffReply']>;
     type RunHandoffAnchorExtra = Partial<Pick<
@@ -594,13 +627,23 @@ export async function runAssistant(
       const fixedLine = (input.allowFixedLine ?? true) && job.purpose === 'reply';
       const lineLanguage = leadLanguageOf(turn?.context.messages ?? [], turn?.context.lead.language, config.knobs.language);
       const lineLocale = textLocale(lineLanguage, renderLocale);
+      // A lead who said no gets no contact promise: one fixed line, no team-back sentence.
+      const declined = fixedLine && leadDeclined;
+      // A complaint gets an apology and no contact promise either; the not_interested line wins when both topics are present.
+      const complained = fixedLine && !declined && leadComplained;
       // The team-back fact only for a person handoff that changed no visit: the lead already has the time after a booking, move or cancel.
-      const back = (input.allowFixedLine ?? true) && input.visitChanged !== true
+      const nextOpen = (input.allowFixedLine ?? true) && input.visitChanged !== true && !declined && !complained
         ? await nextTeamOpenAt(deps.db, job.accountId, job.leadId, now())
         : null;
+      // The team-back hour is written in the response timezone, not the calendar's.
+      const back = nextOpen === null ? null : { startsAt: nextOpen.startsAt, timezone: timeZone };
       const handoffLine = fixedLine
         ? {
-            body: fixedHandoffLine(lineLanguage, back, lineLocale),
+            body: declined
+              ? (lineLanguage === 'en' ? DECLINED_LINE.en : DECLINED_LINE.es)
+              : complained
+                ? (lineLanguage === 'en' ? COMPLAINT_LINE.en : COMPLAINT_LINE.es)
+                : fixedHandoffLine(lineLanguage, back, lineLocale),
             ...(input.newestInbound === null || input.newestInbound === undefined
               ? {}
               : { replyToMessageId: input.newestInbound.id }),
@@ -917,6 +960,10 @@ export async function runAssistant(
       const historyShown = historyGateResult?.refers === true;
       console.log(JSON.stringify({ event: 'assistant_history_gate', shown: historyShown }));
       const hintTopics = hintResult?.topics ?? [];
+      leadDeclined = hintTopics.some((topic) => topic.key === 'not_interested');
+      const topTopic = hintTopics.reduce<(typeof hintTopics)[number] | null>(
+        (best, topic) => (best === null || topic.prob > best.prob ? topic : best), null);
+      leadComplained = topTopic?.key === 'complaint';
       const homes = homesResult !== null
         && homesResult.homes.length > 0
         && hintTopics.some((topic) => HOME_TOPIC_KEYS.has(topic.key))
@@ -987,9 +1034,10 @@ export async function runAssistant(
 
       /**
        * A visit write needs the lead's yes in the newest messages. Returns the refusal
-       * the tool gives, or null when the lead agreed. Without a decision model nothing
-       * is checked; an error or a no answer counts as not agreed. On a rebook run a yes
-       * older than the missed visit does not count: the lead must have written after it.
+       * the tool gives, or null when the lead agreed. The check uses the decision model,
+       * else the chat model (OpenAI with a base URL, or any other provider); with neither
+       * nothing is checked. An error or a no answer counts as not agreed. On a rebook run
+       * a yes older than the missed visit does not count: the lead must have written after it.
        */
       async function visitRefusal(action: VisitConsentAction, slot?: Slot) {
         const noReplyToMissedVisit = missedVisitStartsAt !== undefined
@@ -997,9 +1045,10 @@ export async function runAssistant(
             message.direction === 'inbound' && message.createdAt > missedVisitStartsAt);
         let refusal: typeof NEEDS_CONFIRMATION | typeof NEEDS_CONFIRMATION_DAY = NEEDS_CONFIRMATION;
         if (!noReplyToMissedVisit) {
-          if (decisionModel === undefined) return null;
+          const consent = decisionModel ?? deps.consentModel;
+          if (consent === undefined) return null;
           const result = await leadAgreedToVisit({
-            model: decisionModel,
+            model: consent,
             messages: visibleMessages,
             action,
             now: now(),
@@ -1020,6 +1069,22 @@ export async function runAssistant(
         const slotLocale = textLocale(leadLanguageOf(visibleMessages, context.lead.language, config.knobs.language), renderLocale);
         return { ...refusal, slot: formatSlot(slot, slotLocale, action.timeZone) };
       }
+
+    /**
+     * The first write at the clock hour the lead named for another place is refused, so the
+     * model converts it first. Once per run: a repeated hour goes on, a wrong reading never blocks.
+     */
+    function otherPlaceWrite(requestedAt: string) {
+      if (otherPlaceClock === null || otherPlaceRefused) return null;
+      const match = /T(\d{2}):(\d{2})$/.exec(requestedAt);
+      if (match === null || Number(match[1]) !== otherPlaceClock.hour || Number(match[2]) !== otherPlaceClock.minute) return null;
+      otherPlaceRefused = true;
+      return {
+        ok: false as const,
+        error: 'other_timezone',
+        hint: `Esa hora pertenece al lugar que nombró el lead: conviértela a ${timeZone} antes de agendar y dile ambas horas.`,
+      };
+    }
 
     async function runCommand(
       name: 'lead.qualify' | 'lead.contact_save' | 'appointment.book' | 'appointment.update' | 'appointment.cancel' | 'lead.handoff' | 'lead.opt_out' | 'conversation.tag',
@@ -1400,6 +1465,8 @@ export async function runAssistant(
               return { ok: false, error: 'other_home', homes };
             }
           }
+          const otherPlace = otherPlaceWrite(requested_at);
+          if (otherPlace !== null) return otherPlace;
           const snapped = await visits.snapVisit(requested_at, 60);
           if (!snapped.ok) return snapped;
           const online = bookMode === 'online';
@@ -1416,7 +1483,13 @@ export async function runAssistant(
           if (result.ok) {
             acted = true;
             booked = true;
-            bookedSlot = { startsAt: snapped.startsAt, endsAt: snapped.endsAt, timeZone, online };
+            bookedSlot = {
+              startsAt: snapped.startsAt,
+              endsAt: snapped.endsAt,
+              timeZone,
+              online,
+              zoneTagged: timeZone !== calendar.timezone || namedOtherPlace,
+            };
             bookedPropertyName = property_id === undefined
               ? (anchoredPropertyBrief as { name?: string } | null)?.name ?? null
               : propertyName;
@@ -1440,6 +1513,8 @@ export async function runAssistant(
             (visit.endsAt.getTime() - visit.startsAt.getTime()) / 60_000,
           );
           // The move reads its times on the calendar the visit is booked on, not the agent's.
+          const otherPlace = otherPlaceWrite(requested_at);
+          if (otherPlace !== null) return otherPlace;
           const snapped = await visits.snapVisit(requested_at, durationMinutes, activity_id, visit);
           if (!snapped.ok) return snapped;
           if (snapped.startsAt.getTime() === visit.startsAt.getTime()) {
@@ -1450,7 +1525,7 @@ export async function runAssistant(
             };
           }
           const refusal = await visitRefusal(
-            { kind: 'move', timeZone: visit.timeZone, to: snapped.startsAt, online: visit.online },
+            { kind: 'move', timeZone, to: snapped.startsAt, online: visit.online },
             snapped,
           );
           if (refusal !== null) return refusal;
@@ -1467,7 +1542,12 @@ export async function runAssistant(
               startsAt: new Date(output.starts_at),
               endsAt: new Date(output.ends_at),
             };
-            rescheduledSlot = { ...moved, timeZone: visit.timeZone, online: visit.online };
+            rescheduledSlot = {
+              ...moved,
+              timeZone,
+              online: visit.online,
+              zoneTagged: timeZone !== visit.timeZone || namedOtherPlace,
+            };
             // A visit booked in this run and moved in it is one confirmation: the booking at its final time.
             if (activity_id === bookedActivityId) {
               bookedSlot = rescheduledSlot;
@@ -1483,14 +1563,14 @@ export async function runAssistant(
         execute: guarded(async ({ activity_id }) => {
           const visit = await visits.ownUpcomingVisit(activity_id);
           if (!visit) return { ok: false, error: 'unknown_appointment' };
-          const refusal = await visitRefusal({ kind: 'cancel', timeZone: visit.timeZone, online: visit.online });
+          const refusal = await visitRefusal({ kind: 'cancel', timeZone, online: visit.online });
           if (refusal !== null) return refusal;
           if (await refuseIfTakenOver()) return { ok: false, error: 'not_active' };
           const result = await runCommand('appointment.cancel', { activity_id });
           if (result.ok) {
             acted = true;
             cancelled = true;
-            cancelledSlot = visit;
+            cancelledSlot = { ...visit, timeZone, zoneTagged: timeZone !== visit.timeZone || namedOtherPlace };
           }
           return result;
         }),
@@ -1777,6 +1857,11 @@ export async function runAssistant(
     let movePrompt: ReplyMove | undefined;
     let otherTimezone = false;
     let callOtherTimezone = false;
+    // The lead named another place for the hour in this run: its confirmations name the zone.
+    let namedOtherPlace = false;
+    // The hour the lead named for another place; a write at that same clock time is refused once.
+    let otherPlaceClock: { hour: number; minute: number } | null = null;
+    let otherPlaceRefused = false;
     let moveRan = false;
     let codeMessages: ModelMessage[] = [];
     const newestOutbound = [...visibleMessages]
@@ -1823,6 +1908,10 @@ export async function runAssistant(
         if (resolved.kind === 'unclear' && resolved.ask === 'which_timezone') otherTimezone = true;
         // A call returns before the zone check; its hour still needs converting before any tool.
         if (resolved.kind === 'call' && readingResult.reading.other_timezone && readingResult.reading.hour !== null) callOtherTimezone = true;
+        if (readingResult.reading.other_timezone && readingResult.reading.hour !== null) {
+          namedOtherPlace = true;
+          otherPlaceClock = namedClock(readingResult.reading);
+        }
         if (
           resolved.kind === 'exact'
           && home === null
@@ -2444,13 +2533,13 @@ export async function runAssistant(
       const language = leadLanguageOf(context.messages, context.lead.language, config.knobs.language);
       const confirmations = [
         booked && bookedSlot
-          ? bookedConfirmation(bookedSlot, bookedPropertyName, renderLocale, bookedSlot.timeZone, language, bookedSlot.online)
+          ? bookedConfirmation(bookedSlot, bookedPropertyName, renderLocale, bookedSlot.timeZone, language, bookedSlot.online, bookedSlot.zoneTagged)
           : null,
         rescheduled && rescheduledSlot && !movedBookedVisit
-          ? rescheduledConfirmation(rescheduledSlot, renderLocale, rescheduledSlot.timeZone, language, rescheduledSlot.online)
+          ? rescheduledConfirmation(rescheduledSlot, renderLocale, rescheduledSlot.timeZone, language, rescheduledSlot.online, rescheduledSlot.zoneTagged)
           : null,
         cancelled && cancelledSlot
-          ? cancelledConfirmation(cancelledSlot, renderLocale, cancelledSlot.timeZone, language, cancelledSlot.online)
+          ? cancelledConfirmation(cancelledSlot, renderLocale, cancelledSlot.timeZone, language, cancelledSlot.online, cancelledSlot.zoneTagged)
           : null,
       ].filter((line): line is string => line !== null);
       // An unbacked claim never reaches the lead: the model's text is dropped and a human takes over,

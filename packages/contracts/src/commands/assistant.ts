@@ -70,7 +70,7 @@ export const leadHandoff = {
   output: z.object({ lead_id: z.uuid() }),
 } as const;
 
-export const AssistantDuePurpose = z.enum(['first_contact', 'follow_up', 'visit_reminder', 'rebook']);
+export const AssistantDuePurpose = z.enum(['first_contact', 'follow_up', 'visit_reminder', 'rebook', 'handoff_check']);
 export type AssistantDuePurpose = z.infer<typeof AssistantDuePurpose>;
 
 export const assistantSchedule = {
@@ -87,6 +87,9 @@ export const assistantSchedule = {
     first_contact: z.boolean().optional(),
     /** The visit's starts_at for purpose visit_reminder; carried through deferral. */
     starts_at: z.iso.datetime({ offset: true }).optional(),
+    /** The handoff time and reason for purpose handoff_check; carried through to the due event. */
+    handed_off_at: z.iso.datetime({ offset: true }).optional(),
+    handoff_reason: z.string().min(1).max(500).optional(),
     at: z.iso.datetime({ offset: true }),
   }).superRefine((value, ctx) => {
     if (value.purpose === 'visit_reminder' && value.starts_at === undefined) {
@@ -96,8 +99,27 @@ export const assistantSchedule = {
         path: ['starts_at'],
       });
     }
+    if (value.purpose === 'handoff_check' && (value.handed_off_at === undefined || value.handoff_reason === undefined)) {
+      ctx.addIssue({
+        code: 'custom',
+        message: 'handed_off_at and handoff_reason are required for a handoff_check',
+        path: ['handed_off_at'],
+      });
+    }
   }),
   output: z.object({ scheduled_at: z.iso.datetime({ offset: true }) }),
+} as const;
+
+/** Internal: the due check of one handoff. Emits temari.lead.handoff_unanswered.v1 only if nobody answered. */
+export const leadHandoffCheck = {
+  name: 'lead.handoff_check',
+  description: 'Internal: due check of one handoff. Reports an unanswered handoff only while the lead stays in handoff and no person has replied, logged a call or booked a visit since handed_off_at.',
+  input: z.object({
+    lead_id: z.uuid(),
+    handed_off_at: z.iso.datetime({ offset: true }),
+    reason: z.string().min(1).max(500),
+  }),
+  output: z.object({ emitted: z.boolean() }),
 } as const;
 
 export const leadAssistantResume = {

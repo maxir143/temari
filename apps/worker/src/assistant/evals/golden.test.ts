@@ -4,11 +4,13 @@ import { executeCommand, newId, type Db } from '@temari/core';
 import { schema } from '@temari/core/testing';
 import { createTestDb } from '@temari/core/testing';
 import { wrapLanguageModel, type Experimental_DecisionModel, type LanguageModel } from 'ai';
+import { propagateAttributes } from '@langfuse/tracing';
 import { MockLanguageModelV4 } from 'ai/test';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { unbackedClaims } from '../claims.ts';
 import { createPriceSources, type PriceSources } from '../prices.ts';
 import { runAssistant, type AssistantRunJob } from '../run.ts';
+import { initTelemetry } from '../../telemetry.ts';
 import { GOLDEN_CASES, type GoldenCase } from './cases.ts';
 import { buildMatrix } from './matrix.ts';
 import { createSimLead } from './simulator.ts';
@@ -646,20 +648,38 @@ const liveDecisionModel = liveReady
   : undefined;
 const liveDescribe = liveReady ? describe : describe.skip;
 
+/** Live runs only: Langfuse telemetry starts before the first run and flushes after the last. */
+function liveTelemetry(): void {
+  let telemetry: { shutdown(): Promise<void> } | undefined;
+  beforeAll(() => {
+    telemetry = initTelemetry();
+  });
+  afterAll(async () => {
+    await telemetry?.shutdown();
+  });
+}
+
+/** Each live case is one trace, tagged `eval` and named by its case. */
+function evalCase(name: string, run: () => Promise<void>): Promise<void> {
+  return propagateAttributes({ tags: ['eval'], metadata: { case: name } }, run);
+}
+
 liveDescribe('golden conversations (live)', () => {
+  liveTelemetry();
   for (const golden of GOLDEN_CASES.filter((golden) => !golden.mockOnly)) {
     it(golden.name, async () => {
       if (!liveModel || !liveModelId) throw new Error('live eval is not configured');
-      await checkCase(golden, liveModel, liveModelId, false, liveDecisionModel);
+      await evalCase(golden.name, () => checkCase(golden, liveModel, liveModelId, false, liveDecisionModel));
     }, 120_000);
   }
 });
 
 liveDescribe('eval matrix (live)', () => {
+  liveTelemetry();
   for (const matrixCase of buildMatrix()) {
     it(`${matrixCase.name} [${matrixCase.rule}]`, async () => {
       if (!liveModel || !liveModelId) throw new Error('live eval is not configured');
-      await checkCase(matrixCase, liveModel, liveModelId, false, liveDecisionModel);
+      await evalCase(matrixCase.name, () => checkCase(matrixCase, liveModel, liveModelId, false, liveDecisionModel));
     }, 120_000);
   }
 });
@@ -733,10 +753,11 @@ async function journey(
 }
 
 liveDescribe('simulated journeys (live)', () => {
+  liveTelemetry();
   for (const seedNumber of [1, 2, 3, 4, 5, 6]) {
     it(`journey ${seedNumber}`, async () => {
       if (!liveModel || !liveModelId) throw new Error('live eval is not configured');
-      await journey(seedNumber, liveModel, liveModelId, liveDecisionModel);
+      await evalCase(`journey ${seedNumber}`, () => journey(seedNumber, liveModel, liveModelId, liveDecisionModel));
     }, 300_000);
   }
 });

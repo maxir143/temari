@@ -28,6 +28,7 @@ import { propagateAttributes } from '@langfuse/tracing';
 import { generateText, hasToolCall, isStepCount, tool, type LanguageModel } from 'ai';
 import { z } from 'zod';
 import { LISTEN_PROMPT } from './prompts.ts';
+import { traceRun } from './trace.ts';
 import { leadCard } from './lead-card.ts';
 import { leadLanguageOf } from './language.ts';
 import { formatSlot, type Slot } from './scheduling.ts';
@@ -126,7 +127,20 @@ function sensitiveTagNote(tags: Set<string>): string {
  * The listening run after a handoff: reads each lead message, may move or
  * cancel a visit and alert the human, and never writes its own words to the lead.
  */
-export async function runListening(
+export function runListening(
+  deps: ListeningRunDeps,
+  job: ListeningRunJob,
+): Promise<ListeningRunResult> {
+  return traceRun('assistant.listen', {
+    traceName: 'assistant.listen',
+    userId: job.accountId,
+    sessionId: job.leadId,
+    tags: ['listen'],
+    metadata: { prompt_version: LISTEN_PROMPT.version, purpose: 'listen' },
+  }, () => runListeningTurn(deps, job));
+}
+
+async function runListeningTurn(
   deps: ListeningRunDeps,
   job: ListeningRunJob,
 ): Promise<ListeningRunResult> {
@@ -230,9 +244,9 @@ export async function runListening(
     const renderLocale = localeForCountry(country);
     const runReadCtx: CommandContext & { country: string } = { ...readCtx, country };
     const locale = deps.locale ?? renderLocale;
-    // The agent's calendar sets the run's clock, day words and slots.
+    // The agent's calendar sets slots and capacity; the hours the lead reads and gets use the response timezone.
     const calendar = await loadLeadCalendar(deps.db, job.accountId, job.leadId);
-    const timeZone = calendar.timezone;
+    const timeZone = context.responseTimezone;
     const vocabulary = await executeQuery(deps.db, 'vocabulary.get', { locale: renderLocale }, readCtx) as
       { entries: Array<{ key: string; label: string }> };
     const language = leadLanguageOf(context.messages, context.lead.language, config.knobs.language);
@@ -428,7 +442,7 @@ export async function runListening(
                   endsAt: new Date(updated.ends_at),
                 };
                 const told = await sendFixedText(
-                  tx, rescheduledConfirmation(newSlot, locale, visit.timeZone, language, visit.online),
+                  tx, rescheduledConfirmation(newSlot, locale, timeZone, language, visit.online, timeZone !== visit.timeZone),
                 );
                 await sendAlertInTx(tx, rescheduleNote({
                   oldStartsAt: lockedStartsAt,
@@ -436,7 +450,7 @@ export async function runListening(
                   propertyName: visit.propertyName,
                   told,
                   locale,
-                  timeZone: visit.timeZone,
+                  timeZone,
                 }));
                 outcome = { ok: true, output: updated };
               },
@@ -489,14 +503,14 @@ export async function runListening(
                   endsAt: new Date(lockedStartsAt.getTime() + durationMinutes * 60_000),
                 };
                 const told = await sendFixedText(
-                  tx, cancelledConfirmation(oldSlot, locale, visit.timeZone, language, visit.online),
+                  tx, cancelledConfirmation(oldSlot, locale, timeZone, language, visit.online, timeZone !== visit.timeZone),
                 );
                 await sendAlertInTx(tx, cancelNote({
                   oldStartsAt: lockedStartsAt,
                   propertyName: visit.propertyName,
                   told,
                   locale,
-                  timeZone: visit.timeZone,
+                  timeZone,
                 }));
                 outcome = { ok: true, output: cancelled };
               },
