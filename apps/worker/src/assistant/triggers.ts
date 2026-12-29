@@ -39,6 +39,7 @@ import { runAssistant, type AssistantRunDeps, type AssistantRunResult } from './
 import { runListening } from './listen.ts';
 import { formatDay, localDay, nextDay, zoneLabel } from './scheduling.ts';
 import { leadLanguageOf, type LeadLanguage } from './language.ts';
+import type { LeadMediaDeps } from './lead-media.ts';
 
 type Subscriber = (envelope: EventEnvelope) => Promise<void>;
 
@@ -57,6 +58,8 @@ export type AssistantSubscriberDeps = {
   now?: () => Date;
   sleep?: AssistantRunDeps['sleep'];
   signal?: AssistantRunDeps['signal'];
+  /** Inbound photos and voice notes are read when the account binds the images or transcripts slot. */
+  media?: LeadMediaDeps;
 };
 
 type ResolvedFollowUp = ReturnType<typeof resolveFollowUp>;
@@ -158,6 +161,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
   modelFor,
   handlers,
   hostTools,
+  media,
   now = () => new Date(),
   sleep,
   signal,
@@ -390,7 +394,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     const current = now();
     if (await deferIfQuiet(accountId, envelope, leadId, 'rebook', step, { activity_id: activityId }, run.timezone, current)) return;
 
-    const result = await runAssistant({ db, ...run.resolved, handlers, hostTools, now, sleep, signal }, {
+    const result = await runAssistant({ db, ...run.resolved, handlers, hostTools, media, now, sleep, signal }, {
       accountId,
       leadId,
       purpose: 'rebook',
@@ -425,7 +429,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     const run = await resolveRun(accountId, lead_id);
     if (run.kind !== 'ok') return;
 
-    const result = await runAssistant({ db, ...run.resolved, handlers, hostTools, now, sleep, signal }, {
+    const result = await runAssistant({ db, ...run.resolved, handlers, hostTools, media, now, sleep, signal }, {
       accountId,
       leadId: lead_id,
       purpose: 'reply',
@@ -445,7 +449,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     const run = await resolveRun(accountId, lead_id);
     if (run.kind !== 'ok') return;
 
-    const result = await runAssistant({ db, ...run.resolved, handlers, hostTools, now, sleep, signal }, {
+    const result = await runAssistant({ db, ...run.resolved, handlers, hostTools, media, now, sleep, signal }, {
       accountId,
       leadId: lead_id,
       purpose: 'reply',
@@ -474,7 +478,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
       console.log(JSON.stringify({ event: 'assistant_model_unavailable', lead_id }));
       return;
     }
-    const result = await runListening({ db, ...resolved, handlers }, {
+    const result = await runListening({ db, ...resolved, handlers, media }, {
       accountId,
       leadId: lead_id,
       messageId: message_id,
@@ -507,7 +511,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     const waiting = lead_waiting === true && current.getTime() - new Date(envelope.time).getTime() < LEAD_WAITING_MS;
     if (!waiting && await deferIfQuiet(accountId, envelope, lead_id, 'first_contact', 0, first_contact === undefined ? {} : { first_contact }, run.timezone, current)) return;
 
-    const result = await runAssistant({ db, ...run.resolved, handlers, hostTools, now, sleep, signal }, {
+    const result = await runAssistant({ db, ...run.resolved, handlers, hostTools, media, now, sleep, signal }, {
       accountId,
       leadId: lead_id,
       purpose: 'first_contact',
@@ -665,7 +669,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     if (await deferIfQuiet(accountId, envelope, lead_id, purpose, step, { silence_from: silenceFrom.toISOString(), after_message_id, ...(first_contact === undefined ? {} : { first_contact }) }, run.timezone, current)) return;
 
     if (purpose === 'first_contact') {
-      const result = await runAssistant({ db, ...run.resolved, handlers, hostTools, now, sleep, signal }, {
+      const result = await runAssistant({ db, ...run.resolved, handlers, hostTools, media, now, sleep, signal }, {
         accountId,
         leadId: lead_id,
         purpose: 'first_contact',
@@ -680,7 +684,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     const followUp = resolveFollowUp(knobs);
     const handoffStep = handoffHoursFor(followUp, step) !== null;
     if (step < followUp.steps_hours.length || handoffStep) {
-      const result = await runAssistant({ db, ...run.resolved, handlers, hostTools, now, sleep, signal }, {
+      const result = await runAssistant({ db, ...run.resolved, handlers, hostTools, media, now, sleep, signal }, {
         accountId,
         leadId: lead_id,
         purpose: 'follow_up',

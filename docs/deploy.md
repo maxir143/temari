@@ -89,6 +89,13 @@ MCP never exposes key lifecycle commands, so key secrets never enter the model s
 4. Run `pnpm --filter @temari/core secrets:reencrypt` with `DATABASE_URL` set to the same database URL `db:migrate` uses. Locally: `pnpm secrets:reencrypt`. It rewrites every stored ciphertext in one transaction and prints one count per table; a value neither key opens aborts the run with its table and id and changes nothing. Safe to rerun. A write that lands concurrently with the run is re-read and re-encrypted instead of being overwritten, and a row that keeps changing aborts the run (safe to rerun).
 5. Remove `SECRETS_KEY_PREVIOUS` and restart.
 
+## Lead media links
+
+- The worker fetches a lead's voice note or photo from the link the host sent, only when the account binds the `transcripts` or `images` slot and only while the link has no text — the deployer owns network safety, so Temari does not check addresses here.
+- With `MEDIA_ALLOWED_DOMAINS` empty, anyone with an account's API key can make the worker request any address it can reach, private ones included. On an instance shared by several clients, set the list (`files.example.com` matches `example.com`; a look-alike host does not) or limit the worker's outbound network at the host or firewall.
+- Private http links work by default. Set `MEDIA_HTTPS_ONLY=1` to require https.
+- Redirects are followed up to 3 times, each hop checked against the list.
+
 ## Static builds
 
 - Landing image build arg `VITE_LANDING_URL` is baked into the static build at build time, and its default is localhost. The landing is a public static page with no forms, no login, no link to the panel, no API calls and no public commands.

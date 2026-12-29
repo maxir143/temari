@@ -142,6 +142,24 @@ describe('account secrets and model slots', () => {
     expect(await loadAccountSecret(db, accountA, stored.secret_id, secretsKey)).toBeNull();
   });
 
+  it('refuses an anthropic secret on the transcripts slot and accepts openai', async () => {
+    const anthropic = await executeCommand(db, 'secret.set', {
+      provider: 'anthropic', label: 'assistant', value: 'sk-ant-test-abcdefghijkl',
+    }, context(accountA), handlers) as { secret_id: string };
+    await expect(executeCommand(db, 'model_slot.set', {
+      slot: 'transcripts', secret_id: anthropic.secret_id, model_id: 'whisper-1',
+    }, context(accountA), handlers)).rejects.toMatchObject({
+      code: 'invalid_input', message: 'provider_has_no_transcription',
+    });
+
+    const openai = await executeCommand(db, 'secret.set', {
+      provider: 'openai', label: 'transcripts', value: firstKey,
+    }, context(accountA), handlers) as { secret_id: string };
+    await expect(executeCommand(db, 'model_slot.set', {
+      slot: 'transcripts', secret_id: openai.secret_id, model_id: 'whisper-1',
+    }, context(accountA), handlers)).resolves.toMatchObject({ slot: 'transcripts', provider: 'openai' });
+  });
+
   it('cannot bind a slot to another account secret', async () => {
     const stored = await executeCommand(db, 'secret.set', {
       provider: 'openai', label: 'assistant', value: firstKey,

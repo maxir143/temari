@@ -30,6 +30,7 @@ import { z } from 'zod';
 import { LISTEN_PROMPT } from './prompts.ts';
 import { traceRun } from './trace.ts';
 import { leadCard } from './lead-card.ts';
+import { readLeadMedia, type LeadMediaDeps } from './lead-media.ts';
 import { leadLanguageOf } from './language.ts';
 import { formatSlot, type Slot } from './scheduling.ts';
 import {
@@ -63,6 +64,8 @@ type ListeningRunDeps = {
   provider?: SecretProvider;
   locale?: 'es-MX' | 'es-ES';
   handlers?: Partial<Record<CommandName, Handler>>;
+  /** Reads the lead's inbound photos and voice notes before the listening prompt; absent = no reads. */
+  media?: LeadMediaDeps;
 };
 
 type ListeningRunJob = {
@@ -246,10 +249,26 @@ async function runListeningTurn(
     const locale = deps.locale ?? renderLocale;
     // The agent's calendar sets slots and capacity; the hours the lead reads and gets use the response timezone.
     const calendar = await loadLeadCalendar(deps.db, job.accountId, job.leadId);
+    // Inbound photos and voice notes the worker can open are read before the prompt; no slot, no read.
+    const media = deps.media === undefined
+      ? { messages: context.messages, unopened: false }
+      : await readLeadMedia(deps.media, {
+        db: deps.db,
+        accountId: job.accountId,
+        ctx: assistantCtx,
+        handlers: deps.handlers,
+        messages: context.messages,
+        language: leadLanguageOf(context.messages, context.lead.language, config.knobs.language),
+        reload: async () => (await loadAssistantTurn(deps.db, job.accountId, job.leadId, {
+          messageLimit: pace.context_messages,
+        }))?.context.messages ?? [],
+        recordTokens: (usage) => recordTokenUsage(deps.db, systemCtx, deps.handlers, usage),
+      });
+    const mediaContext = { ...context, messages: [...media.messages] };
     const timeZone = context.responseTimezone;
     const vocabulary = await executeQuery(deps.db, 'vocabulary.get', { locale: renderLocale }, readCtx) as
       { entries: Array<{ key: string; label: string }> };
-    const language = leadLanguageOf(context.messages, context.lead.language, config.knobs.language);
+    const language = leadLanguageOf(mediaContext.messages, context.lead.language, config.knobs.language);
     const anchoredPropertyBrief = context.lead.anchorPropertyId === null
       ? null
       : await executeQuery(deps.db, 'property.brief', {
@@ -610,8 +629,8 @@ async function runListeningTurn(
       ? { opt_out: tools.opt_out, alert_human: tools.alert_human }
       : tools;
 
-    const history = buildHistoryMessages(context, config.contextFrom, renderLocale, timeZone);
-    const card = leadCard(context, {
+    const history = buildHistoryMessages(mediaContext, config.contextFrom, renderLocale, timeZone);
+    const card = leadCard(mediaContext, {
       locale: textLocale(language, locale),
       timeZone,
       labels: vocabulary.entries,
@@ -655,6 +674,7 @@ async function runListeningTurn(
         model: deps.model,
         system: LISTEN_PROMPT.system({
           now: new Date(),
+          mediaUnopened: media.unopened,
           accountName: me.account.name,
           leadName: context.lead.name,
           presentation: '',

@@ -1,3 +1,4 @@
+import { leadWords } from './lead-media.ts';
 import type { AssistantContext, PropertyChange } from '@temari/core';
 import { newestNotes } from './memory.ts';
 
@@ -479,7 +480,7 @@ export function handoffNote(
     .filter((message) => message.direction === 'inbound')
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
   const modelLine = input.note === null ? '' : noteText(input.note);
-  const quoted = modelLine !== '' || newest === undefined ? '' : noteText(newest.body);
+  const quoted = modelLine !== '' || newest === undefined ? '' : noteText(leadWords(newest));
 
   const lines = [
     modelLine,

@@ -27,6 +27,7 @@ import {
   countRecentAssistantReplies,
   loadAssistantContext,
   loadAssistantTurn,
+  loadLeadInboundTexts,
 } from './context.ts';
 import { findOpenSlots } from './slots.ts';
 
@@ -747,3 +748,45 @@ describe('findOpenSlots', () => {
       .resolves.toMatchObject({ activity_id: expect.any(String) });
   });
 });
+
+describe('loadLeadInboundTexts', () => {
+  it('counts a voice note transcript as the lead words and never a photo description', async () => {
+    const db = await freshDb();
+    const lead = await seedLead(db);
+    const conversationId = newId();
+    await db.insert(conversations).values({
+      id: conversationId,
+      accountId: accountA,
+      leadId: lead.leadId,
+      channel: 'chat', service: 'sms',
+      leadAddress: '+525500000001',
+    });
+    await db.insert(messages).values([
+      {
+        id: newId(),
+        accountId: accountA,
+        conversationId,
+        direction: 'inbound',
+        body: '',
+        attachments: [{ type: 'audio', url: 'https://files.example.com/voz.ogg', text: 'el lunes a las cinco' }],
+        status: 'received',
+        sentBy: userActor,
+      },
+      {
+        id: newId(),
+        accountId: accountA,
+        conversationId,
+        direction: 'inbound',
+        body: 'hola',
+        attachments: [{ type: 'image', url: 'https://files.example.com/casa.jpg', text: 'casa en venta' }],
+        status: 'received',
+        sentBy: userActor,
+      },
+    ]);
+
+    const texts = await loadLeadInboundTexts(db, accountA, lead.leadId);
+
+    expect(texts.sort()).toEqual(['el lunes a las cinco', 'hola']);
+  });
+});
+

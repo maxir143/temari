@@ -1,3 +1,5 @@
+import type { MediaLink } from '@temari/contracts';
+import { leadWords } from './lead-media.ts';
 import type { Experimental_DecisionModel, LanguageModel } from 'ai';
 import { chooseTraced, decideTraced } from './trace.ts';
 
@@ -285,7 +287,7 @@ export async function leadAgreedToVisit({
   abortSignal,
 }: {
   model: Experimental_DecisionModel | LanguageModel;
-  messages: readonly { direction: string; body: string; createdAt?: Date }[];
+  messages: readonly { direction: string; body: string; createdAt?: Date; attachments?: readonly MediaLink[] }[];
   action: VisitConsentAction;
   now: Date;
   abortSignal?: AbortSignal;
@@ -307,15 +309,15 @@ export async function leadAgreedToVisit({
     // The newest call or visit word since the confirmation decides; a call request stays in force until the lead names a visit.
     const decider = messages.filter((message, index) =>
       (message.direction === 'inbound' && index > confirmationIndex)
-      || (message === priorOutbound && mentions(message.body, VISIT_WORDS) && !mentions(message.body, videoWords)))
-      .findLast((message) => mentions(message.body, videoWords) || mentions(message.body, VISIT_WORDS));
-    if (decider && mentions(decider.body, videoWords) && !mentions(decider.body, VISIT_WORDS)) {
+      || (message === priorOutbound && mentions(leadWords(message), VISIT_WORDS) && !mentions(leadWords(message), videoWords)))
+      .findLast((message) => mentions(leadWords(message), videoWords) || mentions(leadWords(message), VISIT_WORDS));
+    if (decider && mentions(leadWords(decider), videoWords) && !mentions(leadWords(decider), VISIT_WORDS)) {
       return { agreed: false, weekdayClash: false, usage: {} };
     }
   }
   if (planned !== null) {
-    const named = weekdaysNamed(lastLead.body);
-    const dateMatches = namesPlannedDate(lastLead.body, planned, action.timeZone);
+    const named = weekdaysNamed(leadWords(lastLead));
+    const dateMatches = namesPlannedDate(leadWords(lastLead), planned, action.timeZone);
     if (!dateMatches && named.size > 0 && !named.has(weekdayOf(planned, action.timeZone))) {
       return { agreed: false, weekdayClash: true, usage: {} };
     }
@@ -323,20 +325,21 @@ export async function leadAgreedToVisit({
   const askedEarlier = planned !== null && askedForVisit(
     messages.slice(confirmationIndex + 1, lastLeadIndex)
       .filter((message) => message.direction === 'inbound')
-      .slice(-3),
+      .slice(-3)
+      .map((message) => ({ body: leadWords(message), createdAt: message.createdAt })),
     planned,
     action.timeZone,
   );
 
   const lines = messages.slice(-12).map((message) =>
-    `${message.direction === 'inbound' ? 'lead' : 'asistente'}: ${message.body}`);
+    `${message.direction === 'inbound' ? 'lead' : 'asistente'}: ${leadWords(message)}`);
   const state = [
     todayLine(now, action.timeZone),
     '',
     ...lines,
     '',
     'last lead message:',
-    lastLead.body,
+    leadWords(lastLead),
   ].join('\n');
 
   const timeout = AbortSignal.timeout(isLanguageModel(model) ? 6000 : 4000);

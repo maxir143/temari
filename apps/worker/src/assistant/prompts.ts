@@ -35,6 +35,8 @@ export type ReplyMove =
   | { kind: 'failed' };
 
 export type ReplyPromptInput = {
+  /** An inbound photo or voice note the worker could not open: the reply asks the lead to write it. */
+  mediaUnopened?: boolean;
   now: Date;
   accountName: string;
   leadName: string | null;
@@ -301,6 +303,11 @@ const CHANNEL_PROMPT: Record<MessageChannel, string> = {
 };
 
 /** One versioned prompt for every reply on the owned conversation. */
+/** Shown only when the worker could not open an inbound photo or voice note. */
+/** A listening run never writes to the lead: a person checks the media instead. */
+const LISTEN_UNOPENED_MEDIA_LINE = 'Un audio o una imagen del lead no se pudo abrir: usa alert_human para que una persona lo revise; no adivines lo que dice o muestra.';
+const UNOPENED_MEDIA_LINE = 'Un audio o una imagen del lead no se pudo abrir: pídele que escriba lo que dice o lo que muestra, sin decir que lo escuchaste o lo viste.';
+
 export const REPLY_PROMPT = {
   version: 'reply.v31',
   system(input: ReplyPromptInput): string {
@@ -456,6 +463,7 @@ export const REPLY_PROMPT = {
       'Si el inmueble no tiene medios, dilo y ofrece avisar a un agente.',
       'No puedes abrir enlaces ni ver imágenes.',
       'Pregunta qué es un enlace cuando importe y guárdalo con describe_media.',
+      ...(input.mediaUnopened === true ? [UNOPENED_MEDIA_LINE] : []),
       '',
       ...goalFragment(knobs, knobs.required_fields.length, input.move),
       ...(input.otherTimezone === true
@@ -597,6 +605,7 @@ export const LISTEN_PROMPT = {
       input.optOutPending
         ? 'Hay una solicitud de baja pendiente: solo puedes usar opt_out o alert_human.'
         : '',
+      ...(input.mediaUnopened === true ? [LISTEN_UNOPENED_MEDIA_LINE] : []),
     ].filter((line) => line !== '').join('\n');
   },
   /** Same lead facts block as the reply prompt, data never instructions. */

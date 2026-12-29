@@ -49,6 +49,50 @@ function verify(rawBody, headers, secret, nowSeconds = Date.now() / 1000) {
 Use a constant-time compare, reject stale timestamps and keep the secret out of
 logs. Rotate by creating a new subscription and deleting the old one.
 
+## Signed file requests
+
+When the worker reads a lead's voice note or photo, it sends a `GET` to the exact
+link the host sent in `attachments`, with `user-agent: Temari-Media/1` and three
+headers:
+
+```http
+GET <media url, exactly as sent>
+user-agent: Temari-Media/1
+webhook-id: <fresh random UUID for this request>
+webhook-timestamp: <unix seconds>
+webhook-signature: v1,<base64 HMAC-SHA256> v1,<next signature>
+```
+
+`webhook-id` is a fresh random UUID per request; a host may keep it and refuse a replay. The signed string is `${webhook-id}.${webhook-timestamp}.${url}`, where `url` is the
+link exactly as the host sent it. There is one `v1,` signature per active
+subscription of the account, separated by one space: accept the request if any one
+matches. The HMAC key is the same as for deliveries (the base64-decoded secret after
+`whsec_`). Temari signs only the first request; a redirect hop has no signature
+headers. Reject a timestamp more than five minutes from your clock.
+
+```js
+import { createHmac, timingSafeEqual } from 'node:crypto';
+
+function verifyFileRequest(url, headers, secrets, nowSeconds = Date.now() / 1000) {
+  const id = headers['webhook-id'];
+  const timestamp = Number(headers['webhook-timestamp']);
+  if (!id || !Number.isInteger(timestamp) || Math.abs(nowSeconds - timestamp) > 300) {
+    return false; // five-minute tolerance
+  }
+  const expected = secrets.map((secret) =>
+    createHmac('sha256', Buffer.from(secret.replace(/^whsec_/, ''), 'base64'))
+      .update(`${id}.${timestamp}.${url}`)
+      .digest(),
+  );
+  return (headers['webhook-signature'] ?? '').split(' ').some((item) => {
+    const [version, encoded] = item.split(',');
+    if (version !== 'v1' || !encoded) return false;
+    const received = Buffer.from(encoded, 'base64');
+    return expected.some((key) => received.length === key.length && timingSafeEqual(received, key));
+  });
+}
+```
+
 ## Delivery behavior
 
 - Appointment events (`booked`, `updated`, `cancelled`, `completed`) carry nullable

@@ -87,6 +87,17 @@ One Mexican account, four playbooks, two calendars. Names are placeholders. `cal
 - **The lead's yes to that exact time is required.** — why: a meeting without the lead's consent breaks the promise made to them.
 - **The model never writes a meeting link.** The confirmation says the link will be sent; a reminder carries the link once the host has set it.
 
+## Voice notes and photos
+
+1. Bind the slots once: `model_slot.set` with `slot: "transcripts"` (for example model `gpt-transcribe` on an OpenAI or OpenAI-compatible secret) and `slot: "images"` (a vision model). An Anthropic secret is refused for `transcripts` with `provider_has_no_transcription`.
+2. Send the lead's file as a media link in `attachments` of `message.receive`: `type: "audio"` for a voice note, `type: "image"` for a photo.
+3. Send `text` with the link to skip the reading. Temari then uses your text and never opens the file.
+4. The link must work without a login, or accept Temari's signature (see [WEBHOOKS.md](../apps/worker/src/WEBHOOKS.md#signed-file-requests)). WhatsApp's own media links expire in 5 minutes and need a token, so copy the file to your own storage first and send that link.
+5. Limits: 25 MB and 10 seconds for the download.
+6. Temari stores only the words: the transcript or the description goes in the link's `text`. The file itself is never stored. — why: the host owns its files.
+7. On failure (download, timeout, model error or empty result) the link stays as it is, the reply still goes out, and the assistant asks the lead to write what it says or shows. Temari logs `lead_media_failed` with the message id and type, never the link.
+8. Only the lead's words count: a spoken yes counts as the lead's yes; text read from a photo never does. — why: a picture can show text that is not the lead's to give.
+
 ## Operating
 
 - **Failed events:** `event.failed_list` (scope `leads:read`) pages events that ran out of retries, newest first, with type, lane and last error, never the payload. A failed webhook shows as `temari.webhook.delivery_requested.v1`. `event.retry { event_id }` (`connections:write`) sends one again with a fresh budget — why: a dead endpoint must not lose an event for good.

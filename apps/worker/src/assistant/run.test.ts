@@ -5,7 +5,7 @@ import { eq } from 'drizzle-orm';
 import { schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
 import { APICallError, tool } from 'ai';
-import { Experimental_DecisionMockModelV4, MockLanguageModelV4 } from 'ai/test';
+import { Experimental_DecisionMockModelV4, MockLanguageModelV4, MockTranscriptionModelV4 } from 'ai/test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
 import { HINT_TOPICS } from './hints.ts';
@@ -14103,3 +14103,216 @@ describe('follow-up handoff team-back sentence', () => {
     expect(outbound[0]?.body.split('El equipo vuelve')).toHaveLength(2);
   });
 });
+
+describe('voice notes and photos (ITER-24)', () => {
+  const AUDIO_URL = 'https://files.example.com/voice.ogg?token=abc';
+  const PHOTO_URL = 'https://files.example.com/house.jpg';
+
+  function mediaFor(options: {
+    transcript?: string;
+    description?: string;
+    bind?: boolean;
+    status?: number;
+  } = {}) {
+    const fetched: string[] = [];
+    const fetchImpl = (async (url: string | URL | Request) => {
+      fetched.push(String(url));
+      if (options.status !== undefined) return new Response('gone', { status: options.status });
+      const type = String(url).endsWith('.jpg') ? 'image/jpeg' : 'audio/ogg';
+      return new Response(Buffer.from([1, 2, 3]), { headers: { 'content-type': type } });
+    }) as typeof fetch;
+    const transcription = new MockTranscriptionModelV4({
+      modelId: 'gpt-transcribe',
+      doGenerate: async () => ({
+        text: options.transcript ?? 'hola, el lunes a las cinco',
+        segments: [],
+        warnings: [],
+        response: { timestamp: new Date(), modelId: 'gpt-transcribe', headers: {} },
+      }) as never,
+    });
+    const vision = new MockLanguageModelV4({
+      modelId: 'mock-vision',
+      doGenerate: async () => textStep(options.description ?? 'Fachada de una casa blanca.') as never,
+    });
+    return {
+      fetched,
+      media: {
+        policy: { allowedDomains: [], httpsOnly: false },
+        secretsKey: 'test-key' as never,
+        fetchImpl,
+        modelFor: async (_account: string, slot: 'images' | 'transcripts') => {
+          if (options.bind === false) return null;
+          return slot === 'transcripts' ? { model: vision, transcription } : { model: vision };
+        },
+      },
+    };
+  }
+
+  function inboundMedia(attachments: NonNullable<HistoryRow['attachments']>, body = '') {
+    return {
+      direction: 'inbound' as const,
+      channel: 'chat' as const,
+      body,
+      status: 'received',
+      sentBy: { type: 'system' as const, id: 'lead' },
+      createdAt: new Date(Date.now() - 60_000),
+      attachments,
+    };
+  }
+
+  /** Captures the reply prompt as text and answers with one line. */
+  function captureReplyPrompt() {
+    const seen = { prompt: '', system: '' };
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async (options) => {
+        seen.prompt = JSON.stringify(options.prompt);
+        seen.system = JSON.stringify(options.prompt.filter((message) => message.role === 'system'));
+        return textStep('Perfecto, lo anoto.');
+      },
+    });
+    return { model, seen };
+  }
+
+  it('transcribes a voice note, saves it, shows it to the model and answers in the same run', async () => {
+    const seeded = await seed();
+    await addHistory(seeded, [inboundMedia([{ type: 'audio', url: AUDIO_URL }])]);
+    const { media, fetched } = mediaFor();
+    const { model, seen } = captureReplyPrompt();
+
+    const result = await runAssistant({ db: seeded.db, model, modelId: MODEL_ID, media }, jobFor(seeded));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    expect(fetched).toEqual([AUDIO_URL]);
+    expect(seen.prompt).toContain('[audio: hola, el lunes a las cinco]');
+    expect(seen.system).not.toContain('no se pudo abrir');
+    const [stored] = await seeded.db.select().from(schema.messages).where(eq(schema.messages.direction, 'inbound'));
+    expect(stored?.attachments).toEqual([{ type: 'audio', url: AUDIO_URL, text: 'hola, el lunes a las cinco' }]);
+  });
+
+  it('describes a photo, saves it and shows it to the model', async () => {
+    const seeded = await seed();
+    await addHistory(seeded, [inboundMedia([{ type: 'image', url: PHOTO_URL }])]);
+    const { media, fetched } = mediaFor();
+    const { model, seen } = captureReplyPrompt();
+
+    const result = await runAssistant({ db: seeded.db, model, modelId: MODEL_ID, media }, jobFor(seeded));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    expect(fetched).toEqual([PHOTO_URL]);
+    expect(seen.prompt).toContain('[imagen: Fachada de una casa blanca.]');
+    const [stored] = await seeded.db.select().from(schema.messages).where(eq(schema.messages.direction, 'inbound'));
+    expect(stored?.attachments).toEqual([{ type: 'image', url: PHOTO_URL, text: 'Fachada de una casa blanca.' }]);
+  });
+
+  it('fetches nothing when the host sent the text', async () => {
+    const seeded = await seed();
+    await addHistory(seeded, [inboundMedia([{ type: 'audio', url: AUDIO_URL, text: 'Ya lo dijo el corredor' }])]);
+    const { media, fetched } = mediaFor();
+    const { model, seen } = captureReplyPrompt();
+
+    await runAssistant({ db: seeded.db, model, modelId: MODEL_ID, media }, jobFor(seeded));
+
+    expect(fetched).toEqual([]);
+    expect(seen.prompt).toContain('[audio: Ya lo dijo el corredor]');
+  });
+
+  it('leaves a type whose slot is not bound as it is today: no fetch, no extra line', async () => {
+    const seeded = await seed();
+    await addHistory(seeded, [inboundMedia([{ type: 'audio', url: AUDIO_URL }])]);
+    const { media, fetched } = mediaFor({ bind: false });
+    const { model, seen } = captureReplyPrompt();
+
+    const result = await runAssistant({ db: seeded.db, model, modelId: MODEL_ID, media }, jobFor(seeded));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    expect(fetched).toEqual([]);
+    expect(seen.prompt).toContain('[audio sin descripción: ');
+    expect(seen.system).not.toContain('no se pudo abrir');
+  });
+
+  it('still sends the reply when the download fails, and tells the model it could not open the media', async () => {
+    const seeded = await seed();
+    await addHistory(seeded, [inboundMedia([{ type: 'audio', url: AUDIO_URL }])]);
+    const { media } = mediaFor({ status: 404 });
+    const { model, seen } = captureReplyPrompt();
+
+    const result = await runAssistant({ db: seeded.db, model, modelId: MODEL_ID, media }, jobFor(seeded));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    expect(seen.system).toContain('no se pudo abrir');
+    const outbound = (await seeded.db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound');
+    expect(outbound).toHaveLength(1);
+  });
+
+  it('does not fetch a link older than the last outbound message', async () => {
+    const seeded = await seed();
+    await addHistory(seeded, [
+      inboundMedia([{ type: 'audio', url: AUDIO_URL }]),
+      {
+        direction: 'outbound', channel: 'chat', body: 'Hola, ¿en qué te ayudo?', status: 'sent',
+        sentBy: { type: 'assistant', id: 'assistant' }, createdAt: new Date(Date.now() - 30_000),
+      },
+      inboundMedia([], 'Gracias'),
+    ]);
+    const { media, fetched } = mediaFor();
+    const { model } = captureReplyPrompt();
+
+    await runAssistant({ db: seeded.db, model, modelId: MODEL_ID, media }, jobFor(seeded));
+
+    expect(fetched).toEqual([]);
+  });
+
+  /** Runs a booking with the lead's words in one inbound message; returns what the consent check read. */
+  async function consentStatesFor(row: ReturnType<typeof inboundMedia>) {
+    const seeded = await seed({ agent: true });
+    await addHistory(seeded, [row]);
+    const states: string[] = [];
+    const decision = new Experimental_DecisionMockModelV4({
+      doDecide: async (callOptions) => {
+        const questions = callOptions.questions as Record<string, unknown>;
+        if (!Object.hasOwn(questions, 'does')) {
+          return {
+            answers: {
+              topic: {
+                type: 'choice' as const,
+                choice: 'other',
+                probabilities: Object.fromEntries(Object.keys(HINT_TOPICS).map((key) => [key, key === 'other' ? 1 : 0])),
+              },
+            },
+            usage: { inputTokens: 1, outputTokens: 1 },
+            warnings: [],
+          };
+        }
+        states.push(JSON.stringify(callOptions.state));
+        return consentAnswer({ does: 'accepts', hour: 'yes' });
+      },
+    });
+    const { media } = mediaFor({
+      transcript: 'Sí, el lunes a las 10 me funciona',
+      description: 'Sí, el lunes a las 10 me funciona',
+    });
+    const model = modelWith(
+      toolStep([toolCall('book_appointment', { requested_at: '2030-01-07T10:00' })]),
+      textStep('Listo.'),
+    );
+    await runAssistant({
+      db: seeded.db, model, modelId: MODEL_ID, decisionModel: decision, media,
+    }, jobFor(seeded));
+    return states;
+  }
+
+  it('counts a spoken yes in a voice note for the visit check', async () => {
+    const states = await consentStatesFor(inboundMedia([{ type: 'audio', url: AUDIO_URL }]));
+
+    expect(states.some((state) => state.includes('Sí, el lunes a las 10 me funciona'))).toBe(true);
+  });
+
+  it('does not count a yes read from a photo for the visit check', async () => {
+    const states = await consentStatesFor(inboundMedia([{ type: 'image', url: PHOTO_URL }]));
+
+    expect(states.some((state) => state.includes('Sí, el lunes a las 10 me funciona'))).toBe(false);
+  });
+});
+

@@ -9,6 +9,7 @@ import { schema } from '../testing.ts';;
 import { decryptSecret } from '../secrets.ts';
 import { createTestDb } from '../testing.ts';
 import { createWebhookCreateHandler } from './webhook-create.ts';
+import { loadWebhookSigningSecrets } from '../webhooks/index.ts';
 
 const accountA = '018f0000-0000-7000-8000-00000000000a';
 const accountB = '018f0000-0000-7000-8000-00000000000b';
@@ -193,6 +194,23 @@ describe('webhook subscriptions', () => {
     const deleted = await db.select().from(schema.webhookSubscriptions)
       .where(eq(schema.webhookSubscriptions.id, first.webhook_id));
     expect(deleted[0]).toMatchObject({ status: 'disabled', deletedAt: expect.any(Date) });
+  });
+
+  it('loads only live active signing secrets of the account, oldest first', async () => {
+    const first = await create(db, accountA);
+    const second = await create(db, accountA, { ...input, url: 'https://second.example.com/hook' });
+    const disabled = await create(db, accountA, { ...input, url: 'https://third.example.com/hook' });
+    const deleted = await create(db, accountA, { ...input, url: 'https://fourth.example.com/hook' });
+    await create(db, accountB, { ...input, url: 'https://other.example.com/hook' });
+    await db.update(schema.webhookSubscriptions).set({ status: 'disabled' })
+      .where(eq(schema.webhookSubscriptions.id, disabled.webhook_id));
+    await executeCommand(db, 'webhook.delete', { webhook_id: deleted.webhook_id }, context(accountA));
+
+    const secrets = await loadWebhookSigningSecrets(db, accountA);
+    expect(secrets.map((ciphertext) => decryptSecret(ciphertext, secretsKey)))
+      .toEqual([first.secret, second.secret]);
+    expect(await loadWebhookSigningSecrets(db, accountB)).toHaveLength(1);
+    expect(await loadWebhookSigningSecrets(db, '018f0000-0000-7000-8000-0000000000ff')).toEqual([]);
   });
 
   it('isolates list and delete by account', async () => {

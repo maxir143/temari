@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { Actor } from '../actor.ts';
 import { Metadata } from '../common.ts';
-import { MediaLinks, MessageCategory, MessageChannel, MessageService } from '../message.ts';
+import { LeadMediaLinks, MessageCategory, MessageChannel, MessageService } from '../message.ts';
 
 export const leadMessages = {
   name: 'lead.messages',
@@ -34,7 +34,7 @@ export const leadMessages = {
       status: z.string(),
       channel: z.string(),
       service: z.string().nullable(),
-      attachments: MediaLinks,
+      attachments: LeadMediaLinks,
       logged: z.boolean(),
       category: MessageCategory.nullable(),
       actor_type: Actor.shape.type.optional(),

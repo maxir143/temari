@@ -17,6 +17,7 @@ Fill these variables in `.env`:
 - `SECRETS_KEY` — `openssl rand -base64 32`.
 - `OPERATOR_KEY` — `openssl rand -hex 32`.
 - `WEBHOOK_ALLOW_PRIVATE=1` — optional, allows local http and private webhook or MCP server URLs.
+- `MEDIA_ALLOWED_DOMAINS`, `MEDIA_HTTPS_ONLY` — optional, limit which hosts and schemes the worker fetches lead voice notes and photos from; see [deploy](docs/deploy.md#lead-media-links).
 
 Then start and seed a dev slot:
 

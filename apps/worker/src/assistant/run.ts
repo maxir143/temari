@@ -4,6 +4,7 @@ import {
   leadContactSaveFields,
   leadDiscard,
   MediaLink,
+  LeadMediaLink,
   leadHandoff,
   leadOptOut,
   localeForCountry,
@@ -92,6 +93,7 @@ import {
 } from './lead-history.ts';
 import { HOME_TOPIC_KEYS, tagLastMessage } from './hints.ts';
 import { traceRun } from './trace.ts';
+import { leadWords, readLeadMedia, type LeadMediaDeps } from './lead-media.ts';
 import { onlyCourtesy } from './courtesy.ts';
 import { readVisitMessage } from './visit-reading.ts';
 import { leadAgreedToVisit, type VisitConsentAction } from './visit-consent.ts';
@@ -140,6 +142,8 @@ export type AssistantRunDeps = {
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
   /** Aborts a hold when the worker shuts down. */
   signal?: AbortSignal;
+  /** Reads the lead's inbound photos and voice notes before the prompt; absent = no reads. */
+  media?: LeadMediaDeps;
 };
 
 export type AssistantRunJob = {
@@ -505,6 +509,29 @@ async function runAssistantTurn(
       inventoryScope,
     };
 
+    /** Whether a photo or voice note of the lead is still unopened (its slot is bound), set by each read. */
+    let mediaUnopened = false;
+    /** Reads the thread's unopened photos and voice notes; called before every generation, restarts included. */
+    async function withLeadMedia(nextTurn: AssistantTurn): Promise<AssistantTurn> {
+      if (deps.media === undefined) return nextTurn;
+      const read = await readLeadMedia(deps.media, {
+        db: deps.db,
+        accountId: job.accountId,
+        ctx: assistantCtx,
+        handlers: deps.handlers,
+        messages: nextTurn.context.messages,
+        language: leadLanguageOf(nextTurn.context.messages, nextTurn.context.lead.language, config.knobs.language),
+        ...(signal === undefined ? {} : { signal }),
+        reload: async () => (await loadAssistantTurn(deps.db, job.accountId, job.leadId, {
+          messageLimit: pace.context_messages,
+        }))?.context.messages ?? [],
+        recordTokens: (usage) => recordTokenUsage(deps.db, systemCtx, deps.handlers, usage),
+      });
+      mediaUnopened = read.unopened;
+      if (read.messages === nextTurn.context.messages) return nextTurn;
+      return { ...nextTurn, context: { ...nextTurn.context, messages: [...read.messages] } };
+    }
+
     // Render locale and the account's vocabulary, loaded once per run: every tool
     // result and memory fact carries the account's words.
     const me = await executeQuery(deps.db, 'account.me', {}, readCtx) as
@@ -794,7 +821,7 @@ async function runAssistantTurn(
       }
       const skip = await skipIfDone(reloaded);
       if (skip !== null) return { ok: false, result: skip };
-      return { ok: true, turn: reloaded };
+      return { ok: true, turn: await withLeadMedia(reloaded) };
     }
 
     /** Generation only as far as a restart needs it: fresh turn, sources, flags and tools. */
@@ -896,7 +923,7 @@ async function runAssistantTurn(
       for (const answer of context.answers) priceSources.addFreeText(answer.answer);
       for (const message of context.messages) {
         priceSources.addHistory(message.body);
-        if (message.direction === 'inbound') priceSources.addLeadText(message.body);
+        if (message.direction === 'inbound') priceSources.addLeadText(leadWords(message));
         for (const attachment of message.attachments) priceSources.addHistory(attachment.text);
       }
 
@@ -934,16 +961,17 @@ async function runAssistantTurn(
             deps.db,
             job.accountId,
             visibleMessages
-              .map((message) => message.body)
+              .map((message) => leadWords(message))
               .reverse(),
             3,
             accountCurrency,
             inventoryScope,
           ).then(dropTwinMentions)
         : Promise.resolve(null);
-      const lastLeadBody = newestInbound === null
+      const lastLeadMessage = newestInbound === null
         ? undefined
-        : context.messages.find((message) => message.id === newestInbound.id)?.body;
+        : context.messages.find((message) => message.id === newestInbound.id);
+      const lastLeadBody = lastLeadMessage === undefined ? undefined : leadWords(lastLeadMessage);
       const namedHomePromise = hintsActive
         && decisionModel !== undefined
         && lastLeadBody !== undefined
@@ -1291,7 +1319,7 @@ async function runAssistantTurn(
           if (result.ok) {
             const inboundTexts = visibleMessages
               .filter((message) => message.direction === 'inbound')
-              .map((message) => message.body);
+              .map((message) => leadWords(message));
             for (const amount of [fields.budget_min, fields.budget_max]) {
               if (amount !== undefined) priceSources.addQualifiedBudget(amount, inboundTexts);
             }
@@ -1455,7 +1483,7 @@ async function runAssistantTurn(
             const named = await findNamedHomes(
               deps.db,
               job.accountId,
-              visibleMessages.map((message) => message.body).reverse(),
+              visibleMessages.map((message) => leadWords(message)).reverse(),
               bookedHome,
               inventoryScope,
             );
@@ -1728,7 +1756,7 @@ async function runAssistantTurn(
         description:
           'Guarda qué es un enlace que el lead recibió o mandó. No puedes abrir enlaces ni ver imágenes: escribe solo lo que el lead dijo del enlace, nunca una suposición.',
         inputSchema: z.object({
-          url: MediaLink.shape.url,
+          url: LeadMediaLink.shape.url,
           text: z.string().trim().min(1).max(4000),
         }),
         execute: guarded(async ({ url, text }) => {
@@ -2053,7 +2081,7 @@ async function runAssistantTurn(
     const courtesyOnly = hintsActive && !moveRan && onlyCourtesy(
       visibleMessages
         .slice(visibleMessages.findLastIndex((message) => message.direction === 'outbound') + 1)
-        .map((message) => message.body),
+        .map((message) => leadWords(message)),
       newestOutbound?.body ?? null,
     );
     if (courtesyOnly) console.log(JSON.stringify({ event: 'assistant_only_courtesy' }));
@@ -2139,6 +2167,7 @@ async function runAssistantTurn(
         model: deps.model,
         system: REPLY_PROMPT.system({
           now: now(),
+          mediaUnopened,
           accountName: me.account.name,
           leadName: context.lead.name,
           presentation,
@@ -2300,7 +2329,8 @@ async function runAssistantTurn(
       if (job.purpose !== 'reply' || replyBody === null || gen.newestInbound === null) return;
       if (gen.optedOut || gen.discardReason !== null) return;
       const newest = gen.newestInbound;
-      const leadText = gen.context.messages.find((message) => message.id === newest.id)?.body ?? '';
+      const leadMessage = gen.context.messages.find((message) => message.id === newest.id);
+      const leadText = leadMessage === undefined ? '' : leadWords(leadMessage);
       // A reply that names no missing fact keeps the reason the model gave with its refused handoff.
       const missing = missingFact(replyBody, leadText)
         ?? (gen.missingFactReason === null ? null : cutReason(gen.missingFactReason));
@@ -2414,6 +2444,7 @@ async function runAssistantTurn(
       }
     }
 
+    turn = await withLeadMedia(turn);
     let restarts = 0;
     while (true) {
       const gen = await generate(turn);
