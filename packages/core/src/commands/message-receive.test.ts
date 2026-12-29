@@ -816,3 +816,56 @@ describe('message.receive reopens an assistant discard', () => {
     ]);
   });
 });
+
+describe('message.receive reply_to', () => {
+  it('stores the answered message by id, by ref or by text only, and an unknown target is kept', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const first = await executeCommand(db, 'message.receive', {
+      lead_id: leadId, body: 'Hola', channel: 'chat', ref_source: 'wa', ref_id: 'm1',
+    }, context(accountA, userActor)) as { message_id: string };
+
+    const byId = await executeCommand(db, 'message.receive', {
+      lead_id: leadId, body: 'Sí', channel: 'chat', reply_to: { message_id: first.message_id },
+    }, context(accountA, userActor)) as { message_id: string };
+    const byRef = await executeCommand(db, 'message.receive', {
+      lead_id: leadId, body: 'Sí, el jueves', channel: 'chat', reply_to: { ref_source: 'wa', ref_id: 'm1' },
+    }, context(accountA, userActor)) as { message_id: string };
+    const byText = await executeCommand(db, 'message.receive', {
+      lead_id: leadId, body: 'Y el martes', channel: 'chat', reply_to: { text: 'Te paso el precio' },
+    }, context(accountA, userActor)) as { message_id: string };
+    const unknown = await executeCommand(db, 'message.receive', {
+      lead_id: leadId, body: 'Ok', channel: 'chat', reply_to: { message_id: newId() },
+    }, context(accountA, userActor)) as { created: boolean };
+
+    const metaOf = async (id: string) => (await db.select({ meta: messages.meta }).from(messages)
+      .where(eq(messages.id, id)))[0]?.meta;
+    expect(await metaOf(byId.message_id)).toEqual({ reply_to: { message_id: first.message_id } });
+    expect(await metaOf(byRef.message_id)).toEqual({ reply_to: { ref_source: 'wa', ref_id: 'm1' } });
+    expect(await metaOf(byText.message_id)).toEqual({ reply_to: { text: 'Te paso el precio' } });
+    expect(unknown.created).toBe(true);
+  });
+
+  it('refuses message_id together with a ref pair', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+
+    await expect(executeCommand(db, 'message.receive', {
+      lead_id: leadId, body: 'Hola', channel: 'chat',
+      reply_to: { message_id: newId(), ref_source: 'wa', ref_id: 'm1' },
+    }, context(accountA, userActor))).rejects.toThrow();
+  });
+
+  it('never reads a quoted BAJA as an opt-out request', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+
+    await executeCommand(db, 'message.receive', {
+      lead_id: leadId, body: 'Hola, ¿sigue disponible?', channel: 'chat', reply_to: { text: 'BAJA' },
+    }, context(accountA, userActor));
+
+    const requested = await db.select().from(outbox)
+      .where(eq(outbox.type, 'temari.lead.opt_out_requested.v1'));
+    expect(requested).toEqual([]);
+  });
+});

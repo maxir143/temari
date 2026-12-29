@@ -38,6 +38,30 @@ export const messageDeliveryRequestedV1 = {
     category: MessageCategory.nullable(),
     /** Set for a visit reminder or rebook; null otherwise. */
     activity_id: z.uuid().nullable(),
+    /** The message this one answers; null when none or when it is not stored. */
+    reply_to: z.object({
+      message_id: z.uuid(),
+      ref_source: z.string().nullable(),
+      ref_id: z.string().nullable(),
+    }).nullable(),
+  }),
+} as const;
+
+/** A stored message's text changed; no text in the event, the worker reads the versions. */
+export const messageEditedV1 = {
+  type: 'temari.message.edited.v1',
+  label: 'Mensaje editado',
+  group: 'Mensajes',
+  data: z.object({
+    lead_id: z.uuid(),
+    conversation_id: z.uuid(),
+    message_id: z.uuid(),
+    direction: z.enum(['inbound', 'outbound']),
+    logged: z.boolean(),
+    /** The version the edit created; the message's current version when the event was written. */
+    version: z.int().min(2),
+    ref_source: z.string().nullable(),
+    ref_id: z.string().nullable(),
   }),
 } as const;
 

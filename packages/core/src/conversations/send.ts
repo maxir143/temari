@@ -82,6 +82,24 @@ export function closedWindowEvent(input: {
   };
 }
 
+/** The stored message an outbound answers, in the same conversation; null when none. */
+async function answeredMessage(
+  tx: Tx,
+  input: { accountId: string; conversationId: string; messageId: string | undefined },
+): Promise<{ message_id: string; ref_source: string | null; ref_id: string | null } | null> {
+  if (input.messageId === undefined) return null;
+  const [target] = await tx
+    .select({ id: messages.id, refSource: messages.refSource, refId: messages.refId })
+    .from(messages)
+    .where(and(
+      eq(messages.accountId, input.accountId),
+      eq(messages.conversationId, input.conversationId),
+      eq(messages.id, input.messageId),
+    ))
+    .limit(1);
+  return target ? { message_id: target.id, ref_source: target.refSource, ref_id: target.refId } : null;
+}
+
 /** Stores an outbound message queued and asks the host to deliver it. */
 export async function queueOutbound(
   tx: Tx,
@@ -104,6 +122,11 @@ export async function queueOutbound(
   const messageId = newId();
   const now = new Date();
   const attachments = input.attachments ?? [];
+  const replyTo = await answeredMessage(tx, {
+    accountId: input.accountId,
+    conversationId: input.conversationId,
+    messageId: input.meta.reply_to_message_id,
+  });
   await tx.insert(messages).values({
     id: messageId,
     accountId: input.accountId,
@@ -141,6 +164,7 @@ export async function queueOutbound(
         attachments,
         category: input.category,
         activity_id: input.activityId,
+        reply_to: replyTo,
       },
     }],
   };

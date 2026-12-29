@@ -216,6 +216,8 @@ type HistoryRow = {
   meta?: typeof schema.messages.$inferInsert['meta'];
   attachments?: typeof schema.messages.$inferInsert['attachments'];
   logged?: boolean;
+  reaction?: typeof schema.messages.$inferInsert['reaction'];
+  deletedAt?: Date;
 };
 
 async function addHistory(seedData: Seed, rows: HistoryRow[]): Promise<string[]> {
@@ -246,6 +248,8 @@ async function addHistory(seedData: Seed, rows: HistoryRow[]): Promise<string[]>
       ...(row.meta ? { meta: row.meta } : {}),
       ...(row.attachments ? { attachments: row.attachments } : {}),
       ...(row.logged ? { logged: row.logged } : {}),
+      ...(row.reaction ? { reaction: row.reaction } : {}),
+      ...(row.deletedAt ? { deletedAt: row.deletedAt } : {}),
     });
   }
   return ids;
@@ -4507,7 +4511,7 @@ describe('runAssistant', () => {
       expect(REPLY_PROMPT.system({ ...input, purpose: 'reply' })).toBe(replyV27(now));
       expect(REPLY_PROMPT.system({ ...input, purpose: 'first_contact' })).toBe(replyV27(now));
       expect(REPLY_PROMPT.system(input)).not.toMatch(/Reglamento|art\. 50|\bUE\b/i);
-      expect(REPLY_PROMPT.version).toBe('reply.v31');
+      expect(REPLY_PROMPT.version).toBe('reply.v33');
     });
 
     it('reply.v29 replaces booking goal lines with one move instruction only when a move ran', () => {
@@ -7763,6 +7767,80 @@ describe('reply burst hold and typing', () => {
     });
   });
 
+  it('restarts when the lead edits the waiting message during the hold and answers the new text', async () => {
+    const start = new Date('2026-12-20T16:00:00.000Z');
+    const seeded = await seed();
+    const { conversationId, ids } = await seedChat(seeded, [{ body: 'Primer mensaje', createdAt: start }]);
+    const clock = fakeClock(start);
+    let edited = false;
+    clock.onSleep = async (now) => {
+      if (!edited && now.getTime() >= start.getTime() + 2_000) {
+        edited = true;
+        await seeded.db.update(schema.messages)
+          .set({ body: 'Mensaje corregido', versions: [{ body: 'Primer mensaje', at: now.toISOString() }] })
+          .where(eq(schema.messages.id, ids[0]!));
+        await seeded.db.update(schema.conversations)
+          .set({ leadEditedAt: now })
+          .where(eq(schema.conversations.id, conversationId));
+      }
+    };
+    const prompts: string[] = [];
+    let calls = 0;
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async (options) => {
+        calls += 1;
+        prompts.push(JSON.stringify(options.prompt));
+        return textStep(calls === 1 ? 'Respuesta vieja.' : 'Respuesta al texto corregido.');
+      },
+    });
+
+    const result = await runAssistant({
+      db: seeded.db, model, modelId: MODEL_ID, now: clock.now, sleep: clock.sleep,
+    }, jobFor(seeded));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    expect(calls).toBe(2);
+    expect(prompts[1]).toContain('Mensaje corregido');
+    expect(prompts[1]).toContain('[editado, versión 2] ');
+    const outbound = await outboundMessages(seeded);
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]).toMatchObject({
+      body: 'Respuesta al texto corregido.',
+      meta: { reply_to_message_id: ids[0] },
+    });
+  });
+
+  it('starts nothing when the lead edits a message after the reply', async () => {
+    const start = new Date('2026-12-20T16:00:00.000Z');
+    const seeded = await seed();
+    const { conversationId, ids } = await seedChat(seeded, [{ body: 'Primer mensaje', createdAt: start }]);
+    const clock = fakeClock(start);
+    let calls = 0;
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async () => {
+        calls += 1;
+        return textStep('Respuesta.');
+      },
+    });
+    const result = await runAssistant({
+      db: seeded.db, model, modelId: MODEL_ID, now: clock.now, sleep: clock.sleep,
+    }, jobFor(seeded));
+    expect(result).toMatchObject({ status: 'replied' });
+
+    await seeded.db.update(schema.messages)
+      .set({ body: 'Corregido después', versions: [{ body: 'Primer mensaje', at: clock.now().toISOString() }] })
+      .where(eq(schema.messages.id, ids[0]!));
+    await seeded.db.update(schema.conversations)
+      .set({ leadEditedAt: clock.now() })
+      .where(eq(schema.conversations.id, conversationId));
+
+    expect(calls).toBe(1);
+    expect(await outboundMessages(seeded)).toHaveLength(1);
+    await assertLeaseReleased(seeded);
+  });
+
   it('refuses a third restart and sends the reply for the message it read', async () => {
     const start = new Date('2026-12-20T16:00:00.000Z');
     const seeded = await seed();
@@ -9164,6 +9242,92 @@ describe('decision hints', () => {
       expect(result).toEqual({
         ok: false, error: 'other_home', homes: [{ property_id: other, name: 'Casa Roble' }],
       });
+      expect(await booking.db.select().from(schema.activities)).toEqual([]);
+    });
+
+    it('books the home a quote names over a newer message that names another home', async () => {
+      const booking = await seed({ agent: true });
+      const named = await seedHome(booking, { name: 'Casa Lirio' });
+      await seedHome(booking, { name: 'Casa Roble' });
+      const quotedId = newId();
+      await addHistory(booking, [
+        { ...sayings(ago(120), 'Casa Lirio tiene tres recámaras.'), id: quotedId },
+        lead('¿Y Casa Roble cuánto cuesta?', ago(60)),
+        {
+          ...lead('Sí, esa a las diez', ago(30)),
+          meta: { reply_to: { message_id: quotedId, text: 'Casa Lirio tiene tres recámaras.' } },
+        },
+      ]);
+
+      const result = await toolOutput(booking, {
+        name: 'book_appointment', input: { ...at, property_id: named },
+      });
+
+      expect(result).toMatchObject({ ok: true });
+    });
+
+    it('refuses the same booking when the reply carries no quote', async () => {
+      const booking = await seed({ agent: true });
+      const named = await seedHome(booking, { name: 'Casa Lirio' });
+      const other = await seedHome(booking, { name: 'Casa Roble' });
+      await addHistory(booking, [
+        sayings(ago(120), 'Casa Lirio tiene tres recámaras.'),
+        lead('¿Y Casa Roble cuánto cuesta?', ago(60)),
+        lead('Sí, esa a las diez', ago(30)),
+      ]);
+
+      const result = await toolOutput(booking, {
+        name: 'book_appointment', input: { ...at, property_id: named },
+      });
+
+      expect(result).toEqual({
+        ok: false, error: 'other_home', homes: [{ property_id: other, name: 'Casa Roble' }],
+      });
+    });
+
+    it('keeps a reaction on the question out of the visit consent check', async () => {
+      const booking = await seed({ agent: true });
+      const home = await seedHome(booking, { name: 'Casa Lirio' });
+      await addHistory(booking, [
+        lead('Quiero visitar Casa Lirio', ago(120)),
+        {
+          ...sayings(ago(60), '¿Confirmo la visita el martes a las diez?'),
+          reaction: { emojis: ['👍'], at: ago(30).toISOString() },
+        },
+      ]);
+      const consentInputs: string[] = [];
+      const consent = new Experimental_DecisionMockModelV4({
+        doDecide: async (callOptions) => {
+          const questions = callOptions.questions as Record<string, unknown>;
+          if (!Object.hasOwn(questions, 'does')) {
+            return {
+              answers: {
+                topic: {
+                  type: 'choice' as const,
+                  choice: 'other',
+                  probabilities: Object.fromEntries(Object.keys(HINT_TOPICS).map((key) => [
+                    key,
+                    key === 'other' ? 1 : 0,
+                  ])),
+                },
+              },
+              usage: { inputTokens: 7, outputTokens: 3 },
+              warnings: [],
+            };
+          }
+          consentInputs.push(JSON.stringify(callOptions));
+          return consentAnswer({ does: 'declines', hour: 'yes' });
+        },
+      });
+
+      const result = await toolOutput(booking, {
+        name: 'book_appointment', input: { ...at, property_id: home },
+      }, consent);
+
+      expect(result).toMatchObject({ ok: false });
+      expect(consentInputs).toHaveLength(1);
+      expect(consentInputs[0]).toContain('Quiero visitar Casa Lirio');
+      expect(consentInputs[0]).not.toContain('👍');
       expect(await booking.db.select().from(schema.activities)).toEqual([]);
     });
 
@@ -12439,6 +12603,8 @@ function consentModel(options: {
   does?: (typeof CONSENT_DOES)[number];
   hour?: 'yes' | 'no';
   fail?: boolean;
+  /** Accepts only when the call's input carries this text; otherwise no decision. */
+  onlyIfSays?: string;
 } = {}) {
   let calls = 0;
   const model = new Experimental_DecisionMockModelV4({
@@ -12462,7 +12628,11 @@ function consentModel(options: {
       }
       calls += 1;
       if (options.fail === true) throw new Error('consent unavailable');
-      return consentAnswer({ does: options.does ?? 'accepts', hour: options.hour ?? 'yes' });
+      const sees = options.onlyIfSays === undefined || JSON.stringify(callOptions).includes(options.onlyIfSays);
+      return consentAnswer({
+        does: sees ? (options.does ?? 'accepts') : 'no_decision',
+        hour: options.hour ?? 'yes',
+      });
     },
   });
   return { model, calls: () => calls };
@@ -14316,3 +14486,533 @@ describe('voice notes and photos (ITER-24)', () => {
   });
 });
 
+describe('edit of an answered message (ITER-29)', () => {
+  /** A lead message the assistant answered, then edited: old text kept as the previous version. */
+  async function answeredThenEdited(
+    seedData: Seed,
+    options: { old: string; text: string; version?: number },
+  ): Promise<{ messageId: string; conversationId: string; editedAt: Date }> {
+    const base = new Date(Date.now() - 10 * 60_000);
+    const messageId = newId();
+    await addHistory(seedData, [
+      {
+        id: messageId, direction: 'inbound', body: options.old, status: 'received',
+        sentBy: { type: 'system', id: 'lead' }, createdAt: base,
+      },
+      {
+        direction: 'outbound', body: 'Gracias, lo anoto.', status: 'sent',
+        sentBy: { type: 'assistant', id: 'assistant' }, createdAt: new Date(base.getTime() + 60_000),
+        meta: { reply_to_message_id: messageId },
+      },
+    ]);
+    const editedAt = new Date(Date.now() - 1_000);
+    const [row] = await seedData.db.select().from(schema.messages).where(eq(schema.messages.id, messageId));
+    const versions = [{ body: options.old, at: editedAt.toISOString() }];
+    await seedData.db.update(schema.messages)
+      .set({ body: options.text, versions })
+      .where(eq(schema.messages.id, messageId));
+    await seedData.db.update(schema.conversations)
+      .set({ leadEditedAt: editedAt })
+      .where(eq(schema.conversations.id, row!.conversationId));
+    return { messageId, conversationId: row!.conversationId, editedAt };
+  }
+
+  function editJob(seedData: Seed, messageId: string, gate: 'save' | 'reply', oldText: string, version = 2): AssistantRunJob {
+    return {
+      accountId: ACCOUNT,
+      leadId: seedData.leadId,
+      purpose: 'edit',
+      edit: { messageId, version, oldText, olderTexts: [oldText], gate },
+      correlationId: 'corr_edit',
+    };
+  }
+
+  async function allOutbound(seedData: Seed) {
+    return (await seedData.db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound');
+  }
+
+  it('a save-only edit corrects the stored name through the tools and sends nothing', async () => {
+    const seeded = await seed();
+    await seeded.db.update(schema.leads).set({ name: 'Ana Lopes' }).where(eq(schema.leads.id, seeded.leadId));
+    const edit = await answeredThenEdited(seeded, { old: 'Me llamo Ana Lopes', text: 'Me llamo Ana Lopez' });
+    const prompts: string[] = [];
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async (options) => {
+        prompts.push(JSON.stringify(options.prompt));
+        return prompts.length === 1
+          ? toolStep([toolCall('save_contact', { name: 'Ana Lopez' })])
+          : textStep('Gracias, ya quedó corregido.');
+      },
+    });
+
+    const result = await runAssistant({ db: seeded.db, model, modelId: MODEL_ID },
+      editJob(seeded, edit.messageId, 'save', 'Me llamo Ana Lopes'));
+
+    expect(result).toEqual({ status: 'skipped', reason: 'edit saved' });
+    expect((await leadState(seeded)).name).toBe('Ana Lopez');
+    expect(await allOutbound(seeded)).toHaveLength(1);
+    expect(prompts[0]).toContain('Texto anterior: «Me llamo Ana Lopes». Texto nuevo: «Me llamo Ana Lopez».');
+    expect(prompts[0]).toContain('No puedes guardar un teléfono');
+    await assertLeaseReleased(seeded);
+  });
+
+  it('a save-only edit keeps a name that the edited text did not hold', async () => {
+    const seeded = await seed();
+    await seeded.db.update(schema.leads).set({ name: 'Luz' }).where(eq(schema.leads.id, seeded.leadId));
+    const edit = await answeredThenEdited(seeded, { old: 'Me llamo Ana Lopes', text: 'Me llamo Ana Lopez' });
+    const model = modelWith(toolStep([toolCall('save_contact', { name: 'Ana Lopez' })]), textStep('Listo.'));
+
+    await runAssistant({ db: seeded.db, model, modelId: MODEL_ID },
+      editJob(seeded, edit.messageId, 'save', 'Me llamo Ana Lopes'));
+
+    expect((await leadState(seeded)).name).toBe('Luz');
+  });
+
+  it('a save-only edit that moves a visit sends the reply with the move', async () => {
+    const booking = await seed({ agent: true });
+    // 17:15–20:15 UTC = 11:15–14:15 en la cuenta (America/Mexico_City).
+    await booking.db.update(schema.agentAvailability).set({ startMinute: 1035, endMinute: 1215 });
+    const activityId = await seedVisit(booking, { startsAt: new Date('2030-01-07T17:15:00.000Z') });
+    const edit = await answeredThenEdited(booking, { old: 'Mejor a las 11', text: 'Mejor a la 1:30' });
+    const model = modelWith(
+      toolStep([toolCall('reschedule_appointment', { activity_id: activityId, requested_at: '2030-01-07T13:30' })]),
+      textStep('Listo, te espero.'),
+    );
+
+    const result = await runAssistant({ db: booking.db, model, modelId: MODEL_ID },
+      editJob(booking, edit.messageId, 'save', 'Mejor a las 11'));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    const outbound = await allOutbound(booking);
+    expect(outbound).toHaveLength(2);
+    expect(outbound.find((message) => message.body?.includes('Visita reagendada:'))).toBeDefined();
+  });
+
+  it('a reply edit sends one reply to the edited message', async () => {
+    const seeded = await seed();
+    const edit = await answeredThenEdited(seeded, { old: 'Nos vemos a las 2', text: 'Nos vemos a las 3' });
+    const model = modelWith(textStep('Perfecto, anoto las 3.'));
+
+    const result = await runAssistant({ db: seeded.db, model, modelId: MODEL_ID },
+      editJob(seeded, edit.messageId, 'reply', 'Nos vemos a las 2'));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    const outbound = await allOutbound(seeded);
+    expect(outbound).toHaveLength(2);
+    expect(outbound.find((message) => message.body === 'Perfecto, anoto las 3.')).toMatchObject({
+      category: 'reply',
+      meta: { reply_to_message_id: edit.messageId },
+    });
+  });
+
+  it('starts no model call when the message already has a newer version', async () => {
+    const seeded = await seed();
+    const edit = await answeredThenEdited(seeded, { old: 'Nos vemos a las 2', text: 'Nos vemos a las 3' });
+    await seeded.db.update(schema.messages)
+      .set({ body: 'Nos vemos a las 4', versions: [
+        { body: 'Nos vemos a las 2', at: new Date(Date.now() - 5_000).toISOString() },
+        { body: 'Nos vemos a las 3', at: new Date(Date.now() - 2_000).toISOString() },
+      ] })
+      .where(eq(schema.messages.id, edit.messageId));
+    let calls = 0;
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async () => {
+        calls += 1;
+        return textStep('No debería enviarse.');
+      },
+    });
+
+    const result = await runAssistant({ db: seeded.db, model, modelId: MODEL_ID },
+      editJob(seeded, edit.messageId, 'reply', 'Nos vemos a las 2', 2));
+
+    expect(result).toEqual({ status: 'skipped', reason: 'stale edit' });
+    expect(calls).toBe(0);
+    expect(await allOutbound(seeded)).toHaveLength(1);
+  });
+
+  it('a redelivered edit writes no second reply', async () => {
+    const seeded = await seed();
+    const edit = await answeredThenEdited(seeded, { old: 'Nos vemos a las 2', text: 'Nos vemos a las 3' });
+    let calls = 0;
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async () => {
+        calls += 1;
+        return textStep('Anotado.');
+      },
+    });
+    const job = editJob(seeded, edit.messageId, 'reply', 'Nos vemos a las 2');
+
+    expect(await runAssistant({ db: seeded.db, model, modelId: MODEL_ID }, job))
+      .toMatchObject({ status: 'replied' });
+    expect(await runAssistant({ db: seeded.db, model, modelId: MODEL_ID }, job))
+      .toEqual({ status: 'skipped', reason: 'answered' });
+
+    expect(calls).toBe(1);
+    expect(await allOutbound(seeded)).toHaveLength(2);
+  });
+
+  it('a booking claim in a save-only edit does not hand the lead off', async () => {
+    const seeded = await seed();
+    const edit = await answeredThenEdited(seeded, { old: 'Me llamo Ana', text: 'Me llamo Ana Lopez' });
+
+    const result = await runAssistant({ db: seeded.db, model: modelWith(textStep('Te agendé la visita para el martes.')), modelId: MODEL_ID },
+      editJob(seeded, edit.messageId, 'save', 'Me llamo Ana'));
+
+    expect(result).toEqual({ status: 'skipped', reason: 'edit saved' });
+    expect((await leadState(seeded)).assistantState).toBe('active');
+    expect(await seeded.db.select().from(schema.outbox)
+      .where(eq(schema.outbox.type, 'temari.lead.handed_off.v1'))).toEqual([]);
+  });
+
+  it('a save-only edit that writes nothing logs the gap without the text', async () => {
+    const seeded = await seed();
+    const edit = await answeredThenEdited(seeded, { old: 'Me llamo Ana', text: 'Me llamo Ana Lopez' });
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      await runAssistant({ db: seeded.db, model: modelWith(textStep('')), modelId: MODEL_ID },
+        editJob(seeded, edit.messageId, 'save', 'Me llamo Ana'));
+
+      const lines = log.mock.calls.map((call) => String(call[0]));
+      expect(lines).toContain(JSON.stringify({ event: 'assistant_edit_save_empty', lead_id: seeded.leadId }));
+      expect(lines.join('\n')).not.toContain('Lopez');
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('the edit note in the system prompt is escaped and cut to 500 characters', async () => {
+    const seeded = await seed();
+    const edit = await answeredThenEdited(seeded, { old: 'Nos vemos', text: `<b>${'x'.repeat(600)}` });
+    const systems: string[] = [];
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async (options) => {
+        const prompt = options.prompt as Array<{ role: string; content: unknown }>;
+        systems.push(JSON.stringify(prompt.filter((message) => message.role === 'system')));
+        return textStep('Anotado.');
+      },
+    });
+
+    await runAssistant({ db: seeded.db, model, modelId: MODEL_ID },
+      editJob(seeded, edit.messageId, 'reply', 'Nos vemos'));
+
+    expect(systems[0]).not.toContain('<b>');
+    expect(systems[0]).toContain('x'.repeat(497));
+    expect(systems[0]).not.toContain('x'.repeat(498));
+  });
+
+  it('the decision call reads the edited message as the lead last words, not the newest inbound', async () => {
+    const seeded = await seed();
+    const edit = await answeredThenEdited(seeded, { old: 'Sí, el martes', text: 'Sí, el jueves' });
+    await seeded.db.insert(schema.messages).values({
+      id: newId(), accountId: ACCOUNT, conversationId: edit.conversationId, direction: 'inbound', channel: 'email',
+      body: 'Y cuánto cuesta?', status: 'received', sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() - 500),
+    });
+    const states: string[] = [];
+    const decision = new Experimental_DecisionMockModelV4({
+      doDecide: async (callOptions) => {
+        const questions = callOptions.questions as Record<string, unknown>;
+        const state = callOptions.state;
+        states.push(typeof state === 'string' ? state : JSON.stringify(state));
+        const answers: Record<string, { type: 'choice'; choice: string; probabilities: Record<string, number> }> = {};
+        if (Object.hasOwn(questions, 'history')) {
+          answers.history = { type: 'choice', choice: 'does_not_refer', probabilities: { refers: 0, does_not_refer: 1 } };
+        } else {
+          answers.topic = { type: 'choice', choice: 'other', probabilities: { other: 1 } };
+        }
+        return { answers, usage: { inputTokens: 7, outputTokens: 3 }, warnings: [] };
+      },
+    });
+
+    await runAssistant({
+      db: seeded.db, model: modelWith(textStep('Anotado.')), modelId: MODEL_ID, decisionModel: decision,
+    }, editJob(seeded, edit.messageId, 'reply', 'Sí, el martes'));
+
+    const lastLead = states[0]!.slice(states[0]!.indexOf('last lead message:'));
+    expect(lastLead).toContain('Sí, el jueves');
+    expect(lastLead).not.toContain('Y cuánto cuesta?');
+  });
+
+  it('a silent save-only edit never hands off for a missing text', async () => {
+    const seeded = await seed();
+    const edit = await answeredThenEdited(seeded, { old: 'Me llamo Ana', text: 'Me llamo Ana Lopez' });
+
+    const result = await runAssistant({ db: seeded.db, model: modelWith(textStep('')), modelId: MODEL_ID },
+      editJob(seeded, edit.messageId, 'save', 'Me llamo Ana'));
+
+    expect(result).toEqual({ status: 'skipped', reason: 'edit saved' });
+    expect((await leadState(seeded)).assistantState).toBe('active');
+    expect(await seeded.db.select().from(schema.outbox)
+      .where(eq(schema.outbox.type, 'temari.lead.handed_off.v1'))).toEqual([]);
+    expect(await allOutbound(seeded)).toHaveLength(1);
+  });
+
+  it('an edit during the hold drops the older version and answers the newest one', async () => {
+    const seeded = await seed();
+    const start = new Date(Date.now() - 60_000);
+    const conversationId = newId();
+    const messageId = newId();
+    await seeded.db.insert(schema.conversations).values({
+      id: conversationId, accountId: ACCOUNT, leadId: seeded.leadId, channel: 'chat', lastInboundAt: start,
+    });
+    await seeded.db.insert(schema.messages).values({
+      id: messageId, accountId: ACCOUNT, conversationId, direction: 'inbound', channel: 'chat',
+      body: 'Primer mensaje', status: 'received', sentBy: { type: 'system', id: 'lead' }, createdAt: start,
+      versions: [{ body: 'Hola', at: start.toISOString() }],
+    });
+    const editedAt = new Date(start.getTime() + 1_000);
+    await seeded.db.update(schema.messages).set({ body: 'Mensaje corregido' })
+      .where(eq(schema.messages.id, messageId));
+    await seeded.db.update(schema.messages).set({
+      versions: [{ body: 'Hola', at: start.toISOString() }, { body: 'Primer mensaje', at: editedAt.toISOString() }],
+    }).where(eq(schema.messages.id, messageId));
+    await seeded.db.update(schema.conversations).set({ leadEditedAt: editedAt })
+      .where(eq(schema.conversations.id, conversationId));
+
+    let current = editedAt.getTime();
+    let lateEdit = false;
+    const prompts: string[] = [];
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async (options) => {
+        prompts.push(JSON.stringify(options.prompt));
+        return textStep(prompts.length === 1 ? 'Respuesta vieja.' : 'Respuesta al texto nuevo.');
+      },
+    });
+    const sleep = async (ms: number, signal?: AbortSignal) => {
+      if (signal?.aborted) return;
+      current += ms;
+      if (!lateEdit && current >= editedAt.getTime() + 2_000) {
+        lateEdit = true;
+        const at = new Date(current);
+        await seeded.db.update(schema.messages).set({
+          body: 'Mensaje corregido otra vez',
+          versions: [
+            { body: 'Hola', at: start.toISOString() },
+            { body: 'Primer mensaje', at: editedAt.toISOString() },
+            { body: 'Mensaje corregido', at: at.toISOString() },
+          ],
+        }).where(eq(schema.messages.id, messageId));
+        await seeded.db.update(schema.conversations).set({ leadEditedAt: at })
+          .where(eq(schema.conversations.id, conversationId));
+      }
+    };
+    const deps = { db: seeded.db, model, modelId: MODEL_ID, now: () => new Date(current), sleep };
+
+    // Version 3 is the text the run starts on; the late edit makes it version 4.
+    const first = await runAssistant(deps, editJob(seeded, messageId, 'reply', 'Primer mensaje', 3));
+    expect(first).toEqual({ status: 'skipped', reason: 'stale edit' });
+    expect(await allOutbound(seeded)).toHaveLength(0);
+
+    const second = await runAssistant(deps, editJob(seeded, messageId, 'reply', 'Mensaje corregido', 4));
+    expect(second).toMatchObject({ status: 'replied' });
+    expect(prompts).toHaveLength(2);
+    expect(prompts[1]).toContain('Mensaje corregido otra vez');
+    const outbound = await allOutbound(seeded);
+    expect(outbound.map((message) => message.body)).toEqual(['Respuesta al texto nuevo.']);
+  });
+});
+
+describe('a deleted message (ITER-30)', () => {
+  const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+  const allOutbound = async (seeded: Seed) => (await seeded.db.select().from(schema.messages))
+    .filter((message) => message.direction === 'outbound');
+
+  it('sends nothing when the only inbound was deleted before the answer', async () => {
+    const seeded = await seed();
+    await addHistory(seeded, [{
+      direction: 'inbound', body: 'Quiero el depa de Roma', status: 'received',
+      sentBy: { type: 'system', id: 'lead' }, createdAt: minutesAgo(2), deletedAt: minutesAgo(1),
+    }]);
+
+    // No model step is queued: a call to the model would fail the run.
+    const result = await runAssistant({ db: seeded.db, model: modelWith(), modelId: MODEL_ID }, jobFor(seeded));
+
+    expect(result).toEqual({ status: 'skipped', reason: 'deleted' });
+    expect(await allOutbound(seeded)).toEqual([]);
+  });
+
+  it('answers the older unanswered inbound when the newest one was deleted before the answer', async () => {
+    const seeded = await seed();
+    const [older] = await addHistory(seeded, [
+      {
+        direction: 'inbound', body: 'Busco dos recámaras', status: 'received',
+        sentBy: { type: 'system', id: 'lead' }, createdAt: minutesAgo(3),
+      },
+      {
+        direction: 'inbound', body: 'Hola', status: 'received',
+        sentBy: { type: 'system', id: 'lead' }, createdAt: minutesAgo(2), deletedAt: minutesAgo(1),
+      },
+    ]);
+
+    const result = await runAssistant({
+      db: seeded.db,
+      model: modelWith(textStep('Tengo dos opciones. ¿Qué zona te interesa?')),
+      modelId: MODEL_ID,
+    }, jobFor(seeded));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    const [reply] = await allOutbound(seeded);
+    expect((reply?.meta as { reply_to_message_id?: string }).reply_to_message_id).toBe(older);
+  });
+
+  it('starts nothing when the message was deleted after the answer', async () => {
+    const seeded = await seed();
+    const inbound = newId();
+    await addHistory(seeded, [
+      {
+        id: inbound, direction: 'inbound', body: 'Hola', status: 'received',
+        sentBy: { type: 'system', id: 'lead' }, createdAt: minutesAgo(3),
+      },
+      {
+        direction: 'outbound', body: 'Hola, ¿en qué te ayudo?', status: 'sent',
+        sentBy: { type: 'assistant', id: 'assistant' }, createdAt: minutesAgo(2),
+        meta: { reply_to_message_id: inbound },
+      },
+    ]);
+    await seeded.db.update(schema.messages).set({ deletedAt: minutesAgo(1) })
+      .where(eq(schema.messages.id, inbound));
+
+    const result = await runAssistant({ db: seeded.db, model: modelWith(), modelId: MODEL_ID }, jobFor(seeded));
+
+    expect(result).toEqual({ status: 'skipped', reason: 'deleted' });
+    expect(await allOutbound(seeded)).toHaveLength(1);
+  });
+
+  it('gives a deleted yes no visit consent: the consent check never reads it', async () => {
+    const booking = await seed({ agent: true });
+    await addHistory(booking, [
+      {
+        ...inboundRow(minutesAgo(3), 'Sí, el lunes a las 10 me funciona'),
+        deletedAt: minutesAgo(2),
+      },
+      inboundRow(minutesAgo(1), 'Déjame pensarlo'),
+    ]);
+    const consent = consentModel({ onlyIfSays: 'Sí, el lunes' });
+
+    const output = await toolOutput(booking, {
+      name: 'book_appointment', input: { requested_at: '2030-01-07T10:00' },
+    }, consent.model);
+
+    expect(output).toMatchObject({ ok: false, error: 'needs_confirmation' });
+    expect(await booking.db.select().from(schema.activities)).toEqual([]);
+  });
+
+  it('starts no edit run for a message the lead deleted', async () => {
+    const seeded = await seed();
+    const messageId = newId();
+    await addHistory(seeded, [
+      {
+        id: messageId, direction: 'inbound', body: 'Mañana a las 5', status: 'received',
+        sentBy: { type: 'system', id: 'lead' }, createdAt: minutesAgo(3), deletedAt: minutesAgo(1),
+      },
+      {
+        direction: 'outbound', body: 'Anoto tu visita.', status: 'sent',
+        sentBy: { type: 'assistant', id: 'assistant' }, createdAt: minutesAgo(2),
+        meta: { reply_to_message_id: messageId },
+      },
+    ]);
+    // One replaced text: the message is at version 2, as the run's edit job names it.
+    await seeded.db.update(schema.messages)
+      .set({ versions: [{ body: 'Mañana a las 4', at: minutesAgo(2).toISOString() }] })
+      .where(eq(schema.messages.id, messageId));
+
+    const result = await runAssistant({ db: seeded.db, model: modelWith(), modelId: MODEL_ID }, {
+      accountId: ACCOUNT,
+      leadId: seeded.leadId,
+      purpose: 'edit',
+      edit: { messageId, version: 2, oldText: 'Mañana a las 4', olderTexts: ['Mañana a las 4'], gate: 'reply' },
+      correlationId: 'corr_edit_deleted',
+    });
+
+    expect(result).toEqual({ status: 'skipped', reason: 'deleted' });
+    expect(await allOutbound(seeded)).toHaveLength(1);
+  });
+
+  it('a chat reply is not sent when its only inbound is deleted during the hold', async () => {
+    const seeded = await seed();
+    const [inbound] = await addHistory(seeded, [{
+      direction: 'inbound', body: 'Busco en Roma', status: 'received', channel: 'chat',
+      sentBy: { type: 'system', id: 'lead' }, createdAt: new Date(),
+    }]);
+    let deleted = false;
+    let waits = 0;
+    // The hold waits once; the lead deletes the message during that wait, and the run must
+    // stop at once instead of waiting out the hold.
+    const sleep = async () => {
+      waits += 1;
+      if (deleted) return;
+      deleted = true;
+      await seeded.db.update(schema.messages).set({ deletedAt: new Date() })
+        .where(eq(schema.messages.id, inbound!));
+    };
+
+    const result = await runAssistant({
+      db: seeded.db,
+      model: modelWith(textStep('Tengo opciones en Roma.')),
+      modelId: MODEL_ID,
+      sleep,
+    }, jobFor(seeded));
+
+    expect(result).toEqual({ status: 'skipped', reason: 'deleted' });
+    expect(waits).toBe(1);
+    expect(await allOutbound(seeded)).toEqual([]);
+  });
+
+  it('a price the lead wrote and then deleted is no source: the reply that quotes it is handed off', async () => {
+    const seeded = await seed();
+    await addHistory(seeded, [
+      {
+        direction: 'inbound', body: 'Mi presupuesto es de 2 millones', status: 'received',
+        sentBy: { type: 'system', id: 'lead' }, createdAt: minutesAgo(3), deletedAt: minutesAgo(2),
+      },
+      {
+        direction: 'inbound', body: 'Busco en Roma', status: 'received',
+        sentBy: { type: 'system', id: 'lead' }, createdAt: minutesAgo(1),
+      },
+    ]);
+
+    const result = await runAssistant({
+      db: seeded.db,
+      model: modelWith(textStep('Tengo una casa en Roma por 2 millones.')),
+      modelId: MODEL_ID,
+    }, jobFor(seeded));
+
+    expect(result).toEqual({ status: 'handed_off' });
+    expect(await allOutbound(seeded)).toEqual([expect.objectContaining({ body: HANDOFF_LINE })]);
+  });
+
+  it('shows a deleted lead message in the history with its text, marked, and says it is context only', async () => {
+    const seeded = await seed();
+    await addHistory(seeded, [
+      {
+        direction: 'inbound', body: 'Quiero el depa de Roma', status: 'received',
+        sentBy: { type: 'system', id: 'lead' }, createdAt: minutesAgo(3), deletedAt: minutesAgo(2),
+      },
+      {
+        direction: 'inbound', body: 'Busco en Roma', status: 'received',
+        sentBy: { type: 'system', id: 'lead' }, createdAt: minutesAgo(1),
+      },
+    ]);
+    const prompts: unknown[] = [];
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async ({ prompt }) => {
+        prompts.push(prompt);
+        return textStep('Tengo opciones en Roma. ¿Cuál prefieres?');
+      },
+    });
+
+    const result = await runAssistant({ db: seeded.db, model, modelId: MODEL_ID }, jobFor(seeded));
+
+    expect(result).toMatchObject({ status: 'replied' });
+    const sent = JSON.stringify(prompts[0]);
+    expect(sent).toContain('[eliminado por el lead] Quiero el depa de Roma');
+    expect(sent).toContain('ya no vale');
+  });
+});

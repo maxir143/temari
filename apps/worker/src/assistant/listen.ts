@@ -34,7 +34,7 @@ import { readLeadMedia, type LeadMediaDeps } from './lead-media.ts';
 import { leadLanguageOf } from './language.ts';
 import { formatSlot, type Slot } from './scheduling.ts';
 import {
-  buildHistoryMessages, loadRunConfig, recordTokenUsage, unavailableStatus,
+  buildHistoryMessages, historyHasDeleted, historyHasMarks, liveMessages, loadRunConfig, recordTokenUsage, unavailableStatus,
 } from './shared.ts';
 import {
   createVisitHelpers,
@@ -73,6 +73,8 @@ type ListeningRunJob = {
   leadId: string;
   /** The inbound message that triggered this listening run. */
   messageId: string;
+  /** An edit of the message: the version the event named and the text it replaced. */
+  edit?: { version: number; oldText: string };
   correlationId: string;
 };
 
@@ -179,8 +181,20 @@ async function runListeningTurn(
     if (!context.conversations.some((conversation) => conversation.listening)) {
       return { status: 'skipped', reason: 'not listening' };
     }
-    if (!turn.newestInbound || turn.newestInbound.id !== job.messageId) {
-      return { status: 'skipped', reason: 'not newest inbound' };
+    // The lead deleted the message this run is for after the event: nothing to act on.
+    if (context.messages.some((message) => message.id === job.messageId && message.deletedAt)) {
+      return { status: 'skipped', reason: 'deleted' };
+    }
+    if (job.edit === undefined) {
+      if (!turn.newestInbound || turn.newestInbound.id !== job.messageId) {
+        return { status: 'skipped', reason: 'not newest inbound' };
+      }
+    } else {
+      // An edit may be of an older message: it must still be in the window, at the version the event named.
+      const edited = context.messages.find((message) => message.id === job.messageId);
+      if (edited === undefined || edited.version !== job.edit.version) {
+        return { status: 'skipped', reason: 'stale edit' };
+      }
     }
     // The lead's inventory scope loads once per run; every read and command of the run carries it.
     const inventoryScope = await loadLeadInventoryScope(deps.db, job.accountId, job.leadId);
@@ -198,7 +212,9 @@ async function runListeningTurn(
       correlationId: job.correlationId,
       inventoryScope,
     };
-    const messageKey = (suffix: string) => `listen:${job.messageId}:${suffix}`;
+    // An edit gets its own keys per version, so a second edit can still act.
+    const messageToken = job.edit === undefined ? job.messageId : `${job.messageId}:v${job.edit.version}`;
+    const messageKey = (suffix: string) => `listen:${messageToken}:${suffix}`;
     const changeKey = messageKey('change');
     const alertKey = messageKey('alert');
     if (await hasIdempotencyKey(deps.db, job.accountId, changeKey)) {
@@ -258,7 +274,7 @@ async function runListeningTurn(
         ctx: assistantCtx,
         handlers: deps.handlers,
         messages: context.messages,
-        language: leadLanguageOf(context.messages, context.lead.language, config.knobs.language),
+        language: leadLanguageOf(liveMessages(context.messages), context.lead.language, config.knobs.language),
         reload: async () => (await loadAssistantTurn(deps.db, job.accountId, job.leadId, {
           messageLimit: pace.context_messages,
         }))?.context.messages ?? [],
@@ -268,7 +284,7 @@ async function runListeningTurn(
     const timeZone = context.responseTimezone;
     const vocabulary = await executeQuery(deps.db, 'vocabulary.get', { locale: renderLocale }, readCtx) as
       { entries: Array<{ key: string; label: string }> };
-    const language = leadLanguageOf(mediaContext.messages, context.lead.language, config.knobs.language);
+    const language = leadLanguageOf(liveMessages(mediaContext.messages), context.lead.language, config.knobs.language);
     const anchoredPropertyBrief = context.lead.anchorPropertyId === null
       ? null
       : await executeQuery(deps.db, 'property.brief', {
@@ -587,7 +603,7 @@ async function runListeningTurn(
       }),
       list_messages: tool({
         description:
-          'Lista los mensajes más recientes de esta conversación, del más nuevo al más viejo.',
+          'Lista los mensajes más recientes de esta conversación, del más nuevo al más viejo. Un mensaje editado trae sus versiones anteriores en previous_versions.',
         inputSchema: listMessagesInput,
         execute: guarded(async (input) =>
           listMessages({
@@ -598,7 +614,7 @@ async function runListeningTurn(
       }),
       search_messages: tool({
         description:
-          'Busca un término en el texto de los mensajes de esta conversación.',
+          'Busca un término en el texto de los mensajes de esta conversación. Un mensaje editado trae sus versiones anteriores en previous_versions.',
         inputSchema: searchMessagesInput,
         execute: guarded(async (input) =>
           searchMessages({
@@ -629,6 +645,7 @@ async function runListeningTurn(
       ? { opt_out: tools.opt_out, alert_human: tools.alert_human }
       : tools;
 
+    const editedMessage = mediaContext.messages.find((message) => message.id === job.messageId);
     const history = buildHistoryMessages(mediaContext, config.contextFrom, renderLocale, timeZone);
     const card = leadCard(mediaContext, {
       locale: textLocale(language, locale),
@@ -675,6 +692,11 @@ async function runListeningTurn(
         system: LISTEN_PROMPT.system({
           now: new Date(),
           mediaUnopened: media.unopened,
+          historyMarks: historyHasMarks(mediaContext, config.contextFrom),
+          historyDeleted: historyHasDeleted(mediaContext, config.contextFrom),
+          ...(job.edit === undefined ? {} : {
+            edit: { gate: 'listen' as const, oldText: job.edit.oldText, newText: editedMessage?.body ?? '' },
+          }),
           accountName: me.account.name,
           leadName: context.lead.name,
           presentation: '',

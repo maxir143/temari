@@ -41,13 +41,15 @@ export const leadContactSaveHandler: Handler = async (tx, input, ctx) => {
     assertAssistantStateAllows(lead, true);
   }
 
+  // Only the assistant's own edit correction replaces a stored value; anything else a person recorded stays.
+  const correction = ctx.actor.type === 'assistant' ? ctx.contactCorrection : undefined;
   let nameStatus: NameStatus | undefined;
   let savedName: string | null = null;
   if (parsed.name !== undefined) {
     const current = lead.name ?? '';
     if (current === parsed.name) {
       nameStatus = 'unchanged';
-    } else if (current.trim() === '') {
+    } else if (current.trim() === '' || (correction?.name !== undefined && current === correction.name)) {
       nameStatus = 'saved';
       savedName = parsed.name;
     } else {
@@ -58,11 +60,12 @@ export const leadContactSaveHandler: Handler = async (tx, input, ctx) => {
   let emailStatus: ContactStatus | undefined;
   let savedEmail: string | null = null;
   let pendingEmail: { value: string; isPrimary: boolean } | null = null;
+  let replacedEmailId: string | null = null;
   if (parsed.email !== undefined) {
     const email = normalizeEmail(parsed.email);
     if (email === null) throw new CommandError('invalid_input', 'invalid email');
     const stored = await tx
-      .select({ kind: leadContacts.kind, value: leadContacts.value })
+      .select({ id: leadContacts.id, kind: leadContacts.kind, value: leadContacts.value, isPrimary: leadContacts.isPrimary })
       .from(leadContacts)
       .where(and(
         eq(leadContacts.accountId, accountId),
@@ -87,14 +90,29 @@ export const leadContactSaveHandler: Handler = async (tx, input, ctx) => {
       if (holder) {
         emailStatus = 'unchanged';
       } else {
-        const contact = { kind: 'email' as const, value: email };
-        const primary = pickPrimaryContacts(stored, [contact]);
-        pendingEmail = { value: email, isPrimary: primary.has(contact) };
+        // A corrected email takes the stored row it replaces, so its primary flag stays.
+        const replaced = correction?.email === undefined
+          ? undefined
+          : stored.find((contact) => contact.value === correction.email);
+        if (replaced) {
+          replacedEmailId = replaced.id;
+          pendingEmail = { value: email, isPrimary: replaced.isPrimary };
+        } else {
+          const contact = { kind: 'email' as const, value: email };
+          const primary = pickPrimaryContacts(stored, [contact]);
+          pendingEmail = { value: email, isPrimary: primary.has(contact) };
+        }
       }
     }
   }
 
-  if (pendingEmail !== null) {
+  if (pendingEmail !== null && replacedEmailId !== null) {
+    await tx.update(leadContacts)
+      .set({ value: pendingEmail.value })
+      .where(and(eq(leadContacts.id, replacedEmailId), eq(leadContacts.accountId, accountId)));
+    emailStatus = 'saved';
+    savedEmail = pendingEmail.value;
+  } else if (pendingEmail !== null) {
     const [inserted] = await tx
       .insert(leadContacts)
       .values({

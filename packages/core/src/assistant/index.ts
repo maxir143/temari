@@ -5,6 +5,7 @@ export {
   findNewestMessageWithMedia,
   loadAssistantContext,
   loadAssistantTurn,
+  loadEditedMessage,
   loadReplyWatch,
   loadReplyAnchor,
   loadLeadRunState,

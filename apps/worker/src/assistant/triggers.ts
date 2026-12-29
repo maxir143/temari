@@ -7,6 +7,7 @@ import {
   leadAssistantResumedV1,
   leadHandedOffV1,
   leadIngestedV1,
+  messageEditedV1,
   messageReceivedV1,
   accountFromSource,
   resolveFollowUp,
@@ -16,6 +17,7 @@ import {
   type CommandName,
   type EventEnvelope,
   type EventType,
+  resolvePace,
   type ModelSlot,
 } from '@temari/contracts';
 import {
@@ -23,6 +25,7 @@ import {
   loadAppointment,
   loadAssistantContext,
   loadAssistantTurn,
+  loadEditedMessage,
   withScheduledAppointment,
   loadConversationConfig,
   nextSendableAt,
@@ -37,6 +40,8 @@ import { RetryableError } from '@temari/adapters';
 import type { LanguageModel } from 'ai';
 import { runAssistant, type AssistantRunDeps, type AssistantRunResult } from './run.ts';
 import { runListening } from './listen.ts';
+import { gateEdit } from './edit-gate.ts';
+import { liveMessages, loadRunConfig, recordTokenUsage } from './shared.ts';
 import { formatDay, localDay, nextDay, zoneLabel } from './scheduling.ts';
 import { leadLanguageOf, type LeadLanguage } from './language.ts';
 import type { LeadMediaDeps } from './lead-media.ts';
@@ -487,6 +492,92 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     if (result.status === 'busy') throw new RetryableError('assistant lease busy');
   }
 
+  /**
+   * A lead edited an inbound message. One decision call (edit-gate.ts) says whether the change
+   * needs nothing, a saved fact, or a reply: a reply runs the edit run on an active lead, and a
+   * lead in handoff with listening on gets the listening run for that version.
+   */
+  async function edited(envelope: EventEnvelope): Promise<void> {
+    const event = messageEditedV1.data.parse(envelope.data);
+    if (event.direction !== 'inbound' || event.logged) return;
+    const accountId = accountFromSource(envelope.source);
+    if (!accountId) throw new Error('assistant event has no account');
+    const lead_id = await resolveLeadIdForAccount(db, accountId, event.lead_id);
+
+    const edit = await loadEditedMessage(db, accountId, event.message_id);
+    // A newer version has its own event and reads the newest text.
+    if (!edit || edit.version !== event.version || edit.previousBody === null) return;
+    // Back to the text the assistant answered: nothing the reply reads changed, so no call.
+    if (edit.previousBody === edit.body) return;
+    const config = await loadRunConfig(db, accountId, lead_id);
+    const turn = await loadAssistantTurn(db, accountId, lead_id, {
+      messageLimit: resolvePace(config.knobs).context_messages,
+    });
+    if (!turn) return;
+    const { context } = turn;
+    // Outside the window the model never reads the edit; the old text is not in the chat any more.
+    if (!context.messages.some((message) => message.id === event.message_id)) return;
+    if (context.lead.stage === 'trash' || context.lead.stage === 'discarded') return;
+    if (context.conversations.some((conversation) => conversation.optOutRequestedAt !== null)) return;
+    const listening = context.lead.assistantState === 'handoff'
+      && context.conversations.some((conversation) => conversation.listening);
+    if (!listening) {
+      if (context.lead.assistantState !== 'active') return;
+      // A reply still to send reads the new text; it needs no edit run.
+      if (turn.newestInbound !== null && !turn.answered) return;
+    }
+
+    const resolved: Pick<AssistantModelSource, 'model' | 'modelId' | 'decisionModel'> | null | undefined =
+      model && modelId ? { model, modelId } : await modelFor?.(accountId, 'chat');
+    if (!resolved) {
+      console.log(JSON.stringify({ event: 'assistant_model_unavailable', lead_id }));
+      return;
+    }
+    const gate = await gateEdit({
+      model: resolved.decisionModel ?? resolved.model,
+      messages: liveMessages(context.messages).filter((message) => !config.contextFrom || message.createdAt >= config.contextFrom),
+      oldText: edit.previousBody,
+      newText: edit.body,
+      ...(signal === undefined ? {} : { abortSignal: signal }),
+    });
+    if (gate === null) return;
+    console.log(JSON.stringify({ event: 'assistant_edit_gate', lead_id, answer: gate.answer }));
+    await recordTokenUsage(db, {
+      accountId,
+      actor: { type: 'system', id: 'worker' },
+      correlationId: envelope.id,
+    }, handlers, gate.usage);
+    if (gate.answer === 'nothing') return;
+
+    if (listening) {
+      const result = await runListening({ db, ...resolved, handlers, media }, {
+        accountId,
+        leadId: lead_id,
+        messageId: event.message_id,
+        edit: { version: edit.version, oldText: edit.previousBody },
+        correlationId: envelope.id,
+      });
+      if (result.status === 'busy') throw new RetryableError('assistant lease busy');
+      return;
+    }
+
+    const result = await runAssistant({ db, ...resolved, handlers, hostTools, media, now, sleep, signal }, {
+      accountId,
+      leadId: lead_id,
+      purpose: 'edit',
+      edit: {
+        messageId: event.message_id,
+        version: edit.version,
+        oldText: edit.previousBody,
+        olderTexts: edit.olderBodies,
+        gate: gate.answer,
+      },
+      correlationId: envelope.id,
+    });
+    if (result.status === 'busy') throw new RetryableError('assistant lease busy');
+    await startChain(accountId, envelope, lead_id, result, context.timezone);
+  }
+
   /** A new lead arrived: make first contact; csv imports must not message old leads. */
   async function firstContact(envelope: EventEnvelope): Promise<void> {
     const { lead_id: eventLeadId, source, first_contact, lead_waiting } = leadIngestedV1.data.parse(envelope.data);
@@ -594,7 +685,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
         await executeCommand(tx, 'message.reply', {
           lead_id,
           body: visitReminderBody(
-            step, startsAt, context.responseTimezone, current, leadLanguageOf(context.messages, context.lead.language, language),
+            step, startsAt, context.responseTimezone, current, leadLanguageOf(liveMessages(context.messages), context.lead.language, language),
             appointment.mode === 'online' ? { link: appointment.meetingUrl } : null,
             context.responseTimezone !== appointment.calendarTimezone,
           ),
@@ -708,6 +799,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
 
   return {
     'temari.message.received.v1': [listen, answer],
+    'temari.message.edited.v1': [edited],
     'temari.lead.assistant_resumed.v1': [resume],
     'temari.lead.handed_off.v1': [handoffCheck],
     'temari.lead.ingested.v1': [firstContact],

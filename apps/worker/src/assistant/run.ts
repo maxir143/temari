@@ -65,7 +65,7 @@ import {
   type Tool,
 } from 'ai';
 import { z } from 'zod';
-import { buildHistoryMessages, loadRunConfig, recordTokenUsage, retryableModelFailure, unavailableStatus } from './shared.ts';
+import { buildHistoryMessages, historyHasDeleted, historyHasMarks, liveMessages, loadRunConfig, recordTokenUsage, retryableModelFailure, unavailableStatus } from './shared.ts';
 import { clock, formatDay, formatSlot, type Slot } from './scheduling.ts';
 import {
   bookedConfirmation,
@@ -78,11 +78,11 @@ import {
 } from './visits.ts';
 import { unbackedClaims } from './claims.ts';
 import { createPriceSources, type PriceSources } from './prices.ts';
-import { contactInInbound, homeNameIn } from './contact.ts';
+import { contactCorrectionFor, contactInInbound, homeNameIn } from './contact.ts';
 import { missingFact } from './missing-fact.ts';
 import { leadLanguageOf, type LeadLanguage } from './language.ts';
 import { dropRepeatedNotFound, dropRepeatedQuestion, topicsAskedTwice } from './asked-topics.ts';
-import { REPLY_PROMPT, type ReplyMove } from './prompts.ts';
+import { REPLY_PROMPT, type EditPromptInput, type ReplyMove } from './prompts.ts';
 import { handoffNote, leadCard, priceAmount, type LeadCard } from './lead-card.ts';
 import { withoutTwins, type TwinHome } from './twin-homes.ts';
 import {
@@ -149,7 +149,9 @@ export type AssistantRunDeps = {
 export type AssistantRunJob = {
   accountId: string;
   leadId: string;
-  purpose: 'first_contact' | 'reply' | 'follow_up' | 'rebook';
+  purpose: 'first_contact' | 'reply' | 'follow_up' | 'rebook' | 'edit';
+  /** An edit run: the edited inbound, the version the event named, the text it replaced and the gate's answer. */
+  edit?: { messageId: string; version: number; oldText: string; olderTexts: string[]; gate: 'save' | 'reply' };
   afterMessageId?: string;
   visitStartsAt?: Date;
   /** The appointment a rebook run is about; carried onto its reply. */
@@ -196,6 +198,13 @@ async function loadPropertySteps(
 function recordOf(value: unknown): Record<string, unknown> | null {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value as Record<string, unknown> : null;
+}
+
+/** Home lookup texts, newest first; a quoted text sits right after the message that quotes it. */
+function homeLookupTexts(messages: readonly AssistantContext['messages'][number][]): string[] {
+  return messages.flatMap((message) => (message.replyTo?.text
+    ? [message.replyTo.text, leadWords(message)]
+    : [leadWords(message)])).reverse();
 }
 
 /** Keeps the first of each home: rows equal in every field but id are one home, and a repeat takes a place from another home. */
@@ -390,6 +399,22 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+/** The stored name or email the edit replaced; the core save corrects only those values. */
+function editContactCorrection(
+  context: AssistantContext,
+  edit: NonNullable<AssistantRunJob['edit']>,
+): { name?: string; email?: string } {
+  const edited = context.messages.find((message) => message.id === edit.messageId);
+  return contactCorrectionFor(
+    {
+      name: context.lead.name,
+      emails: context.contacts.filter((contact) => contact.kind === 'email').map((contact) => contact.value),
+    },
+    edit.olderTexts,
+    edited?.body ?? '',
+  );
+}
+
 type Generation = {
   context: AssistantContext;
   newestInbound: AssistantTurn['newestInbound'];
@@ -439,6 +464,10 @@ async function runAssistantTurn(
   deps: AssistantRunDeps,
   job: AssistantRunJob,
 ): Promise<AssistantRunResult> {
+  // An edit run is a reply run: same tools, guards, hold and sends. Only the answered
+  // check and the inbound anchor (unansweredInboundId) stay reply-only.
+  const replyLike = job.purpose === 'reply' || job.purpose === 'edit';
+  const messageCategory = job.purpose === 'edit' ? 'reply' : job.purpose;
   const now = deps.now ?? (() => new Date());
   const sleep = deps.sleep ?? abortableSleep;
   const signal = deps.signal;
@@ -499,6 +528,7 @@ async function runAssistantTurn(
       scopes: ['leads:write'],
       correlationId: job.correlationId,
       inventoryScope,
+      ...(job.edit === undefined ? {} : { contactCorrection: editContactCorrection(turn.context, job.edit) }),
     };
     // Reads need no lead write; the account's own vocabulary labels the tool results.
     const readCtx: CommandContext = {
@@ -520,7 +550,7 @@ async function runAssistantTurn(
         ctx: assistantCtx,
         handlers: deps.handlers,
         messages: nextTurn.context.messages,
-        language: leadLanguageOf(nextTurn.context.messages, nextTurn.context.lead.language, config.knobs.language),
+        language: leadLanguageOf(liveMessages(nextTurn.context.messages), nextTurn.context.lead.language, config.knobs.language),
         ...(signal === undefined ? {} : { signal }),
         reload: async () => (await loadAssistantTurn(deps.db, job.accountId, job.leadId, {
           messageLimit: pace.context_messages,
@@ -549,13 +579,15 @@ async function runAssistantTurn(
     const accountTimeZone = me.account.timezone;
 
     /** The newest lead message says no (hint topic not_interested), set when the run's hints arrive. */
+    /** A save_contact or qualify write of this run landed; a save-only edit without one is logged. */
+    let savedFields = false;
     let leadDeclined = false;
     let leadComplained = false;
 
     type RunHandoffReply = NonNullable<CommandContext['handoffReply']>;
     type RunHandoffAnchorExtra = Partial<Pick<
       NonNullable<CommandContext['anchor']>,
-      'inboundId' | 'unansweredInboundId' | 'newestMessageId'
+      'inboundId' | 'leadEditedAt' | 'unansweredInboundId' | 'newestMessageId'
     >>;
 
     /** Stores a kept confirmation through the normal reply path after a takeover. */
@@ -651,8 +683,8 @@ async function runAssistantTurn(
       visitChanged?: boolean;
     }): Promise<AssistantRunResult> {
       const reply = input.reply ?? null;
-      const fixedLine = (input.allowFixedLine ?? true) && job.purpose === 'reply';
-      const lineLanguage = leadLanguageOf(turn?.context.messages ?? [], turn?.context.lead.language, config.knobs.language);
+      const fixedLine = (input.allowFixedLine ?? true) && replyLike;
+      const lineLanguage = leadLanguageOf(liveMessages(turn?.context.messages ?? []), turn?.context.lead.language, config.knobs.language);
       const lineLocale = textLocale(lineLanguage, renderLocale);
       // A lead who said no gets no contact promise: one fixed line, no team-back sentence.
       const declined = fixedLine && leadDeclined;
@@ -726,6 +758,20 @@ async function runAssistantTurn(
     async function skipIfDone(nextTurn: AssistantTurn): Promise<AssistantRunResult | null> {
       const outbound = nextTurn.context.messages.filter((message) =>
         message.direction === 'outbound' && message.status !== 'failed' && !message.logged);
+      if (job.edit !== undefined) {
+        // A newer edit of the message, or a message gone out of the window, is another event's job.
+        const edited = nextTurn.context.messages.find((message) => message.id === job.edit!.messageId);
+        if (edited === undefined || edited.version !== job.edit.version) {
+          return { status: 'skipped', reason: 'stale edit' };
+        }
+        // The lead deleted the edited message: no text is left to answer.
+        if (edited.deletedAt) return { status: 'skipped', reason: 'deleted' };
+        // A reply stored after the edit, by the assistant on a retry or by a person, already answers it.
+        const editedAt = nextTurn.leadEditedAt;
+        if (editedAt !== null && outbound.some((message) => message.createdAt > editedAt)) {
+          return { status: 'skipped', reason: 'answered' };
+        }
+      }
       if (job.purpose === 'first_contact' && outbound.length > 0) {
         // A retry after the reply committed but before its chain was scheduled recovers
         // the stored reply as the anchor; the schedule idempotency key dedupes the
@@ -737,6 +783,12 @@ async function runAssistantTurn(
             ? {}
             : { messageId: nextTurn.newestAssistantOutboundId }),
         };
+      }
+      // Every inbound in the window was deleted before an answer: nothing is left to answer.
+      // shortcut: a deleted inbound older than the context window is not seen, so such a run replies without an inbound; add an exists read if pilots show it.
+      if (job.purpose === 'reply' && nextTurn.newestInbound === null
+        && nextTurn.context.messages.some((message) => message.direction === 'inbound' && message.deletedAt)) {
+        return { status: 'skipped', reason: 'deleted' };
       }
       if (job.purpose === 'reply' && nextTurn.newestInbound && nextTurn.answered) {
         // Only an assistant answer anchors the chain; a human answer must stop it.
@@ -842,10 +894,19 @@ async function runAssistantTurn(
         readCtx,
         calendarId: calendar.id,
         timeZone,
-        locale: textLocale(leadLanguageOf(context.messages, context.lead.language, config.knobs.language), renderLocale),
+        locale: textLocale(leadLanguageOf(liveMessages(context.messages), context.lead.language, config.knobs.language), renderLocale),
         knobs: config.knobs,
       });
       const { newestInbound } = nextTurn;
+      // The guards and the language read the live thread: a deleted message is no one's words.
+      const visibleMessages = liveMessages(context.messages).filter((message) =>
+        (!config.contextFrom || message.createdAt >= config.contextFrom)
+        && (message.direction === 'inbound' || message.status !== 'failed'));
+      // The guards read the lead's latest words: in an edit run the edited message is the last one.
+      const guardMessages = job.edit === undefined ? visibleMessages : [
+        ...visibleMessages.filter((message) => message.id !== job.edit!.messageId),
+        ...visibleMessages.filter((message) => message.id === job.edit!.messageId),
+      ];
       const replyChannel = (newestInbound?.channel
         ?? context.conversations[0]?.channel
         ?? 'chat') as MessageChannel;
@@ -922,6 +983,8 @@ async function runAssistantTurn(
       for (const fact of context.memory) priceSources.addFreeText(fact);
       for (const answer of context.answers) priceSources.addFreeText(answer.answer);
       for (const message of context.messages) {
+        // A deleted lead message is no price the lead said: its text and media give no source.
+        if (message.direction === 'inbound' && message.deletedAt) continue;
         priceSources.addHistory(message.body);
         if (message.direction === 'inbound') priceSources.addLeadText(leadWords(message));
         for (const attachment of message.attachments) priceSources.addHistory(attachment.text);
@@ -932,15 +995,12 @@ async function runAssistantTurn(
       const recordTokens = (usage: { inputTokens?: number; outputTokens?: number }) =>
         recordTokenUsage(deps.db, systemCtx, deps.handlers, usage);
 
-      const visibleMessages = context.messages.filter((message) =>
-        (!config.contextFrom || message.createdAt >= config.contextFrom)
-        && (message.direction === 'inbound' || message.status !== 'failed'));
-      const hintsActive = job.purpose === 'reply' && newestInbound !== null && !optOutPending;
+      const hintsActive = replyLike && newestInbound !== null && !optOutPending;
       const decisionModel = deps.decisionModel;
       const hintPromise = hintsActive && decisionModel !== undefined
         ? tagLastMessage({
             model: decisionModel,
-            messages: visibleMessages,
+            messages: guardMessages,
             ...(signal === undefined ? {} : { abortSignal: signal }),
           })
         : Promise.resolve(null);
@@ -949,7 +1009,7 @@ async function runAssistantTurn(
         && context.log.length > 0
         ? refersToHistory({
             model: decisionModel,
-            messages: visibleMessages,
+            messages: guardMessages,
             ...(signal === undefined ? {} : { abortSignal: signal }),
           })
         : Promise.resolve(null);
@@ -960,22 +1020,21 @@ async function runAssistantTurn(
         ? findMentionedHomes(
             deps.db,
             job.accountId,
-            visibleMessages
-              .map((message) => leadWords(message))
-              .reverse(),
+            homeLookupTexts(guardMessages),
             3,
             accountCurrency,
             inventoryScope,
           ).then(dropTwinMentions)
         : Promise.resolve(null);
-      const lastLeadMessage = newestInbound === null
-        ? undefined
-        : context.messages.find((message) => message.id === newestInbound.id);
-      const lastLeadBody = lastLeadMessage === undefined ? undefined : leadWords(lastLeadMessage);
+      const lastLeadMessage = job.edit !== undefined
+        ? guardMessages.findLast((message) => message.direction === 'inbound')
+        : newestInbound === null
+          ? undefined
+          : context.messages.find((message) => message.id === newestInbound.id);
       const namedHomePromise = hintsActive
         && decisionModel !== undefined
-        && lastLeadBody !== undefined
-        ? findMentionedHomes(deps.db, job.accountId, [lastLeadBody], 3, undefined, inventoryScope).then(dropTwinMentions)
+        && lastLeadMessage !== undefined
+        ? findMentionedHomes(deps.db, job.accountId, homeLookupTexts([lastLeadMessage]), 3, undefined, inventoryScope).then(dropTwinMentions)
         : Promise.resolve(null);
       const [hintResult, homesResult, namedResult, historyGateResult] = await Promise.all([
         hintPromise,
@@ -1010,7 +1069,7 @@ async function runAssistantTurn(
       ) {
         namedHomeId = namedResult.homes[0]!.id;
       }
-      const leadLanguage = leadLanguageOf(context.messages, context.lead.language, config.knobs.language);
+      const leadLanguage = leadLanguageOf(liveMessages(context.messages), context.lead.language, config.knobs.language);
       const hostSession = optOutPending ? null : await hostSessionForRun();
 
       let handedOff = false;
@@ -1069,7 +1128,7 @@ async function runAssistantTurn(
        */
       async function visitRefusal(action: VisitConsentAction, slot?: Slot) {
         const noReplyToMissedVisit = missedVisitStartsAt !== undefined
-          && !context.messages.some((message) =>
+          && !liveMessages(context.messages).some((message) =>
             message.direction === 'inbound' && message.createdAt > missedVisitStartsAt);
         let refusal: typeof NEEDS_CONFIRMATION | typeof NEEDS_CONFIRMATION_DAY = NEEDS_CONFIRMATION;
         if (!noReplyToMissedVisit) {
@@ -1077,7 +1136,7 @@ async function runAssistantTurn(
           if (consent === undefined) return null;
           const result = await leadAgreedToVisit({
             model: consent,
-            messages: visibleMessages,
+            messages: guardMessages,
             action,
             now: now(),
             ...(signal === undefined ? {} : { abortSignal: signal }),
@@ -1121,7 +1180,9 @@ async function runAssistantTurn(
       // A discard ends the turn; no later write in the same step may land on the old stage.
       if (discardReason !== null) return { ok: false, error: 'discarded' };
       try {
-        return { ok: true, output: await executeCommand(deps.db, name, input, assistantCtx, deps.handlers) };
+        const output = await executeCommand(deps.db, name, input, assistantCtx, deps.handlers);
+        if (name === 'lead.contact_save' || name === 'lead.qualify') savedFields = true;
+        return { ok: true, output };
       } catch (error) {
         if (error instanceof CommandError) {
           if (name === 'lead.contact_save' && error.code === 'invalid_input' && error.message === 'contact_taken') {
@@ -1290,7 +1351,7 @@ async function runAssistantTurn(
     }
 
     const card = await dropTwinCard(leadCard(context, {
-      locale: textLocale(leadLanguageOf(context.messages, context.lead.language, config.knobs.language), deps.locale ?? renderLocale),
+      locale: textLocale(leadLanguageOf(liveMessages(context.messages), context.lead.language, config.knobs.language), deps.locale ?? renderLocale),
       timeZone,
       labels: vocabulary.entries,
     }, propertyChanges));
@@ -1483,7 +1544,7 @@ async function runAssistantTurn(
             const named = await findNamedHomes(
               deps.db,
               job.accountId,
-              visibleMessages.map((message) => leadWords(message)).reverse(),
+              homeLookupTexts(guardMessages),
               bookedHome,
               inventoryScope,
             );
@@ -1797,7 +1858,7 @@ async function runAssistantTurn(
         : {}),
       list_messages: tool({
         description:
-          'Lista los mensajes más recientes de esta conversación, del más nuevo al más viejo.',
+          'Lista los mensajes más recientes de esta conversación, del más nuevo al más viejo. Un mensaje editado trae sus versiones anteriores en previous_versions.',
         inputSchema: listMessagesInput,
         execute: guarded(async (input) =>
           listMessages({
@@ -1808,7 +1869,7 @@ async function runAssistantTurn(
       }),
       search_messages: tool({
         description:
-          'Busca un término en el texto de los mensajes de esta conversación.',
+          'Busca un término en el texto de los mensajes de esta conversación. Un mensaje editado trae sus versiones anteriores en previous_versions.',
         inputSchema: searchMessagesInput,
         execute: guarded(async (input) =>
           searchMessages({
@@ -1899,7 +1960,7 @@ async function runAssistantTurn(
       topic.key === 'visit' || topic.key === 'proposed_time')
       || (hintTopics.some((topic) => topic.key === 'confirm')
         && (newestOutbound?.meta.offered_times?.length ?? 0) > 0);
-    const moveEligible = job.purpose === 'reply'
+    const moveEligible = replyLike
       && decisionModel !== undefined
       && !optOutPending
       && config.knobs.goal === 'book_visit'
@@ -1908,7 +1969,7 @@ async function runAssistantTurn(
     if (moveEligible) {
       const readingResult = await readVisitMessage({
         model: deps.model,
-        messages: visibleMessages,
+        messages: guardMessages,
         timeZone,
         online: config.knobs.meeting_modes.includes('online'),
         ...(signal === undefined ? {} : { abortSignal: signal }),
@@ -2079,8 +2140,8 @@ async function runAssistantTurn(
     }
     // A last message that only thanks or says goodbye gets no inventory or host reads.
     const courtesyOnly = hintsActive && !moveRan && onlyCourtesy(
-      visibleMessages
-        .slice(visibleMessages.findLastIndex((message) => message.direction === 'outbound') + 1)
+      guardMessages
+        .slice(guardMessages.findLastIndex((message) => message.direction === 'outbound') + 1)
         .map((message) => leadWords(message)),
       newestOutbound?.body ?? null,
     );
@@ -2101,6 +2162,7 @@ async function runAssistantTurn(
     // The cutover is a view for the model only: dedupe and the reply budget above read
     // the full stored thread, never contextFrom.
     const history = buildHistoryMessages(context, config.contextFrom, renderLocale, timeZone);
+    const historyDeleted = historyHasDeleted(context, config.contextFrom);
     const agentName = context.lead.agentName ?? config.knobs.agent_name ?? null;
     const presentationTemplate = config.knobs.presentation
       ?? (agentName === null
@@ -2155,6 +2217,11 @@ async function runAssistantTurn(
       ...(missedVisitNote === null ? [] : [missedVisitNote]),
     ];
 
+    const editPrompt: EditPromptInput | undefined = job.edit === undefined ? undefined : {
+      gate: job.edit.gate,
+      oldText: job.edit.oldText,
+      newText: context.messages.find((message) => message.id === job.edit!.messageId)?.body ?? '',
+    };
     let modelReply = '';
     try {
       const completion = await propagateAttributes({
@@ -2168,6 +2235,8 @@ async function runAssistantTurn(
         system: REPLY_PROMPT.system({
           now: now(),
           mediaUnopened,
+          historyMarks: historyHasMarks(context, config.contextFrom),
+          historyDeleted,
           accountName: me.account.name,
           leadName: context.lead.name,
           presentation,
@@ -2182,6 +2251,7 @@ async function runAssistantTurn(
           ...(card.cambios === undefined ? {} : { homeChanges: true }),
           knobs: config.knobs,
           purpose: job.purpose,
+          ...(editPrompt === undefined ? {} : { edit: editPrompt }),
           visitStartsAt: job.visitStartsAt,
           hostContext: context.lead.context,
           propertyBrief: anchoredPropertyBrief,
@@ -2193,7 +2263,7 @@ async function runAssistantTurn(
           ...(inventoryScopeIsEmpty(inventoryScope) ? {} : { partialInventory: true }),
           ...(otherTimezone ? { otherTimezone: true } : {}),
           ...(callOtherTimezone ? { callOtherTimezone: true } : {}),
-          ...(job.purpose === 'reply' ? { askedTwice: topicsAskedTwice(visibleMessages) } : {}),
+          ...(replyLike ? { askedTwice: topicsAskedTwice(visibleMessages) } : {}),
           ...(job.purpose === 'follow_up'
             ? {
                 // sentBy 'assistant' is the assistant's own send; logged rows and person sends (api_key, operator) are not.
@@ -2230,7 +2300,7 @@ async function runAssistantTurn(
       if (handoffReason === null) handoffReason = `model unavailable: ${status}`;
     }
     // The lead just read a question and wrote something else: asking it again reads as not listening.
-    if (job.purpose === 'reply' && replyChannel === 'chat' && !booked && !rescheduled && !cancelled && !handedOff) {
+    if (replyLike && replyChannel === 'chat' && !booked && !rescheduled && !cancelled && !handedOff) {
       // The lead already read that it was not found: saying it again reads as not listening.
       const withoutNotFound = dropRepeatedNotFound(modelReply, visibleMessages);
       if (withoutNotFound !== modelReply) {
@@ -2326,7 +2396,7 @@ async function runAssistantTurn(
       gen: Pick<Generation, 'context' | 'newestInbound' | 'seenHomes' | 'namedHomeId' | 'optedOut' | 'discardReason' | 'missingFactReason'>,
       replyBody: string | null,
     ): Promise<void> {
-      if (job.purpose !== 'reply' || replyBody === null || gen.newestInbound === null) return;
+      if (!replyLike || replyBody === null || gen.newestInbound === null) return;
       if (gen.optedOut || gen.discardReason !== null) return;
       const newest = gen.newestInbound;
       const leadMessage = gen.context.messages.find((message) => message.id === newest.id);
@@ -2404,7 +2474,10 @@ async function runAssistantTurn(
         if (watch.lead.assistantRunId !== activeRunId) {
           return { skip: { status: 'skipped', reason: 'lease lost' } };
         }
-        const newer = watch.newestInbound !== null && watch.newestInbound.id !== newest.id;
+        // An edit of a lead message while the hold waits counts as a newer inbound.
+        // A deleted newest inbound counts too: the watch then names an older one, or none.
+        const newer = watch.newestInbound?.id !== newest.id
+          || watch.leadEditedAt?.getTime() !== nextTurn.leadEditedAt?.getTime();
         const canRestart = !gen.acted
           && restarts < BURST_MAX_RESTARTS
           && currentMs < deadline;
@@ -2419,7 +2492,8 @@ async function runAssistantTurn(
         if (stageClosed || watch.lead.assistantState === 'opted_out' || stateInactive) {
           return { skip: { status: 'skipped', reason: 'lead not active' } };
         }
-        if (!gen.acted && !gen.handedOff && watch.answered) {
+        // An edit run answers an inbound the assistant already answered; only the anchor guards it.
+        if (!gen.acted && !gen.handedOff && watch.answered && job.purpose !== 'edit') {
           return { skip: { status: 'skipped', reason: 'answered' } };
         }
         if (newer && canRestart) return 'restart';
@@ -2448,6 +2522,8 @@ async function runAssistantTurn(
     let restarts = 0;
     while (true) {
       const gen = await generate(turn);
+      // The lead-edit mark the reply was built on; the guarded sends compare it.
+      const leadEditedAt = turn.leadEditedAt;
       if (gen.refusedReason !== null && !gen.acted) {
         return { status: 'skipped', reason: gen.refusedReason };
       }
@@ -2456,7 +2532,7 @@ async function runAssistantTurn(
         return { status: 'opted_out' };
       }
 
-      const chatBurst = job.purpose === 'reply'
+      const chatBurst = replyLike
         && gen.replyChannel === 'chat'
         && gen.newestInbound !== null;
       if (chatBurst) {
@@ -2560,8 +2636,10 @@ async function runAssistantTurn(
         }
       }
 
+      // A save-only edit writes nothing to the lead, unless the run booked, moved or cancelled a visit.
+      const silentEdit = job.edit?.gate === 'save' && !booked && !rescheduled && !cancelled;
       // Confirmations of real actions are written by code from the tool result, never by the model.
-      const language = leadLanguageOf(context.messages, context.lead.language, config.knobs.language);
+      const language = leadLanguageOf(liveMessages(context.messages), context.lead.language, config.knobs.language);
       const confirmations = [
         booked && bookedSlot
           ? bookedConfirmation(bookedSlot, bookedPropertyName, renderLocale, bookedSlot.timeZone, language, bookedSlot.online, bookedSlot.zoneTagged)
@@ -2576,10 +2654,12 @@ async function runAssistantTurn(
       // An unbacked claim never reaches the lead: the model's text is dropped and a human takes over,
       // because a lead told "agendé tu visita" without a booking waits for nothing.
       // Confirmations and accepted media links ride on the handoff reply; the model's text is dropped, while accepted links still go out.
+      // A save-only edit's text is read by nobody, so the checks below never see it.
+      const checkedText = silentEdit ? '' : modelReply;
       const unbacked = optOutPending
         ? []
         : [
-            ...unbackedClaims(modelReply, {
+            ...unbackedClaims(checkedText, {
               booked,
               handedOff,
               optedOut,
@@ -2587,7 +2667,7 @@ async function runAssistantTurn(
               rescheduled,
               cancelled,
             }),
-            ...(priceSources.unbacked(modelReply).length > 0 ? ['price'] : []),
+            ...(priceSources.unbacked(checkedText).length > 0 ? ['price'] : []),
           ];
       if (unbacked.length > 0) {
         // A newer inbound arriving after the hold's last check restarts instead of
@@ -2596,7 +2676,8 @@ async function runAssistantTurn(
           const currentMs = now().getTime();
           if (currentMs < burstDeadline) {
             const watch = await loadReplyWatch(deps.db, job.accountId, job.leadId, newestInbound!.id);
-            if (watch.newestInbound !== null && watch.newestInbound.id !== newestInbound!.id) {
+            const edited = watch.leadEditedAt?.getTime() !== turn.leadEditedAt?.getTime();
+            if (watch.newestInbound?.id !== newestInbound!.id || edited) {
               restarts += 1;
               const reloaded = await reloadForRestart();
               if (!reloaded.ok) return reloaded.result;
@@ -2615,7 +2696,7 @@ async function runAssistantTurn(
               ...(confirmationsBody === '' ? {} : { body: confirmationsBody }),
               ...(hasSharedLinks ? { attachments: sharedLinks } : {}),
               ...(newestInbound ? { replyToMessageId: newestInbound.id } : {}),
-              category: job.purpose,
+              category: messageCategory,
               ...(job.activityId === undefined ? {} : { activityId: job.activityId }),
             }
           : null;
@@ -2624,7 +2705,7 @@ async function runAssistantTurn(
               ...(confirmationsBody === '' ? {} : { body: confirmationsBody }),
               ...(hasSharedLinks ? { attachments: sharedLinks } : {}),
               ...(newestInbound ? { replyToMessageId: newestInbound.id } : {}),
-              category: job.purpose,
+              category: messageCategory,
               ...(job.activityId === undefined ? {} : { activityId: job.activityId }),
             }
           : null;
@@ -2641,7 +2722,7 @@ async function runAssistantTurn(
             ...(job.purpose === 'reply' && newestInbound !== null && !acted
               ? { unansweredInboundId: newestInbound.id }
               : {}),
-            ...(canGuard ? { inboundId: newestInbound!.id } : {}),
+            ...(canGuard ? { inboundId: newestInbound!.id, leadEditedAt } : {}),
           }),
         });
         if (outcome.kind === 'stale') {
@@ -2661,15 +2742,16 @@ async function runAssistantTurn(
       }
 
       // The reply lands through message.reply: every channel and service queues, then the host delivers.
-      const actionReply = [modelReply, ...confirmations]
+      const actionReply = silentEdit ? '' : [modelReply, ...confirmations]
         .filter(function (line) { return line !== ''; })
         .join('\n\n');
       // A discard closes the thread; with no model text, code still sends a goodbye first.
-      const reply = job.purpose === 'reply'
+      const reply = replyLike
         && discardReason !== null
         && !handedOff
         && !optedOut
         && !optOutPending
+        && !silentEdit
         && actionReply === ''
         && sharedLinks.length === 0
         ? fixedDiscardLine(language)
@@ -2677,7 +2759,7 @@ async function runAssistantTurn(
       const offeredTimes = booked || lastOffers === null
         ? []
         : offeredTimesFromReply({ reply, offers: lastOffers, timeZone });
-      const hasSharedLinks = sharedLinks.length > 0;
+      const hasSharedLinks = !silentEdit && sharedLinks.length > 0;
       const replied = (reply !== '' || hasSharedLinks) && !optOutPending;
       const repliedWithoutFixedLine = (actionReply !== '' || hasSharedLinks) && !optOutPending;
       let runHandoff: { reason: string; note: string | null } | null = null;
@@ -2686,7 +2768,7 @@ async function runAssistantTurn(
       } else if (discardReason === null) {
         if (booked) {
           runHandoff = { reason: 'appointment booked', note: null };
-        } else if (reply === '' && !hasSharedLinks) {
+        } else if (reply === '' && !hasSharedLinks && !silentEdit) {
           runHandoff = { reason: 'assistant produced no text', note: null };
         } else if (replied) {
           const repliesBefore = await countRecentAssistantReplies(
@@ -2705,7 +2787,7 @@ async function runAssistantTurn(
         // shortcut: the external transport delivers its queued sends without this check, add it when a real sender lands.
         if (
           replied
-          && job.purpose !== 'reply'
+          && !replyLike
           && !booked
           && !rescheduled
           && !cancelled
@@ -2719,7 +2801,7 @@ async function runAssistantTurn(
               ...(reply === '' ? {} : { body: reply }),
               ...(hasSharedLinks ? { attachments: sharedLinks } : {}),
               ...(newestInbound ? { replyToMessageId: newestInbound.id } : {}),
-              category: job.purpose,
+              category: messageCategory,
               ...(job.activityId === undefined ? {} : { activityId: job.activityId }),
             }
           : null;
@@ -2728,7 +2810,7 @@ async function runAssistantTurn(
               ...(actionReply === '' ? {} : { body: actionReply }),
               ...(hasSharedLinks ? { attachments: sharedLinks } : {}),
               ...(newestInbound ? { replyToMessageId: newestInbound.id } : {}),
-              category: job.purpose,
+              category: messageCategory,
               ...(job.activityId === undefined ? {} : { activityId: job.activityId }),
             }
           : null;
@@ -2746,7 +2828,7 @@ async function runAssistantTurn(
             ...(job.purpose === 'reply' && newestInbound !== null && !acted
               ? { unansweredInboundId: newestInbound.id }
               : {}),
-            ...(canGuard ? { inboundId: newestInbound!.id } : {}),
+            ...(canGuard ? { inboundId: newestInbound!.id, leadEditedAt } : {}),
           }),
         });
         if (outcome.kind === 'stale') {
@@ -2778,7 +2860,7 @@ async function runAssistantTurn(
         // event defers it to the next window end; inbound replies are exempt.
         // shortcut: the external transport delivers its queued sends without this check, add it when a real sender lands.
         if (
-          job.purpose !== 'reply'
+          !replyLike
           && job.leadWaiting !== true
           && !booked
           && !rescheduled
@@ -2803,7 +2885,7 @@ async function runAssistantTurn(
               ? { unansweredInboundId: newestInbound.id }
               : {}),
             ...(keepInHandoff ? {} : { requireActive: true }),
-            ...(canGuard ? { inboundId: newestInbound!.id } : {}),
+            ...(canGuard ? { inboundId: newestInbound!.id, leadEditedAt } : {}),
           };
           try {
             const stored = await executeCommand(deps.db, 'message.reply', {
@@ -2815,7 +2897,7 @@ async function runAssistantTurn(
               ...assistantCtx,
               anchor,
               automation: {
-                category: job.purpose,
+                category: messageCategory,
                 ...(job.activityId === undefined ? {} : { activityId: job.activityId }),
                 ...(offeredTimes.length > 0 ? { offeredTimes } : {}),
               },
@@ -2890,6 +2972,10 @@ async function runAssistantTurn(
       if (discardReason !== null) {
         await discardPending(gen);
         return { status: 'replied' };
+      }
+      if (silentEdit) {
+        if (!savedFields) console.log(JSON.stringify({ event: 'assistant_edit_save_empty', lead_id: job.leadId }));
+        return { status: 'skipped', reason: 'edit saved' };
       }
 
       return { status: 'replied', ...(messageId === undefined ? {} : { messageId }) };

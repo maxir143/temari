@@ -2,10 +2,12 @@ import { Badge } from '../../components/ui/badge';
 import { AssistantAvatar, type AvatarMood } from './AssistantAvatar';
 import {
   channelLabel,
+  editedLabel,
   leadMessageLabel,
   mediaTypeLabels,
   messageCategoryLabels,
   messageTime,
+  replyQuoteLabel,
   statusLabel,
   whoLabel,
 } from './labels';
@@ -53,9 +55,16 @@ export function MessageBubble({
             <Badge variant="outline">{messageCategoryLabels[message.category]}</Badge>
           )}
           {message.logged && <Badge variant="secondary">Registrado</Badge>}
+          {message.version > 1 && <Badge variant="outline">{editedLabel(message.version)}</Badge>}
+          {message.deleted_at && <Badge variant="outline">Eliminado</Badge>}
         </div>
+        {message.reply_to?.text && (
+          <p className="mt-1 truncate border-l-2 border-hairline pl-2 text-xs text-muted-foreground">
+            {replyQuoteLabel}: {message.reply_to.text}
+          </p>
+        )}
         {message.body ? (
-          <p className="mt-1 whitespace-pre-wrap break-words">{message.body}</p>
+          <p className={`mt-1 whitespace-pre-wrap break-words${message.deleted_at ? ' text-muted-foreground' : ''}`}>{message.body}</p>
         ) : message.attachments.length === 0 ? (
           <p className="mt-1 text-xs italic text-muted-foreground">Mensaje sin texto</p>
         ) : null}
@@ -78,6 +87,9 @@ export function MessageBubble({
               );
             })}
           </ul>
+        )}
+        {message.reaction && message.reaction.emojis.length > 0 && (
+          <p className="mt-1 text-sm">{message.reaction.emojis.join(' ')}</p>
         )}
         {showStatus && status && (
           <p className="mt-1 text-right font-mono text-[11px] uppercase tracking-[0.06em] text-muted-foreground">{status}</p>

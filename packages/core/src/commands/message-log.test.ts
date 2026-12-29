@@ -165,3 +165,22 @@ describe('message.log', () => {
     expect(stored?.sentBy).toEqual(operatorActor);
   });
 });
+
+describe('message.log reply_to', () => {
+  it('stores the answered message on the logged message meta', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+
+    const logged = await executeCommand(db, 'message.log', {
+      lead_id: leadId,
+      direction: 'inbound',
+      channel: 'email',
+      body: 'Confirmo',
+      occurred_at: OCCURRED_AT,
+      reply_to: { text: 'Le confirmamos la cita' },
+    }, context(accountA, operatorActor)) as { message_id: string };
+
+    const [row] = await db.select({ meta: messages.meta }).from(messages).where(eq(messages.id, logged.message_id));
+    expect(row?.meta).toEqual({ reply_to: { text: 'Le confirmamos la cita' } });
+  });
+});

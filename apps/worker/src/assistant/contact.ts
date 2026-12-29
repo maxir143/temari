@@ -62,3 +62,22 @@ export function contactInInbound(
   if (hasName && !nameInInbound(input.name ?? '', bodies)) return false;
   return true;
 }
+
+/**
+ * The stored name or email one of the replaced texts held as whole words and the replacement
+ * does not: the value an edit corrects. Anything the new text still holds is kept.
+ */
+export function contactCorrectionFor(
+  stored: { name: string | null; emails: readonly string[] },
+  replaced: readonly string[],
+  replacement: string,
+): { name?: string; email?: string } {
+  const correction: { name?: string; email?: string } = {};
+  if (stored.name && replaced.some((text) => nameInInbound(stored.name!, [text])) && !nameInInbound(stored.name, [replacement])) {
+    correction.name = stored.name;
+  }
+  const email = stored.emails.find((value) =>
+    replaced.some((text) => emailInInbound(value, [text])) && !emailInInbound(value, [replacement]));
+  if (email !== undefined) correction.email = email;
+  return correction;
+}

@@ -34,6 +34,8 @@ export type LeadMessageLike = {
   direction: string;
   body: string;
   attachments: MediaLink[];
+  /** A deleted message's media is never opened. */
+  deletedAt?: Date | null;
 };
 
 export type LeadMediaRun<T extends LeadMessageLike> = {
@@ -78,7 +80,7 @@ function pendingLeadMedia(messages: readonly LeadMessageLike[]): Pending[] {
   const pending: Pending[] = [];
   for (let index = messages.length - 1; index >= first; index -= 1) {
     const message = messages[index]!;
-    if (message.direction !== 'inbound') continue;
+    if (message.direction !== 'inbound' || message.deletedAt) continue;
     for (const link of message.attachments) {
       if (kindOf(link) !== undefined && link.text === undefined) {
         pending.push({ messageId: message.id, link: link as Pending['link'] });

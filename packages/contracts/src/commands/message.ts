@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { MetadataPatch, RefId, RefSource, withRefPair } from '../common.ts';
-import { LeadMediaLink, LeadMediaLinks, MediaLinks, MessageChannel, MessageService } from '../message.ts';
+import {
+  LeadMediaLink, LeadMediaLinks, MediaLinks, MessageChannel, MessageService, ReplyTo, withMessageTarget,
+} from '../message.ts';
 
 // A transport may cap the body harder; the session's ConversationMeta owns that cap.
 const body = z.string().trim().min(1).max(4000);
@@ -25,6 +27,8 @@ export const messageReceive = {
     transport_ref: z.string().trim().min(1).max(300).optional(),
     /** Host send window; absent leaves the stored value unchanged. */
     reply_until: z.iso.datetime({ offset: true }).optional(),
+    /** The message this one answers; an unknown target is stored, never refused. */
+    reply_to: ReplyTo.optional(),
     metadata: MetadataPatch.optional(),
   })).superRefine((input, ctx) => {
     // Temari's owned chat has no transport: a thread ref only fits a service.
@@ -53,6 +57,8 @@ export const messageLog = {
     subject: z.string().max(300).optional(),
     ref_source: RefSource.optional(),
     ref_id: RefId.optional(),
+    /** The message this one answers; an unknown target is stored, never refused. */
+    reply_to: ReplyTo.optional(),
     metadata: MetadataPatch.optional(),
   })).refine(
     (input) => input.body !== undefined || (input.attachments?.length ?? 0) > 0,
@@ -131,6 +137,60 @@ export const messageDelivery = {
     error: z.string().trim().min(1).max(500).optional(),
   })),
   output: z.object({ message_id: z.uuid(), status: z.string() }),
+} as const;
+
+/** A host edit of a stored message: a new version, never an overwrite. */
+export const messageEdit = {
+  name: 'message.edit',
+  description: 'Call when a message was edited on the host. Keeps the replaced text as an older version and makes the new body the current one; a same body, an older occurred_at or an unknown message changes nothing.',
+  input: withMessageTarget(z.object({
+    message_id: z.uuid().optional(),
+    ref_source: RefSource.optional(),
+    ref_id: RefId.optional(),
+    body,
+    occurred_at: z.iso.datetime({ offset: true }).optional(),
+  })),
+  output: z.object({
+    message_id: z.uuid(),
+    /** The newest version number after the call: 1 for a message never edited. */
+    version: z.int().min(1),
+    edited: z.boolean(),
+  }),
+} as const;
+
+/** A host delete of a stored message: a mark only, the text and its versions stay stored. */
+export const messageDelete = {
+  name: 'message.delete',
+  description: 'Call when a message was deleted on the host. Marks the message as deleted once and keeps its text; the assistant reads it as deleted and it no longer needs an answer. A message already deleted, or an unknown one, changes nothing.',
+  input: withMessageTarget(z.object({
+    message_id: z.uuid().optional(),
+    ref_source: RefSource.optional(),
+    ref_id: RefId.optional(),
+    occurred_at: z.iso.datetime({ offset: true }).optional(),
+  })),
+  output: z.object({
+    message_id: z.uuid(),
+    /** False when the message was already deleted: nothing was written. */
+    deleted: z.boolean(),
+  }),
+} as const;
+
+/** A host reaction on a stored message: the full current set of emojis for the message. */
+export const messageReact = {
+  name: 'message.react',
+  description: 'Call when a reaction changes on a stored message. The emojis are the full current set; an empty list clears it. A reaction never starts a reply or moves the lead.',
+  input: withMessageTarget(z.object({
+    message_id: z.uuid().optional(),
+    ref_source: RefSource.optional(),
+    ref_id: RefId.optional(),
+    emojis: z.array(z.emoji().max(32)).max(10),
+    occurred_at: z.iso.datetime({ offset: true }).optional(),
+  })),
+  output: z.object({
+    message_id: z.uuid(),
+    /** False when a newer reaction set is already stored. */
+    applied: z.boolean(),
+  }),
 } as const;
 
 /** Optional host signal that the lead is still writing on the channel; lasts 10 seconds. */

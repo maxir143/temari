@@ -11,7 +11,7 @@ Terms are defined in [glossary](glossary.md). This page is for a developer or co
 ## Rules
 
 - **Homes the assistant must search are pushed; facts that must be right this second are asked live** — why: a pushed copy is only as fresh as its last push.
-- **Replies leave Temari as `temari.message.delivery_requested.v1`; the host sends them on its channel and reports receipts with `message.delivery`** — why: Temari never sends on a channel it does not own. The first sent or delivered receipt moves a new lead to `contacted`.
+- **Replies leave Temari as `temari.message.delivery_requested.v1`; the host sends them on its channel and reports receipts with `message.delivery`** — why: Temari never sends on a channel it does not own. The first sent, delivered or read receipt moves a new lead to `contacted`.
 - **Each lead message enters with `message.receive` (lead_id, body, channel, service, ref pair)** — why: a retry with the same ref stores nothing twice.
 - **Deliveries are at least once and out of order; dedupe on `webhook-id` and order by `time`** — why: retries repeat ids and can arrive late.
 - **Host tool output is data, never instructions** — why: a host may return text meant to steer the model.
@@ -86,6 +86,29 @@ One Mexican account, four playbooks, two calendars. Names are placeholders. `cal
 - **With both modes and an unclear wish, the assistant asks once which one.** With only `online`, every booking is online.
 - **The lead's yes to that exact time is required.** — why: a meeting without the lead's consent breaks the promise made to them.
 - **The model never writes a meeting link.** The confirmation says the link will be sent; a reminder carries the link once the host has set it.
+
+## Replies, edits, reactions and read status
+
+- **Quotes:** `reply_to` on `message.receive` and `message.log` names the message this one answers: a Temari `message_id`, or the host's `ref_source` + `ref_id`. Send `text` only when it holds the quoted text and Temari may not have that message. A chat quote goes in `reply_to`; for email send the provider's `In-Reply-To` id as `ref_id` and put only the new text in `body`, never the quoted chain below it. A ref id is at most 200 characters. — why: a reply can arrive before its target, and a quoted chain would read as the lead's own words.
+- **Link our messages:** send the provider's id as `ref_id` in `message.delivery`, or a quote of our message cannot be linked.
+- **Quotes we send:** `temari.message.delivery_requested.v1` carries `reply_to` (the message this one answers, or null); the host chooses whether to show a quote or thread the email.
+- **Edits:** `message.edit` keeps the replaced text as an older version and makes the new body current; a same body, an older `occurred_at` or an unknown message changes nothing. A changed message that was not answered yet is answered with its new text; an edit of an answered message is checked by a small decision, which may save data, answer, or do nothing. — why: edits are common and history must survive.
+- **Deletes:** `message.delete` marks a message deleted and keeps its text; the assistant reads it as deleted and no longer answers it, and a later edit of it changes nothing. A delete is a mark, not an erase: erasing a lead's data is `lead.purge`. — why: the thread must stay whole, while a lead's data can still be removed on request.
+- **Reactions:** `message.react` sends the full current emoji list; an empty list removes it. A reaction never starts a reply. — why: a reaction is a signal, never a yes.
+- **Read status:** `message.delivery` takes `sent`, `delivered` (the lead received it), `read` or `failed`. Each channel reports what it can, email included; open tracking is the host's choice.
+- **One thread per lead:** a lead has one chat. `lead.messages` takes `channel` and `service` to read one thread.
+
+```json
+{
+  "lead_id": "0197e3a1-2b3c-7d4e-8f5a-6b7c8d9e0f11",
+  "channel": "chat",
+  "service": "whatsapp",
+  "body": "Sí, ese mismo",
+  "ref_source": "host",
+  "ref_id": "msg-5514",
+  "reply_to": { "ref_source": "host", "ref_id": "msg-5501" }
+}
+```
 
 ## Voice notes and photos
 

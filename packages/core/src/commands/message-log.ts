@@ -58,7 +58,10 @@ export const messageLogHandler: Handler = async (tx, input, ctx) => {
     attachments: parsed.attachments ?? [],
     status: parsed.direction === 'outbound' ? 'sent' : 'received',
     logged: true,
-    meta: parsed.subject === undefined ? {} : { subject: parsed.subject },
+    meta: {
+      ...(parsed.subject === undefined ? {} : { subject: parsed.subject }),
+      ...(parsed.reply_to === undefined ? {} : { reply_to: parsed.reply_to }),
+    },
     metadata: cleanMetadata(parsed.metadata),
     refSource: parsed.ref_source ?? null,
     refId: parsed.ref_id ?? null,
