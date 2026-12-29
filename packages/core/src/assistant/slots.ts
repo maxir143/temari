@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { and, eq, gt, isNull, lt, ne, or } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
-import { accounts, activities, agentAvailability } from '../db/schema.ts';
+import { inCalendar } from '../calendar.ts';
+import { accounts, activities, agentAvailability, calendars } from '../db/schema.ts';
 import { withAccount } from '../db/scope.ts';
 
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -110,6 +111,8 @@ const slotSearch = z.object({
   limit: z.number().int().min(1).max(500).default(10),
   /** Ignore one appointment when counting overlapping places (a visit being moved). */
   excludeActivityId: z.uuid().optional(),
+  /** Named calendar to search; null is the account default calendar. */
+  calendarId: z.uuid().nullable().default(null),
 });
 
 export type OpenSlot = { startsAt: Date; endsAt: Date };
@@ -130,7 +133,10 @@ export async function findOpenSlots(
     const availability = await tx
       .select()
       .from(agentAvailability)
-      .where(eq(agentAvailability.accountId, accountId));
+      .where(and(
+        eq(agentAvailability.accountId, accountId),
+        inCalendar(agentAvailability.calendarId, parsed.calendarId),
+      ));
     if (availability.length === 0) return [];
 
     const [account] = await tx
@@ -139,6 +145,16 @@ export async function findOpenSlots(
       .where(eq(accounts.id, accountId))
       .limit(1);
     if (!account) return [];
+    let visitCapacity = account.visitCapacity;
+    if (parsed.calendarId !== null) {
+      const [named] = await tx
+        .select({ visitCapacity: calendars.visitCapacity })
+        .from(calendars)
+        .where(and(eq(calendars.accountId, accountId), eq(calendars.id, parsed.calendarId)))
+        .limit(1);
+      if (!named) return [];
+      visitCapacity = named.visitCapacity;
+    }
 
     const fromMs = parsed.from.getTime();
     const windowEndMs = parsed.until?.getTime() ?? fromMs + parsed.days * 86_400_000;
@@ -148,6 +164,7 @@ export async function findOpenSlots(
       .from(activities)
       .where(and(
         eq(activities.accountId, accountId),
+        inCalendar(activities.calendarId, parsed.calendarId),
         eq(activities.kind, 'appointment'),
         eq(activities.status, 'scheduled'),
         lt(activities.startsAt, new Date(windowEndMs + parsed.durationMinutes * 60_000)),
@@ -188,7 +205,7 @@ export async function findOpenSlots(
             const overlapping = appointments.filter((appointment) =>
               appointment.startsAt.getTime() < endMs
               && (appointment.endsAt === null || appointment.endsAt.getTime() > startMs)).length;
-            if (overlapping < account.visitCapacity) open.push({ startsAt, endsAt });
+            if (overlapping < visitCapacity) open.push({ startsAt, endsAt });
           }
         }
         calendar = addDays(calendar, 1);

@@ -7,7 +7,9 @@ import {
   assertAssistantStateAllows,
   assertBookingSchedule,
   assertLeadStageOpen,
+  visibleAnchorId,
 } from './appointment-shared.ts';
+import { defaultCalendar, namedCalendar, pinnedCalendar } from '../calendar.ts';
 import { moveLeadStage, type Stage } from '../leads/stage.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
@@ -28,6 +30,9 @@ export const appointmentBookHandler: Handler = async (tx, input, ctx) => {
   const endsAt = new Date(startsAt.getTime() + parsed.duration_minutes * 60_000);
   if (endsAt.getTime() <= startsAt.getTime()) {
     throw new CommandError('invalid_input', 'end must be after start');
+  }
+  if (parsed.meeting_url && parsed.mode === 'in_person') {
+    throw new CommandError('invalid_input', 'meeting_url needs online mode');
   }
   const now = new Date();
 
@@ -89,23 +94,31 @@ export const appointmentBookHandler: Handler = async (tx, input, ctx) => {
     throw new CommandError('invalid_input', 'lead required');
   }
 
+  // A named calendar wins; else the lead's pinned agent calendar; else the default.
+  const calendar = parsed.calendar !== undefined
+    ? await namedCalendar(tx, accountId, parsed.calendar)
+    : lead !== null
+      ? await pinnedCalendar(tx, accountId, lead.id)
+      : await defaultCalendar(tx, accountId);
+
   let propertyId: string | null = null;
   if (parsed.property_ref_source !== undefined && parsed.property_ref_id !== undefined) {
     propertyId = await accountPropertyIdByRef(
-      tx, accountId, parsed.property_ref_source, parsed.property_ref_id,
+      tx, accountId, parsed.property_ref_source, parsed.property_ref_id, ctx.inventoryScope,
     );
   } else if (parsed.property_id !== undefined) {
     if (parsed.property_id !== null) {
-      propertyId = await accountPropertyIdById(tx, accountId, parsed.property_id);
+      propertyId = await accountPropertyIdById(tx, accountId, parsed.property_id, ctx.inventoryScope);
     }
-  } else if (lead !== null && lead.anchorPropertyId !== null) {
-    propertyId = lead.anchorPropertyId;
+  } else if (lead !== null) {
+    propertyId = await visibleAnchorId(tx, accountId, lead.anchorPropertyId, ctx.inventoryScope);
   }
 
   if (parsed.force !== true) {
     await assertBookingSchedule(tx, {
       accountId,
-      visitCapacity: account.visitCapacity,
+      calendarId: calendar.id,
+      visitCapacity: calendar.visitCapacity,
       startsAt,
       endsAt,
       leadId: lead?.id ?? null,
@@ -120,6 +133,9 @@ export const appointmentBookHandler: Handler = async (tx, input, ctx) => {
     leadId: lead?.id ?? null,
     propertyId,
     kind: 'appointment',
+    mode: parsed.mode,
+    meetingUrl: parsed.meeting_url ?? null,
+    calendarId: calendar.id,
     status: 'scheduled',
     startsAt,
     endsAt,
@@ -158,6 +174,9 @@ export const appointmentBookHandler: Handler = async (tx, input, ctx) => {
           ends_at: endsAt.toISOString(),
           ref_source: parsed.ref_source ?? null,
           ref_id: parsed.ref_id ?? null,
+          mode: parsed.mode,
+          meeting_url: parsed.meeting_url ?? null,
+          calendar: calendar.name,
         },
       },
       ...stageEvents,

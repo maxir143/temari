@@ -1,5 +1,5 @@
 import { availabilityList } from '@temari/contracts';
-import { asc, eq } from 'drizzle-orm';
+import { and, asc, eq, isNull } from 'drizzle-orm';
 import { agentAvailability } from '../db/schema.ts';
 import type { QueryHandler } from './pipeline.ts';
 
@@ -14,7 +14,7 @@ export const availabilityListHandler: QueryHandler = async (tx, input, ctx) => {
       timezone: agentAvailability.timezone,
     })
     .from(agentAvailability)
-    .where(eq(agentAvailability.accountId, ctx.accountId))
+    .where(and(eq(agentAvailability.accountId, ctx.accountId), isNull(agentAvailability.calendarId)))
     .orderBy(
       asc(agentAvailability.weekday),
       asc(agentAvailability.startMinute),

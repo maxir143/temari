@@ -12,6 +12,7 @@ export { CommandError } from './errors.ts';
 export { resolveLeadId, resolveLeadIdForAccount } from './leads/merge.ts';
 export { newId } from './ids.ts';
 export { decodeSecretsKeys, decryptSecret } from './secrets.ts';
+export { loadLeadCalendar, type Calendar } from './calendar.ts';
 
 export {
   apiKeyCanConnect,
@@ -74,7 +75,7 @@ export {
   type ConversationConfig,
 } from './assistant/index.ts';
 
-export { nextSendableAt } from './assistant/index.ts';
+export { nextSendableAt, nextTeamOpenAt } from './assistant/index.ts';
 
 export {
   checkWebhookUrl,
@@ -83,3 +84,17 @@ export {
   loadWebhookSubscriptionForDelivery,
 } from './webhooks/index.ts';
 export { loadActiveMcpServers, type ActiveMcpServer } from './mcp-servers/index.ts';
+export {
+  inScopeHomeIds,
+  inventoryScopeIsEmpty,
+  inventoryScopeSql,
+  loadInventoryScope,
+  loadLeadInventoryScope,
+  type InventoryScope,
+} from './inventory/scope.ts';
+export {
+  foldPropertyChanges,
+  loadPropertyChangeSteps,
+  loadPropertyChanges,
+  type PropertyChange,
+} from './inventory/property.ts';

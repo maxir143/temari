@@ -43,7 +43,7 @@ export const zoneListHandler: QueryHandler = async (tx, input, ctx) => {
         = ${foldSql(sql`zone_member.member ->> ${key}`)}
     )`), sql` and `);
     const result = await tx.execute(sql`
-      with ${activePlacesCteSql(ctx.accountId)}
+      with ${activePlacesCteSql(ctx.accountId, ctx.inventoryScope)}
       select
         zones.id,
         coalesce((

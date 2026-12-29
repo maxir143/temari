@@ -79,6 +79,35 @@ describe('seed scenarios', () => {
     expect(busyTime[0]?.property_id).toBeNull();
   });
 
+  it('mx-multi-agent shows four agents: two calendars, tagged homes, a building and one lead each', async () => {
+    const db = await createTestDb();
+    const handle = await seedScenario(db, 'mx-multi-agent');
+    const ctx = read(handle);
+
+    const calendars = await executeQuery(db, 'calendar.list', {}, ctx) as { items: { name: string; timezone: string }[] };
+    expect(calendars.items.map((calendar) => [calendar.name, calendar.timezone])).toEqual([['madrid', 'Europe/Madrid']]);
+
+    const properties = await executeQuery(db, 'property.list', {}, ctx) as { items: { name: string; tags: string[] }[] };
+    expect(properties.items).toHaveLength(9);
+    expect(properties.items.filter((item) => item.tags.includes('fractional')).map((item) => item.name))
+      .toEqual(['Casa Jardines del Pedregal']);
+    expect(properties.items.filter((item) => item.tags.includes('espana'))).toHaveLength(2);
+
+    const building = handle.properties.find((property) => property.name === 'Edificio Álamos 45')!;
+    const leads = await Promise.all(handle.leads.new.map((lead) => executeQuery(db, 'lead.get', { lead_id: lead.leadId }, ctx))) as {
+      playbook: string;
+      language: string | null;
+      scope: { property_id: string | null };
+    }[];
+    expect(leads.map((lead) => [lead.playbook, lead.language])).toEqual([
+      ['mx_sales', 'es'],
+      ['es_online', 'en'],
+      ['building', 'es'],
+      ['fractional', 'es'],
+    ]);
+    expect(leads[2]!.scope.property_id).toBe(building.propertyId);
+  });
+
   it('es-empty leaves the account empty', async () => {
     const db = await createTestDb();
     const handle = await seedScenario(db, 'es-empty');

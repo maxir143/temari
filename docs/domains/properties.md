@@ -4,7 +4,7 @@ Terms are defined in [glossary](../glossary.md).
 
 ## Terms
 
-- Property, development, project, zone, use, subtype, spec, amenity, spec catalog, delivery, financials, property operation, charge, location, place, property card, property brief.
+- Property, development, project, zone, use, subtype, spec, amenity, spec catalog, delivery, financials, property operation, charge, location, place, property card, property brief, tag, effective tags, inventory scope, property change.
 
 ## Purpose
 
@@ -80,6 +80,13 @@ Give every other module one narrow way to store and find inventory. Domain rules
 - **An omitted active flag on an update keeps the stored flag** — a detail-only feed row must not silently unpublish a property.
 - **Freshness clocks are typed: `detail_observed_at` and `lifecycle_observed_at`; an upsert with an `observed_at` older than the clock of its `observed_scope` (`detail` default, `lifecycle`) is ignored** — an out-of-order replay must not bring back a sold listing.
 - **The assistant reads inventory only through the property card and the property brief, built in core with labels and privacy applied** — one module owns what a lead may hear.
+- **Tags are host words: a home's effective tags are its own plus its ancestors'; tags never reach the card or the brief** — the host filters by them, the lead never reads them.
+- **An inventory scope limits what a chat's reads return: the agent tags and the chat tags must each overlap the effective tags, and a home-scoped chat sees that home and its units; an empty scope sees everything** — one SQL predicate (`inventoryScopeSql`) serves every read, so a home outside the scope never reaches the model.
+- **A scoped read reports a place or project that exists only outside the scope as not found** — a name the lead cannot see must not be suggested.
+- **A command that takes a property id refuses a home outside the chat's scope with the same error as an unknown id** — a write must not reach a home the read hid.
+- **An empty scope object is the same as no scope, decided by one helper (`inventoryScopeIsEmpty`)** — an empty scope must not drop zones or projects.
+- **Each real change of a price, the active flag or delivery writes one `property_changes` row in the upsert's transaction; a value equal to the stored one, a new property and a late update write none** — the chat learns what changed, not a copy of the home.
+- **Change reads fold per home, field and operation to the oldest old value and the newest new value, and drop a fold that returned to its start** — a price that went up and back down is not news.
 
 ## Decisions
 

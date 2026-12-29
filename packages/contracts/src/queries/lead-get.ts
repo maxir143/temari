@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Metadata, RefId, RefSource } from '../common.ts';
+import { Language, Metadata, PropertyTag, RefId, RefSource } from '../common.ts';
 import { ConversationTag } from '../commands/conversation.ts';
 import { LeadFields } from './lead-list.ts';
 
@@ -21,6 +21,11 @@ export const leadGet = {
     playbook: z.string(),
     agent_name: z.string().nullable(),
     anchor_property_id: z.uuid().nullable(),
+    language: Language.nullable(),
+    scope: z.object({
+      tags: z.array(PropertyTag),
+      property_id: z.uuid().nullable(),
+    }),
     metadata: Metadata.optional(),
     opt_out_requested: z.boolean(),
     listening: z.boolean(),

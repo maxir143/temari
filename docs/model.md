@@ -76,6 +76,8 @@ erDiagram
   ACCOUNT ||--o{ MODEL_SLOT : configures
   ACCOUNT ||--o{ TOKEN_USAGE : tracks
   ACCOUNT ||--o{ ASSISTANT_CONFIG : versions
+  ACCOUNT ||--o{ CALENDAR : holds
+  PROPERTY ||--o{ PROPERTY_CHANGE : records
   ASSISTANT_CONFIG |o--o{ CONVERSATION : "pins (round-robin)"
   ACCOUNT |o--o{ OUTBOX_EVENT : queues
   ACCOUNT ||--o{ OUTBOX_LANE : queues
@@ -131,8 +133,9 @@ stateDiagram-v2
     processing --> done : worker done · system · locked_at matches
     processing --> queued : worker fail · system · attempts < 20, capped backoff
     processing --> failed : worker fail · system · attempts >= 20
+    failed --> queued : event.retry · api_key|operator · attempts reset to 0
 ```
-Retries null internal event data only on final failure ([outbox.ts:58](../packages/core/src/outbox.ts#L58)).
+Done internal events lose their data ([outbox.ts](../packages/core/src/outbox.ts)); a failed event keeps its envelope until `event.retry`. `lead.purge` deletes the lead's events in any state.
 ### 3.5 Outbox lane — [architecture](architecture.md)
 ```mermaid
 stateDiagram-v2
@@ -196,8 +199,9 @@ stateDiagram-v2
 | A paused lane loses nothing — rows wait unclaimed | A vendor outage must not burn attempts or hide work | [outbox.ts](../packages/core/src/outbox.ts), [lanes.ts](../apps/worker/src/lanes.ts), [architecture.md](architecture.md) |
 | [Zone](glossary.md) names and aliases are unique per account after folding, and a zone matches effective property places | One word means one alias or group, and an inherited place must match like an own one | [zone.ts](../packages/core/src/inventory/zone.ts), [properties.md](domains/properties.md) |
 | Location search resolves zone, place, label, then fuzzy, and reports `none` instead of dropping the filter | Unresolved place text must never widen inventory results | [property.ts](../packages/core/src/queries/property.ts), [properties.md](domains/properties.md) |
+| An inventory scope (agent tags, chat tags, one home) limits every assistant read of homes, zones and projects, and a property change is written in the upsert's transaction | A home outside the chat's scope must never reach the model; a change is a fact the chat can cite | [scope.ts](../packages/core/src/inventory/scope.ts), [property.ts](../packages/core/src/inventory/property.ts), [properties.md](domains/properties.md) |
 | Quarantine is the only row without `account_id` | The account is unknown until the body parses; an operator must still see unparseable leads | [ingestion.md](domains/ingestion.md) |
-| Availability and appointments belong to the Account: one calendar, visit capacity (1–50, default 1) caps overlapping scheduled appointments including busy time (one place each), a visit may link one property, and moving a visit reruns the same checks excluding itself | A double-booked calendar breaks the promise made to the lead; blocking time must hold a place, visits must show which property they are for, and a moved visit must not collide with itself | [schema.ts](../packages/core/src/db/schema.ts), [availability-set.ts](../packages/core/src/commands/availability-set.ts), [appointment-book.ts](../packages/core/src/commands/appointment-book.ts), [appointment-update.ts](../packages/core/src/commands/appointment-update.ts), [slots.ts](../packages/core/src/assistant/slots.ts) |
+| Availability and appointments belong to the Account: the default calendar plus named calendars, each with its own weekly hours, timezone and visit capacity (1–50, default 1); a calendar's capacity caps overlapping scheduled appointments including busy time (one place each), a visit may link one property, and moving a visit reruns the same checks excluding itself | A double-booked calendar breaks the promise made to the lead; blocking time must hold a place, visits must show which property they are for, and a moved visit must not collide with itself | [schema.ts](../packages/core/src/db/schema.ts), [availability-set.ts](../packages/core/src/commands/availability-set.ts), [appointment-book.ts](../packages/core/src/commands/appointment-book.ts), [appointment-update.ts](../packages/core/src/commands/appointment-update.ts), [slots.ts](../packages/core/src/assistant/slots.ts) |
 ## 5. Planned (not built)
 - Phase 1 — [Deal](glossary.md): no deal table; [Deal stage](glossary.md): target machine in §3.8, no transition config; [Owner](glossary.md): no owner table or property FK. Lead assignment: no assignee field or command on a lead; Activity on a [Deal](glossary.md): activities have no `deal_id` (only appointments may be account-level busy time with `lead_id` null); Activity `done`/complete outside appointments: CHECK allows `done`, no command sets it. Activity `call` and `notification` kinds: CHECK allows them, only `appointment` is written. Per-account declarative mapping (JSONata): adapters map in code today; MCP server: no surface. No transports ship: the host owns every channel and service and delivers `temari.message.delivery_requested.v1` itself; `channel`, `service` and `meta` are only tags ([Channel](glossary.md)).
 - Next milestone — Canonical [property shape](domains/properties.md), [vocabulary](domains/vocabulary.md) and projects are published in [contracts](../packages/contracts/src/property-shape.ts) and stored through their commands; zones and place search are built; geocoding is planned. Long-term memory across sessions: designed in [memory.md](domains/memory.md), no table and no command. Phase 0 — Send rate limits: the 8-replies-per-24h stop is in the worker, not a send policy. Phase not set — `assistant.ask`: no read-only query command; Soft delete on commercial rows: webhook subscriptions have `deleted_at`, inventory rows do not.

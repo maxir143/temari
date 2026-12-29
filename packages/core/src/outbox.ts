@@ -305,9 +305,6 @@ export async function markFailed(
         END`,
         lastError: error,
         lockedAt: null,
-        envelope: sql`CASE WHEN ${inArray(outbox.type, internalEventTypes)}
-          AND attempts >= ${maxAttempts}
-          THEN jsonb_set(envelope, '{data}', 'null'::jsonb) ELSE envelope END`,
       })
       .where(and(
         eq(outbox.id, id),

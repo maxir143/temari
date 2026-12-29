@@ -27,9 +27,14 @@ Structure (relations, state machines) lives in model.md.
 - **Activity** — a scheduled or logged item on a lead or account: `call | appointment | notification`. In the original brief this was called an "event". It was renamed so that "event" can keep its meaning below.
 - **Busy time** — a scheduled appointment with no lead (`activities.lead_id` null), recorded with `force` by `api_key` or `operator` to block calendar time; it occupies one place of visit capacity, has no visit outcome, moves no lead stage and can be cancelled like any appointment.
 - **Visit outcome** — how a started appointment with a lead ended: `held` or `no_show`, recorded by an `api_key` or `operator` on a scheduled appointment whose start time has passed.
-- **Visit capacity** — how many scheduled appointments may overlap in one account calendar (1–50, default 1); set by `account.visit_capacity_set`.
+- **Visit capacity** — how many scheduled appointments may overlap in one calendar (1–50, default 1); the default calendar uses `account.visit_capacity_set`, a named calendar its own `visit_capacity` from `calendar.set`.
 - **No-show** — a visit outcome of `no_show`; on it a `handoff` lead returns to `active` for its rebook run and emits `assistant_resumed` with cause `no_show`, which the worker ignores so the lead gets one rebook message.
-- **Availability** — the account's weekly open slots (weekday, local start/end, IANA timezone) that appointments must fit inside; one calendar per account.
+- **Calendar** — a named account calendar (slug, timezone, weekly hours, visit capacity 1–50, set by `calendar.set`) an agent or visit may use; null means the account default calendar. Calendars are independent: one person on two calendars can be double-booked.
+- **Meeting mode** — the format of a visit: `in_person | online`; an online visit may carry a meeting link.
+- **Inventory tag** — a host slug (`^[a-z0-9_-]{1,40}$`) on a property; an agent's `inventory_tags` and a lead's scope limit which homes it may show.
+- **Lead scope** — a lead's chat limit: tags and/or one property. It narrows the agent and never widens it.
+- **Property change** — a recorded change of a property's price, active flag or delivery, with its old and new value.
+- **Availability** — the account's weekly open slots (weekday, local start/end, IANA timezone) that appointments must fit inside; the default calendar's hours, a named calendar keeps its own.
 - **Availability slot** — one weekly open window in the account's availability; appointments must fit inside it.
 - **Owner** — the person or company that owns a property (propietario). An owner is not an account. (planned, phase 1)
 - **Property** — one inventory row with kind `terrain | house | building | unit | development`, a nullable parent (see [domains/properties.md](domains/properties.md) for the parent rules) and an active flag: an inactive property never reaches search, rollups or the assistant.
@@ -47,6 +52,9 @@ Structure (relations, state machines) lives in model.md.
 - **Rollup** — the read-time summary of a container's units: totals, availability and from-price.
 - **Property card** — the compact, labeled property summary a search returns to the assistant.
 - **Property brief** — the full, labeled property detail the assistant reads, including the first 10 media links without metadata; core builds it with privacy applied.
+- **Tag** — a host-defined word on a property (`fractional`); a unit's effective tags include its ancestors'. Tags are never in the card or the brief.
+- **Inventory scope** — the homes one chat may read: its agent tags, its chat tags and at most one home with its units; empty means every home.
+- **Property change** — one recorded change of a price, the active flag or delivery, read back to the chat folded to its net change.
 - **Metadata** — the host-owned JSON object on a lead, property, project, zone, activity, message or account; Temari stores and returns it and never reads it.
 - **Ref** — the host's identity of an entity: `ref_source` (the host app or channel name) plus `ref_id` (its id there), both or neither.
 - **External ref** — for leads, the history row of every source that sent the lead (`lead_external_refs`); properties no longer have external refs.
@@ -85,7 +93,7 @@ Structure (relations, state machines) lives in model.md.
 - **Active set** — the assistant config versions of one [playbook](#playbook) currently serving new conversations: one or more, split evenly by round-robin. Only `assistant_config.set_active` changes it.
 - **Pin** — the assistant config version a conversation was created with. A pin never moves on its own; only a manual repin, an overwrite or a playbook switch on `lead.ingest` moves it.
 - **Cutover** — the moment a conversation starts running on a different assistant config version; `conversations.context_from` marks it, and the model reads only messages after it plus the [Lead card](#lead-card) and its notes.
-- **Preset** — a named bundle of values for one assistant knob (`pace`, `scheduling`, `follow_up`, `offers`), defined as constants in the contracts; a nullable custom knob (`pace_custom`, `notice_minutes`, `follow_up_custom`, `quiet_hours`) overrides it when set and null returns to the preset.
+- **Preset** — a named bundle of values for one assistant knob (`pace`, `scheduling`, `follow_up`, `offers`), defined as constants in the contracts; a nullable custom knob (`pace_custom`, `notice_minutes`, `follow_up_custom`) overrides it when set and null returns to the preset.
 - **Assistant run** — one fenced execution of the assistant for a lead, from an event trigger to lease release.
 - **Assistant lease** — a fenced per-lead claim held for one run, expiring by TTL; release is checked against the run id.
 - **Handoff** — the assistant stops and a human owns the conversation; the session may keep [Listening](#listening) without writing to the lead. A human reply or email to an `active` lead also hands off automatically (reason `human replied`) when the account's `human_reply` is `stop_assistant` (default), while `require_stop` refuses that send with `assistant_active`; `message.log`, `message.delivery` and `message.receive` never hand off. `lead.assistant_resume` returns the lead to `active` and answers an unanswered newest inbound once; a `no_show` outcome also returns a handoff lead to `active` for its rebook run with `assistant_resumed` cause `no_show`.
@@ -94,7 +102,7 @@ Structure (relations, state machines) lives in model.md.
 - **Conversation tag** — `complaint | legal | broker | seller` on a conversation (`conversations.tags`): a service complaint, a legal matter, an agent or broker offering services or looking for clients, an owner who wants to sell or rent out their own property. A tag never ends the turn, hands off or stops the bot; a lead can hold several. Set by `conversation.tag` (assistant, api_key or operator; idempotent) and cleared by `conversation.untag` (api_key or operator); returned by `lead.get` and carried on `temari.lead.handed_off.v1`.
 - **Handoff trigger** — a reason the assistant hands the lead to a human: the base triggers (asks for a person, financial advice, visit booked) plus the config's `handoff_on` values `price_negotiation | financing | complaint | legal` (default none).
 - **Follow-up** — an assistant message sent after the lead did not answer the assistant's last message; a chain of them runs on the account's follow-up preset and ends in a handoff.
-- **Quiet hours** — the account's local no-send window, default 21:00–09:00 in its timezone (`quiet_hours` can only extend the no-send window: end ≥ 09:00, start ≤ 21:00, end at least 60 minutes before start; sends allowed inside [end, start)); first contact, follow-ups and visit reminders wait for the window start, replies to an inbound do not.
+- **Quiet hours** — the optional gate on proactive sends (`quiet_hours`: start, end, optional IANA `timezone`); the held window is [start, end) local and may wrap midnight; null means no gate, so the agent works 24/7; first contact, follow-ups, rebook and visit reminders wait for the window end, replies to an inbound never do. A calendar's weekly hours are not quiet hours: they never hold a message.
 - **First contact** (Primer contacto) — the assistant's opening message to a new lead; the per-account setting `auto | off` (default `off`) permits it, and `lead.ingest` can override per lead with `first_contact`. Replies to an inbound always run.
 - **Unbacked claim** — assistant reply text stating an action (booked, handed off, sent, opted out) that no successful tool call of the same run performed, or a money amount that no source number of the run backs.
 - **Template** — a provider-approved message, needed on WhatsApp outside the 24h window.

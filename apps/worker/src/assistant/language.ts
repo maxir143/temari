@@ -81,6 +81,17 @@ function score(text: string): { es: number; en: number } {
   return { es, en };
 }
 
+/** The language the lead's own words show, or null when no text decides it. */
+function languageOfWords(inboundTexts: readonly string[]): LeadLanguage | null {
+  for (let index = inboundTexts.length - 1; index >= 0; index -= 1) {
+    const { es, en } = score(inboundTexts[index]!);
+    if (es === en) continue;
+    if (Math.max(es, en) < 2) continue;
+    return en > es ? 'en' : 'es';
+  }
+  return null;
+}
+
 /**
  * The lead's language from their inbound texts, oldest first. Words shared by
  * both languages count for neither. The newest text where one language leads
@@ -88,21 +99,21 @@ function score(text: string): { es: number; en: number } {
  * numbers, names or links is skipped, and no deciding text is Spanish.
  */
 export function leadLanguage(inboundTexts: readonly string[]): LeadLanguage {
-  for (let index = inboundTexts.length - 1; index >= 0; index -= 1) {
-    const { es, en } = score(inboundTexts[index]!);
-    if (es === en) continue;
-    if (Math.max(es, en) < 2) continue;
-    return en > es ? 'en' : 'es';
-  }
-  return 'es';
+  return languageOfWords(inboundTexts) ?? 'es';
 }
 
+/**
+ * The language every lead-facing text of a run is written in: the lead's own
+ * words, then the lead's stored language, then the agent setting, then Spanish.
+ */
 export function leadLanguageOf(
   messages: readonly { direction: string; body: string; logged?: boolean }[],
+  storedLanguage: LeadLanguage | null | undefined,
+  agentLanguage: LeadLanguage | null | undefined,
 ): LeadLanguage {
-  return leadLanguage(
+  return languageOfWords(
     messages
       .filter((message) => message.direction === 'inbound' && message.logged !== true)
       .map((message) => message.body),
-  );
+  ) ?? storedLanguage ?? agentLanguage ?? 'es';
 }

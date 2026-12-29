@@ -24,6 +24,7 @@ Realistic, deterministic data for unit tests, local dev and e2e. Code: `packages
 | Name | Locale | Contents |
 |------|--------|----------|
 | `mx-broker` | `es_MX`, MX, `America/Mexico_City` | 1 project, 6 properties (3 in the project), 2 zones (1 alias, 1 group), 12 leads (6 new, 2 contacted, 2 appointment, 2 trash), 3 conversations, 6 knowledge notes (4 general, 1 complaint, 1 legal), 3 assistant playbooks (webchat_profile, property_visit, property_info), 2 lead visits linked to properties and 1 busy-time booking with no lead, 2 lead interests, an open question on a contacted lead, lead log entries on a contacted lead |
+| `mx-multi-agent` | `es_MX`, MX, `America/Mexico_City` | 2 calendars (default and `madrid`), 4 assistant playbooks (`mx_sales`, `es_online` in English on `madrid` with online meetings, `building`, `fractional`), 9 properties (homes tagged `mexico`, `espana` and `fractional`, one building with 3 units), 4 new leads, one per playbook, each with its language and scope |
 | `es-empty` | `es`, ES, `Europe/Madrid` | account only |
 
 ## Use

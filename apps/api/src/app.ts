@@ -41,6 +41,14 @@ declare module 'hono' {
 }
 
 const MAX_IDEMPOTENCY_KEY = 200;
+// Documented only: the handlers read the raw headers, so these never reject a request themselves.
+const ACCOUNT_HEADER = {
+  'X-Account': z.string().optional().describe('Operator key only: act on this account.'),
+};
+const IDEMPOTENCY_HEADER = {
+  'Idempotency-Key': z.string().min(1).max(MAX_IDEMPOTENCY_KEY).optional()
+    .describe('Retry key for 24 h. Same key with another body is a 409.'),
+};
 const INPUT_REASONS = [
   'webhook_limit', 'event_type_invalid', 'url_blocked', 'already_configured', 'mcp_server_limit',
   'too soon', 'outside availability', 'slot taken', 'lead already has an appointment',
@@ -199,6 +207,7 @@ export function createApp({ db, operatorKey, handlers }: CreateAppOptions) {
       description: contract.description,
       security: [{ bearerAuth: [] }],
       request: {
+        headers: z.object({ ...IDEMPOTENCY_HEADER, ...ACCOUNT_HEADER }),
         body: {
           required: true,
           content: { 'application/json': { schema: contract.input } },
@@ -241,6 +250,7 @@ export function createApp({ db, operatorKey, handlers }: CreateAppOptions) {
       description: contract.description,
       security: [{ bearerAuth: [] }],
       request: {
+        headers: z.object(ACCOUNT_HEADER),
         body: {
           required: true,
           content: { 'application/json': { schema: contract.input } },

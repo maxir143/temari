@@ -1,9 +1,16 @@
 import { z } from 'zod';
-import { Email, LeadSource, MetadataPatch, RefId, RefSource, withRefPair } from '../common.ts';
+import { Email, Language, LeadSource, MetadataPatch, PropertyTag, RefId, RefSource, withRefPair } from '../common.ts';
 import { PlaybookName } from './assistant-config.ts';
+import { qualificationPatch } from './assistant.ts';
 
 export const IngestStrategy = z.enum(['append', 'fill_blanks', 'overwrite']);
 export type IngestStrategy = z.infer<typeof IngestStrategy>;
+
+/** A property by id or by host ref, resolved in the account. */
+const PropertyRef = z.union([
+  z.object({ property_id: z.uuid() }),
+  z.object({ ref_source: RefSource, ref_id: RefId }),
+]);
 
 const LeadName = z.string().trim().max(200);
 const ContactName = z.string().trim().min(1).max(200);
@@ -40,14 +47,28 @@ export const leadIngest = {
     agent_name: z.string().trim().min(1).max(60).optional().describe(
       'Assistant name for this lead\'s conversation; absent keeps the current one.',
     ),
-    property: z.union([
-      z.object({ property_id: z.uuid() }),
-      z.object({ ref_source: RefSource, ref_id: RefId }),
-    ]).optional().describe(
+    property: PropertyRef.optional().describe(
       'Property anchor for this lead, by id or by host ref, resolved in the account; absent leaves the anchor unchanged.',
+    ),
+    scope: z.object({
+      tags: z.array(PropertyTag).min(1).max(10).optional(),
+      property: PropertyRef.optional(),
+    }).refine((value) => value.tags !== undefined || value.property !== undefined, {
+      message: 'scope needs tags or property',
+    }).nullable().optional().describe(
+      'Chat scope: tags limit the homes the assistant may show (any of them), property limits it to that home and its units. Replaces the whole stored scope; null clears it; absent keeps it.',
+    ),
+    language: Language.optional().describe(
+      'Language the lead writes in. Absent keeps the stored value.',
+    ),
+    qualification: qualificationPatch.optional().describe(
+      'Qualification saved in the same write as the inquiry, with the same rules as lead.qualify.',
     ),
     /** Per-lead first-contact override; absent follows the account setting. */
     first_contact: z.boolean().optional(),
+    lead_waiting: z.boolean().optional().describe(
+      'The lead is looking at the chat now. Carried on the ingested event.',
+    ),
     metadata: MetadataPatch.optional(),
     on_duplicate: IngestStrategy.optional(),
     /** Host send window; absent leaves the stored value unchanged. */
@@ -185,4 +206,11 @@ export const leadMerge = {
     merged_lead_id: z.uuid(),
   }),
   output: z.object({ lead_id: z.uuid() }),
+} as const;
+
+export const leadPurge = {
+  name: 'lead.purge',
+  description: 'Call to erase a lead and its conversation, messages, activities, log and queued or failed events for a data-deletion request. Cannot be undone. Inbound records of the lead keep their row with the personal data cleared.',
+  input: z.object({ lead_id: z.uuid() }),
+  output: z.object({ lead_id: z.uuid(), purged: z.literal(true) }),
 } as const;

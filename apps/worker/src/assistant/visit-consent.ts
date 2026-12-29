@@ -1,9 +1,10 @@
 import { experimental_decide, type Experimental_DecisionModel } from 'ai';
 
+/** `online` marks an online meeting: a video call the lead asks for is then not a refusal. */
 export type VisitConsentAction =
-  | { kind: 'book'; timeZone: string; startsAt: Date }
-  | { kind: 'move'; timeZone: string; to: Date }
-  | { kind: 'cancel'; timeZone: string };
+  | { kind: 'book'; timeZone: string; startsAt: Date; online?: boolean }
+  | { kind: 'move'; timeZone: string; to: Date; online?: boolean }
+  | { kind: 'cancel'; timeZone: string; online?: boolean };
 
 export type LeadAgreedResult = {
   agreed: boolean;
@@ -21,6 +22,12 @@ const DOES_CRITERIA = {
   no_decision: 'The last lead message does none of these: it only thanks, greets, asks for information or talks about a home without choosing a time.',
 } as const;
 
+/** An agent that allows online meetings: a video call is the visit asked for, only a phone call is instead. */
+const ONLINE_DOES_CRITERIA = {
+  ...DOES_CRITERIA,
+  call_instead: 'The last lead message asks for a phone call instead of a visit or an online meeting, or it gives a time for a phone call the lead asked for just before.',
+} as const;
+
 const CONFIRMATION_PREFIXES = [
   'Visita agendada:',
   'Visita reagendada:',
@@ -28,9 +35,16 @@ const CONFIRMATION_PREFIXES = [
   'Visit booked:',
   'Visit rescheduled:',
   'Visit cancelled:',
+  'Reunión en línea agendada:',
+  'Reunión en línea reagendada:',
+  'Reunión en línea cancelada:',
+  'Online meeting booked:',
+  'Online meeting rescheduled:',
+  'Online meeting cancelled:',
 ];
 
-const CALL_WORDS = [
+/** Video and online-meeting words only; an online action treats them as the meeting, not as a refusal. */
+export const VIDEO_WORDS = [
   'videollamada', 'videollamadas', 'video llamada', 'videocall', 'video call', 'zoom', 'google meet',
 ];
 
@@ -274,6 +288,8 @@ export async function leadAgreedToVisit({
   if (!lastLead) return null;
 
   const planned = plannedAt(action);
+  // A video call is the meeting itself for an online agent; a phone call is still a call.
+  const videoWords = action.online === true ? [] : VIDEO_WORDS;
   const lastLeadIndex = messages.lastIndexOf(lastLead);
   const priorOutbound = messages.slice(0, lastLeadIndex).reverse()
     .find((message) => message.direction === 'outbound');
@@ -285,9 +301,9 @@ export async function leadAgreedToVisit({
     // The newest call or visit word since the confirmation decides; a call request stays in force until the lead names a visit.
     const decider = messages.filter((message, index) =>
       (message.direction === 'inbound' && index > confirmationIndex)
-      || (message === priorOutbound && mentions(message.body, VISIT_WORDS) && !mentions(message.body, CALL_WORDS)))
-      .findLast((message) => mentions(message.body, CALL_WORDS) || mentions(message.body, VISIT_WORDS));
-    if (decider && mentions(decider.body, CALL_WORDS) && !mentions(decider.body, VISIT_WORDS)) {
+      || (message === priorOutbound && mentions(message.body, VISIT_WORDS) && !mentions(message.body, videoWords)))
+      .findLast((message) => mentions(message.body, videoWords) || mentions(message.body, VISIT_WORDS));
+    if (decider && mentions(decider.body, videoWords) && !mentions(decider.body, VISIT_WORDS)) {
       return { agreed: false, weekdayClash: false, usage: {} };
     }
   }
@@ -330,7 +346,7 @@ export async function leadAgreedToVisit({
         does: {
           type: 'choice',
           instructions: 'Decide what the last lead message does about the visit. Give a probability for every option.',
-          criteria: DOES_CRITERIA,
+          criteria: action.online === true ? ONLINE_DOES_CRITERIA : DOES_CRITERIA,
         },
         hour: {
           type: 'choice',

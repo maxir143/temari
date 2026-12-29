@@ -5,7 +5,6 @@ import {
   DEFAULT_ASSISTANT_KNOBS,
   FOLLOW_UP_PRESETS,
   PACE_PRESETS,
-  QUIET_HOURS,
   SCHEDULING_PRESETS,
   resolveFollowUp,
   resolveNoticeMinutes,
@@ -142,7 +141,7 @@ describe('assistant config knobs', () => {
     expect(resolveFollowUp(DEFAULT_ASSISTANT_KNOBS)).toEqual(FOLLOW_UP_PRESETS.standard);
     expect(resolvePace(DEFAULT_ASSISTANT_KNOBS)).toEqual(PACE_PRESETS.standard);
     expect(resolveNoticeMinutes(DEFAULT_ASSISTANT_KNOBS)).toBe(SCHEDULING_PRESETS.same_day.notice_minutes);
-    expect(resolveQuietHours(DEFAULT_ASSISTANT_KNOBS)).toEqual(QUIET_HOURS);
+    expect(resolveQuietHours(DEFAULT_ASSISTANT_KNOBS)).toBeNull();
   });
 
   it('validates follow_up_custom steps and handoff deadline', () => {
@@ -209,25 +208,58 @@ describe('assistant config knobs', () => {
     expect(resolveNoticeMinutes(custom)).toBe(0);
   });
 
-  it('accepts quiet hours only when stricter than the default window', () => {
-    const strict = { start: '20:00', end: '10:00' };
-    expect(AssistantKnobs.parse({ quiet_hours: strict }).quiet_hours).toEqual(strict);
-    expect(AssistantKnobs.parse({ quiet_hours: QUIET_HOURS }).quiet_hours).toEqual(QUIET_HOURS);
+  it('accepts any quiet hours window, also over midnight, with an optional IANA timezone', () => {
+    const window = { start: '20:00', end: '10:00' };
+    expect(AssistantKnobs.parse({ quiet_hours: window }).quiet_hours).toEqual(window);
+    expect(AssistantKnobs.parse({ quiet_hours: { start: '09:30', end: '09:00' } }).quiet_hours)
+      .toEqual({ start: '09:30', end: '09:00' });
+    const zoned = { start: '21:00', end: '09:00', timezone: 'Europe/Madrid' };
+    expect(resolveQuietHours(AssistantKnobs.parse({ quiet_hours: zoned }))).toEqual(zoned);
     for (const quiet_hours of [
-      { start: '22:00', end: '09:00' },
-      { start: '21:00', end: '08:00' },
-      { start: '09:30', end: '09:00' },
-      { start: '20:30', end: '20:00' },
-      { start: '21:00', end: '20:30' },
-      { start: '9:00', end: '21:00' },
+      { start: '21:00', end: '21:00' },
       { start: '25:00', end: '09:00' },
+      { start: '9:00', end: '21:00' },
+      { start: '21:00', end: '09:00', timezone: 'Mars/Olympus' },
     ]) {
       expect(AssistantKnobs.safeParse({ quiet_hours }).success).toBe(false);
     }
+  });
+
+  it('defaults the market knobs to the account and the Spanish-speaking, in-person, all-homes agent', () => {
+    expect(DEFAULT_ASSISTANT_KNOBS).toMatchObject({
+      language: null,
+      country: null,
+      calendar: null,
+      meeting_modes: ['in_person'],
+      inventory_tags: [],
+      host_servers: null,
+    });
+  });
+
+  it('accepts a language, country, calendar slug and meeting modes, and rejects unknown values', () => {
+    const knobs = AssistantKnobs.parse({
+      language: 'en',
+      country: 'ES',
+      calendar: 'fractional_visits',
+      meeting_modes: ['online', 'in_person'],
+    });
+    expect(knobs).toMatchObject({ language: 'en', country: 'ES', calendar: 'fractional_visits' });
+    expect(AssistantKnobs.safeParse({ language: 'fr' }).success).toBe(false);
+    expect(AssistantKnobs.safeParse({ country: 'US' }).success).toBe(false);
+    expect(AssistantKnobs.safeParse({ calendar: 'Fractional' }).success).toBe(false);
+    expect(AssistantKnobs.safeParse({ meeting_modes: [] }).success).toBe(false);
+    expect(AssistantKnobs.safeParse({ meeting_modes: ['online', 'online'] }).success).toBe(false);
+  });
+
+  it('bounds inventory tags to 10 unique slugs and host servers to 10 unique names, null or empty allowed', () => {
+    expect(AssistantKnobs.parse({ inventory_tags: ['fractional'] }).inventory_tags).toEqual(['fractional']);
+    expect(AssistantKnobs.safeParse({ inventory_tags: ['Fractional'] }).success).toBe(false);
+    expect(AssistantKnobs.safeParse({ inventory_tags: ['a', 'a'] }).success).toBe(false);
     expect(AssistantKnobs.safeParse({
-      quiet_hours: { start: '21:00', end: '09:00' },
-    }).success).toBe(true);
-    const custom = AssistantKnobs.parse({ quiet_hours: { start: '20:00', end: '11:00' } });
-    expect(resolveQuietHours(custom)).toEqual({ start: '20:00', end: '11:00' });
+      inventory_tags: Array.from({ length: 11 }, (_, index) => `tag_${index}`),
+    }).success).toBe(false);
+    expect(AssistantKnobs.parse({ host_servers: [] }).host_servers).toEqual([]);
+    expect(AssistantKnobs.parse({ host_servers: null }).host_servers).toBeNull();
+    expect(AssistantKnobs.safeParse({ host_servers: ['crm', 'crm'] }).success).toBe(false);
   });
 });

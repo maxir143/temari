@@ -11,6 +11,7 @@ import {
 import { createTestDb, schema } from '@temari/core/testing';
 import type { Tool } from 'ai';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fetch as undiciFetch } from 'undici';
 import { z } from 'zod';
 import { createHostToolsLoader } from './host-mcp.ts';
 
@@ -187,6 +188,36 @@ describe('host MCP tools loader', () => {
     } finally {
       await session.close();
     }
+  });
+
+  it('host_servers keeps only the listed servers, and [] connects to none', async () => {
+    const host = await startFakeHost();
+    await registerServer('inventario', host.url);
+    const fetchSpy = vi.fn((input: string | URL, init?: RequestInit) =>
+      undiciFetch(input as string, init as never));
+    const load = createHostToolsLoader({
+      db, secretsKey, allowPrivate: true, fetchImpl: fetchSpy as unknown as typeof fetch,
+    });
+
+    const named = await load(ACCOUNT, ['inventario']);
+    try {
+      expect(Object.keys(named.tools).sort()).toEqual([
+        'host_inventario__agenda_host',
+        'host_inventario__precio_actual',
+      ]);
+    } finally {
+      await named.close();
+    }
+
+    const other = await load(ACCOUNT, ['otro']);
+    expect(other.tools).toEqual({});
+    await other.close();
+
+    fetchSpy.mockClear();
+    const none = await load(ACCOUNT, []);
+    expect(none.tools).toEqual({});
+    expect(fetchSpy).not.toHaveBeenCalled();
+    await none.close();
   });
 
   it('carries the MCP readOnlyHint annotation for host tools', async () => {

@@ -43,6 +43,8 @@ import { leadQuestionSaveHandler } from './lead-question-save.ts';
 import { leadLogHandler } from './lead-log.ts';
 import { leadIngestHandler } from './lead-ingest.ts';
 import { leadMergeHandler } from './lead-merge.ts';
+import { leadPurgeHandler } from './lead-purge.ts';
+import { eventRetryHandler } from './event-retry.ts';
 import { leadDiscardHandler } from './lead-discard.ts';
 import { leadReopenHandler } from './lead-reopen.ts';
 import { leadTrashHandler } from './lead-trash.ts';
@@ -81,6 +83,8 @@ import {
   mcpServerDeleteHandler,
 } from './mcp-server.ts';
 import { availabilitySetHandler } from './availability-set.ts';
+import { calendarDeleteHandler } from './calendar-delete.ts';
+import { calendarSetHandler } from './calendar-set.ts';
 import { apikeyRevokeHandler } from './apikey-revoke.ts';
 import { secretRemoveHandler } from './secret-remove.ts';
 import { createSecretRotateHandler } from './secret-rotate.ts';
@@ -127,6 +131,8 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'apikey.issue': apikeyIssueHandler,
     'apikey.revoke': apikeyRevokeHandler,
     'availability.set': availabilitySetHandler,
+    'calendar.set': calendarSetHandler,
+    'calendar.delete': calendarDeleteHandler,
     'call.log': callLogHandler,
     'appointment.book': appointmentBookHandler,
     'appointment.cancel': appointmentCancelHandler,
@@ -139,6 +145,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'lead.question_answer': leadQuestionAnswerHandler,
     'lead.log': leadLogHandler,
     'lead.merge': leadMergeHandler,
+    'lead.purge': leadPurgeHandler,
     'csv_mapping.save': csvMappingSaveHandler,
     'csv_mapping.delete': csvMappingDeleteHandler,
     'csv_file.upload': csvFileUploadHandler,
@@ -186,6 +193,7 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'webhook.delete': webhookDeleteHandler,
     'webhook.fanout': webhookFanoutHandler,
     'lane.resume': laneResumeHandler,
+    'event.retry': eventRetryHandler,
     'assistant_config.create': assistantConfigCreateHandler,
     'assistant_config.overwrite': assistantConfigOverwriteHandler,
     'assistant_config.set_active': assistantConfigSetActiveHandler,

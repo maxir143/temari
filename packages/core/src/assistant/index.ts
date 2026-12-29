@@ -19,6 +19,7 @@ export {
 } from './context.ts';
 export { findOpenSlots } from './slots.ts';
 export { nextSendableAt } from './next-sendable.ts';
+export { nextTeamOpenAt } from './team-hours.ts';
 export {
   loadConversationConfig,
   type ConversationConfig,

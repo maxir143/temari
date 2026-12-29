@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { leadLanguage } from './language.ts';
+import { leadLanguage, leadLanguageOf } from './language.ts';
 
 describe('leadLanguage', () => {
   it.each([
@@ -32,5 +32,20 @@ describe('leadLanguage', () => {
     ['English does not speak Spanish', ['I do not speak Spanish'], 'en'],
   ])('%s', (_label, texts, expected) => {
     expect(leadLanguage(texts)).toBe(expected);
+  });
+});
+
+describe('leadLanguageOf', () => {
+  const inbound = (body: string) => ({ direction: 'inbound', body });
+
+  it.each([
+    ['lead words beat a stored en', [inbound('Hola, busco un departamento')], 'en', null, 'es'],
+    ['lead words beat a stored es', [inbound('Hi, I want to see it')], 'es', null, 'en'],
+    ['stored language beats the agent', [inbound('ok')], 'en', 'es', 'en'],
+    ['agent language when the lead has none', [inbound('ok')], null, 'en', 'en'],
+    ['Spanish when nothing decides', [], undefined, undefined, 'es'],
+    ['outbound and logged text never decide', [{ direction: 'outbound', body: 'Hi, I want to see it' }, { ...inbound('Hi, I want to see it'), logged: true }], null, null, 'es'],
+  ] as const)('%s', (_label, messages, stored, agent, expected) => {
+    expect(leadLanguageOf([...messages], stored, agent)).toBe(expected);
   });
 });

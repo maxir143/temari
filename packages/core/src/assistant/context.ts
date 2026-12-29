@@ -1,12 +1,14 @@
 import type { Actor, FirstContact, LeadLogCategory, MediaLink, MessageMeta } from '@temari/contracts';
-import { and, asc, desc, eq, gt, gte, inArray, isNotNull, lt, ne, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import {
   accounts, activities, conversationMemories, conversations, leadContacts, leadInterests, leadLog, leadQuestions,
   leads, messages, properties,
 } from '../db/schema.ts';
+import { calendarOf } from '../calendar.ts';
 import { withAccount, type Tx } from '../db/scope.ts';
 import { effectivePlaceLateralSql } from '../inventory/property.ts';
+import { inventoryScopeSql, loadInventoryScope } from '../inventory/scope.ts';
 import { publicPlace } from './hints.ts';
 
 export type AssistantContact = { kind: string; value: string };
@@ -45,6 +47,8 @@ export type AssistantContext = {
     qualification: Record<string, unknown>;
     context: string | null;
     anchorPropertyId: string | null;
+    /** The lead's stored language; null until the lead or the host sets one. */
+    language?: 'es' | 'en' | null;
   };
   contacts: AssistantContact[];
   conversations: AssistantConversation[];
@@ -359,6 +363,12 @@ export async function loadAppointment(
   kind: string;
   status: string;
   startsAt: Date;
+  /** Null is the account default calendar. */
+  calendarId: string | null;
+  /** Timezone of the calendar the visit is booked in; the account's when it has none. */
+  calendarTimezone: string;
+  mode: string;
+  meetingUrl: string | null;
 } | null> {
   return withAccount(db, accountId, async (tx) => {
     const [row] = await tx
@@ -368,11 +378,26 @@ export async function loadAppointment(
         kind: activities.kind,
         status: activities.status,
         startsAt: activities.startsAt,
+        calendarId: activities.calendarId,
+        mode: activities.mode,
+        meetingUrl: activities.meetingUrl,
       })
       .from(activities)
       .where(and(eq(activities.id, activityId), eq(activities.accountId, accountId)))
       .limit(1);
-    return row ?? null;
+    if (!row) return null;
+    const calendar = await calendarOf(tx, accountId, row.calendarId);
+    return {
+      id: row.id,
+      leadId: row.leadId,
+      kind: row.kind,
+      status: row.status,
+      startsAt: row.startsAt,
+      calendarId: row.calendarId,
+      calendarTimezone: calendar.timezone,
+      mode: row.mode,
+      meetingUrl: row.meetingUrl,
+    };
   });
 }
 
@@ -730,6 +755,7 @@ async function readContext(
       qualification: leads.qualification,
       context: leads.context,
       anchorPropertyId: leads.anchorPropertyId,
+      language: leads.language,
     })
     .from(leads)
     .where(and(eq(leads.id, leadId), eq(leads.accountId, accountId)))
@@ -741,6 +767,15 @@ async function readContext(
     .where(eq(accounts.id, accountId))
     .limit(1);
   if (!account) return null;
+  const scope = await loadInventoryScope(tx, accountId, leadId);
+  // An anchor outside the chat's scope is not offered to the model.
+  const [anchor] = lead.anchorPropertyId === null ? [] : await tx.select({ id: properties.id })
+    .from(properties)
+    .where(and(
+      eq(properties.id, lead.anchorPropertyId),
+      eq(properties.accountId, accountId),
+      inventoryScopeSql(scope),
+    )).limit(1);
 
   const callRows = await tx
     .select({
@@ -818,6 +853,7 @@ async function readContext(
       eq(activities.accountId, accountId),
       eq(activities.leadId, leadId),
       eq(activities.kind, 'appointment'),
+      or(isNull(activities.propertyId), inventoryScopeSql(scope)),
       or(
         inArray(activities.status, ['done', 'cancelled']),
         and(eq(activities.status, 'scheduled'), lt(activities.startsAt, now)),
@@ -874,6 +910,7 @@ async function readContext(
     .where(and(
       eq(leadInterests.accountId, accountId),
       eq(leadInterests.leadId, leadId),
+      inventoryScopeSql(scope),
     ))
     .orderBy(
       desc(sql`greatest(coalesce(${leadInterests.interestedAt}, '-infinity'::timestamptz), coalesce(${leadInterests.offeredAt}, '-infinity'::timestamptz))`),
@@ -890,6 +927,7 @@ async function readContext(
     .leftJoin(properties, and(
       eq(properties.id, leadQuestions.propertyId),
       eq(properties.accountId, accountId),
+      inventoryScopeSql(scope),
     ))
     .where(and(
       eq(leadQuestions.accountId, accountId),
@@ -1032,7 +1070,8 @@ async function readContext(
       assistantState: lead.assistantState,
       qualification: asRecord(lead.qualification),
       context: lead.context,
-      anchorPropertyId: lead.anchorPropertyId,
+      anchorPropertyId: anchor?.id ?? null,
+      language: lead.language,
     },
     contacts,
     conversations: conversationsForLead,

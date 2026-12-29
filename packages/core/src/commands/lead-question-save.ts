@@ -59,7 +59,7 @@ export const leadQuestionSaveHandler: Handler = async (tx, input, ctx) => {
   if (!message) throw new CommandError('invalid_input', 'message not found');
 
   const propertyId = parsed.property_id
-    ? await accountPropertyIdById(tx, accountId, parsed.property_id)
+    ? await accountPropertyIdById(tx, accountId, parsed.property_id, ctx.inventoryScope)
     : null;
 
   const earlier = await tx

@@ -22,6 +22,15 @@ export function unavailableStatus(error: unknown): string | null {
   return null;
 }
 
+/** Why a model call failed at the provider and would be retried: a status, a timeout or a network error. Null for anything else, our own abort included. */
+export function retryableModelFailure(error: unknown): string | null {
+  if (error instanceof APICallError) {
+    return error.statusCode === undefined ? 'network' : String(error.statusCode);
+  }
+  if (error instanceof Error && error.name === 'TimeoutError') return 'timeout';
+  return null;
+}
+
 /** Pinned knobs per run; a lead with no session yet runs the built-in defaults. */
 export async function loadRunConfig(db: Db, accountId: string, leadId: string) {
   try {

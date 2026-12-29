@@ -3,6 +3,7 @@ import { eq } from 'drizzle-orm';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   accountA,
+  assistantActor,
   context as leadContext,
   freshDb,
   seedLead,
@@ -452,6 +453,80 @@ describe('executeCommand', () => {
       delete allCommands[otherName];
       delete access[otherName];
     }
+  });
+
+  describe('idempotency body check', () => {
+    const replyInput = { lead_id: probeAccountId, body: 'Hola' };
+
+    async function replyFixture() {
+      const accountId = newId();
+      await db.insert(accounts).values({
+        id: accountId,
+        email: `${accountId}@example.test`,
+        name: 'Body broker',
+        country: 'MX',
+        timezone: 'America/Mexico_City',
+      });
+      let calls = 0;
+      const handlers = {
+        'message.reply': async () => {
+          calls += 1;
+          return { output: { message_id: newId(), conversation_id: newId() }, events: [] };
+        },
+      } as Partial<Record<CommandName, Handler>>;
+      return { accountId, handlers, calls: () => calls };
+    }
+
+    it('rejects an api key reusing its key with another body', async () => {
+      const { accountId, handlers, calls } = await replyFixture();
+      const apiCtx = { ...leadContext(accountId), idempotencyKey: 'body-conflict' };
+      await executeCommand(db, 'message.reply', replyInput, apiCtx, handlers);
+
+      await expect(executeCommand(
+        db,
+        'message.reply',
+        { ...replyInput, body: 'Adiós' },
+        apiCtx,
+        handlers,
+      )).rejects.toMatchObject({ code: 'idempotency_conflict' });
+      expect(calls()).toBe(1);
+      expect(await rowCounts(db)).toEqual({ accounts: 1, outbox: 0 });
+    });
+
+    it('treats the same body in another key order as a replay', async () => {
+      const { accountId, handlers, calls } = await replyFixture();
+      const apiCtx = { ...leadContext(accountId), idempotencyKey: 'body-order' };
+      const first = await executeCommand(db, 'message.reply', replyInput, apiCtx, handlers);
+      const second = await executeCommand(
+        db,
+        'message.reply',
+        { body: 'Hola', lead_id: probeAccountId },
+        apiCtx,
+        handlers,
+      );
+
+      expect(second).toEqual(first);
+      expect(calls()).toBe(1);
+    });
+
+    it('replays an assistant retry that carries another body', async () => {
+      const { accountId, handlers, calls } = await replyFixture();
+      const assistantCtx = {
+        ...leadContext(accountId, assistantActor),
+        idempotencyKey: 'body-assistant',
+      };
+      const first = await executeCommand(db, 'message.reply', replyInput, assistantCtx, handlers);
+      const second = await executeCommand(
+        db,
+        'message.reply',
+        { ...replyInput, body: 'Otro texto del modelo' },
+        assistantCtx,
+        handlers,
+      );
+
+      expect(second).toEqual(first);
+      expect(calls()).toBe(1);
+    });
   });
 
   describe('one-time secrets', () => {

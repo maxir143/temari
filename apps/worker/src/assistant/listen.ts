@@ -15,6 +15,8 @@ import {
   executeQuery,
   hasIdempotencyKey,
   loadAssistantTurn,
+  loadLeadCalendar,
+  loadLeadInventoryScope,
   lockListeningLead,
   withListeningLead,
   withScheduledAppointment,
@@ -133,19 +135,6 @@ export async function runListening(
     actor: { type: 'system', id: 'worker' },
     correlationId: job.correlationId,
   };
-  const assistantCtx: CommandContext = {
-    accountId: job.accountId,
-    actor: { type: 'assistant', id: 'assistant' },
-    scopes: ['leads:write'],
-    correlationId: job.correlationId,
-  };
-  const readCtx: CommandContext = {
-    accountId: job.accountId,
-    actor: { type: 'assistant', id: 'assistant' },
-    scopes: ['leads:read', 'properties:read'],
-    correlationId: job.correlationId,
-  };
-
   const claim = await executeCommand(
     deps.db,
     'lead.assistant_claim',
@@ -176,6 +165,22 @@ export async function runListening(
     if (!turn.newestInbound || turn.newestInbound.id !== job.messageId) {
       return { status: 'skipped', reason: 'not newest inbound' };
     }
+    // The lead's inventory scope loads once per run; every read and command of the run carries it.
+    const inventoryScope = await loadLeadInventoryScope(deps.db, job.accountId, job.leadId);
+    const assistantCtx: CommandContext = {
+      accountId: job.accountId,
+      actor: { type: 'assistant', id: 'assistant' },
+      scopes: ['leads:write'],
+      correlationId: job.correlationId,
+      inventoryScope,
+    };
+    const readCtx: CommandContext = {
+      accountId: job.accountId,
+      actor: { type: 'assistant', id: 'assistant' },
+      scopes: ['leads:read', 'properties:read'],
+      correlationId: job.correlationId,
+      inventoryScope,
+    };
     const messageKey = (suffix: string) => `listen:${job.messageId}:${suffix}`;
     const changeKey = messageKey('change');
     const alertKey = messageKey('alert');
@@ -220,17 +225,22 @@ export async function runListening(
 
     const me = await executeQuery(deps.db, 'account.me', {}, readCtx) as
       { account: { name: string; country: string; timezone: string } };
-    const renderLocale = localeForCountry(me.account.country);
+    // The agent's country replaces the account's for this run; null keeps the account's.
+    const country = config.knobs.country ?? me.account.country;
+    const renderLocale = localeForCountry(country);
+    const runReadCtx: CommandContext & { country: string } = { ...readCtx, country };
     const locale = deps.locale ?? renderLocale;
-    const timeZone = me.account.timezone;
+    // The agent's calendar sets the run's clock, day words and slots.
+    const calendar = await loadLeadCalendar(deps.db, job.accountId, job.leadId);
+    const timeZone = calendar.timezone;
     const vocabulary = await executeQuery(deps.db, 'vocabulary.get', { locale: renderLocale }, readCtx) as
       { entries: Array<{ key: string; label: string }> };
-    const language = leadLanguageOf(context.messages);
+    const language = leadLanguageOf(context.messages, context.lead.language, config.knobs.language);
     const anchoredPropertyBrief = context.lead.anchorPropertyId === null
       ? null
       : await executeQuery(deps.db, 'property.brief', {
         property_id: context.lead.anchorPropertyId,
-      }, readCtx).catch((error: unknown) => {
+      }, runReadCtx).catch((error: unknown) => {
         if (error instanceof CommandError && error.code === 'not_found') return null;
         throw error;
       }) as object | null;
@@ -239,6 +249,7 @@ export async function runListening(
       accountId: job.accountId,
       leadId: job.leadId,
       readCtx,
+      calendarId: calendar.id,
       timeZone,
       locale: textLocale(language, renderLocale),
       knobs: config.knobs,
@@ -390,7 +401,8 @@ export async function runListening(
           const durationMinutes = Math.round(
             (visit.endsAt.getTime() - visit.startsAt.getTime()) / 60_000,
           );
-          const snapped = await visits.snapVisit(requested_at, durationMinutes, activity_id);
+          // The move reads its times on the calendar the visit is booked on, not the agent's.
+          const snapped = await visits.snapVisit(requested_at, durationMinutes, activity_id, visit);
           if (!snapped.ok) return snapped;
           let outcome: CommandResult | null = null;
           let ran = false;
@@ -416,7 +428,7 @@ export async function runListening(
                   endsAt: new Date(updated.ends_at),
                 };
                 const told = await sendFixedText(
-                  tx, rescheduledConfirmation(newSlot, locale, timeZone, language),
+                  tx, rescheduledConfirmation(newSlot, locale, visit.timeZone, language, visit.online),
                 );
                 await sendAlertInTx(tx, rescheduleNote({
                   oldStartsAt: lockedStartsAt,
@@ -424,7 +436,7 @@ export async function runListening(
                   propertyName: visit.propertyName,
                   told,
                   locale,
-                  timeZone,
+                  timeZone: visit.timeZone,
                 }));
                 outcome = { ok: true, output: updated };
               },
@@ -477,14 +489,14 @@ export async function runListening(
                   endsAt: new Date(lockedStartsAt.getTime() + durationMinutes * 60_000),
                 };
                 const told = await sendFixedText(
-                  tx, cancelledConfirmation(oldSlot, locale, timeZone, language),
+                  tx, cancelledConfirmation(oldSlot, locale, visit.timeZone, language, visit.online),
                 );
                 await sendAlertInTx(tx, cancelNote({
                   oldStartsAt: lockedStartsAt,
                   propertyName: visit.propertyName,
                   told,
                   locale,
-                  timeZone,
+                  timeZone: visit.timeZone,
                 }));
                 outcome = { ok: true, output: cancelled };
               },

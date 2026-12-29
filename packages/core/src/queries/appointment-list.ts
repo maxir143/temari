@@ -1,7 +1,7 @@
 import { appointmentList } from '@temari/contracts';
 import { and, asc, eq, gt, isNull, lt, or, sql, type SQL } from 'drizzle-orm';
 import { z } from 'zod';
-import { activities, leads, properties } from '../db/schema.ts';
+import { activities, calendars, leads, properties } from '../db/schema.ts';
 import { encodeCursor, requireCursor } from './cursor.ts';
 import type { QueryHandler } from './pipeline.ts';
 
@@ -32,6 +32,9 @@ export const appointmentListHandler: QueryHandler = async (tx, input, ctx) => {
   if (parsed.property_id !== undefined) {
     where.push(eq(activities.propertyId, parsed.property_id));
   }
+  if (parsed.calendar !== undefined) {
+    where.push(eq(calendars.name, parsed.calendar));
+  }
   if (parsed.ref_source !== undefined && parsed.ref_id !== undefined) {
     where.push(eq(activities.refSource, parsed.ref_source));
     where.push(eq(activities.refId, parsed.ref_id));
@@ -54,6 +57,9 @@ export const appointmentListHandler: QueryHandler = async (tx, input, ctx) => {
     startsAt: activities.startsAt,
     endsAt: activities.endsAt,
     note: activities.note,
+    mode: activities.mode,
+    meetingUrl: activities.meetingUrl,
+    calendarName: calendars.name,
     refSource: activities.refSource,
     refId: activities.refId,
     metadata: activities.metadata,
@@ -68,6 +74,10 @@ export const appointmentListHandler: QueryHandler = async (tx, input, ctx) => {
     .leftJoin(properties, and(
       eq(properties.id, activities.propertyId),
       eq(properties.accountId, accountId),
+    ))
+    .leftJoin(calendars, and(
+      eq(calendars.id, activities.calendarId),
+      eq(calendars.accountId, accountId),
     ))
     .where(and(...where))
     .orderBy(asc(activities.startsAt), asc(activities.id))
@@ -87,6 +97,9 @@ export const appointmentListHandler: QueryHandler = async (tx, input, ctx) => {
       starts_at: row.startsAt.toISOString(),
       ends_at: row.endsAt?.toISOString() ?? null,
       note: row.note,
+      mode: row.mode,
+      meeting_url: row.meetingUrl,
+      calendar: row.calendarName,
       ref_source: row.refSource,
       ref_id: row.refId,
       ...(parsed.include_metadata === true ? { metadata: row.metadata } : {}),

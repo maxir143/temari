@@ -18,6 +18,8 @@ consumers is in [apps/worker/src/WEBHOOKS.md](../../apps/worker/src/WEBHOOKS.md)
 - **A delivery is retried with capped exponential backoff for about 9 hours (up to about 11 hours with jitter) and stops after 20 attempts** — why: TODO(owner).
 - **Delivery is at least once and out of order** — retries on timeouts and non-2xx responses can repeat an id, so consumers dedupe on `webhook-id` and read `time` instead of arrival order.
 - **Non-2xx and timeouts throw and let the outbox retry with capped backoff** — silently dropping a delivery would make the at-least-once promise false.
+- **A delivery that runs out of retries keeps its envelope; `event.retry { event_id }` (`api_key` or `operator`, scope `connections:write`) puts a `failed` event back in `queued` with a fresh budget, and any other state returns `retried: false`** — a dead endpoint must not lose the event for good.
+- **`event.failed_list` pages failed events newest first with type, subject, lane, attempts and the first 200 characters of the last error, never the envelope** — operators find dead deliveries without reading personal data.
 - **Internal events are never subscribable** — outbox commands and webhook delivery requests carry secrets or would loop the fan-out back into itself.
 - **The event picker comes from the catalog through `event.list`** — a hand-copied panel list goes stale when a new public event ships.
 - **Caller-supplied URLs are checked at save time and again at fetch time** — DNS and route ownership can change after a subscription is accepted.

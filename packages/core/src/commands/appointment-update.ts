@@ -2,6 +2,7 @@ import { appointmentUpdate } from '@temari/contracts';
 import { and, eq } from 'drizzle-orm';
 import { isDeepStrictEqual } from 'node:util';
 import { accounts, activities, leads } from '../db/schema.ts';
+import { calendarOf } from '../calendar.ts';
 import { CommandError } from '../errors.ts';
 import { mergeMetadata } from '../metadata.ts';
 import type { Handler } from '../pipeline.ts';
@@ -89,6 +90,9 @@ export const appointmentUpdateHandler: Handler = async (tx, input, ctx) => {
       metadata: activities.metadata,
       refSource: activities.refSource,
       refId: activities.refId,
+      calendarId: activities.calendarId,
+      mode: activities.mode,
+      meetingUrl: activities.meetingUrl,
     })
     .from(activities)
     .where(and(
@@ -100,6 +104,8 @@ export const appointmentUpdateHandler: Handler = async (tx, input, ctx) => {
     .limit(1)
     .for('update');
   if (!appointment) throw new CommandError('invalid_input', 'appointment not found');
+  // The visit stays on its calendar: a move is checked against that calendar only.
+  const calendar = await calendarOf(tx, accountId, appointment.calendarId);
 
   if (ctx.actor.type === 'assistant') {
     if (lead === null) throw new CommandError('forbidden');
@@ -125,8 +131,18 @@ export const appointmentUpdateHandler: Handler = async (tx, input, ctx) => {
     ? appointment.propertyId
     : parsed.property_id === null
       ? null
-      : await accountPropertyIdById(tx, accountId, parsed.property_id);
+      : parsed.property_id === appointment.propertyId
+        ? appointment.propertyId
+        : await accountPropertyIdById(tx, accountId, parsed.property_id, ctx.inventoryScope);
   const newNote = parsed.note === undefined ? appointment.note : parsed.note;
+  const newMode = parsed.mode ?? appointment.mode;
+  if (newMode === 'in_person' && parsed.meeting_url) {
+    throw new CommandError('invalid_input', 'meeting_url needs online mode');
+  }
+  // Changing to in_person clears the link; otherwise an omitted link is kept.
+  const newMeetingUrl = newMode === 'in_person'
+    ? null
+    : parsed.meeting_url === undefined ? appointment.meetingUrl : parsed.meeting_url;
   const newMetadata = parsed.metadata === undefined
     ? appointment.metadata
     : mergeMetadata(appointment.metadata, parsed.metadata);
@@ -139,13 +155,16 @@ export const appointmentUpdateHandler: Handler = async (tx, input, ctx) => {
   const changed = scheduleChanged
     || newPropertyId !== appointment.propertyId
     || newNote !== appointment.note
+    || newMode !== appointment.mode
+    || newMeetingUrl !== appointment.meetingUrl
     || !isDeepStrictEqual(newMetadata, appointment.metadata);
 
   if (scheduleChanged && lead !== null) assertLeadStageOpen(lead);
   if (scheduleChanged && parsed.force !== true) {
     await assertBookingSchedule(tx, {
       accountId,
-      visitCapacity: account.visitCapacity,
+      calendarId: calendar.id,
+      visitCapacity: calendar.visitCapacity,
       startsAt: newStartsAt,
       endsAt: newEndsAt,
       leadId: appointment.leadId,
@@ -171,6 +190,8 @@ export const appointmentUpdateHandler: Handler = async (tx, input, ctx) => {
       endsAt: newEndsAt,
       propertyId: newPropertyId,
       note: newNote,
+      mode: newMode,
+      meetingUrl: newMeetingUrl,
       metadata: newMetadata,
       updatedAt: now,
     })
@@ -195,6 +216,9 @@ export const appointmentUpdateHandler: Handler = async (tx, input, ctx) => {
         previous_starts_at: oldStartsAt.toISOString(),
         ref_source: appointment.refSource,
         ref_id: appointment.refId,
+        mode: newMode,
+        meeting_url: newMeetingUrl,
+        calendar: calendar.name,
       },
     }],
   };

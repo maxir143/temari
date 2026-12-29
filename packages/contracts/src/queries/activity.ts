@@ -1,6 +1,7 @@
 import { z } from 'zod';
-import { Metadata, RefId, RefSource, withRefPair } from '../common.ts';
+import { Metadata, MeetingMode, RefId, RefSource, withRefPair } from '../common.ts';
 import { VisitOutcome } from '../commands/activity.ts';
+import { CalendarName } from '../commands/assistant-config.ts';
 
 export const ActivityStatus = z.enum(['scheduled', 'done', 'cancelled']);
 
@@ -13,6 +14,7 @@ export const appointmentList = {
     status: ActivityStatus.optional(),
     lead_id: z.uuid().optional(),
     property_id: z.uuid().optional(),
+    calendar: CalendarName.optional(),
     ref_source: RefSource.optional(),
     ref_id: RefId.optional(),
     include_metadata: z.boolean().optional(),
@@ -31,6 +33,9 @@ export const appointmentList = {
       starts_at: z.iso.datetime(),
       ends_at: z.iso.datetime().nullable(),
       note: z.string().nullable(),
+      mode: MeetingMode,
+      meeting_url: z.string().nullable(),
+      calendar: z.string().nullable(),
       ref_source: z.string().nullable(),
       ref_id: z.string().nullable(),
       metadata: Metadata.optional(),

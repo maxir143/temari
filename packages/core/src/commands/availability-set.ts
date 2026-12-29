@@ -1,11 +1,13 @@
 import { availabilitySet } from '@temari/contracts';
-import { eq } from 'drizzle-orm';
+import { and, eq, isNull } from 'drizzle-orm';
 import { agentAvailability } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import { newId } from '../ids.ts';
 import type { Handler } from '../pipeline.ts';
 
-function assertTimezone(timezone: string): void {
+type Slot = { weekday: number; start_minute: number; end_minute: number };
+
+export function assertTimezone(timezone: string): void {
   try {
     new Intl.DateTimeFormat(undefined, { timeZone: timezone });
   } catch {
@@ -13,13 +15,9 @@ function assertTimezone(timezone: string): void {
   }
 }
 
-export const availabilitySetHandler: Handler = async (tx, input, ctx) => {
-  const parsed = availabilitySet.input.parse(input);
-  if (!ctx.accountId) throw new CommandError('forbidden');
-  const accountId = ctx.accountId;
-  assertTimezone(parsed.timezone);
-
-  const slots = [...parsed.slots].sort(
+/** Sorts weekly slots and refuses an empty or overlapping one; shared with calendar.set. */
+export function sortSlots<T extends Slot>(input: T[]): T[] {
+  const slots = [...input].sort(
     (a, b) => a.weekday - b.weekday || a.start_minute - b.start_minute,
   );
   for (let i = 0; i < slots.length; i++) {
@@ -34,9 +32,19 @@ export const availabilitySetHandler: Handler = async (tx, input, ctx) => {
       }
     }
   }
+  return slots;
+}
 
+export const availabilitySetHandler: Handler = async (tx, input, ctx) => {
+  const parsed = availabilitySet.input.parse(input);
+  if (!ctx.accountId) throw new CommandError('forbidden');
+  const accountId = ctx.accountId;
+  assertTimezone(parsed.timezone);
+  const slots = sortSlots(parsed.slots);
+
+  // The default calendar only: named calendars keep their own hours.
   await tx.delete(agentAvailability)
-    .where(eq(agentAvailability.accountId, accountId));
+    .where(and(eq(agentAvailability.accountId, accountId), isNull(agentAvailability.calendarId)));
   if (slots.length > 0) {
     await tx.insert(agentAvailability).values(slots.map((slot) => ({
       id: newId(),

@@ -1,7 +1,9 @@
 import { and, eq, gt, isNull, lt, ne, or, sql } from 'drizzle-orm';
+import { inCalendar } from '../calendar.ts';
 import { localTime } from '../assistant/slots.ts';
 import { activities, agentAvailability, properties } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
+import { inventoryScopeIsEmpty, inventoryScopeSql, type InventoryScope } from '../inventory/scope.ts';
 import type { Tx } from '../pipeline.ts';
 
 export type AppointmentLead = {
@@ -30,15 +32,33 @@ export function assertAssistantStateAllows(
   }
 }
 
+/** The lead's anchor home, or null when the command's scope does not include it. */
+export async function visibleAnchorId(
+  tx: Tx,
+  accountId: string,
+  anchorId: string | null,
+  scope?: InventoryScope,
+): Promise<string | null> {
+  if (anchorId === null || inventoryScopeIsEmpty(scope)) return anchorId;
+  const [property] = await tx
+    .select({ id: properties.id })
+    .from(properties)
+    .where(and(eq(properties.id, anchorId), eq(properties.accountId, accountId), inventoryScopeSql(scope)))
+    .limit(1);
+  return property?.id ?? null;
+}
+
+/** A home outside the chat's scope is "not found", the same as an unknown id. */
 export async function accountPropertyIdById(
   tx: Tx,
   accountId: string,
   propertyId: string,
+  scope?: InventoryScope,
 ): Promise<string> {
   const [property] = await tx
     .select({ id: properties.id })
     .from(properties)
-    .where(and(eq(properties.id, propertyId), eq(properties.accountId, accountId)))
+    .where(and(eq(properties.id, propertyId), eq(properties.accountId, accountId), inventoryScopeSql(scope)))
     .limit(1);
   if (!property) throw new CommandError('invalid_input', 'property not found');
   return property.id;
@@ -49,6 +69,7 @@ export async function accountPropertyIdByRef(
   accountId: string,
   refSource: string,
   refId: string,
+  scope?: InventoryScope,
 ): Promise<string> {
   const [property] = await tx
     .select({ id: properties.id })
@@ -57,6 +78,7 @@ export async function accountPropertyIdByRef(
       eq(properties.accountId, accountId),
       eq(properties.refSource, refSource),
       eq(properties.refId, refId),
+      inventoryScopeSql(scope),
     ))
     .limit(1);
   if (!property) throw new CommandError('invalid_input', 'property not found');
@@ -68,6 +90,7 @@ export async function assertBookingSchedule(
   tx: Tx,
   input: {
     accountId: string;
+    calendarId: string | null;
     visitCapacity: number;
     startsAt: Date;
     endsAt: Date;
@@ -76,7 +99,7 @@ export async function assertBookingSchedule(
     excludeActivityId?: string;
   },
 ): Promise<void> {
-  const { accountId, visitCapacity, startsAt, endsAt, leadId, now, excludeActivityId } = input;
+  const { accountId, calendarId, visitCapacity, startsAt, endsAt, leadId, now, excludeActivityId } = input;
   if (startsAt.getTime() < now.getTime() + 60 * 60_000) {
     throw new CommandError('invalid_input', 'too soon');
   }
@@ -103,7 +126,7 @@ export async function assertBookingSchedule(
   const slots = await tx
     .select()
     .from(agentAvailability)
-    .where(eq(agentAvailability.accountId, accountId));
+    .where(and(eq(agentAvailability.accountId, accountId), inCalendar(agentAvailability.calendarId, calendarId)));
   const insideSlot = slots.some((slot) => {
     const start = localTime(startsAt, slot.timezone);
     const end = localTime(endsAt, slot.timezone);
@@ -121,6 +144,7 @@ export async function assertBookingSchedule(
 
   const overlapConditions = [
     eq(activities.accountId, accountId),
+    inCalendar(activities.calendarId, calendarId),
     eq(activities.kind, 'appointment'),
     eq(activities.status, 'scheduled'),
     lt(activities.startsAt, endsAt),

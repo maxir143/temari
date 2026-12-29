@@ -544,7 +544,7 @@ export function resolveVisitTime(
 ): VisitTimeResult {
   const { now, timeZone, offered } = options;
 
-  // A call or an online meeting is never a home visit this code can book.
+  // A phone call is never booked by code; an online meeting resolves its time like a visit.
   if (reading.mode === 'call') return { kind: 'call' };
   // The lead reports a visit already agreed, without asking for a new time.
   if (reading.intent === 'mentions_booked') return { kind: 'booked_mention' };

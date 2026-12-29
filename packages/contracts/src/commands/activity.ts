@@ -1,11 +1,15 @@
 import { z } from 'zod';
-import { MetadataPatch, RefId, RefSource, withRefPair } from '../common.ts';
+import { MeetingMode, MetadataPatch, RefId, RefSource, withRefPair } from '../common.ts';
+import { CalendarName } from './assistant-config.ts';
 
-const availabilitySlot = z.object({
+export const availabilitySlot = z.object({
   weekday: z.int().min(0).max(6),
   start_minute: z.int().min(0).max(1440),
   end_minute: z.int().min(0).max(1440),
 });
+
+/** Https only, so a meeting link never points at a plain-text or local address. */
+export const MeetingUrl = z.url({ protocol: /^https$/ }).max(2000);
 
 export const availabilitySet = {
   name: 'availability.set',
@@ -29,6 +33,9 @@ export const appointmentBook = {
     property_ref_id: RefId.optional(),
     force: z.boolean().optional(),
     note: z.string().max(500).optional(),
+    calendar: CalendarName.optional(),
+    mode: MeetingMode.default('in_person'),
+    meeting_url: MeetingUrl.nullable().optional(),
     ref_source: RefSource.optional(),
     ref_id: RefId.optional(),
     metadata: MetadataPatch.optional(),
@@ -70,6 +77,8 @@ export const appointmentUpdate = {
     duration_minutes: z.int().min(15).max(240).optional(),
     property_id: z.uuid().nullable().optional(),
     note: z.string().max(500).nullable().optional(),
+    mode: MeetingMode.optional(),
+    meeting_url: MeetingUrl.nullable().optional(),
     metadata: MetadataPatch.optional(),
     force: z.boolean().optional(),
   }).refine((value) => {
@@ -81,6 +90,8 @@ export const appointmentUpdate = {
       || value.duration_minutes !== undefined
       || value.property_id !== undefined
       || value.note !== undefined
+      || value.mode !== undefined
+      || value.meeting_url !== undefined
       || value.metadata !== undefined,
     { message: 'at least one change is required' },
   ),

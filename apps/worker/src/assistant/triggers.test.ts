@@ -182,6 +182,16 @@ async function pinFollowUp(config: 'off' | 'gentle' | 'standard', db: Db, conver
   await pinKnobs(db, conversationId, { follow_up: config });
 }
 
+/** The gate the tests pin explicitly: the old 21:00-09:00 window, since no gate is the default. */
+const OLD_DEFAULT_GATE = { start: '21:00', end: '09:00' };
+
+/** A new lead has no conversation yet; a bare one carries the gate. */
+async function pinOldGate(db: Db, leadId: string) {
+  const conversationId = newId();
+  await db.insert(schema.conversations).values({ id: conversationId, accountId: ACCOUNT, leadId, channel: 'chat' });
+  await pinKnobs(db, conversationId, { quiet_hours: OLD_DEFAULT_GATE });
+}
+
 const SILENCE_FROM = '2026-12-17T16:00:00.000Z';
 
 async function seedAwaitingFollowUp(
@@ -519,6 +529,7 @@ describe('assistant triggers', () => {
 
   it('defers first contact ingested at 23:00 local until 09:00 next day', async () => {
     const leadId = await seedNewLead(db, { firstContact: 'auto' });
+    await pinOldGate(db, leadId);
     const at2300 = () => new Date('2026-12-18T05:00:00.000Z');
     await firstContact(db, at2300)?.(ingested(leadId));
 
@@ -588,6 +599,7 @@ describe('assistant triggers', () => {
 
   it('skips a quiet-hours-deferred first contact at due time when the account is off', async () => {
     const leadId = await seedNewLead(db, { firstContact: 'auto' });
+    await pinOldGate(db, leadId);
     await firstContact(db, () => new Date('2026-12-18T05:00:00.000Z'))?.(ingested(leadId));
     expect(await dueRows(db)).toHaveLength(1);
 
@@ -613,6 +625,7 @@ describe('assistant triggers', () => {
 
   it('makes a quiet-hours-deferred first contact with lead override true on an off account', async () => {
     const leadId = await seedNewLead(db);
+    await pinOldGate(db, leadId);
     const at2300 = () => new Date('2026-12-18T05:00:00.000Z');
     await firstContact(db, at2300)?.(ingested(leadId, 'api', true));
     expect(await db.select().from(schema.messages)).toEqual([]);
@@ -663,6 +676,7 @@ describe('assistant triggers', () => {
 
   it('reschedules a due event that fires at 22:00 local without messaging', async () => {
     const leadId = await seedNewLead(db, { firstContact: 'auto' });
+    await pinOldGate(db, leadId);
     const at2200 = () => new Date('2026-12-18T04:00:00.000Z');
     await dueSubscriber(db, at2200)?.(dueEvent(leadId));
 
@@ -724,6 +738,67 @@ describe('assistant triggers', () => {
     expect(handoff?.envelope.data).toMatchObject({ reason: 'no reply' });
     const [lead] = await db.select().from(schema.leads);
     expect(lead?.assistantState).toBe('handoff');
+  });
+
+  it('sends a first contact at 03:00 local when no quiet hours are set', async () => {
+    const leadId = await seedNewLead(db, { firstContact: 'auto' });
+    await firstContact(db, () => new Date('2026-12-18T09:00:00.000Z'))?.(ingested(leadId));
+
+    expect(await db.select().from(schema.messages)).toHaveLength(1);
+  });
+
+  it('does not hold a first contact outside the calendar hours', async () => {
+    const leadId = await seedNewLead(db, { firstContact: 'auto' });
+    await db.insert(schema.agentAvailability).values({
+      id: newId(), accountId: ACCOUNT, weekday: 1, startMinute: 540, endMinute: 1080,
+      timezone: 'America/Mexico_City',
+    });
+    // Saturday 03:00 Mexico City: the calendar is closed, the agent is not gated by it.
+    await firstContact(db, () => new Date('2026-12-19T09:00:00.000Z'))?.(ingested(leadId));
+
+    expect(await db.select().from(schema.messages)).toHaveLength(1);
+  });
+
+  it('sends a follow-up scheduled for 03:00 local when no quiet hours are set', async () => {
+    const seeded = await seed(db);
+    const at0300 = () => new Date('2026-12-18T09:00:00.000Z');
+    await messageSubscriber(db, at0300)?.(received(
+      seeded.leadId, seeded.conversationId, seeded.messageId,
+    ));
+
+    const rows = await dueRows(db);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.availableAt.toISOString()).toBe('2026-12-19T09:00:00.000Z');
+  });
+
+  it('holds a follow-up by the gate timezone, not the account timezone', async () => {
+    const seeded = await seed(db);
+    await pinKnobs(db, seeded.conversationId, {
+      quiet_hours: { start: '21:00', end: '09:00', timezone: 'Europe/Madrid' },
+    });
+    // 15:30 in Mexico City but 22:30 in Madrid: held by the gate's own timezone.
+    await messageSubscriber(db, () => new Date('2026-12-17T21:30:00.000Z'))?.(received(
+      seeded.leadId, seeded.conversationId, seeded.messageId,
+    ));
+
+    const rows = await dueRows(db);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]!.availableAt.toISOString()).toBe('2026-12-19T08:00:00.000Z');
+  });
+
+  it('schedules a visit reminder at 03:00 local when no quiet hours are set', async () => {
+    const seeded = await seed(db);
+    const startsAt = new Date('2026-12-19T09:00:00.000Z');
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
+
+    await bookedSubscriber(db, () => new Date('2026-12-18T09:00:00.000Z'))?.(
+      bookedEvent(activityId, seeded.leadId, startsAt),
+    );
+
+    const rows = await dueRows(db);
+    const byStep = new Map(rows.map((row) =>
+      [(row.envelope.data as { step: number }).step, row.availableAt.toISOString()]));
+    expect(byStep.get(0)).toBe('2026-12-18T09:00:00.000Z');
   });
 
   it('uses custom quiet hours to defer a follow-up', async () => {
@@ -790,6 +865,7 @@ describe('assistant triggers', () => {
 
   it('snaps a raw 22:00 follow-up time to next-day 09:00 local', async () => {
     const seeded = await seed(db);
+    await pinKnobs(db, seeded.conversationId, { quiet_hours: OLD_DEFAULT_GATE });
     const at2200 = () => new Date('2026-12-18T04:00:00.000Z');
     await messageSubscriber(db, at2200)?.(received(
       seeded.leadId, seeded.conversationId, seeded.messageId,
@@ -1123,13 +1199,14 @@ function updatedEvent(
 async function seedAppointment(
   db: Db,
   leadId: string | null,
-  options: { startsAt: Date; status?: string },
+  options: { startsAt: Date; status?: string; calendarId?: string },
 ): Promise<string> {
   const activityId = newId();
   await db.insert(schema.activities).values({
     id: activityId,
     accountId: ACCOUNT,
     leadId,
+    calendarId: options.calendarId ?? null,
     kind: 'appointment',
     status: options.status ?? 'scheduled',
     startsAt: options.startsAt,
@@ -1208,6 +1285,7 @@ describe('visit reminders', () => {
 
   it('schedules only the 2h reminder for a visit booked 20h ahead', async () => {
     const seeded = await seed(db);
+    await pinKnobs(db, seeded.conversationId, { quiet_hours: OLD_DEFAULT_GATE });
     const at2pm = () => new Date('2026-12-17T20:00:00.000Z');
     const startsAt = new Date('2026-12-18T16:00:00.000Z');
     const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
@@ -1228,6 +1306,7 @@ describe('visit reminders', () => {
 
   it('moves a 24h target inside quiet hours to the next sendable time', async () => {
     const seeded = await seed(db);
+    await pinKnobs(db, seeded.conversationId, { quiet_hours: OLD_DEFAULT_GATE });
     const startsAt = new Date('2026-12-20T04:00:00.000Z');
     const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
 
@@ -1242,6 +1321,7 @@ describe('visit reminders', () => {
 
   it('skips a 2h reminder whose next sendable time is not before the visit', async () => {
     const seeded = await seed(db);
+    await pinKnobs(db, seeded.conversationId, { quiet_hours: OLD_DEFAULT_GATE });
     const startsAt = new Date('2026-12-18T13:00:00.000Z');
     const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
 
@@ -1408,6 +1488,7 @@ describe('visit reminders', () => {
 
   it('defers a due reminder inside quiet hours and keeps the activity id and starts_at', async () => {
     const seeded = await seed(db);
+    await pinKnobs(db, seeded.conversationId, { quiet_hours: OLD_DEFAULT_GATE });
     const startsAt = new Date('2026-12-20T17:00:00.000Z');
     const activityId = await seedAppointment(db, seeded.leadId, { startsAt });
     const at10pm = () => new Date('2026-12-19T04:00:00.000Z');
@@ -1542,6 +1623,57 @@ describe('visit reminders', () => {
   });
 });
 
+describe('visit reminder in a named calendar', () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await createTestDb();
+  });
+
+  /** A Madrid calendar on the Mexico account, Mon-Fri 09:00-18:00 Madrid time. */
+  async function seedMadridCalendar(): Promise<string> {
+    const calendarId = newId();
+    await db.insert(schema.calendars).values({
+      id: calendarId, accountId: ACCOUNT, name: 'madrid', timezone: 'Europe/Madrid',
+    });
+    await db.insert(schema.agentAvailability).values([1, 2, 3, 4, 5].map((weekday) => ({
+      id: newId(), accountId: ACCOUNT, calendarId, weekday, startMinute: 540, endMinute: 1080,
+      timezone: 'Europe/Madrid',
+    })));
+    return calendarId;
+  }
+
+  it('words the reminder in the visit calendar timezone, not the account timezone', async () => {
+    const seeded = await seed(db);
+    const calendarId = await seedMadridCalendar();
+    const startsAt = new Date('2026-12-20T17:00:00.000Z'); // 18:00 in Madrid, 11:00 in Mexico City
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt, calendarId });
+
+    await dueSubscriber(db, () => new Date('2026-12-19T16:00:00.000Z'))?.(dueEvent(seeded.leadId, {
+      purpose: 'visit_reminder', startsAt: startsAt.toISOString(), step: 0, activityId,
+    }));
+
+    const outbound = await outboundMessages(db);
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]).toMatchObject({
+      body: 'Hola, te recordamos tu visita de mañana, domingo 20 de diciembre a las 18:00. Si necesitas cambiarla, respóndenos por aquí.',
+    });
+  });
+
+  it('sends the reminder outside the calendar hours: the calendar never holds a message', async () => {
+    const seeded = await seed(db);
+    const calendarId = await seedMadridCalendar();
+    const startsAt = new Date('2026-12-20T17:00:00.000Z');
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt, calendarId });
+
+    await dueSubscriber(db, () => new Date('2026-12-19T02:00:00.000Z'))?.(dueEvent(seeded.leadId, {
+      purpose: 'visit_reminder', startsAt: startsAt.toISOString(), step: 0, activityId,
+    }));
+
+    expect(await outboundMessages(db)).toHaveLength(1);
+  });
+});
+
 describe('rebook offer', () => {
   let db: Db;
 
@@ -1602,7 +1734,7 @@ describe('rebook offer', () => {
       await subscriber?.(event);
     });
 
-    expect(hostTools).toHaveBeenCalledWith(ACCOUNT);
+    expect(hostTools).toHaveBeenCalledWith(ACCOUNT, null);
     expect(close).toHaveBeenCalledTimes(1);
     expect(await outboundMessages(db)).toHaveLength(1);
   });
@@ -1765,8 +1897,28 @@ describe('rebook offer', () => {
     expect(lead?.assistantState).toBe('paused');
   });
 
+  it('runs the rebook offer at once at 22:00 local when no quiet hours are set', async () => {
+    const seeded = await seed(db);
+    const quietAt = new Date('2026-12-19T04:00:00.000Z');
+    const visit = new Date('2026-12-19T03:00:00.000Z');
+    const activityId = await seedAppointment(db, seeded.leadId, { startsAt: visit });
+
+    await withFixedTime(quietAt, async () => {
+      const event = await outcomeEvent(activityId, 'no_show');
+      await completedSubscriber(db, () => quietAt)?.(event);
+    });
+
+    const outbound = await outboundMessages(db);
+    expect(outbound).toHaveLength(1);
+    expect(outbound[0]).toMatchObject({ category: 'rebook' });
+    const deferred = (await dueRows(db))
+      .filter((row) => (row.envelope.data as { purpose?: string }).purpose === 'rebook');
+    expect(deferred).toEqual([]);
+  });
+
   it('defers the rebook offer inside quiet hours and runs it at the next sendable time', async () => {
     const seeded = await seed(db);
+    await pinKnobs(db, seeded.conversationId, { quiet_hours: OLD_DEFAULT_GATE });
     const quietAt = new Date('2026-12-19T04:00:00.000Z');
     const visit = new Date('2026-12-19T03:00:00.000Z');
     const activityId = await seedAppointment(db, seeded.leadId, { startsAt: visit });
@@ -2094,5 +2246,115 @@ describe('assistant resume trigger', () => {
 
     expect(await db.select().from(schema.tokenUsage)).toEqual([]);
     expect(await outboundMessages(db)).toHaveLength(1);
+  });
+});
+
+describe('first contact while the lead is waiting (ITER-5)', () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await createTestDb();
+  });
+
+  /** Deferred first contacts only; a sent first message also schedules follow-up rows. */
+  async function deferredFirstContacts(database: Db) {
+    return (await dueRows(database)).filter((row) =>
+      (row.envelope.data as { purpose?: string }).purpose === 'first_contact');
+  }
+
+  /** An ingested event stamped at `at`, carrying lead_waiting. */
+  function waitingIngest(leadId: string, at: Date, leadWaiting: boolean): EventEnvelope {
+    const event = ingested(leadId);
+    return { ...event, time: at.toISOString(), data: { ...(event.data as object), lead_waiting: leadWaiting } };
+  }
+
+  it('answers a waiting lead at 23:00 local at once', async () => {
+    const leadId = await seedNewLead(db, { firstContact: 'auto' });
+    const at2300 = new Date('2026-12-18T05:00:00.000Z');
+    await firstContact(db, () => at2300)?.(waitingIngest(leadId, at2300, true));
+
+    expect(await db.select().from(schema.messages)).toHaveLength(1);
+    expect(await deferredFirstContacts(db)).toEqual([]);
+  });
+
+  it('waits for the morning when the waiting event is 11 minutes old', async () => {
+    const leadId = await seedNewLead(db, { firstContact: 'auto' });
+    await pinOldGate(db, leadId);
+    const at2300 = new Date('2026-12-18T05:00:00.000Z');
+    const eleven = new Date(at2300.getTime() - 11 * 60_000);
+    await firstContact(db, () => at2300)?.(waitingIngest(leadId, eleven, true));
+
+    expect(await db.select().from(schema.messages)).toEqual([]);
+    expect(await deferredFirstContacts(db)).toHaveLength(1);
+  });
+
+  it('waits for the morning when the lead is not waiting', async () => {
+    const leadId = await seedNewLead(db, { firstContact: 'auto' });
+    await pinOldGate(db, leadId);
+    const at2300 = new Date('2026-12-18T05:00:00.000Z');
+    await firstContact(db, () => at2300)?.(waitingIngest(leadId, at2300, false));
+
+    expect(await db.select().from(schema.messages)).toEqual([]);
+    expect(await deferredFirstContacts(db)).toHaveLength(1);
+  });
+});
+
+describe('online meeting reminder', () => {
+  let db: Db;
+
+  beforeEach(async () => {
+    db = await createTestDb();
+  });
+
+  /** An online meeting, Sunday 20 December 11:00 in Mexico City, with an optional link. */
+  async function seedOnlineMeeting(leadId: string, meetingUrl: string | null): Promise<{ activityId: string; startsAt: Date }> {
+    const activityId = newId();
+    const startsAt = new Date('2026-12-20T17:00:00.000Z');
+    await db.insert(schema.activities).values({
+      id: activityId,
+      accountId: ACCOUNT,
+      leadId,
+      kind: 'appointment',
+      mode: 'online',
+      meetingUrl,
+      status: 'scheduled',
+      startsAt,
+      endsAt: new Date(startsAt.getTime() + 3_600_000),
+      createdBy: { type: 'api_key', id: 'test_key' },
+    });
+    return { activityId, startsAt };
+  }
+
+  async function remind(leadId: string, activityId: string, startsAt: Date): Promise<string | undefined> {
+    await dueSubscriber(db, () => new Date('2026-12-19T16:00:00.000Z'))?.(dueEvent(leadId, {
+      purpose: 'visit_reminder', startsAt: startsAt.toISOString(), step: 0, activityId,
+    }));
+    return (await outboundMessages(db))[0]?.body;
+  }
+
+  it('adds the meeting link in Spanish when the meeting has one', async () => {
+    const seeded = await seed(db);
+    const { activityId, startsAt } = await seedOnlineMeeting(seeded.leadId, 'https://meet.example.com/abc');
+    expect(await remind(seeded.leadId, activityId, startsAt)).toMatch(
+      /^Hola, te recordamos tu reunión en línea de mañana, .* a las 11:00\. Si necesitas cambiarla, respóndenos por aquí\.\nEntra aquí:\nhttps:\/\/meet\.example\.com\/abc$/,
+    );
+  });
+
+  it('sends no link line in Spanish when the meeting has none', async () => {
+    const seeded = await seed(db);
+    const { activityId, startsAt } = await seedOnlineMeeting(seeded.leadId, null);
+    const body = await remind(seeded.leadId, activityId, startsAt);
+    expect(body).toMatch(/^Hola, te recordamos tu reunión en línea de mañana, .* a las 11:00\. Si necesitas cambiarla, respóndenos por aquí\.$/);
+    expect(body).not.toContain('Entra aquí');
+  });
+
+  it('adds the meeting link in English', async () => {
+    const seeded = await seed(db);
+    await db.update(schema.messages).set({ body: 'Hi, can we do an online meeting?' })
+      .where(eq(schema.messages.direction, 'inbound'));
+    const { activityId, startsAt } = await seedOnlineMeeting(seeded.leadId, 'https://meet.example.com/abc');
+    expect(await remind(seeded.leadId, activityId, startsAt)).toMatch(
+      /^Hi, a reminder of your online meeting tomorrow, .* at 11:00\. If you need to change it, reply here\.\nJoin here:\nhttps:\/\/meet\.example\.com\/abc$/,
+    );
   });
 });

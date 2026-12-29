@@ -319,3 +319,27 @@ describe('offeredTimesFromReply named days', () => {
     expect(stored('El viernes a las 10:00.', single)).toEqual([WED_16]);
   });
 });
+
+describe('online meetings in nextVisitMove', () => {
+  const exact = { kind: 'exact' as const, requested_at: '2033-05-10T10:00' };
+
+  it('books an online exact time with no home, as mode online', () => {
+    expect(nextVisitMove({
+      reading: reading({ mode: 'online' }),
+      resolved: exact,
+      home: null,
+    })).toEqual({ move: 'book', requested_at: '2033-05-10T10:00', mode: 'online' });
+  });
+
+  it('still needs a home for an in-person visit at an exact time', () => {
+    expect(nextVisitMove({ reading: reading({ mode: 'visit' }), resolved: exact, home: null })).toBeNull();
+  });
+
+  it('never books a phone call, even with a time', () => {
+    expect(nextVisitMove({
+      reading: reading({ mode: 'call' }),
+      resolved: { kind: 'call' },
+      home: { id: 'home-1', anchored: true },
+    })).toBeNull();
+  });
+});

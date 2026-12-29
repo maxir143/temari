@@ -3,6 +3,7 @@ import {
   CommandError,
   executeQuery,
   findOpenSlots,
+  loadAppointment,
   type CommandContext,
   type Db,
 } from '@temari/core';
@@ -45,11 +46,18 @@ type OfferPayload = {
   more_available?: true;
 };
 
-type OwnVisit = {
+/** The calendar a visit sits on: its id (null = default) and the timezone its times are read in. */
+export type VisitCalendar = { calendarId: string | null; timeZone: string };
+
+/** A visit or online meeting as the confirmations read it: its times and its calendar's timezone. */
+export type VisitSlot = Slot & { timeZone: string; online: boolean };
+
+export type OwnVisit = {
   startsAt: Date;
   endsAt: Date;
   propertyName: string | null;
-};
+  online: boolean;
+} & VisitCalendar;
 
 /** Shared booking helpers used by both the reply run and the listening run. */
 export function createVisitHelpers(input: {
@@ -57,11 +65,13 @@ export function createVisitHelpers(input: {
   accountId: string;
   leadId: string;
   readCtx: CommandContext;
+  /** The agent's calendar: its timezone and its slots (null = account default). */
+  calendarId: string | null;
   timeZone: string;
   locale: string;
   knobs: AssistantKnobs;
 }) {
-  const { db, accountId, leadId, readCtx, timeZone, locale, knobs } = input;
+  const { db, accountId, leadId, readCtx, calendarId, timeZone, locale, knobs } = input;
 
   const noticeMinutes = resolveNoticeMinutes(knobs);
   const noticeStart = () => new Date(Date.now() + noticeMinutes * 60_000);
@@ -74,17 +84,17 @@ export function createVisitHelpers(input: {
    * timezone. In `one`/`three`, `more_available` when the searched window
    * already shows more distinct starts than returned: `offerSlots` stops
    * early, so the rows in hand are enough to know, without searching more. */
-  function offersPayload(slots: OpenSlot[], day?: string): OfferPayload {
+  function offersPayload(slots: OpenSlot[], day?: string, zone = timeZone): OfferPayload {
     const mode = knobs.offers;
-    const offers = pickOffers(slots, mode, timeZone, day ? { day } : {});
+    const offers = pickOffers(slots, mode, zone, day ? { day } : {});
     if (mode === 'one' || mode === 'three') {
       const offered = offers as Slot[];
       const starts = new Set(slots
-        .filter((slot) => day === undefined || localDay(slot.startsAt.getTime(), timeZone) === day)
+        .filter((slot) => day === undefined || localDay(slot.startsAt.getTime(), zone) === day)
         .map((slot) => slot.startsAt.getTime()));
       return {
         slots: offered.map((slot) => ({
-          label: formatSlot(slot, locale, timeZone),
+          label: formatSlot(slot, locale, zone),
           starts_at: slot.startsAt.toISOString(),
         })),
         ...(starts.size > offered.length ? { more_available: true as const } : {}),
@@ -92,15 +102,15 @@ export function createVisitHelpers(input: {
     }
     return {
       ranges: (offers as MergedRange[]).map((range) => ({
-        label: formatRange(range, locale, timeZone),
+        label: formatRange(range, locale, zone),
         day: range.day,
       })),
     };
   }
 
-  /** Start of a local day as an instant in the account timezone. */
-  function dayStartOf(day: string): Date {
-    return localInstant(`${day}T00:00`, timeZone);
+  /** Start of a local day as an instant in the calendar's timezone. */
+  function dayStartOf(day: string, zone = timeZone): Date {
+    return localInstant(`${day}T00:00`, zone);
   }
 
   function localHourOf(instant: Date): number {
@@ -123,7 +133,7 @@ export function createVisitHelpers(input: {
     inHours: (slot: OpenSlot) => boolean,
   ): Promise<OpenSlot[]> {
     for (let limit = 10; ; limit = Math.min(limit * 5, 500)) {
-      const slots = await findOpenSlots(db, accountId, { ...search, limit });
+      const slots = await findOpenSlots(db, accountId, { ...search, calendarId, limit });
       const matching = slots.filter((slot) =>
         (day === undefined || localDay(slot.startsAt.getTime(), timeZone) === day)
         && inHours(slot));
@@ -159,7 +169,7 @@ export function createVisitHelpers(input: {
     const scopedDay = windowed ? undefined : day;
     const slots = rangeOffers()
       ? (await findOpenSlots(db, accountId, {
-          from, days: days ?? 7, durationMinutes: 60, limit: 500,
+          calendarId, from, days: days ?? 7, durationMinutes: 60, limit: 500,
           ...(until ? { until } : {}),
         })).filter(inHours)
       : await offerSlots(
@@ -176,25 +186,29 @@ export function createVisitHelpers(input: {
 
   /**
    * Snaps a local requested time onto real availability (shared by booking and
-   * rescheduling). A visit being moved is excluded from the overlap count.
+   * rescheduling). A visit being moved is excluded from the overlap count and is
+   * read on its own calendar, so a move keeps the calendar it was booked on.
    */
   async function snapVisit(
     requested_at: string,
     durationMinutes: number,
     excludeActivityId?: string,
+    onCalendar: VisitCalendar = { calendarId, timeZone },
   ): Promise<
     | { ok: true; startsAt: Date; endsAt: Date }
     | { ok: false; error: 'not_available'; options: OfferPayload }
   > {
-    const requested = localInstant(requested_at, timeZone);
+    const zone = onCalendar.timeZone;
+    const requested = localInstant(requested_at, zone);
     const day = requested_at.slice(0, 10);
-    const dayStart = dayStartOf(day);
+    const dayStart = dayStartOf(day, zone);
     // Probes reach −15 and +60 min, so the snap window opens an hour earlier.
     const snapFrom = new Date(Math.max(
       requested.getTime() - 3_600_000,
       noticeStart().getTime(),
     ));
     const slots = await findOpenSlots(db, accountId, {
+      calendarId: onCalendar.calendarId,
       from: snapFrom,
       days: 1,
       durationMinutes,
@@ -206,17 +220,18 @@ export function createVisitHelpers(input: {
       // Nothing fits: the day's offers (or the next day's) give the model
       // real alternatives to offer again.
       const daySlots = await findOpenSlots(db, accountId, {
+        calendarId: onCalendar.calendarId,
         from: new Date(Math.max(dayStart.getTime(), noticeStart().getTime())),
         days: 3,
         durationMinutes,
         limit: 500,
         ...(excludeActivityId === undefined ? {} : { excludeActivityId }),
       });
-      let options = offersPayload(daySlots, day);
+      let options = offersPayload(daySlots, day, zone);
       const empty = knobs.offers === 'one' || knobs.offers === 'three'
         ? (options.slots ?? []).length === 0
         : (options.ranges ?? []).length === 0;
-      if (empty) options = offersPayload(daySlots, nextDay(day));
+      if (empty) options = offersPayload(daySlots, nextDay(day), zone);
       return { ok: false, error: 'not_available', options };
     }
     return {
@@ -247,12 +262,17 @@ export function createVisitHelpers(input: {
     if (!found) return null;
     const startsAt = new Date(found.starts_at);
     if (startsAt.getTime() <= Date.now()) return null;
+    const row = await loadAppointment(db, accountId, activityId);
+    if (!row) return null;
     return {
       startsAt,
       endsAt: found.ends_at === null
         ? new Date(startsAt.getTime() + 3_600_000)
         : new Date(found.ends_at),
       propertyName: found.property_name,
+      online: row.mode === 'online',
+      calendarId: row.calendarId,
+      timeZone: row.calendarTimezone,
     };
   }
 
@@ -267,19 +287,39 @@ export function textLocale<L extends string>(language: LeadLanguage, accountLoca
   return language === 'en' ? 'en-US' : accountLocale;
 }
 
+/**
+ * Confirmation words per meeting mode. An online meeting has no link yet at
+ * booking: the link is sent later, so the booking line says so.
+ */
+const WORDS = {
+  visit: {
+    es: { booked: 'Visita agendada', rescheduled: 'Visita reagendada', cancelled: 'Visita cancelada' },
+    en: { booked: 'Visit booked', rescheduled: 'Visit rescheduled', cancelled: 'Visit cancelled' },
+  },
+  online: {
+    es: { booked: 'Reunión en línea agendada', rescheduled: 'Reunión en línea reagendada', cancelled: 'Reunión en línea cancelada' },
+    en: { booked: 'Online meeting booked', rescheduled: 'Online meeting rescheduled', cancelled: 'Online meeting cancelled' },
+  },
+} as const;
+
+const LINK_LATER = {
+  es: ' Te enviaremos el enlace por aquí.',
+  en: ' We will send you the link here.',
+} as const;
+
 export function bookedConfirmation(
   slot: Slot,
   propertyName: string | null,
   locale: string,
   timeZone: string,
   language: LeadLanguage,
+  online = false,
 ): string {
   const leadLocale = textLocale(language, locale);
   const suffix = propertyName === null ? '' : `, ${propertyName}`;
-  if (language === 'en') {
-    return `Visit booked: ${formatSlot(slot, leadLocale, timeZone)}${suffix}.`;
-  }
-  return `Visita agendada: ${formatSlot(slot, leadLocale, timeZone)}${suffix}.`;
+  const lang = language === 'en' ? 'en' : 'es';
+  const later = online ? LINK_LATER[lang] : '';
+  return `${WORDS[online ? 'online' : 'visit'][lang].booked}: ${formatSlot(slot, leadLocale, timeZone)}${suffix}.${later}`;
 }
 
 export function rescheduledConfirmation(
@@ -287,12 +327,11 @@ export function rescheduledConfirmation(
   locale: string,
   timeZone: string,
   language: LeadLanguage,
+  online = false,
 ): string {
   const leadLocale = textLocale(language, locale);
-  if (language === 'en') {
-    return `Visit rescheduled: ${formatSlot(slot, leadLocale, timeZone)}.`;
-  }
-  return `Visita reagendada: ${formatSlot(slot, leadLocale, timeZone)}.`;
+  const lang = language === 'en' ? 'en' : 'es';
+  return `${WORDS[online ? 'online' : 'visit'][lang].rescheduled}: ${formatSlot(slot, leadLocale, timeZone)}.`;
 }
 
 export function cancelledConfirmation(
@@ -300,10 +339,9 @@ export function cancelledConfirmation(
   locale: string,
   timeZone: string,
   language: LeadLanguage,
+  online = false,
 ): string {
   const leadLocale = textLocale(language, locale);
-  if (language === 'en') {
-    return `Visit cancelled: ${formatSlot(slot, leadLocale, timeZone)}.`;
-  }
-  return `Visita cancelada: ${formatSlot(slot, leadLocale, timeZone)}.`;
+  const lang = language === 'en' ? 'en' : 'es';
+  return `${WORDS[online ? 'online' : 'visit'][lang].cancelled}: ${formatSlot(slot, leadLocale, timeZone)}.`;
 }

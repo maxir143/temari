@@ -1,6 +1,6 @@
 import { Experimental_DecisionMockModelV4 } from 'ai/test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { leadAgreedToVisit } from './visit-consent.ts';
+import { leadAgreedToVisit, VIDEO_WORDS } from './visit-consent.ts';
 
 const LEAD_MESSAGES = [
   { direction: 'outbound', body: '¿Te funciona el lunes a las 10?' },
@@ -598,5 +598,77 @@ describe('English dates and hours', () => {
 
   it('does not agree on an earlier English weekday that is not the planned one', async () => {
     expect((await earlierAsk('Friday at 10 works for me'))?.agreed).toBe(false);
+  });
+});
+
+describe('leadAgreedToVisit for an online meeting', () => {
+  const VIDEO_MESSAGES = [
+    { direction: 'outbound', body: '¿Te funciona el lunes a las 10?' },
+    { direction: 'inbound', body: 'sí, por videollamada el lunes a las diez me sirve' },
+  ];
+  const ONLINE_BOOK = { ...BOOK, online: true };
+
+  it('does not refuse a video call the lead asks for when the meeting is online', async () => {
+    const result = await leadAgreedToVisit({
+      model: decisionModel('accepts', 'yes'),
+      messages: VIDEO_MESSAGES,
+      action: ONLINE_BOOK,
+      now: NOW,
+    });
+    expect(result?.agreed).toBe(true);
+  });
+
+  it('still refuses the same video call for an in-person visit, without a model call', async () => {
+    const onState = vi.fn();
+    const result = await leadAgreedToVisit({
+      model: decisionModel('accepts', 'yes', onState),
+      messages: VIDEO_MESSAGES,
+      action: BOOK,
+      now: NOW,
+    });
+    expect(result).toEqual({ agreed: false, weekdayClash: false, usage: {} });
+    expect(onState).not.toHaveBeenCalled();
+  });
+
+  it('refuses an online meeting the lead did not agree to', async () => {
+    const result = await leadAgreedToVisit({
+      model: decisionModel('no_decision', 'no'),
+      messages: VIDEO_MESSAGES,
+      action: ONLINE_BOOK,
+      now: NOW,
+    });
+    expect(result?.agreed).toBe(false);
+  });
+});
+
+describe('video words keep their refusal for in-person actions', () => {
+  it.each(VIDEO_WORDS)('refuses an in-person visit asked for by "%s" without a model call', async (word) => {
+    const onState = vi.fn();
+    const result = await leadAgreedToVisit({
+      model: decisionModel('accepts', 'yes', onState),
+      messages: [
+        { direction: 'outbound', body: '¿Te funciona el lunes a las 10?' },
+        { direction: 'inbound', body: `sí, por ${word} el lunes a las diez` },
+      ],
+      action: BOOK,
+      now: NOW,
+    });
+    expect(result).toEqual({ agreed: false, weekdayClash: false, usage: {} });
+    expect(onState).not.toHaveBeenCalled();
+  });
+
+  it.each(VIDEO_WORDS)('lets an online meeting asked for by "%s" reach the decision', async (word) => {
+    const onState = vi.fn();
+    const result = await leadAgreedToVisit({
+      model: decisionModel('accepts', 'yes', onState),
+      messages: [
+        { direction: 'outbound', body: '¿Te funciona el lunes a las 10?' },
+        { direction: 'inbound', body: `sí, por ${word} el lunes a las diez` },
+      ],
+      action: { ...BOOK, online: true },
+      now: NOW,
+    });
+    expect(result?.agreed).toBe(true);
+    expect(onState).toHaveBeenCalledTimes(1);
   });
 });

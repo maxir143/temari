@@ -56,6 +56,8 @@ const UNIT_AFTER = new RegExp(
 const PERCENT_AFTER = new RegExp(`^${GAP}(?:%|por${GAP}ciento|percent)`, 'iu');
 const PRICE_CONTEXT = /(?:precio|price|precios?|prices?|cuesta|cuestan|costo|cost[oa]s?|costs?|vale|valen|sale|sales|valor|presupuesto|budget|enganche|down[ \t]+payment|mensualidad|renta|arriendo|rent|rents|alquiler|tarifa|fee|fees|deposit|dep[oó]sito|pago|payment)/iu;
 const ID_CONTEXT = /(?:\b(?:id|identificador|folio|ref|referencia|c[oó]digo(?:\s+postal)?|c\.?\s?p\.?|code|no\.?|n[uú]mero|#)\s*(?:(?:es|:|#)\s*)*)$/iu;
+const FROM_TO_GAP = new RegExp(`^${GAP}(?:a|al|to|hasta)${GAP}$`, 'iu');
+const FROM_BEFORE = new RegExp(`(?<![\\p{L}])(?:de|from|desde)${GAP}$`, 'iu');
 
 function parseToken(raw: string): ParsedNumber | null {
   if (/['’´]/u.test(raw)) {
@@ -576,14 +578,24 @@ export type PriceSources = {
   addTemariRead(value: unknown): void;
   addHostTool(value: unknown): void;
   addFreeText(value: unknown): void;
+  /** Chat history: an old price in it backs nothing when it is the old amount of a change. */
+  addHistory(value: unknown): void;
   addLeadText(text: string): void;
   addQualifiedBudget(value: number, inboundTexts: readonly string[]): void;
+  /**
+   * The price steps of one home and operation, oldest first: the present amount is current;
+   * every replaced amount backs nothing from chat history, only "de X a Y" to the present one.
+   */
+  addPriceSteps(steps: ReadonlyArray<{ from: number | null; to: number | null }>): void;
   unbacked(text: string): MoneyAmount[];
 };
 
 export function createPriceSources(): PriceSources {
   const values: number[] = [];
+  const historyValues: number[] = [];
   const leadTexts: string[] = [];
+  const pairs: Array<{ from: number; to: number | null }> = [];
+  const replaced: number[] = [];
 
   function addNumber(value: number): void {
     if (Number.isFinite(value)) values.push(value);
@@ -694,22 +706,55 @@ export function createPriceSources(): PriceSources {
     addFreeText(value: unknown): void {
       collectFreeText(value);
     },
+    addHistory(value: unknown): void {
+      // The numbers this text gives move to the history list.
+      const before = values.length;
+      collectFreeText(value);
+      historyValues.push(...values.splice(before));
+    },
     addLeadText(text: string): void {
       leadTexts.push(text);
     },
     addQualifiedBudget(value: number, inboundTexts: readonly string[]): void {
       if (leadWroteAmount(inboundTexts, value)) addNumber(value);
     },
+    addPriceSteps(steps): void {
+      const present = steps.at(-1)?.to ?? null;
+      if (present !== null) addNumber(present);
+      for (const step of steps) {
+        if (step.from === null) continue;
+        pairs.push({ from: step.from, to: present });
+        if (step.from !== present) replaced.push(step.from);
+      }
+    },
     unbacked(text: string): MoneyAmount[] {
       const amounts = readAmounts(text).filter((amount) => isReplyMoney(text, amount));
-      if (amounts.length === 0) return [];
       return amounts
-        .filter((amount) =>
-          !values.some((value) => roundsTo(value, amount))
-          && !(inQuestion(text, amount) && leadWroteAmount(leadTexts, amount.value)))
+        .filter((amount, index) => !backed(text, amounts, index))
         .map(({ value, precision, text: written }) => ({ value, precision, text: written }));
     },
   };
+
+  /** An old change amount is backed only inside "de X a Y" with the change's new amount. */
+  function backed(text: string, amounts: WrittenAmount[], index: number): boolean {
+    const amount = amounts[index]!;
+    if (values.some((value) => roundsTo(value, amount))) return true;
+    if (replaced.some((value) => roundsTo(value, amount))) {
+      return fromTo(text, amounts, index);
+    }
+    return historyValues.some((value) => roundsTo(value, amount))
+      || (inQuestion(text, amount) && leadWroteAmount(leadTexts, amount.value));
+  }
+
+  function fromTo(text: string, amounts: WrittenAmount[], index: number): boolean {
+    const amount = amounts[index]!;
+    const next = amounts[index + 1];
+    if (next === undefined) return false;
+    if (!FROM_TO_GAP.test(text.slice(amount.tailEnd, next.prefixStart))) return false;
+    if (!FROM_BEFORE.test(text.slice(0, amount.prefixStart))) return false;
+    return pairs.some((pair) =>
+      pair.to !== null && roundsTo(pair.from, amount) && roundsTo(pair.to, next));
+  }
 }
 
 function roundsTo(source: number, amount: MoneyAmount): boolean {

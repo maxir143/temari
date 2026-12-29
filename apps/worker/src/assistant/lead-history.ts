@@ -4,6 +4,8 @@ import {
 } from '@temari/contracts';
 import {
   executeQuery,
+  inScopeHomeIds,
+  inventoryScopeIsEmpty,
   type CommandContext,
   type Db,
 } from '@temari/core';
@@ -78,6 +80,21 @@ export type LeadHistoryResult = { ok: true; entries: LeadHistoryEntry[] };
  * a lead id. Only a bounded slice of text reaches the model, cleaned and escaped
  * like the lead card.
  */
+/** An entry that names a home outside the chat's scope is dropped whole: its summary may name that home too. */
+async function withinScope<T extends { properties: Array<{ property_id: string }> }>(
+  deps: { db: Db; ctx: CommandContext },
+  items: T[],
+): Promise<T[]> {
+  if (inventoryScopeIsEmpty(deps.ctx.inventoryScope)) return items;
+  const visible = await inScopeHomeIds(
+    deps.db,
+    deps.ctx.accountId!,
+    items.flatMap((item) => item.properties.map((property) => property.property_id)),
+    deps.ctx.inventoryScope,
+  );
+  return items.filter((item) => item.properties.every((property) => visible.has(property.property_id)));
+}
+
 export async function readLeadHistory(
   deps: {
     db: Db;
@@ -97,7 +114,7 @@ export async function readLeadHistory(
     limit: 50,
   }, deps.ctx) as LogListOutput;
 
-  let items = page.items;
+  let items = await withinScope(deps, page.items);
   const hidesOpens = input.category === undefined || input.category === 'email_opened';
   if (hidesOpens) {
     const clicks = await executeQuery(deps.db, 'lead.log_list', {
@@ -105,7 +122,7 @@ export async function readLeadHistory(
       category: 'email_clicked',
       limit: 50,
     }, deps.ctx) as LogListOutput;
-    const clickHomes = clicks.items
+    const clickHomes = (await withinScope(deps, clicks.items))
       .map((item) => new Set(item.properties.map((property) => property.property_id)))
       .filter((homes) => homes.size > 0);
     items = items.filter((item) => {

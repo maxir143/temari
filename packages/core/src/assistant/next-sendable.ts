@@ -1,4 +1,3 @@
-import { QUIET_HOURS } from '@temari/contracts';
 import { localDate, localTime, type CalendarDate } from './slots.ts';
 
 function minuteOf(value: string): number {
@@ -10,7 +9,7 @@ function dateKey(date: CalendarDate): number {
   return Date.UTC(date.year, date.month - 1, date.day);
 }
 
-function addDay(date: CalendarDate): CalendarDate {
+export function addDay(date: CalendarDate): CalendarDate {
   const next = new Date(dateKey(date) + 86_400_000);
   return {
     year: next.getUTCFullYear(),
@@ -43,7 +42,7 @@ function offsetMsAt(utcMs: number, timeZone: string): number {
 }
 
 /** Local wall-clock minute on a calendar date, resolved through the same Intl offsets. */
-function wallInstant(date: CalendarDate, minute: number, timeZone: string): Date {
+export function wallInstant(date: CalendarDate, minute: number, timeZone: string): Date {
   const wallUtc = dateKey(date) + minute * 60_000;
   let guess = wallUtc;
   for (let attempt = 0; attempt < 3; attempt++) {
@@ -54,16 +53,24 @@ function wallInstant(date: CalendarDate, minute: number, timeZone: string): Date
   return new Date(guess);
 }
 
-/** The instant itself inside local [end, start); otherwise the next local window start. */
+/**
+ * The instant itself when proactive sends are allowed; otherwise the next window end.
+ * The gate holds [start, end) local, wrapping midnight when start is after end; a null
+ * gate (none set) always allows. The gate's own timezone wins over the account timezone.
+ */
 export function nextSendableAt(
   instant: Date,
   timeZone: string,
-  quietHours: { readonly start: string; readonly end: string } = QUIET_HOURS,
+  quietHours: { readonly start: string; readonly end: string; readonly timezone?: string } | null = null,
 ): Date {
+  if (quietHours === null) return instant;
+  const zone = quietHours.timezone ?? timeZone;
   const start = minuteOf(quietHours.start);
   const end = minuteOf(quietHours.end);
-  const { minute } = localTime(instant, timeZone);
-  if (minute >= end && minute < start) return instant;
-  const date = localDate(instant, timeZone);
-  return wallInstant(minute >= start ? addDay(date) : date, end, timeZone);
+  const { minute } = localTime(instant, zone);
+  const wraps = start > end;
+  const held = wraps ? minute >= start || minute < end : minute >= start && minute < end;
+  if (!held) return instant;
+  const date = localDate(instant, zone);
+  return wallInstant(wraps && minute >= start ? addDay(date) : date, end, zone);
 }

@@ -21,7 +21,8 @@ export type PromptHints = {
 
 /** The code move the model must narrate instead of deciding times itself. */
 export type ReplyMove =
-  | { kind: 'booked' }
+  /** `online`: the booking is an online meeting, so the instruction names it that way. */
+  | { kind: 'booked'; online?: boolean }
   | { kind: 'options'; hourRangeFull?: boolean }
   | {
     kind: 'ask';
@@ -77,6 +78,12 @@ export type ReplyPromptInput = {
   move?: ReplyMove;
   /** The lead gave an hour in another time zone; code did not book it. */
   otherTimezone?: boolean;
+  /** The lead gave an hour in another time zone for a phone call; the hour is converted but never booked. */
+  callOtherTimezone?: boolean;
+  /** The chat's inventory scope is not empty: it covers only part of the homes. */
+  partialInventory?: boolean;
+  /** The lead card carries a `cambios` section. */
+  homeChanges?: boolean;
   /** Topics the assistant already asked twice (reply purpose only). */
   askedTwice?: AskedTopic[];
   /** Assistant messages the lead has not answered, oldest first (follow_up only). */
@@ -180,7 +187,9 @@ function noticePhrase(minutes: number): string {
 function moveInstruction(move: ReplyMove): string {
   switch (move.kind) {
     case 'booked':
-      return 'La visita ya quedó agendada: confirma la visita con la hora que devolvió la herramienta.';
+      return move.online === true
+        ? 'La reunión en línea ya quedó agendada: confirma la reunión con la hora que devolvió la herramienta.'
+        : 'La visita ya quedó agendada: confirma la visita con la hora que devolvió la herramienta.';
     case 'options':
       return move.hourRangeFull === true
         ? 'La franja horaria que pidió el lead está llena: ofrece exactamente los horarios devueltos y pregunta cuál prefiere.'
@@ -216,6 +225,27 @@ function moveGoalFragment(move: ReplyMove): string[] {
   ];
 }
 
+/** Online meetings only when the agent allows them: an in-person agent gets no line here. */
+function onlineFragment(modes: readonly string[]): string[] {
+  if (!modes.includes('online')) return [];
+  const common = [
+    'Una llamada telefónica no se agenda.',
+    'Nunca escribas un enlace de reunión: el equipo lo envía después.',
+  ];
+  if (modes.length === 1) {
+    return [
+      'Las citas son reuniones en línea, no visitas en persona: llama a book_appointment con requested_at; no pidas inmueble.',
+      ...common,
+    ];
+  }
+  return [
+    'Hay visitas en persona y reuniones en línea: en book_appointment pasa mode in_person para una visita en el inmueble, u online para una videollamada o reunión en línea.',
+    'Si no queda claro cuál quiere, pregúntale una sola vez cuál prefiere antes de llamar a book_appointment.',
+    'Una reunión en línea no necesita inmueble.',
+    ...common,
+  ];
+}
+
 function goalFragment(knobs: AssistantKnobs, n: number, move?: ReplyMove): string[] {
   if (move !== undefined) return moveGoalFragment(move);
   const goal = knobs.goal;
@@ -248,6 +278,7 @@ function goalFragment(knobs: AssistantKnobs, n: number, move?: ReplyMove): strin
     ...(noticeMinutes === 0
       ? []
       : [`No ofrezcas horarios antes de ${noticePhrase(noticeMinutes)} a partir de ahora.`]),
+    ...onlineFragment(knobs.meeting_modes),
     'Si el lead quiere cambiar una visita, llama a reschedule_appointment con requested_at.',
     'Si quiere cancelar, confirma una vez y llama a cancel_appointment; luego ofrécele otro horario.',
   ];
@@ -364,10 +395,15 @@ export const REPLY_PROMPT = {
       // echoed that citation back to the lead: keep the reason here, use plain words in the prompt.
       ...(input.greeted
         ? ['Ya saludaste a este lead en un mensaje anterior: no repitas la presentación.' ]
-        : [
-            `En el primer mensaje de la conversación preséntate como "${input.presentation}" y di, en palabras sencillas, que eres una inteligencia artificial.`,
-            'En los mensajes siguientes no repitas la presentación.',
-          ]),
+        : input.leadLanguage === 'en'
+          ? [
+              `In your first message, introduce yourself as "${input.presentation}" and say, in plain words, that you are an artificial intelligence.`,
+              'In the following messages do not repeat the introduction.',
+            ]
+          : [
+              `En el primer mensaje de la conversación preséntate como "${input.presentation}" y di, en palabras sencillas, que eres una inteligencia artificial.`,
+              'En los mensajes siguientes no repitas la presentación.',
+            ]),
       ...(hostContext && !input.greeted
         ? [
             'En tu primer mensaje, menciona el inmueble que describe el contexto del host y no',
@@ -425,6 +461,9 @@ export const REPLY_PROMPT = {
       ...(input.otherTimezone === true
         ? [`El lead dio la hora de otro lugar: conviértela a ${input.timeZone}, agenda con book_appointment esa hora convertida y dile ambas horas.`]
         : []),
+      ...(input.callOtherTimezone === true
+        ? [`El lead dio la hora de otro lugar en una llamada: conviértela a ${input.timeZone} antes de usarla en cualquier herramienta y dile ambas horas; una llamada telefónica no se agenda.`]
+        : []),
       '',
       ...discardFragment(knobs.offer_scope, Boolean(input.propertyBrief)),
       '',
@@ -437,11 +476,16 @@ export const REPLY_PROMPT = {
       'una persona) es inmediata.',
       ...handoffLines,
       ...complaintLegalLines,
+      ...(input.partialInventory === true
+        ? ['Este chat atiende solo una parte del inventario. Si el lead pide algo que no atiendes aquí, dile que aquí no lo atiendes, llama a handoff con trigger missing_fact para guardar la pregunta abierta para el equipo y nunca digas que esas viviendas existen.']
+        : []),
       'Llama a opt_out solo cuando el lead confirme claramente que no quiere más mensajes;',
       'ante cualquier duda, usa handoff.',
       '',
       'Los datos guardados del lead ya fueron confirmados: no los vuelvas a preguntar.',
       ...(cardHasUnavailable ? ['Nunca ofrezcas una vivienda marcada ya_no_disponible.'] : []),
+      ...(input.homeChanges === true
+        ? ['Las viviendas tienen cambios desde tu último mensaje (cambios en lead_data): son datos actuales. Si un cambio importa al lead, corrige lo que dijiste antes; nunca repitas un precio anterior como vigente.'] : []),
       ...(cardHasHomesOrPastVisits || hasLog
         ? ['Nunca digas que guardas registros ni que viste su actividad.']
         : []),

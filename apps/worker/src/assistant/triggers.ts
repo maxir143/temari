@@ -60,9 +60,44 @@ export type AssistantSubscriberDeps = {
 type ResolvedFollowUp = ReturnType<typeof resolveFollowUp>;
 
 const VISIT_REMINDER_OFFSETS_HOURS = [24, 2] as const;
+/** A lead waiting on the chat is answered at once, quiet hours included, for this long after the ingest. */
+const LEAD_WAITING_MS = 10 * 60_000;
 
 function handoffHoursFor(followUp: ResolvedFollowUp, step: number): number | null {
   return followUp.steps_hours.length === step ? followUp.handoff_after_hours : null;
+}
+
+/** An online meeting's reminder; the link is added only when the visit has one. */
+function onlineReminderBody(
+  step: number,
+  startsAt: Date,
+  timeZone: string,
+  current: Date,
+  language: LeadLanguage,
+  link: string | null,
+): string {
+  const day = formatDay(startsAt.getTime(), language === 'en' ? 'en-US' : 'es-MX', timeZone);
+  const time = new Intl.DateTimeFormat('es-MX', {
+    timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).format(startsAt);
+  const en = language === 'en';
+  // The link goes last, alone on its own line, so chat apps keep it whole.
+  const linkBlock = link === null ? '' : `\n${en ? 'Join here' : 'Entra aquí'}:\n${link}`;
+  if (step === 0) {
+    const visitDay = localDay(startsAt.getTime(), timeZone);
+    const today = localDay(current.getTime(), timeZone);
+    const change = en ? 'If you need to change it, reply here.' : 'Si necesitas cambiarla, respóndenos por aquí.';
+    const when = visitDay === today ? 'today' : visitDay === nextDay(today) ? 'tomorrow' : 'other';
+    if (en) {
+      const dayPart = when === 'other' ? `on ${day}` : `${when}, ${day}`;
+      return `Hi, a reminder of your online meeting ${dayPart} at ${time}. ${change}${linkBlock}`;
+    }
+    const dayPart = when === 'today' ? `de hoy, ${day}` : when === 'tomorrow' ? `de mañana, ${day}` : `del ${day}`;
+    return `Hola, te recordamos tu reunión en línea ${dayPart} a las ${time}. ${change}${linkBlock}`;
+  }
+  return en
+    ? `Hi, we expect you today at ${time} for your online meeting.${linkBlock}`
+    : `Hola, te esperamos hoy a las ${time} para tu reunión en línea.${linkBlock}`;
 }
 
 function visitReminderBody(
@@ -71,7 +106,9 @@ function visitReminderBody(
   timeZone: string,
   current: Date,
   language: LeadLanguage,
+  online: { link: string | null } | null = null,
 ): string {
+  if (online !== null) return onlineReminderBody(step, startsAt, timeZone, current, language, online.link);
   const day = formatDay(startsAt.getTime(), language === 'en' ? 'en-US' : 'es-MX', timeZone);
   const time = new Intl.DateTimeFormat('es-MX', {
     timeZone, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
@@ -438,7 +475,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
 
   /** A new lead arrived: make first contact; csv imports must not message old leads. */
   async function firstContact(envelope: EventEnvelope): Promise<void> {
-    const { lead_id: eventLeadId, source, first_contact } = leadIngestedV1.data.parse(envelope.data);
+    const { lead_id: eventLeadId, source, first_contact, lead_waiting } = leadIngestedV1.data.parse(envelope.data);
     if (source === 'csv') return;
     const accountId = accountFromSource(envelope.source);
     if (!accountId) throw new Error('assistant event has no account');
@@ -457,12 +494,14 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
     if ((await loadConversationConfig(db, accountId, lead_id)).knobs.opener === 'lead') return;
 
     const current = now();
-    if (await deferIfQuiet(accountId, envelope, lead_id, 'first_contact', 0, first_contact === undefined ? {} : { first_contact }, run.timezone, current)) return;
+    const waiting = lead_waiting === true && current.getTime() - new Date(envelope.time).getTime() < LEAD_WAITING_MS;
+    if (!waiting && await deferIfQuiet(accountId, envelope, lead_id, 'first_contact', 0, first_contact === undefined ? {} : { first_contact }, run.timezone, current)) return;
 
     const result = await runAssistant({ db, ...run.resolved, handlers, hostTools, now, sleep, signal }, {
       accountId,
       leadId: lead_id,
       purpose: 'first_contact',
+      ...(waiting ? { leadWaiting: true } : {}),
       correlationId: envelope.id,
     });
     if (result.status === 'busy') throw new RetryableError('assistant lease busy');
@@ -496,6 +535,7 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
         || appointment.startsAt.getTime() !== dueStartsAt.getTime()
       ) return;
       if (await deferIfQuiet(accountId, envelope, lead_id, purpose, step, { activity_id, starts_at }, context.timezone, current)) return;
+      const { language } = await conversationKnobs(accountId, lead_id);
       // The status re-check and the send share one transaction: the row lock
       // makes a concurrent appointment.cancel commit before the check or after
       // the send, never between them.
@@ -505,7 +545,8 @@ export function createAssistantSubscribers<T extends AssistantSubscriberDeps>({
         await executeCommand(tx, 'message.reply', {
           lead_id,
           body: visitReminderBody(
-            step, startsAt, context.timezone, current, leadLanguageOf(context.messages),
+            step, startsAt, appointment.calendarTimezone, current, leadLanguageOf(context.messages, context.lead.language, language),
+            appointment.mode === 'online' ? { link: appointment.meetingUrl } : null,
           ),
         }, {
           accountId,

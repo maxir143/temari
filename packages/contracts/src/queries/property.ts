@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { Metadata, OperationType, RefSource, SpecScope } from '../common.ts';
+import { Metadata, OperationType, PropertyTag, RefSource, SpecScope } from '../common.ts';
 import { MediaLink, MediaLinkBrief } from '../message.ts';
 import {
   CHARGE_KINDS,
@@ -101,6 +101,7 @@ export const propertyGet = {
   }),
   output: PropertyFields.extend({
     metadata: Metadata.optional(),
+    tags: z.array(PropertyTag),
     media: z.array(MediaLink).max(50),
     rollup: Rollup.nullable(),
     location_inherited: z.boolean(),
@@ -247,13 +248,14 @@ export const propertySearch = {
 
 export const propertyList = {
   name: 'property.list',
-  description: 'Call to inventory the account\'s properties by kind, use, subtype, project or active flag. Newest-updated first with a cursor; a container\'s rollup counts all direct children but prices only active ones.',
+  description: 'Call to inventory the account\'s properties by kind, use, subtype, project, tag or active flag. Newest-updated first with a cursor; a container\'s rollup counts all direct children but prices only active ones.',
   input: z.object({
     kind: PropertyKind.optional(),
     use: PropertyUse.optional(),
     subtype: z.string().max(60).optional(),
     project_id: z.uuid().optional(),
     active: z.boolean().optional(),
+    tag: PropertyTag.optional(),
     ref_source: RefSource.optional(),
     include_metadata: z.boolean().optional(),
     cursor: z.string().max(1000).optional(),
@@ -262,6 +264,7 @@ export const propertyList = {
   output: z.object({
     items: z.array(PropertyFields.extend({
       metadata: Metadata.optional(),
+      tags: z.array(PropertyTag),
       rollup: Rollup.nullable(),
     })),
     next_cursor: z.string().nullable(),
