@@ -276,4 +276,99 @@ describe('lead.contact_save', () => {
     });
     expect((await contactEvents(db))[0]).toMatchObject({ lead_id: survivor.leadId, name: 'Ana' });
   });
+
+  describe('edit correction from the assistant', () => {
+    const correctionCtx = (correction: { name?: string; email?: string }) => ({
+      ...context(accountA, assistantActor),
+      contactCorrection: correction,
+    });
+
+    it('replaces the stored name the edited text held', async () => {
+      const db = await freshDb();
+      const { leadId } = await seedLead(db);
+      await db.update(leads).set({ name: 'Ana Lopez' }).where(eq(leads.id, leadId));
+
+      await expect(save(db, leadId, { name: 'Ana Gómez' }, correctionCtx({ name: 'Ana Lopez' })))
+        .resolves.toEqual({ lead_id: leadId, name: 'saved' });
+      expect(await leadName(db, leadId)).toBe('Ana Gómez');
+
+      // Without the correction the same save keeps the name: the correction is what replaces it.
+      await db.update(leads).set({ name: 'Ana Lopez' }).where(eq(leads.id, leadId));
+      await expect(save(db, leadId, { name: 'Ana Gómez' }, context(accountA, assistantActor)))
+        .resolves.toEqual({ lead_id: leadId, name: 'kept' });
+      expect(await leadName(db, leadId)).toBe('Ana Lopez');
+    });
+
+    it('keeps a name a person recorded when the correction names another value', async () => {
+      const db = await freshDb();
+      const { leadId } = await seedLead(db);
+      await db.update(leads).set({ name: 'Luz' }).where(eq(leads.id, leadId));
+
+      await expect(save(db, leadId, { name: 'Ana Gómez' }, correctionCtx({ name: 'Ana' })))
+        .resolves.toEqual({ lead_id: leadId, name: 'kept' });
+      expect(await leadName(db, leadId)).toBe('Luz');
+      expect(await contactEvents(db)).toEqual([]);
+    });
+
+    it('replaces the corrected email row and keeps its primary flag', async () => {
+      const db = await freshDb();
+      const { leadId } = await seedLead(db);
+      const [before] = await db.select().from(leadContacts)
+        .where(and(eq(leadContacts.leadId, leadId), eq(leadContacts.kind, 'email')));
+
+      await expect(save(db, leadId, { email: 'nueva@example.com' }, correctionCtx({ email: 'ana@example.com' })))
+        .resolves.toEqual({ lead_id: leadId, email: 'saved' });
+
+      const contacts = await db.select().from(leadContacts)
+        .where(and(eq(leadContacts.leadId, leadId), eq(leadContacts.kind, 'email')));
+      expect(contacts).toEqual([expect.objectContaining({
+        id: before?.id,
+        value: 'nueva@example.com',
+        isPrimary: true,
+      })]);
+    });
+
+    it('adds a second email without the correction (the old behaviour)', async () => {
+      const db = await freshDb();
+      const { leadId } = await seedLead(db);
+
+      await save(db, leadId, { email: 'nueva@example.com' }, context(accountA, assistantActor));
+
+      const contacts = await db.select().from(leadContacts)
+        .where(and(eq(leadContacts.leadId, leadId), eq(leadContacts.kind, 'email')));
+      expect(contacts.map((contact) => contact.value).sort())
+        .toEqual(['ana@example.com', 'nueva@example.com']);
+    });
+
+    it('refuses a corrected email held by another lead and writes nothing, name included', async () => {
+      const db = await freshDb();
+      const { leadId } = await seedLead(db);
+      await seedLead(db, { leadPhone: '+525500000001', leadEmail: 'taken@example.com' });
+      await db.update(leads).set({ name: 'Ana Lopez' }).where(eq(leads.id, leadId));
+
+      await expect(save(
+        db,
+        leadId,
+        { name: 'Ana Gómez', email: 'taken@example.com' },
+        correctionCtx({ name: 'Ana Lopez', email: 'ana@example.com' }),
+      )).rejects.toMatchObject({ code: 'invalid_input', message: 'contact_taken' });
+
+      expect(await leadName(db, leadId)).toBe('Ana Lopez');
+      const contacts = await db.select().from(leadContacts)
+        .where(and(eq(leadContacts.leadId, leadId), eq(leadContacts.kind, 'email')));
+      expect(contacts.map((contact) => contact.value)).toEqual(['ana@example.com']);
+    });
+
+    it('ignores the correction for an actor that is not the assistant', async () => {
+      const db = await freshDb();
+      const { leadId } = await seedLead(db);
+      await db.update(leads).set({ name: 'Ana Lopez' }).where(eq(leads.id, leadId));
+
+      await expect(save(db, leadId, { name: 'Ana Gómez' }, {
+        ...context(accountA, userActor),
+        contactCorrection: { name: 'Ana Lopez' },
+      })).resolves.toEqual({ lead_id: leadId, name: 'kept' });
+      expect(await leadName(db, leadId)).toBe('Ana Lopez');
+    });
+  });
 });

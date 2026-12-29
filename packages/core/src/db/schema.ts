@@ -1,6 +1,6 @@
 import type {
   Actor, AssistantKnobs, ConversationMeta, ConversationTag, CsvFileTestSummary, CsvMapping, EventEnvelope, LeadLogCategory, MediaLink,
-  MessageCategory, MessageMeta, SecretMetadata, ZoneMember, qualificationFields,
+  MessageCategory, MessageMeta, MessageReaction, MessageVersion, SecretMetadata, ZoneMember, qualificationFields,
 } from '@temari/contracts';
 import type { z } from 'zod';
 import { sql } from 'drizzle-orm';
@@ -682,6 +682,8 @@ export const conversations = pgTable(
     listening: boolean('listening').notNull().default(false),
     handoffNote: text('handoff_note'),
     handoffNoteAt: timestamp('handoff_note_at', { withTimezone: true }),
+    // Last time an inbound of this session was edited; the reply guard compares it.
+    leadEditedAt: timestamp('lead_edited_at', { withTimezone: true }),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -754,6 +756,12 @@ export const messages = pgTable(
     templateKey: text('template_key'),
     meta: jsonb('meta').$type<MessageMeta>().notNull().default({}),
     metadata: jsonb('metadata').$type<Record<string, unknown>>().notNull().default({}),
+    /** The texts this message had before each edit, oldest first; `body` is the newest. */
+    versions: jsonb('versions').$type<MessageVersion[]>().notNull().default([]),
+    /** The lead's reaction on this message; null until one arrives. */
+    reaction: jsonb('reaction').$type<MessageReaction | null>(),
+    /** Set once by message.delete: the text stays stored, readers show it as deleted. */
+    deletedAt: timestamp('deleted_at', { withTimezone: true }),
     refSource: text('ref_source'),
     refId: text('ref_id'),
     status: text('status').notNull(),

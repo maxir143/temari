@@ -27,6 +27,7 @@ import {
   countRecentAssistantReplies,
   loadAssistantContext,
   loadAssistantTurn,
+  loadEditedMessage,
   loadLeadInboundTexts,
 } from './context.ts';
 import { findOpenSlots } from './slots.ts';
@@ -790,3 +791,153 @@ describe('loadLeadInboundTexts', () => {
   });
 });
 
+
+describe('assistant context replies and reactions', () => {
+  it('resolves replyTo and reactions for a target outside the message window', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const target = await executeCommand(db, 'message.reply', {
+      lead_id: leadId, body: 'Te paso el precio',
+    }, context(accountA, userActor)) as { message_id: string };
+    await executeCommand(db, 'message.react', {
+      message_id: target.message_id, emojis: ['👍'],
+    }, context(accountA, userActor));
+    for (const body of ['a', 'b']) {
+      await executeCommand(db, 'message.receive', { lead_id: leadId, body, channel: 'chat' }, context(accountA, userActor));
+    }
+    await executeCommand(db, 'message.receive', {
+      lead_id: leadId, body: 'Sí, el jueves', channel: 'chat', reply_to: { message_id: target.message_id },
+    }, context(accountA, userActor));
+
+    const loaded = await loadAssistantContext(db, accountA, leadId, { messageLimit: 2 });
+
+    const reply = loaded?.messages.find((message) => message.body === 'Sí, el jueves');
+    expect(reply?.replyTo).toEqual({ messageId: target.message_id, from: 'team', text: 'Te paso el precio' });
+    expect(loaded?.reactions).toEqual([{
+      emojis: ['👍'], at: expect.any(Date), from: 'team', text: 'Te paso el precio',
+    }]);
+  });
+
+  it('gives the turn the lead edit time after an inbound is edited', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const received = await executeCommand(db, 'message.receive', {
+      lead_id: leadId, body: 'Hola', channel: 'chat',
+    }, context(accountA, userActor)) as { message_id: string };
+    expect((await loadAssistantTurn(db, accountA, leadId))?.leadEditedAt).toBeNull();
+
+    await executeCommand(db, 'message.edit', {
+      message_id: received.message_id, body: 'Hola, ¿tienen algo en Roma?',
+    }, context(accountA, userActor));
+
+    expect((await loadAssistantTurn(db, accountA, leadId))?.leadEditedAt).toBeInstanceOf(Date);
+  });
+});
+
+describe('loadEditedMessage (ITER-29b)', () => {
+  it('takes as old text the version the answer saw, not the last replaced text', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const base = Date.UTC(2030, 0, 1, 12);
+    const messageId = newId();
+    const conversationId = newId();
+    await db.insert(conversations).values({
+      id: conversationId, accountId: accountA, leadId, channel: 'chat', lastInboundAt: new Date(base),
+    });
+    await db.insert(messages).values([
+      {
+        id: messageId, accountId: accountA, conversationId, direction: 'inbound', channel: 'chat',
+        body: 'Martes corregido', status: 'received', sentBy: { type: 'system', id: 'lead' },
+        createdAt: new Date(base),
+        versions: [
+          { body: 'Lunes', at: new Date(base + 2 * 60_000).toISOString() },
+          { body: 'Martes', at: new Date(base + 3 * 60_000).toISOString() },
+        ],
+      },
+      {
+        id: newId(), direction: 'outbound', conversationId, accountId: accountA, channel: 'chat', body: 'Lo anoto el lunes.',
+        status: 'sent', sentBy: { type: 'assistant', id: 'assistant' }, createdAt: new Date(base + 60_000),
+      },
+    ]);
+
+    const edited = await loadEditedMessage(db, accountA, messageId);
+
+    expect(edited).toMatchObject({
+      version: 3,
+      body: 'Martes corregido',
+      previousBody: 'Lunes',
+      olderBodies: ['Lunes', 'Martes'],
+    });
+  });
+
+  it('takes the last replaced text when no answer came after the message', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const base = Date.UTC(2030, 0, 1, 12);
+    const messageId = newId();
+    const conversationId = newId();
+    await db.insert(conversations).values({
+      id: conversationId, accountId: accountA, leadId, channel: 'chat', lastInboundAt: new Date(base),
+    });
+    await db.insert(messages).values({
+      id: messageId, accountId: accountA, conversationId, direction: 'inbound', channel: 'chat',
+      body: 'Martes', status: 'received', sentBy: { type: 'system', id: 'lead' }, createdAt: new Date(base),
+      versions: [
+        { body: 'Lunes', at: new Date(base + 2 * 60_000).toISOString() },
+        { body: 'Domingo', at: new Date(base + 3 * 60_000).toISOString() },
+      ],
+    });
+
+    expect((await loadEditedMessage(db, accountA, messageId))?.previousBody).toBe('Domingo');
+  });
+});
+
+describe('an assistant answer covers the inbounds not newer than its target (ITER-30)', () => {
+  async function thread(db: Db, base: number) {
+    const { leadId } = await seedLead(db);
+    const session = newId();
+    await db.insert(conversations).values({
+      id: session, accountId: accountA, leadId, channel: 'email', leadAddress: email,
+    });
+    const a = newId();
+    const b = newId();
+    await db.insert(messages).values([
+      { id: a, accountId: accountA, conversationId: session, direction: 'inbound', body: 'A',
+        status: 'received', sentBy: userActor, createdAt: new Date(base + 1000) },
+      { id: b, accountId: accountA, conversationId: session, direction: 'inbound', body: 'B',
+        status: 'received', sentBy: userActor, createdAt: new Date(base + 2000) },
+    ]);
+    return { leadId, session, a, b };
+  }
+
+  it('answers A when the assistant answered B and B is then deleted', async () => {
+    const db = await freshDb();
+    const base = Date.UTC(2030, 0, 1, 12);
+    const { leadId, session, b } = await thread(db, base);
+    await db.insert(messages).values({
+      id: newId(), accountId: accountA, conversationId: session, direction: 'outbound', body: 'respuesta',
+      status: 'sent', sentBy: assistantActor, createdAt: new Date(base + 3000), meta: { reply_to_message_id: b },
+    });
+    await db.update(messages).set({ deletedAt: new Date(base + 4000) }).where(eq(messages.id, b));
+
+    const turn = await loadAssistantTurn(db, accountA, leadId);
+
+    expect(turn?.newestInbound).toBeTruthy();
+    expect(turn?.answered).toBe(true);
+  });
+
+  it('leaves B unanswered when the assistant only answered A', async () => {
+    const db = await freshDb();
+    const base = Date.UTC(2030, 0, 1, 12);
+    const { leadId, session, a, b } = await thread(db, base);
+    await db.insert(messages).values({
+      id: newId(), accountId: accountA, conversationId: session, direction: 'outbound', body: 'respuesta',
+      status: 'sent', sentBy: assistantActor, createdAt: new Date(base + 3000), meta: { reply_to_message_id: a },
+    });
+
+    const turn = await loadAssistantTurn(db, accountA, leadId);
+
+    expect(turn?.newestInbound?.id).toBe(b);
+    expect(turn?.answered).toBe(false);
+  });
+});

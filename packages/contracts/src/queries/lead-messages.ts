@@ -42,6 +42,20 @@ export const leadMessages = {
       ref_id: z.string().nullable(),
       metadata: Metadata.optional(),
       created_at: z.iso.datetime(),
+      /** 1 for a message never edited; each edit adds one. */
+      version: z.int().min(1),
+      /** The replaced texts, oldest first; `body` is the newest one. */
+      previous_versions: z.array(z.object({ body: z.string(), at: z.iso.datetime() })),
+      reaction: z.object({ emojis: z.array(z.string()), at: z.iso.datetime() }).nullable(),
+      /** Set when the lead deleted the message; its text is still returned. */
+      deleted_at: z.iso.datetime().nullable(),
+      /** The message this one answers, resolved at read time; text is its current body. */
+      reply_to: z.object({
+        message_id: z.uuid().nullable(),
+        ref_source: z.string().nullable(),
+        ref_id: z.string().nullable(),
+        text: z.string().nullable(),
+      }).nullable(),
     })),
     next_cursor: z.string().nullable(),
   }),

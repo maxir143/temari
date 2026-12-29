@@ -54,6 +54,13 @@ export async function checkReplyAnchor(
   if (anchor.inboundId !== undefined && replyAnchor.newestInboundId !== anchor.inboundId) {
     throw new CommandError('conflict', 'reply_anchor_changed');
   }
+  // An edit of a lead message after the reply was built makes that reply stale.
+  if (
+    anchor.leadEditedAt !== undefined
+    && (anchor.leadEditedAt?.getTime() ?? null) !== (replyAnchor.leadEditedAt?.getTime() ?? null)
+  ) {
+    throw new CommandError('conflict', 'reply_anchor_changed');
+  }
   if (
     anchor.newestMessageId !== undefined
     && replyAnchor.newestMessageId !== anchor.newestMessageId

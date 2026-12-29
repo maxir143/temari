@@ -1,4 +1,4 @@
-import type { Actor, FirstContact, LeadLogCategory, MediaLink, MessageMeta } from '@temari/contracts';
+import type { Actor, FirstContact, LeadLogCategory, MediaLink, MessageMeta, ReplyTo } from '@temari/contracts';
 import { and, asc, desc, eq, gt, gte, inArray, isNotNull, isNull, lt, ne, or, sql } from 'drizzle-orm';
 import type { Db } from '../db/client.ts';
 import {
@@ -35,6 +35,12 @@ export type AssistantMessage = {
   createdAt: Date;
   sentBy: Actor;
   meta: MessageMeta;
+  /** Current version number: 1 for a message never edited. */
+  version: number;
+  /** Set when the lead deleted the message: the text stays, the assistant reads it as deleted. */
+  deletedAt: Date | null;
+  /** The message this one answers; `from` is null when the target is not in the lead's thread. */
+  replyTo: { messageId: string | null; from: 'lead' | 'assistant' | 'team' | null; text: string | null } | null;
 };
 export type AssistantContext = {
   /** The account zone; the calendar and send-gate paths read it. */
@@ -59,6 +65,8 @@ export type AssistantContext = {
   contacts: AssistantContact[];
   conversations: AssistantConversation[];
   messages: AssistantMessage[];
+  /** Five newest non-empty reactions of the lead's thread, oldest first, any age of target. */
+  reactions: Array<{ emojis: string[]; at: Date; from: 'lead' | 'assistant' | 'team'; text: string }>;
   /** All rows ever stored for the lead, failed outbounds included. The window in
    * `messages` is filtered and limited, so it cannot drive placeholder decisions. */
   storedMessageCount: number;
@@ -112,6 +120,78 @@ export type AssistantContext = {
     propertyName: string | null;
   }>;
 };
+
+type ReplyTargetRow = {
+  id: string;
+  refSource: string | null;
+  refId: string | null;
+  direction: string;
+  sentBy: Actor;
+  body: string;
+  attachments: MediaLink[];
+};
+
+function sideOf(row: { direction: string; sentBy: Actor }): 'lead' | 'assistant' | 'team' {
+  if (row.direction === 'inbound') return 'lead';
+  return row.sentBy.type === 'assistant' ? 'assistant' : 'team';
+}
+
+/** The body, or the media texts joined when the body is empty; null when neither exists. */
+function messageText(row: { body: string; attachments: MediaLink[] }): string | null {
+  if (row.body.length > 0) return row.body;
+  const texts = row.attachments.flatMap((link) => (link.text === undefined ? [] : [link.text]));
+  return texts.length > 0 ? texts.join(' ') : null;
+}
+
+function sameTarget(reply: ReplyTo, row: ReplyTargetRow): boolean {
+  return reply.message_id !== undefined
+    ? row.id === reply.message_id
+    : row.refSource === reply.ref_source && row.refId === reply.ref_id;
+}
+
+/**
+ * Targets of the window's replies: the window holds most of them; one extra read in the
+ * lead's own conversations finds the rest, and is skipped when there are none.
+ */
+async function readReplyTargets(
+  tx: Tx,
+  accountId: string,
+  conversationIds: string[],
+  window: Array<ReplyTargetRow & { meta: MessageMeta }>,
+): Promise<ReplyTargetRow[]> {
+  const missing = window.flatMap((row) => row.meta.reply_to ?? [])
+    .filter((reply) => !window.some((row) => sameTarget(reply, row)));
+  if (missing.length === 0) return window;
+  const extra = await tx
+    .select({
+      id: messages.id,
+      refSource: messages.refSource,
+      refId: messages.refId,
+      direction: messages.direction,
+      sentBy: messages.sentBy,
+      body: messages.body,
+      attachments: messages.attachments,
+    })
+    .from(messages)
+    .where(and(
+      eq(messages.accountId, accountId),
+      inArray(messages.conversationId, conversationIds),
+      or(...missing.map((reply) => reply.message_id !== undefined
+        ? eq(messages.id, reply.message_id)
+        : and(eq(messages.refSource, reply.ref_source ?? ''), eq(messages.refId, reply.ref_id ?? '')))),
+    ));
+  return [...window, ...extra];
+}
+
+function replyToOf(
+  reply: ReplyTo | undefined,
+  targets: ReplyTargetRow[],
+): AssistantMessage['replyTo'] {
+  if (reply === undefined) return null;
+  const target = targets.find((row) => sameTarget(reply, row));
+  if (!target) return { messageId: reply.message_id ?? null, from: null, text: reply.text ?? null };
+  return { messageId: target.id, from: sideOf(target), text: messageText(target) };
+}
 
 /** Counts real replies, not the display slice returned to build the prompt. */
 export async function countRecentAssistantReplies(
@@ -188,6 +268,7 @@ export async function loadLeadInboundTexts(
         eq(messages.accountId, accountId),
         inArray(messages.conversationId, conversationIds),
         eq(messages.direction, 'inbound'),
+        isNull(messages.deletedAt),
       ));
     // A voice note's transcript is the lead's own words; a photo's description is not.
     return rows.map((row) => [
@@ -195,6 +276,23 @@ export async function loadLeadInboundTexts(
       ...row.attachments.flatMap((link) => (link.type === 'audio' && link.text !== undefined ? [link.text] : [])),
     ].filter((text) => text !== '').join(' '));
   });
+}
+
+/**
+ * An assistant answer to an inbound that is not newer than `createdAt`: it answers that
+ * inbound too. The target may be deleted, so the target is read without the deleted filter.
+ */
+function assistantAnswersEarlier(accountId: string, createdAt: Date) {
+  return and(
+    sql`${messages.sentBy}->>'type' = 'assistant'`,
+    sql`exists (
+      select 1 from messages target
+      where target.account_id = ${accountId}::uuid
+        and target.id::text = ${messages.meta}->>'reply_to_message_id'
+        and target.direction = 'inbound'
+        and target.created_at >= ${createdAt.toISOString()}::timestamptz
+    )`,
+  );
 }
 
 /** Newest inbound message and whether the thread already answers it. Reads the
@@ -240,6 +338,7 @@ async function readReplyDedupe(
       inArray(messages.conversationId, conversationIds),
       eq(messages.direction, 'inbound'),
       eq(messages.logged, false),
+      isNull(messages.deletedAt),
     ))
     .orderBy(desc(messages.createdAt), desc(messages.id))
     .limit(1);
@@ -265,6 +364,7 @@ async function readReplyDedupe(
       inArray(messages.conversationId, conversationIds),
       eq(messages.direction, 'inbound'),
       eq(messages.logged, false),
+      isNull(messages.deletedAt),
       sql`${messages.createdAt} > coalesce((
         select max(case
           when answer.sent_by->>'type' = 'assistant' then target.created_at
@@ -310,6 +410,7 @@ async function readReplyDedupe(
       eq(messages.logged, false),
       or(
         sql`${messages.meta}->>'reply_to_message_id' = ${newestInbound.id}`,
+        assistantAnswersEarlier(accountId, newestInbound.createdAt),
         and(
           sql`${messages.sentBy}->>'type' in ('api_key', 'operator')`,
           gt(messages.createdAt, newestInbound.createdAt),
@@ -540,6 +641,8 @@ export async function loadAssistantContext(
  */
 export type AssistantTurn = {
   context: AssistantContext;
+  /** Last edit of a lead message; the reply guard compares it. */
+  leadEditedAt: Date | null;
   newestInbound: { id: string; createdAt: Date; channel: string } | null;
   answered: boolean;
   newestMessageId: string | null;
@@ -558,13 +661,78 @@ export async function loadAssistantTurn(
     const context = await readContext(tx, accountId, leadId, options);
     if (!context) return null;
     const dedupe = await readReplyDedupe(tx, accountId, leadId);
-    return { context, ...dedupe };
+    const leadEditedAt = await readLeadEditedAt(tx, accountId, leadId);
+    return { context, leadEditedAt, ...dedupe };
   }, { isolationLevel: 'repeatable read' });
+}
+
+/**
+ * An edited message's current version, its current text and the text the assistant's
+ * answer saw. The answer is the newest outbound of the lead newer than the message; the old
+ * text is the first replaced text whose replacement came after that answer, else the last
+ * replaced text. `olderBodies` lists every replaced text, oldest first.
+ */
+export async function loadEditedMessage(
+  db: Db,
+  accountId: string,
+  messageId: string,
+): Promise<{ version: number; body: string; previousBody: string | null; olderBodies: string[] } | null> {
+  return withAccount(db, accountId, async (tx) => {
+    const [row] = await tx
+      .select({
+        body: messages.body,
+        versions: messages.versions,
+        createdAt: messages.createdAt,
+        deletedAt: messages.deletedAt,
+        leadId: conversations.leadId,
+      })
+      .from(messages)
+      .innerJoin(conversations, and(
+        eq(conversations.id, messages.conversationId),
+        eq(conversations.accountId, messages.accountId),
+      ))
+      .where(and(eq(messages.accountId, accountId), eq(messages.id, messageId)))
+      .limit(1);
+    // A deleted message has no text the lead stands behind: nothing to edit against.
+    if (!row || row.deletedAt !== null) return null;
+    const [answer] = await tx
+      .select({ createdAt: messages.createdAt })
+      .from(messages)
+      .innerJoin(conversations, and(
+        eq(conversations.id, messages.conversationId),
+        eq(conversations.accountId, messages.accountId),
+      ))
+      .where(and(
+        eq(messages.accountId, accountId),
+        eq(conversations.leadId, row.leadId),
+        eq(messages.direction, 'outbound'),
+        eq(messages.logged, false),
+        ne(messages.status, 'failed'),
+        gt(messages.createdAt, row.createdAt),
+      ))
+      .orderBy(desc(messages.createdAt))
+      .limit(1);
+    const versions = row.versions;
+    let previousBody: string | null = versions.at(-1)?.body ?? null;
+    if (answer !== undefined) {
+      const answered = versions.find((version) =>
+        new Date(version.at).getTime() > answer.createdAt.getTime());
+      if (answered !== undefined) previousBody = answered.body;
+    }
+    return {
+      version: versions.length + 1,
+      body: row.body,
+      previousBody,
+      olderBodies: versions.map((version) => version.body),
+    };
+  });
 }
 
 export type ReplyWatch = {
   newestInbound: { id: string; createdAt: Date; channel: string } | null;
   typingUntil: Date | null;
+  /** Last edit of a lead message on any session of the lead; null when never edited. */
+  leadEditedAt: Date | null;
   lead: { assistantState: string; stage: string; assistantRunId: string | null };
   /** True when a human or another run already answered the watched inbound. */
   answered: boolean;
@@ -608,6 +776,7 @@ async function inboundAnswered(
       eq(messages.logged, false),
       or(
         sql`${messages.meta}->>'reply_to_message_id' = ${inboundId}`,
+        assistantAnswersEarlier(accountId, target.createdAt),
         and(
           sql`${messages.sentBy}->>'type' in ('api_key', 'operator')`,
           gt(messages.createdAt, target.createdAt),
@@ -616,6 +785,21 @@ async function inboundAnswered(
     ))
     .limit(1);
   return answer !== undefined;
+}
+
+/** Last time an inbound of any session of the lead was edited; null when never. */
+async function readLeadEditedAt(tx: Tx, accountId: string, leadId: string): Promise<Date | null> {
+  const [row] = await tx
+    .select({ at: conversations.leadEditedAt })
+    .from(conversations)
+    .where(and(
+      eq(conversations.accountId, accountId),
+      eq(conversations.leadId, leadId),
+      isNotNull(conversations.leadEditedAt),
+    ))
+    .orderBy(desc(conversations.leadEditedAt))
+    .limit(1);
+  return row?.at ?? null;
 }
 
 /** The small read a holding run polls: newest inbound, typing signal, lead state and lease. */
@@ -641,6 +825,7 @@ export async function loadReplyWatch(
         inArray(messages.conversationId, conversationIds),
         eq(messages.direction, 'inbound'),
         eq(messages.logged, false),
+        isNull(messages.deletedAt),
       ))
       .orderBy(desc(messages.createdAt), desc(messages.id))
       .limit(1);
@@ -668,6 +853,7 @@ export async function loadReplyWatch(
     return {
       newestInbound: newestInbound ?? null,
       typingUntil: session?.typingUntil ?? null,
+      leadEditedAt: await readLeadEditedAt(tx, accountId, leadId),
       lead: {
         assistantState: lead?.assistantState ?? 'missing',
         stage: lead?.stage ?? 'trash',
@@ -711,6 +897,7 @@ export async function loadReplyAnchor(
   newestInboundId: string | null;
   newestMessageId: string | null;
   answeredInbound: boolean;
+  leadEditedAt: Date | null;
 }> {
   const conversationIds = tx
     .select({ id: conversations.id })
@@ -737,6 +924,7 @@ export async function loadReplyAnchor(
       inArray(messages.conversationId, conversationIds),
       eq(messages.direction, 'inbound'),
       eq(messages.logged, false),
+      isNull(messages.deletedAt),
     ))
     .orderBy(desc(messages.createdAt), desc(messages.id))
     .limit(1);
@@ -746,6 +934,7 @@ export async function loadReplyAnchor(
     answeredInbound: options.inboundId === undefined
       ? false
       : await inboundAnswered(tx, accountId, leadId, options.inboundId),
+    leadEditedAt: await readLeadEditedAt(tx, accountId, leadId),
   };
 }
 
@@ -996,6 +1185,7 @@ async function readContext(
 
   const conversationIds = conversationsForLead.map((conversation) => conversation.id);
   let messagesForLead: AssistantMessage[] = [];
+  let reactions: AssistantContext['reactions'] = [];
   let memory: string[] = [];
   let storedMessageCount = 0;
   let greeted = false;
@@ -1015,6 +1205,10 @@ async function readContext(
         createdAt: messages.createdAt,
         sentBy: messages.sentBy,
         meta: messages.meta,
+        versions: messages.versions,
+        deletedAt: messages.deletedAt,
+        refSource: messages.refSource,
+        refId: messages.refId,
       })
       .from(messages)
       .where(and(
@@ -1026,7 +1220,36 @@ async function readContext(
       ))
       .orderBy(desc(messages.createdAt), desc(messages.id))
       .limit(options.messageLimit ?? 20);
-    messagesForLead = recent.reverse();
+    const targets = await readReplyTargets(tx, accountId, conversationIds, recent);
+    messagesForLead = recent.reverse().map(({ versions, refSource, refId, ...row }) => ({
+      ...row,
+      version: versions.length + 1,
+      replyTo: replyToOf(row.meta.reply_to, targets),
+    }));
+
+    const reacted = await tx
+      .select({
+        direction: messages.direction,
+        sentBy: messages.sentBy,
+        body: messages.body,
+        attachments: messages.attachments,
+        reaction: messages.reaction,
+      })
+      .from(messages)
+      .where(and(
+        eq(messages.accountId, accountId),
+        inArray(messages.conversationId, conversationIds),
+        sql`jsonb_array_length(${messages.reaction}->'emojis') > 0`,
+        isNull(messages.deletedAt),
+      ))
+      .orderBy(desc(sql`(${messages.reaction}->>'at')::timestamptz`))
+      .limit(5);
+    reactions = reacted.reverse().flatMap((row) => row.reaction === null ? [] : [{
+      emojis: row.reaction.emojis,
+      at: new Date(row.reaction.at),
+      from: sideOf(row),
+      text: messageText(row) ?? '',
+    }]);
     // Stored count ignores logged rows: they are context, not conversation turns.
     const [stored] = await tx
       .select({ count: sql<number>`count(*)::int` })
@@ -1101,6 +1324,7 @@ async function readContext(
     contacts,
     conversations: conversationsForLead,
     messages: messagesForLead,
+    reactions,
     storedMessageCount,
     memory,
     greeted,

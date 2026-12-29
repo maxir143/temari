@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm';
+import { desc, eq } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import {
   accountA,
@@ -166,6 +166,7 @@ describe('message.reply on a channel session', () => {
       attachments: [],
       category: null,
       activity_id: null,
+      reply_to: null,
     });
   });
 
@@ -1387,4 +1388,51 @@ describe('message.delivery by a host api key', () => {
     )).rejects.toMatchObject({ code: 'forbidden' });
   });
 
+});
+
+describe('message.delivery receipts: refs and read', () => {
+  it('stores a ref that a repeated status brings, with no event', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const reply = await executeCommand(db, 'message.reply', { lead_id: leadId, body: 'Hola' }, context(accountA, userActor)) as { message_id: string };
+    await delivery(db, { message_id: reply.message_id, status: 'sent' });
+
+    await delivery(db, { message_id: reply.message_id, status: 'sent', ref_source: 'wa', ref_id: 'out-1' });
+
+    const row = await stored(db, reply.message_id);
+    expect(row?.refSource).toBe('wa');
+    expect(row?.refId).toBe('out-1');
+    expect((await eventTypes(db)).filter((type) => type === 'temari.message.sent.v1')).toHaveLength(1);
+  });
+
+  it('moves a new lead to contacted on the first read receipt and emits no sent event', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const reply = await executeCommand(db, 'message.reply', { lead_id: leadId, body: 'Hola' }, context(accountA, userActor)) as { message_id: string };
+    expect(await leadStage(db, leadId)).toBe('new');
+
+    await delivery(db, { message_id: reply.message_id, status: 'read' });
+
+    expect(await leadStage(db, leadId)).toBe('contacted');
+    expect(await eventTypes(db)).not.toContain('temari.message.sent.v1');
+  });
+
+  it('puts the answered message on delivery_requested as reply_to', async () => {
+    const db = await freshDb();
+    const { leadId } = await seedLead(db);
+    const inbound = await executeCommand(db, 'message.receive', {
+      lead_id: leadId, body: 'Cuánto cuesta?', channel: 'chat', ref_source: 'wa', ref_id: 'in-1',
+    }, context(accountA, userActor)) as { message_id: string };
+
+    await executeCommand(db, 'message.reply', {
+      lead_id: leadId, body: 'Son 3 millones', reply_to_message_id: inbound.message_id,
+    }, context(accountA, userActor));
+
+    const [requested] = await db.select().from(outbox)
+      .where(eq(outbox.type, 'temari.message.delivery_requested.v1'))
+      .orderBy(desc(outbox.createdAt));
+    expect(requested?.envelope.data).toMatchObject({
+      reply_to: { message_id: inbound.message_id, ref_source: 'wa', ref_id: 'in-1' },
+    });
+  });
 });

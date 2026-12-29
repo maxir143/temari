@@ -220,4 +220,39 @@ describe('assistant message tools', () => {
     };
     await expect(listMessages(noAccount, {})).rejects.toMatchObject({ code: 'forbidden' });
   });
+
+  it('filters list and search by service within a channel', async () => {
+    const seeded = await seed();
+    await addMessage(seeded, { channel: 'chat', service: 'whatsapp', body: 'hola por whatsapp', createdAt: new Date('2026-01-01T10:00:00Z') });
+    await addMessage(seeded, { channel: 'chat', service: 'telegram', body: 'hola por telegram', createdAt: new Date('2026-01-01T11:00:00Z') });
+
+    expect(bodies(await listMessages(actor(seeded), { service: 'telegram' })))
+      .toEqual(['hola por telegram']);
+    expect(bodies(await searchMessages(actor(seeded), { term: 'hola', service: 'whatsapp' })))
+      .toEqual(['hola por whatsapp']);
+  });
+
+  it('cuts older versions and quoted text to the body length', async () => {
+    const seeded = await seed();
+    const targetId = newId();
+    const long = 'a'.repeat(600);
+    await seeded.db.insert(schema.messages).values([
+      {
+        id: targetId, accountId: ACCOUNT, conversationId: seeded.conversationId,
+        direction: 'outbound', channel: 'chat', body: long, status: 'sent',
+        sentBy: { type: 'assistant', id: 'assistant' }, createdAt: new Date('2026-01-01T10:00:00Z'),
+      },
+      {
+        id: newId(), accountId: ACCOUNT, conversationId: seeded.conversationId,
+        direction: 'inbound', channel: 'chat', body: 'sí', status: 'received',
+        sentBy: { type: 'system', id: 'lead' }, createdAt: new Date('2026-01-01T11:00:00Z'),
+        meta: { reply_to: { message_id: targetId } },
+        versions: [{ body: long, at: '2026-01-01T11:30:00Z' }],
+      },
+    ]);
+
+    const [reply] = (await listMessages(actor(seeded), {})).messages;
+    expect(reply?.previous_versions[0]?.body).toHaveLength(500);
+    expect(reply?.reply_to?.text).toHaveLength(500);
+  });
 });

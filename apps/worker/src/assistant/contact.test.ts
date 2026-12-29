@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { homeNameIn } from './contact.ts';
+import { contactCorrectionFor, homeNameIn } from './contact.ts';
 
 describe('homeNameIn', () => {
   it.each([
@@ -30,5 +30,54 @@ describe('homeNameIn', () => {
 
   it('an empty name names no home', () => {
     expect(homeNameIn('', 'cualquier texto')).toBe(false);
+  });
+});
+
+describe('contactCorrectionFor', () => {
+  it('corrects the stored name the replaced text held and the replacement does not', () => {
+    expect(contactCorrectionFor(
+      { name: 'Ana Lopes', emails: [] },
+      ['Me llamo Ana Lopes'],
+      'Me llamo Ana Lopez',
+    )).toEqual({ name: 'Ana Lopes' });
+  });
+
+  it('keeps a stored name the replacement still holds, as whole words', () => {
+    expect(contactCorrectionFor(
+      { name: 'Ana', emails: [] },
+      ['Soy Ana'],
+      'Soy Ana Lopez',
+    )).toEqual({});
+    expect(contactCorrectionFor(
+      { name: 'Ana', emails: [] },
+      ['Soy Anabel'],
+      'Soy Anabel Lopez',
+    )).toEqual({});
+  });
+
+  it('corrects only the stored email the replaced text held', () => {
+    expect(contactCorrectionFor(
+      { name: null, emails: ['otra@example.com', 'ana@example.com'] },
+      ['Mi correo es ana@example.com'],
+      'Mi correo es ana@example.mx',
+    )).toEqual({ email: 'ana@example.com' });
+  });
+
+  it('returns nothing when the replaced text held no stored value', () => {
+    expect(contactCorrectionFor(
+      { name: 'Ana Lopes', emails: ['ana@example.com'] },
+      ['Hola, quiero una casa'],
+      'Hola, quiero dos casas',
+    )).toEqual({});
+  });
+});
+
+describe('contactCorrectionFor over every older text (ITER-29b)', () => {
+  it('corrects a name an older text of the message stored', () => {
+    expect(contactCorrectionFor(
+      { name: 'Ana Lopes', emails: [] },
+      ['Soy Ana Lopes', 'Soy Ana Lopez'],
+      'Soy Ana Lopez',
+    )).toEqual({ name: 'Ana Lopes' });
   });
 });

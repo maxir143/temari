@@ -64,6 +64,12 @@ export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
   if (!stored) throw new CommandError('invalid_input', 'message not found');
   if (stored.direction !== 'outbound') throw new CommandError('invalid_input', 'message is inbound');
   if (stored.status === parsed.status) {
+    // A repeated status still carries the host's ref the first receipt lacked; no event.
+    if (parsed.ref_source !== undefined && parsed.ref_id !== undefined && stored.refSource === null) {
+      await tx.update(messages)
+        .set({ refSource: parsed.ref_source, refId: parsed.ref_id, updatedAt: new Date() })
+        .where(and(eq(messages.id, stored.id), eq(messages.accountId, accountId)));
+    }
     return { output: { message_id: stored.id, status: stored.status }, events: [] };
   }
 
@@ -107,9 +113,9 @@ export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
     },
   };
   const events: EmittedEvent[] = [];
-  if (parsed.status === 'sent' || parsed.status === 'delivered') {
-    // First successful delivery is what moves the funnel: a queued or failed reply
-    // proves nothing reached the lead, whichever channel carried it.
+  // First successful delivery is what moves the funnel: a queued or failed reply
+  // proves nothing reached the lead, whichever channel carried it. A read one did.
+  if (parsed.status === 'sent' || parsed.status === 'delivered' || parsed.status === 'read') {
     if (lead.stage === 'new') {
       events.push(...await moveLeadStage(tx, {
         accountId,
@@ -119,6 +125,8 @@ export const messageDeliveryHandler: Handler = async (tx, input, ctx) => {
         now,
       }));
     }
+  }
+  if (parsed.status === 'sent' || parsed.status === 'delivered') {
     events.push({
       type: 'temari.message.sent.v1',
       ...base,

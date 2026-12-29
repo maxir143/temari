@@ -1,3 +1,4 @@
+import type { MessageMeta, MessageReaction, MessageVersion } from '@temari/contracts';
 import { sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { executeCommand, newId, type CommandContext, type Db } from '../index.ts';
@@ -321,5 +322,137 @@ describe('lead.messages', () => {
     }, ctx(OTHER_ACCOUNT));
 
     expect(bodies(output)).toEqual([]);
+  });
+});
+
+describe('lead.messages versions, reaction and reply_to', () => {
+  async function insertRow(
+    seeded: Seed,
+    row: { body: string; createdAt: Date; meta?: MessageMeta; versions?: MessageVersion[]; reaction?: MessageReaction | null; deletedAt?: Date },
+    conversationId = seeded.conversationId,
+  ): Promise<string> {
+    const id = newId();
+    await seeded.db.insert(messages).values({
+      id,
+      accountId: ACCOUNT,
+      conversationId,
+      direction: 'inbound',
+      channel: 'chat',
+      body: row.body,
+      status: 'received',
+      sentBy: { type: 'system', id: 'test' },
+      createdAt: row.createdAt,
+      meta: row.meta ?? {},
+      versions: row.versions ?? [],
+      reaction: row.reaction ?? null,
+      deletedAt: row.deletedAt ?? null,
+    });
+    return id;
+  }
+
+  type ReplyRow = { id: string; body: string; version: number; previous_versions: unknown[]; reaction: unknown; reply_to: unknown; deleted_at: string | null };
+  const rowsOf = (output: unknown) => (output as { messages: ReplyRow[] }).messages;
+
+  it('returns the version, the older texts and the reaction; an empty reaction reads as null', async () => {
+    const seeded = await seed();
+    const id = await insertRow(seeded, {
+      body: 'Nueva versión',
+      createdAt: new Date('2026-01-01T10:00:00Z'),
+      versions: [{ body: 'Versión uno', at: '2026-01-01T10:01:00.000Z' }],
+      reaction: { emojis: ['👍'], at: '2026-01-01T10:02:00.000Z' },
+    });
+    const cleared = await insertRow(seeded, {
+      body: 'Otra',
+      createdAt: new Date('2026-01-01T11:00:00Z'),
+      reaction: { emojis: [], at: '2026-01-01T11:02:00.000Z' },
+    });
+
+    const rows = rowsOf(await executeQuery(seeded.db, 'lead.messages', { lead_id: seeded.leadId }, ctx()));
+
+    const edited = rows.find((row) => row.id === id);
+    expect(edited?.version).toBe(2);
+    expect(edited?.previous_versions).toEqual([{ body: 'Versión uno', at: '2026-01-01T10:01:00.000Z' }]);
+    expect(edited?.reaction).toEqual({ emojis: ['👍'], at: '2026-01-01T10:02:00.000Z' });
+    expect(rows.find((row) => row.id === cleared)?.reaction).toBeNull();
+  });
+
+  it('marks a deleted message with deleted_at and still returns its text', async () => {
+    const seeded = await seed();
+    const deleted = await insertRow(seeded, {
+      body: 'Ya no lo quiero',
+      createdAt: new Date('2026-01-01T10:00:00Z'),
+      deletedAt: new Date('2026-01-01T10:05:00Z'),
+    });
+    const kept = await insertRow(seeded, { body: 'Hola', createdAt: new Date('2026-01-01T11:00:00Z') });
+
+    const rows = rowsOf(await executeQuery(seeded.db, 'lead.messages', { lead_id: seeded.leadId }, ctx()));
+
+    expect(rows.find((row) => row.id === deleted)).toMatchObject({
+      body: 'Ya no lo quiero',
+      deleted_at: '2026-01-01T10:05:00.000Z',
+    });
+    expect(rows.find((row) => row.id === kept)?.deleted_at).toBeNull();
+  });
+
+  it('resolves a reply by id and by ref to this lead message, with its current body', async () => {
+    const seeded = await seed();
+    const target = await insertRow(seeded, {
+      body: 'Te paso el precio', createdAt: new Date('2026-01-01T10:00:00Z'), meta: {}, versions: [],
+    });
+    await insertRow(seeded, {
+      body: 'Sí', createdAt: new Date('2026-01-01T11:00:00Z'), meta: { reply_to: { message_id: target } },
+    });
+    await insertRow(seeded, {
+      body: 'Y el martes', createdAt: new Date('2026-01-01T12:00:00Z'),
+      meta: { reply_to: { ref_source: 'wa', ref_id: 'nope' } },
+    });
+
+    const rows = rowsOf(await executeQuery(seeded.db, 'lead.messages', { lead_id: seeded.leadId }, ctx()));
+
+    expect(rows.find((row) => row.body === 'Sí')?.reply_to).toEqual({ message_id: target, ref_source: null, ref_id: null, text: 'Te paso el precio' });
+  });
+
+  it('keeps a text-only reply as the host sent it, and resolves a target that arrived later', async () => {
+    const seeded = await seed();
+    await insertRow(seeded, {
+      body: 'Confirmo', createdAt: new Date('2026-01-01T11:00:00Z'),
+      meta: { reply_to: { text: 'Le paso la cita' } },
+    });
+    const late = await insertRow(seeded, {
+      body: 'Le paso la cita', createdAt: new Date('2026-01-01T12:00:00Z'),
+    });
+    await insertRow(seeded, {
+      body: 'Gracias', createdAt: new Date('2026-01-01T13:00:00Z'),
+      meta: { reply_to: { message_id: late } },
+    });
+
+    const rows = rowsOf(await executeQuery(seeded.db, 'lead.messages', { lead_id: seeded.leadId }, ctx()));
+
+    expect(rows.find((row) => row.body === 'Confirmo')?.reply_to).toEqual({
+      message_id: null, ref_source: null, ref_id: null, text: 'Le paso la cita',
+    });
+    expect(rows.find((row) => row.body === 'Gracias')?.reply_to).toEqual({
+      message_id: late, ref_source: null, ref_id: null, text: 'Le paso la cita',
+    });
+  });
+
+  it('never resolves to a message of another lead', async () => {
+    const seeded = await seed();
+    const otherLead = newId();
+    const otherConversation = newId();
+    await seeded.db.insert(leads).values({ id: otherLead, accountId: ACCOUNT, stage: 'new' });
+    await seeded.db.insert(conversations).values({ id: otherConversation, accountId: ACCOUNT, leadId: otherLead, channel: 'chat' });
+    const foreign = await insertRow(seeded, {
+      body: 'Del otro cliente', createdAt: new Date('2026-01-01T10:00:00Z'),
+    }, otherConversation);
+    await insertRow(seeded, {
+      body: 'Respondo', createdAt: new Date('2026-01-01T11:00:00Z'), meta: { reply_to: { message_id: foreign } },
+    });
+
+    const rows = rowsOf(await executeQuery(seeded.db, 'lead.messages', { lead_id: seeded.leadId }, ctx()));
+
+    expect(rows.find((row) => row.body === 'Respondo')?.reply_to).toEqual({
+      message_id: foreign, ref_source: null, ref_id: null, text: null,
+    });
   });
 });

@@ -31,6 +31,7 @@ function context(overrides: Partial<AssistantContext> = {}): AssistantContext {
     pastVisits: [],
     log: [],
     answers: [],
+    reactions: [],
     ...overrides,
   };
 }
@@ -611,6 +612,9 @@ describe('handoffNote', () => {
     createdAt: new Date(Date.UTC(2030, 0, 1, 12, minutes)),
     sentBy: { type: 'system' as const, id: 'lead' },
     meta: {},
+    version: 1,
+    deletedAt: null,
+    replyTo: null,
   });
   const full = () => context({
     lead: {

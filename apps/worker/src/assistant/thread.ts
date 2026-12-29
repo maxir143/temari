@@ -1,5 +1,5 @@
 import {
-  MessageChannel, leadMessages, localeForCountry, type MediaLink,
+  MessageChannel, MessageService, leadMessages, localeForCountry, type MediaLink,
 } from '@temari/contracts';
 import { executeQuery, type CommandContext, type Db } from '@temari/core';
 import { z } from 'zod';
@@ -8,7 +8,7 @@ import { z } from 'zod';
 const BODY_CHARS = 500;
 
 /** Escape lead-supplied media text and URLs like other lead data in the prompt. */
-function escapeLeadText(value: string): string {
+export function escapeLeadText(value: string): string {
   return value.replace(/</g, '\\u003c');
 }
 
@@ -44,6 +44,7 @@ export function renderMessageText(
 
 export const listMessagesInput = z.object({
   channel: MessageChannel.optional(),
+  service: MessageService.optional(),
   cursor: z.string().max(1000).optional(),
   limit: z.number().int().min(1).max(50).default(20),
 });
@@ -51,6 +52,7 @@ export const listMessagesInput = z.object({
 export const searchMessagesInput = z.object({
   term: z.string().trim().min(1).max(100),
   channel: MessageChannel.optional(),
+  service: MessageService.optional(),
   limit: z.number().int().min(1).max(20).default(10),
 });
 
@@ -105,6 +107,14 @@ async function read(actor: ThreadActor, input: Record<string, unknown>): Promise
     ok: true,
     messages: page.messages.map((message) => ({
       ...message,
+      previous_versions: message.previous_versions.map((version) => ({
+        ...version,
+        body: version.body.slice(0, BODY_CHARS),
+      })),
+      reply_to: message.reply_to && {
+        ...message.reply_to,
+        text: message.reply_to.text?.slice(0, BODY_CHARS) ?? null,
+      },
       attachments: message.attachments.map((link) => ({
         type: link.type,
         url: link.url,
@@ -134,6 +144,7 @@ export async function searchMessages(
   return read(actor, {
     search: parsed.term,
     channel: parsed.channel,
+    service: parsed.service,
     limit: parsed.limit,
   });
 }

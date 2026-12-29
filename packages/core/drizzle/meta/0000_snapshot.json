@@ -1,5 +1,5 @@
 {
-  "id": "ec671544-cdb2-494b-9e3f-7ed8a31f1f42",
+  "id": "d5435169-69e1-4601-9d3e-db91c037edc2",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1699,6 +1699,12 @@
         },
         "handoff_note_at": {
           "name": "handoff_note_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "lead_edited_at": {
+          "name": "lead_edited_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false
@@ -4106,6 +4112,25 @@
           "primaryKey": false,
           "notNull": true,
           "default": "'{}'::jsonb"
+        },
+        "versions": {
+          "name": "versions",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'[]'::jsonb"
+        },
+        "reaction": {
+          "name": "reaction",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "deleted_at": {
+          "name": "deleted_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         },
         "ref_source": {
           "name": "ref_source",

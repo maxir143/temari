@@ -172,3 +172,21 @@ describe('message.reply internal anchor check', () => {
     })).rejects.toMatchObject({ code: 'conflict', message: 'opt_out_pending' });
   });
 });
+
+describe('message.reply lead edit guard', () => {
+  it('refuses a reply built before the lead edited its inbound', async () => {
+    const { db, leadId, inboundId } = await seedInbound();
+    await executeCommand(db, 'message.edit', {
+      message_id: inboundId,
+      body: 'Hola, ¿sigue disponible el martes?',
+    }, context(accountA, userActor));
+
+    await expect(executeCommand(db, 'message.reply', {
+      lead_id: leadId,
+      body: 'Respuesta',
+    }, {
+      ...context(accountA, userActor),
+      anchor: { inboundId, leadEditedAt: null },
+    })).rejects.toMatchObject({ code: 'conflict', message: 'reply_anchor_changed' });
+  });
+});

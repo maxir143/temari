@@ -35,7 +35,9 @@ import {
 } from './commands/assistant-config.ts';
 import { laneResume } from './commands/lane.ts';
 import { eventRetry } from './commands/event.ts';
-import { messageDelivery, messageLog, messageMediaDescribe, messageReceive, messageReply, messageSendEmail, messageTyping } from './commands/message.ts';
+import {
+  messageDelete, messageDelivery, messageEdit, messageLog, messageMediaDescribe, messageReact, messageReceive, messageReply, messageSendEmail, messageTyping,
+} from './commands/message.ts';
 import {
   conversationEnsure, conversationListenSet, conversationRemember, conversationTag, conversationUntag,
 } from './commands/conversation.ts';
@@ -108,6 +110,7 @@ import { projectCreatedV1, projectUpdatedV1 } from './events/project.ts';
 import { webhookDeliveryRequestedV1 } from './events/webhook.ts';
 import {
   messageDeliveryRequestedV1,
+  messageEditedV1,
   messageFailedV1,
   messageReceivedV1,
   messageSentV1,
@@ -178,6 +181,9 @@ export const commands = {
   [messageReply.name]: messageReply,
   [messageSendEmail.name]: messageSendEmail,
   [messageDelivery.name]: messageDelivery,
+  [messageEdit.name]: messageEdit,
+  [messageDelete.name]: messageDelete,
+  [messageReact.name]: messageReact,
   [messageTyping.name]: messageTyping,
   [conversationEnsure.name]: conversationEnsure,
   [conversationRemember.name]: conversationRemember,
@@ -271,6 +277,7 @@ export const events = {
   [leadMergedV1.type]: leadMergedV1,
   [messageReceivedV1.type]: messageReceivedV1,
   [messageDeliveryRequestedV1.type]: messageDeliveryRequestedV1,
+  [messageEditedV1.type]: messageEditedV1,
   [messageSentV1.type]: messageSentV1,
   [messageFailedV1.type]: messageFailedV1,
   [messageWithheldV1.type]: messageWithheldV1,

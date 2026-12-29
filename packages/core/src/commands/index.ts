@@ -61,6 +61,9 @@ import { conversationRememberHandler } from './conversation-remember.ts';
 import { conversationTagHandler } from './conversation-tag.ts';
 import { conversationUntagHandler } from './conversation-untag.ts';
 import { messageDeliveryHandler } from './message-delivery.ts';
+import { messageDeleteHandler } from './message-delete.ts';
+import { messageEditHandler } from './message-edit.ts';
+import { messageReactHandler } from './message-react.ts';
 import { metadataSetHandler } from './metadata-set.ts';
 import { messageLogHandler } from './message-log.ts';
 import { messageMediaDescribeHandler } from './message-media-describe.ts';
@@ -171,6 +174,9 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'message.send_email': messageSendEmailHandler,
     'message.typing': messageTypingHandler,
     'message.delivery': messageDeliveryHandler,
+    'message.edit': messageEditHandler,
+    'message.delete': messageDeleteHandler,
+    'message.react': messageReactHandler,
     'conversation.ensure': conversationEnsureHandler,
     'conversation.remember': conversationRememberHandler,
     'conversation.tag': conversationTagHandler,

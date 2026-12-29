@@ -39,6 +39,8 @@ export type CommandContext = {
     inboundId?: string;
     /** The newest message a follow-up was anchored to. */
     newestMessageId?: string;
+    /** The session's last edited-inbound time the reply was built on; null when none. */
+    leadEditedAt?: Date | null;
     /** The inbound the reply points at; a human or another run must not have answered it. */
     unansweredInboundId?: string;
     /** The lead must still be active (handoff and booked runs may pass false). */
@@ -46,6 +48,8 @@ export type CommandContext = {
     /** The assistant lease must still belong to this run id. */
     runId?: string;
   };
+  /** Internal only: the stored name or email the edited text of the lead held; a new value replaces it. */
+  contactCorrection?: { name?: string; email?: string };
   /** Internal only: the run's final message (or the fixed handoff line) stored in the handoff transaction. */
   handoffReply?: {
     body?: string;

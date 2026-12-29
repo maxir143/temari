@@ -65,6 +65,12 @@ export const messageCategoryLabels: Record<MessageCategory, string> = {
   email: 'Correo',
 };
 
+export const replyQuoteLabel = 'Respuesta a';
+
+export function editedLabel(version: number): string {
+  return `Editado · v${version}`;
+}
+
 const relativeFormatter = new Intl.RelativeTimeFormat('es', { numeric: 'auto', style: 'short' });
 
 const units: [Intl.RelativeTimeFormatUnit, number][] = [

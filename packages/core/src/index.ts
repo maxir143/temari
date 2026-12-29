@@ -54,6 +54,7 @@ export {
   findNewestMessageWithMedia,
   loadAssistantContext,
   loadAssistantTurn,
+  loadEditedMessage,
   loadReplyWatch,
   findMentionedHomes,
   findNamedHomes,

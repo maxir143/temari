@@ -214,6 +214,16 @@ describe('readLeadMedia', () => {
     expect(fetched).toEqual([]);
   });
 
+  it('never opens the media of a message the lead deleted', async () => {
+    const deleted = { ...message('gone', 'inbound', [{ type: 'audio', url: AUDIO_URL }]), deletedAt: new Date('2030-01-01T10:00:00Z') };
+    const { input } = run([deleted]);
+
+    const result = await readLeadMedia(deps(), input);
+
+    expect(fetched).toEqual([]);
+    expect(result.unopened).toBe(false);
+  });
+
   it('keeps the link without text when the download fails, marks it unopened and logs no url', async () => {
     failFetch = true;
     const { input } = run([message('m1', 'inbound', [{ type: 'image', url: PHOTO_URL }])]);

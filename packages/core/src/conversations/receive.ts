@@ -105,7 +105,7 @@ async function placeNamesWithKeyword(
 }
 
 /** The first test on the body; a match is confirmed only after this account's place names are cut. */
-async function isOptOutRequest(tx: Tx, accountId: string, body: string): Promise<boolean> {
+export async function isOptOutRequest(tx: Tx, accountId: string, body: string): Promise<boolean> {
   const text = optOutText(body);
   if (!OPT_OUT_INTENT.test(text)) return false;
   const keywords = [...text.matchAll(new RegExp(OPT_OUT_INTENT.source, 'giu'))]
@@ -239,6 +239,7 @@ export async function receiveMessage(
     body,
     attachments,
     status: 'received',
+    meta: parsed.reply_to === undefined ? {} : { reply_to: parsed.reply_to },
     metadata: cleanMetadata(parsed.metadata),
     refSource: parsed.ref_source ?? null,
     refId: parsed.ref_id ?? null,

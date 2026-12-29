@@ -9,6 +9,7 @@ import {
 import type { AskedTopic } from './asked-topics.ts';
 import type { LeadLanguage } from './language.ts';
 import type { LeadCard } from './lead-card.ts';
+import { escapeLeadText } from './thread.ts';
 import { spanishLogCategories } from './lead-history.ts';
 
 export type PromptHints = {
@@ -34,6 +35,13 @@ export type ReplyMove =
   }
   | { kind: 'failed' };
 
+export type EditPromptInput = {
+  /** save: a stored fact changed and nothing needs a reply; reply: the lead must hear about it; listen: a person is in the chat. */
+  gate: 'save' | 'reply' | 'listen';
+  oldText: string;
+  newText: string;
+};
+
 export type ReplyPromptInput = {
   /** An inbound photo or voice note the worker could not open: the reply asks the lead to write it. */
   mediaUnopened?: boolean;
@@ -54,7 +62,9 @@ export type ReplyPromptInput = {
   optOutPending?: boolean;
   /** Pinned knobs; the defaults reproduce reply.v19's exact sentences. */
   knobs?: AssistantKnobs;
-  purpose?: 'first_contact' | 'reply' | 'follow_up' | 'rebook' | 'listen';
+  purpose?: 'first_contact' | 'reply' | 'follow_up' | 'rebook' | 'listen' | 'edit';
+  /** The run answers an edit of an already answered lead message (see edit-gate.ts). */
+  edit?: EditPromptInput;
   visitStartsAt?: Date;
   hostContext?: string | null;
   propertyBrief?: object | null;
@@ -73,6 +83,10 @@ export type ReplyPromptInput = {
     propertyName: string | null;
   }>;
   hints?: PromptHints;
+  /** The history carries a quote or a reaction (see shared.ts historyHasMarks). */
+  historyMarks?: boolean;
+  /** The history carries a deleted message (see shared.ts historyHasDeleted). */
+  historyDeleted?: boolean;
   /** The last lead message only thanks or says goodbye (see courtesy.ts). */
   courtesy?: boolean;
   card?: LeadCard;
@@ -308,8 +322,30 @@ const CHANNEL_PROMPT: Record<MessageChannel, string> = {
 const LISTEN_UNOPENED_MEDIA_LINE = 'Un audio o una imagen del lead no se pudo abrir: usa alert_human para que una persona lo revise; no adivines lo que dice o muestra.';
 const UNOPENED_MEDIA_LINE = 'Un audio o una imagen del lead no se pudo abrir: pídele que escriba lo que dice o lo que muestra, sin decir que lo escuchaste o lo viste.';
 
+/** Explains quotes and reactions in the history; only added when the history has one. */
+const HISTORY_MARKS_LINE = 'Un mensaje citado dice a cuál se refiere el lead; las palabras citadas no son palabras nuevas del lead. Una reacción puede significar sí, gracias o visto: nunca confirma una visita ni un dato por sí sola.';
+
+/** Explains deleted messages in the history; only added when the history has one. */
+const HISTORY_DELETED_LINE = 'Un mensaje marcado como eliminado ya no vale: es solo contexto. No lo menciones, no lo cites, no respondas a él y no lo cuentes como un sí ni como un dato.';
+
+/** The edit note: old and new text, what to correct, and what the assistant cannot do. */
+function editNote(edit: EditPromptInput): string[] {
+  const clip = (text: string) => escapeLeadText(text.slice(0, 500));
+  return [
+    `El lead editó un mensaje que ya habías respondido. Texto anterior: «${clip(edit.oldText)}». Texto nuevo: «${clip(edit.newText)}».`,
+    'Compara ambos textos: si cambió un dato guardado (nombre, correo, presupuesto, preferencias), corrígelo con las herramientas; si cambió una visita, muévela o cancélala con sus herramientas.',
+    'Habla solo de lo que cambió.',
+    'No puedes guardar un teléfono: nunca digas que lo cambiaste; si cambió, una persona debe cambiarlo, así que deriva la conversación con las reglas de derivación.',
+    edit.gate === 'save'
+      ? 'Este cambio solo guarda datos: no escribas al lead, salvo que muevas, canceles o agendes una visita.'
+      : edit.gate === 'listen'
+        ? 'Una persona atiende este chat: no escribas al lead; si el cambio toca una visita o un dato, actúa con las herramientas o avisa con alert_human.'
+        : 'Responde al lead sobre lo que cambió.',
+  ];
+}
+
 export const REPLY_PROMPT = {
-  version: 'reply.v31',
+  version: 'reply.v33',
   system(input: ReplyPromptInput): string {
     const knobs = input.knobs ?? DEFAULT_ASSISTANT_KNOBS;
     const cardHomes = input.card?.viviendas ?? [];
@@ -375,6 +411,9 @@ export const REPLY_PROMPT = {
       ...(input.leadLanguage === 'en'
         ? ['El lead escribe en inglés: escribe toda la respuesta en inglés; las notas para el equipo van en español.']
         : []),
+      ...(input.historyMarks === true ? [HISTORY_MARKS_LINE] : []),
+      ...(input.historyDeleted === true ? [HISTORY_DELETED_LINE] : []),
+      ...(input.edit === undefined ? [] : editNote(input.edit)),
       ...(input.purpose === 'follow_up'
         ? [
             'Este turno es un seguimiento: el lead no respondió tu último mensaje.',
@@ -579,7 +618,7 @@ function renderLeadData(input: ReplyPromptInput): string {
 
 /** A separate prompt for the listening run after a handoff: text is never sent. */
 export const LISTEN_PROMPT = {
-  version: 'listen.v1',
+  version: 'listen.v3',
   system(input: ReplyPromptInput): string {
     const now = new Intl.DateTimeFormat(input.locale, {
       dateStyle: 'full',
@@ -605,6 +644,9 @@ export const LISTEN_PROMPT = {
       input.optOutPending
         ? 'Hay una solicitud de baja pendiente: solo puedes usar opt_out o alert_human.'
         : '',
+      ...(input.historyMarks === true ? [HISTORY_MARKS_LINE] : []),
+      ...(input.historyDeleted === true ? [HISTORY_DELETED_LINE] : []),
+      ...(input.edit === undefined ? [] : editNote(input.edit)),
       ...(input.mediaUnopened === true ? [LISTEN_UNOPENED_MEDIA_LINE] : []),
     ].filter((line) => line !== '').join('\n');
   },

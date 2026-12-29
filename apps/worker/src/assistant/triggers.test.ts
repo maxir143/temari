@@ -3,7 +3,7 @@ import { createDefaultHandlers, executeCommand, newId, type Db } from '@temari/c
 import { eq } from 'drizzle-orm';
 import { schema } from '@temari/core/testing';;
 import { createTestDb } from '@temari/core/testing';
-import { MockLanguageModelV4 } from 'ai/test';
+import { Experimental_DecisionMockModelV4, MockLanguageModelV4 } from 'ai/test';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createSubscribers } from '../subscribers.ts';
 import { createAssistantSubscribers } from './triggers.ts';
@@ -2484,5 +2484,417 @@ describe('handoff check', () => {
       reason: 'cliente pide agente',
       handed_off_at: '2026-12-17T16:00:00.000Z',
     });
+  });
+});
+
+describe('edit of an answered message (ITER-29)', () => {
+  const EDITED_AT = '2026-12-17T15:30:00.000Z';
+
+  type EditSeed = Seed & { version: number };
+
+  /**
+   * A chat the assistant answered, whose lead message was then edited: `previous` holds the
+   * replaced texts, oldest first, and the current text is `text`.
+   */
+  async function seedEditedChat(db: Db, options: {
+    previous: string[];
+    text: string;
+    answered?: boolean;
+    assistantState?: string;
+    listening?: boolean;
+    optOut?: boolean;
+    extraOutbound?: number;
+  }): Promise<EditSeed> {
+    const seeded = await seed(db, {
+      ...(options.assistantState === undefined ? {} : { assistantState: options.assistantState }),
+      messageCreatedAt: new Date('2026-12-17T15:00:00.000Z'),
+    });
+    await db.update(schema.leads).set({ name: 'Ana Lopes' }).where(eq(schema.leads.id, seeded.leadId));
+    await db.update(schema.messages).set({
+      body: options.text,
+      versions: options.previous.map((body) => ({ body, at: EDITED_AT })),
+    }).where(eq(schema.messages.id, seeded.messageId));
+    await db.update(schema.conversations).set({
+      leadEditedAt: new Date(EDITED_AT),
+      ...(options.listening === true ? { listening: true } : {}),
+      ...(options.optOut === true ? { optOutRequestedAt: new Date('2026-12-17T15:20:00.000Z') } : {}),
+    }).where(eq(schema.conversations.id, seeded.conversationId));
+    if (options.answered !== false) {
+      await db.insert(schema.messages).values({
+        id: newId(), accountId: ACCOUNT, conversationId: seeded.conversationId, direction: 'outbound',
+        body: 'Hola, ¿en qué zona buscas?', status: 'sent', sentBy: { type: 'assistant', id: 'assistant' },
+        createdAt: new Date('2026-12-17T15:10:00.000Z'),
+        meta: { reply_to_message_id: seeded.messageId },
+      });
+    }
+    for (let index = 0; index < (options.extraOutbound ?? 0); index += 1) {
+      await db.insert(schema.messages).values({
+        id: newId(), accountId: ACCOUNT, conversationId: seeded.conversationId, direction: 'outbound',
+        body: `Mensaje ${index}`, status: 'sent', sentBy: { type: 'assistant', id: 'assistant' },
+        createdAt: new Date(`2026-12-17T15:40:${String(index % 60).padStart(2, '0')}.000Z`),
+      });
+    }
+    return { ...seeded, version: options.previous.length + 1 };
+  }
+
+  function editedEvent(seeded: EditSeed, overrides: { direction?: 'inbound' | 'outbound'; logged?: boolean; version?: number } = {}): EventEnvelope {
+    return EventEnvelope.parse({
+      specversion: '1.0',
+      id: newId(),
+      type: 'temari.message.edited.v1',
+      source: `temari/accounts/${ACCOUNT}`,
+      subject: `lead/${seeded.leadId}`,
+      time: new Date().toISOString(),
+      data: {
+        lead_id: seeded.leadId,
+        conversation_id: seeded.conversationId,
+        message_id: seeded.messageId,
+        direction: overrides.direction ?? 'inbound',
+        logged: overrides.logged ?? false,
+        version: overrides.version ?? seeded.version,
+        ref_source: null,
+        ref_id: null,
+      },
+      temariactor: { type: 'system', id: 'test_runner' },
+      temaricorrelation: 'cmd_test',
+    });
+  }
+
+  /** A decision model that answers the edit question with `answer`, or fails; other questions get "other". */
+  function gateDecision(answer: 'nothing' | 'save' | 'reply' | 'fail') {
+    let calls = 0;
+    const sent: string[] = [];
+    const model = new Experimental_DecisionMockModelV4({
+      doDecide: async (callOptions) => {
+        const questions = callOptions.questions as Record<string, unknown>;
+        const gate = Object.hasOwn(questions, 'edit');
+        if (gate) {
+          calls += 1;
+          sent.push(JSON.stringify(callOptions));
+          if (answer === 'fail') throw new Error('gate unavailable');
+        }
+        const answers: Record<string, { type: 'choice'; choice: string; probabilities: Record<string, number> }> = gate
+          ? { edit: {
+            type: 'choice', choice: answer,
+            probabilities: Object.fromEntries(['nothing', 'save', 'reply'].map((key) => [key, key === answer ? 1 : 0])),
+          } }
+          : { topic: { type: 'choice', choice: 'other', probabilities: { other: 1 } } };
+        return { answers, usage: { inputTokens: 7, outputTokens: 3 }, warnings: [] };
+      },
+    });
+    return { model, calls: () => calls, sent: () => sent.join('\n') };
+  }
+
+  /** A chat model that answers each step in turn; a gate call (structured, chat-only) gets its JSON answer. */
+  function chatSteps(steps: Array<{ text?: string; alert?: string; save?: string }>, gateAnswer?: string) {
+    const seen: string[] = [];
+    const remaining = [...steps];
+    const model = new MockLanguageModelV4({
+      modelId: 'mock-model',
+      doGenerate: async (options) => {
+        const prompt = JSON.stringify(options.prompt);
+        if (prompt.includes('Answer every question')) {
+          seen.push(`gate:${prompt}`);
+          return stepText(JSON.stringify({ edit: gateAnswer ?? 'nothing' }));
+        }
+        seen.push(prompt);
+        const step = remaining.shift();
+        if (!step) throw new Error('unexpected extra model step');
+        if (step.alert !== undefined) return stepCall('alert_human', { note: step.alert });
+        if (step.save !== undefined) return stepCall('save_contact', { name: step.save });
+        return stepText(step.text ?? '');
+      },
+    });
+    return { model, seen };
+  }
+
+  function stepText(text: string) {
+    return {
+      content: [{ type: 'text' as const, text }],
+      finishReason: { unified: 'stop' as const, raw: 'stop' },
+      usage: {
+        inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 6, text: 6, reasoning: 0 },
+      },
+      warnings: [],
+    };
+  }
+
+  function stepCall(name: string, input: object) {
+    return {
+      content: [{ type: 'tool-call' as const, toolCallId: `call-${name}`, toolName: name, input: JSON.stringify(input) }],
+      finishReason: { unified: 'tool-calls' as const, raw: 'tool_calls' },
+      usage: {
+        inputTokens: { total: 10, noCache: 10, cacheRead: 0, cacheWrite: 0 },
+        outputTokens: { total: 6, text: 6, reasoning: 0 },
+      },
+      warnings: [],
+    };
+  }
+
+  function editSubscriber(db: Db, options: {
+    decision?: ReturnType<typeof gateDecision>;
+    chat: MockLanguageModelV4;
+  }) {
+    const clock = injectedClock(() => new Date());
+    return createAssistantSubscribers({
+      db,
+      modelFor: async () => ({
+        model: options.chat,
+        modelId: 'mock-model',
+        ...(options.decision === undefined ? {} : { decisionModel: options.decision.model }),
+      }),
+      now: clock.now,
+      sleep: clock.sleep,
+    })['temari.message.edited.v1']?.at(-1);
+  }
+
+  async function outboundBodies(db: Db): Promise<string[]> {
+    return (await db.select().from(schema.messages))
+      .filter((message) => message.direction === 'outbound')
+      .map((message) => message.body);
+  }
+
+  it('reads an answered edit inside the window with the decision model', async () => {
+    const db = await createTestDb();
+    const seeded = await seedEditedChat(db, { previous: ['Me llamo Ana Lopes'], text: 'Me llamo Ana Lopez' });
+    const decision = gateDecision('nothing');
+    const chat = chatSteps([]);
+
+    await editSubscriber(db, { decision, chat: chat.model })?.(editedEvent(seeded));
+
+    expect(decision.calls()).toBe(1);
+    expect(chat.seen).toHaveLength(0);
+  });
+
+  it.each([
+    ['an outbound message', { direction: 'outbound' as const }, {}],
+    ['a logged message', { logged: true }, {}],
+    ['an older version than the message has', { version: 2 }, { previous: ['Me llamo Ana Lopes', 'Me llamo Ana Lo'] }],
+    ['a pending opt-out', {}, { optOut: true }],
+    ['a paused lead', {}, { assistantState: 'paused' }],
+    ['a newest inbound not answered yet', {}, { answered: false }],
+    ['a message outside the context window', {}, { extraOutbound: 25 }],
+  ])('stops with no decision and no model call for %s', async (_name, overrides, seedOptions) => {
+    const db = await createTestDb();
+    const seeded = await seedEditedChat(db, {
+      previous: ['Me llamo Ana Lopes'],
+      text: 'Me llamo Ana Lopez',
+      ...(seedOptions as object),
+    });
+    const before = await outboundBodies(db);
+    const decision = gateDecision('reply');
+    const chat = chatSteps([]);
+
+    await editSubscriber(db, { decision, chat: chat.model })?.(editedEvent(seeded, overrides));
+
+    expect(decision.calls()).toBe(0);
+    expect(chat.seen).toHaveLength(0);
+    expect(await outboundBodies(db)).toEqual(before);
+  });
+
+  it('an edit back to the text the answer saw starts no gate call', async () => {
+    const db = await createTestDb();
+    const seeded = await seedEditedChat(db, { previous: ['Lunes', 'Martes'], text: 'Lunes' });
+    const decision = gateDecision('reply');
+    const chat = chatSteps([{ text: 'No debería enviarse.' }]);
+
+    await editSubscriber(db, { decision, chat: chat.model })?.(editedEvent(seeded));
+
+    expect(decision.calls()).toBe(0);
+    expect(chat.seen).toHaveLength(0);
+    expect(await outboundBodies(db)).toHaveLength(1);
+  });
+
+  it('the gate and reply compare the text the answer saw, not the last replaced text', async () => {
+    const db = await createTestDb();
+    const seeded = await seedEditedChat(db, { previous: ['Lunes', 'Martes'], text: 'Martes corregido' });
+    const decision = gateDecision('reply');
+    const chat = chatSteps([{ text: 'Anotado.' }]);
+
+    await editSubscriber(db, { decision, chat: chat.model })?.(editedEvent(seeded));
+
+    expect(decision.calls()).toBe(1);
+    expect(chat.seen[0]).toContain('Texto anterior: «Lunes»');
+  });
+
+  it('gate nothing starts no run', async () => {
+    const db = await createTestDb();
+    const seeded = await seedEditedChat(db, { previous: ['Hola'], text: 'Holaa' });
+    const decision = gateDecision('nothing');
+    const chat = chatSteps([]);
+
+    await editSubscriber(db, { decision, chat: chat.model })?.(editedEvent(seeded));
+
+    expect(decision.calls()).toBe(1);
+    expect(chat.seen).toHaveLength(0);
+    expect(await outboundBodies(db)).toHaveLength(1);
+  });
+
+  it('gate save stores the corrected name through the tools and sends nothing', async () => {
+    const db = await createTestDb();
+    const seeded = await seedEditedChat(db, { previous: ['Me llamo Ana Lopes'], text: 'Me llamo Ana Lopez' });
+    const decision = gateDecision('save');
+    const chat = chatSteps([{ save: 'Ana Lopez' }, { text: 'Gracias, ya quedó corregido.' }]);
+
+    await editSubscriber(db, { decision, chat: chat.model })?.(editedEvent(seeded));
+
+    expect(decision.calls()).toBe(1);
+    expect(chat.seen).toHaveLength(2);
+    expect((await db.select().from(schema.leads))[0]?.name).toBe('Ana Lopez');
+    expect(await outboundBodies(db)).toHaveLength(1);
+  });
+
+  it('gate reply sends one reply to the edited message', async () => {
+    const db = await createTestDb();
+    const seeded = await seedEditedChat(db, { previous: ['Nos vemos a las 2'], text: 'Nos vemos a las 3' });
+    const decision = gateDecision('reply');
+    const chat = chatSteps([{ text: 'Perfecto, anoto las 3.' }]);
+
+    await editSubscriber(db, { decision, chat: chat.model })?.(editedEvent(seeded));
+
+    expect(chat.seen).toHaveLength(1);
+    const reply = (await db.select().from(schema.messages))
+      .find((message) => message.body === 'Perfecto, anoto las 3.');
+    expect(reply).toMatchObject({
+      category: 'reply',
+      meta: { reply_to_message_id: seeded.messageId },
+    });
+    expect(await outboundBodies(db)).toHaveLength(2);
+  });
+
+  it('two quick edits: the first event stops and the second answers the last text', async () => {
+    const db = await createTestDb();
+    const first = await seedEditedChat(db, { previous: ['Nos vemos a las 2'], text: 'Nos vemos a las 3' });
+    // A second edit landed before either event was read.
+    await db.update(schema.messages).set({
+      body: 'Nos vemos a las 4',
+      versions: [{ body: 'Nos vemos a las 2', at: EDITED_AT }, { body: 'Nos vemos a las 3', at: EDITED_AT }],
+    }).where(eq(schema.messages.id, first.messageId));
+    const decision = gateDecision('reply');
+    const chat = chatSteps([{ text: 'Anotado a las 4.' }]);
+    const subscriber = editSubscriber(db, { decision, chat: chat.model });
+
+    await subscriber?.(editedEvent(first, { version: 2 }));
+    expect(decision.calls()).toBe(0);
+    await subscriber?.(editedEvent(first, { version: 3 }));
+
+    expect(decision.calls()).toBe(1);
+    expect(chat.seen).toHaveLength(1);
+    expect(chat.seen[0]).toContain('Texto nuevo: «Nos vemos a las 4»');
+    expect(await outboundBodies(db)).toEqual(['Hola, ¿en qué zona buscas?', 'Anotado a las 4.']);
+  });
+
+  it('a redelivered edit sends no second reply', async () => {
+    const db = await createTestDb();
+    const seeded = await seedEditedChat(db, { previous: ['Nos vemos a las 2'], text: 'Nos vemos a las 3' });
+    const decision = gateDecision('reply');
+    const chat = chatSteps([{ text: 'Anotado.' }]);
+    const subscriber = editSubscriber(db, { decision, chat: chat.model });
+    const envelope = editedEvent(seeded);
+
+    await subscriber?.(envelope);
+    await subscriber?.(envelope);
+
+    expect(chat.seen).toHaveLength(1);
+    expect(await outboundBodies(db)).toHaveLength(2);
+  });
+
+  it('a failed gate call sends nothing and logs the failure; it never assumes a reply', async () => {
+    const db = await createTestDb();
+    const seeded = await seedEditedChat(db, { previous: ['Nos vemos a las 2'], text: 'Nos vemos a las 3' });
+    const decision = gateDecision('fail');
+    const chat = chatSteps([{ text: 'No debería enviarse.' }]);
+    const log = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      await editSubscriber(db, { decision, chat: chat.model })?.(editedEvent(seeded));
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('assistant_edit_gate_failed'));
+    } finally {
+      log.mockRestore();
+    }
+
+    expect(chat.seen).toHaveLength(0);
+    expect(await outboundBodies(db)).toHaveLength(1);
+  });
+
+  it('a lead in handoff with listening gets the alert and no message to the lead', async () => {
+    const db = await createTestDb();
+    const seeded = await seedEditedChat(db, {
+      previous: ['Me llamo Ana Lopes'],
+      text: 'Me llamo Ana Lopez',
+      assistantState: 'handoff',
+      listening: true,
+    });
+    const decision = gateDecision('reply');
+    const chat = chatSteps([{ alert: 'Cambió el nombre del lead; revisa el registro.' }]);
+
+    await editSubscriber(db, { decision, chat: chat.model })?.(editedEvent(seeded));
+
+    expect(chat.seen).toHaveLength(1);
+    expect(await outboundBodies(db)).toHaveLength(1);
+    const handoffs = await db.select().from(schema.outbox)
+      .where(eq(schema.outbox.type, 'temari.lead.handed_off.v1'));
+    expect(handoffs.map((row) => (row.envelope as { data: { reason: string } }).data.reason))
+      .toEqual(['listening']);
+  });
+
+  it('a lead in handoff without listening gets nothing', async () => {
+    const db = await createTestDb();
+    const seeded = await seedEditedChat(db, {
+      previous: ['Me llamo Ana Lopes'],
+      text: 'Me llamo Ana Lopez',
+      assistantState: 'handoff',
+    });
+    const decision = gateDecision('reply');
+    const chat = chatSteps([]);
+
+    await editSubscriber(db, { decision, chat: chat.model })?.(editedEvent(seeded));
+
+    expect(decision.calls()).toBe(0);
+    expect(chat.seen).toHaveLength(0);
+  });
+
+  it('without a decision model the chat model answers the gate and the reply follows', async () => {
+    const db = await createTestDb();
+    const seeded = await seedEditedChat(db, { previous: ['Nos vemos a las 2'], text: 'Nos vemos a las 3' });
+    const chat = chatSteps([{ text: 'Perfecto, anoto las 3.' }], 'reply');
+
+    await editSubscriber(db, { chat: chat.model })?.(editedEvent(seeded));
+
+    expect(chat.seen.filter((prompt) => prompt.startsWith('gate:'))).toHaveLength(1);
+    expect(await outboundBodies(db)).toContain('Perfecto, anoto las 3.');
+  });
+
+  it('ITER-30: asks the gate nothing and starts no run for an edit of a message the lead deleted', async () => {
+    const db = await createTestDb();
+    const seeded = await seedEditedChat(db, { previous: ['Hola'], text: 'Holaa' });
+    await db.update(schema.messages).set({ deletedAt: new Date('2026-12-17T15:45:00.000Z') })
+      .where(eq(schema.messages.id, seeded.messageId));
+    const decision = gateDecision('reply');
+    const chat = chatSteps([{ text: 'Anotado.' }]);
+
+    await editSubscriber(db, { decision, chat: chat.model })?.(editedEvent(seeded));
+
+    expect(decision.calls()).toBe(0);
+    expect(chat.seen).toHaveLength(0);
+    expect(await outboundBodies(db)).toHaveLength(1);
+  });
+
+  it('ITER-30: the gate reads no deleted message in its chat lines', async () => {
+    const db = await createTestDb();
+    const seeded = await seedEditedChat(db, { previous: ['Hola'], text: 'Holaa' });
+    await db.insert(schema.messages).values({
+      id: newId(), accountId: ACCOUNT, conversationId: seeded.conversationId, direction: 'inbound',
+      channel: 'chat', body: 'Texto que el lead borró', status: 'received',
+      sentBy: { type: 'system', id: 'lead' }, createdAt: new Date('2026-12-17T14:50:00.000Z'),
+      deletedAt: new Date('2026-12-17T14:55:00.000Z'),
+    });
+    const decision = gateDecision('nothing');
+
+    await editSubscriber(db, { decision, chat: chatSteps([]).model })?.(editedEvent(seeded));
+
+    expect(decision.calls()).toBe(1);
+    expect(decision.sent()).not.toContain('Texto que el lead borró');
+    expect(decision.sent()).toContain('Holaa');
   });
 });

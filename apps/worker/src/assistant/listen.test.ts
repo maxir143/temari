@@ -456,6 +456,41 @@ describe('runListening', () => {
     expect(calls).toBe(1);
   });
 
+  it('an edit of an older message in handoff still reaches the listening run', async () => {
+    const seeded = await seed({ assistantState: 'handoff' });
+    await seeded.db.insert(schema.messages).values({
+      id: newId(),
+      accountId: ACCOUNT,
+      conversationId: seeded.conversationId,
+      direction: 'inbound',
+      channel: 'chat',
+      body: 'Sigo esperando',
+      status: 'received',
+      sentBy: { type: 'system', id: 'lead' },
+      createdAt: new Date(Date.now() + 1000),
+    });
+    await seeded.db.update(schema.messages).set({
+      body: 'Nos vemos el viernes',
+      versions: [{ body: 'Nos vemos el jueves', at: new Date().toISOString() }],
+    }).where(eq(schema.messages.id, seeded.messageId));
+    let calls = 0;
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async () => {
+        calls += 1;
+        return textStep('Nada que hacer.');
+      },
+    });
+
+    const result = await runListening({ db: seeded.db, model, modelId: MODEL_ID }, {
+      ...jobFor(seeded, seeded.messageId),
+      edit: { version: 2, oldText: 'Nos vemos el jueves' },
+    });
+
+    expect(result).not.toEqual({ status: 'skipped', reason: 'not newest inbound' });
+    expect(calls).toBe(1);
+  });
+
   it.each([
     ['paused', { assistantState: 'paused' }],
     ['opted_out', { assistantState: 'opted_out' }],
@@ -1221,6 +1256,53 @@ describe('listening with a voice note that cannot be opened (ITER-24)', () => {
     expect(result).toEqual({ status: 'listened' });
     expect(prompt).toContain('usa alert_human');
     expect(prompt).not.toContain('pídele que escriba');
+  });
+});
+
+describe('a deleted message in a listening run (ITER-30)', () => {
+  it('makes no model call for a message the lead deleted before the run', async () => {
+    const seeded = await seed();
+    await seeded.db.update(schema.messages).set({ deletedAt: new Date() })
+      .where(eq(schema.messages.id, seeded.messageId));
+    let calls = 0;
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async () => {
+        calls += 1;
+        return textStep('Nada.');
+      },
+    });
+
+    const result = await runListening({ db: seeded.db, model, modelId: MODEL_ID }, jobFor(seeded));
+
+    expect(result).toEqual({ status: 'skipped', reason: 'deleted' });
+    expect(calls).toBe(0);
+    expect(await outbound(seeded.db)).toEqual([]);
+  });
+
+  it('makes no model call for an edit run on a message the lead deleted', async () => {
+    const seeded = await seed();
+    await seeded.db.update(schema.messages).set({
+      deletedAt: new Date(),
+      body: 'Nos vemos el viernes',
+      versions: [{ body: 'Nos vemos el jueves', at: new Date().toISOString() }],
+    }).where(eq(schema.messages.id, seeded.messageId));
+    let calls = 0;
+    const model = new MockLanguageModelV4({
+      modelId: MODEL_ID,
+      doGenerate: async () => {
+        calls += 1;
+        return textStep('Nada.');
+      },
+    });
+
+    const result = await runListening({ db: seeded.db, model, modelId: MODEL_ID }, {
+      ...jobFor(seeded, seeded.messageId),
+      edit: { version: 2, oldText: 'Nos vemos el jueves' },
+    });
+
+    expect(result).toEqual({ status: 'skipped', reason: 'deleted' });
+    expect(calls).toBe(0);
   });
 });
 

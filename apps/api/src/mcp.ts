@@ -135,7 +135,7 @@ const DOMAIN_RESOURCES = {
     uri: 'temari://conversations',
     title: 'Conversations',
     description: 'Leads and messages',
-    body: 'lead.ingest creates the lead, lead.list lists leads, message.reply responds on the lead channel and lead.messages reads the history. lead.ingest scope (tags or property) narrows the homes this lead\'s chat may see; scope null clears it. lead.handoff stops the assistant for one lead and lead.assistant_resume returns it. lead.purge erases a lead and its conversation, messages, activities and queued or failed events for a data-deletion request; it cannot be undone. setup.status summarizes what is configured.',
+    body: 'lead.ingest creates the lead, lead.list lists leads, message.reply responds on the lead channel and lead.messages reads the history, with each message version, reply_to and reaction. lead.ingest scope (tags or property) narrows the homes this lead\'s chat may see; scope null clears it. lead.handoff stops the assistant for one lead and lead.assistant_resume returns it. lead.purge erases a lead and its conversation, messages, activities and queued or failed events for a data-deletion request; it cannot be undone. setup.status summarizes what is configured.',
   },
   'agents-guide': {
     uri: 'temari://agents',
