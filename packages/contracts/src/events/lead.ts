@@ -146,6 +146,13 @@ export const leadHandedOffV1 = {
     note: z.string().min(1).max(1000).nullable(),
     repeat: z.boolean(),
     tags: z.array(ConversationTag),
+    open_questions: z.array(z.object({
+      question_id: z.uuid(),
+      message_id: z.uuid(),
+      property_id: z.uuid().nullable(),
+      missing: z.string(),
+      asked_at: z.iso.datetime({ offset: true }),
+    })),
   }),
 } as const;
 

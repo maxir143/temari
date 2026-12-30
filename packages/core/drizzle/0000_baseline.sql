@@ -207,11 +207,9 @@ CREATE TABLE "connections" (
 	"source" text NOT NULL,
 	"name" text NOT NULL,
 	"external_ref" text,
-	"status" text DEFAULT 'active' NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "connections_source_external_ref_key" UNIQUE("source","external_ref"),
-	CONSTRAINT "connections_source_check" CHECK ("connections"."source" in ('csv', 'api')),
-	CONSTRAINT "connections_status_check" CHECK ("connections"."status" in ('active', 'disabled'))
+	CONSTRAINT "connections_source_check" CHECK ("connections"."source" in ('csv', 'api'))
 );
 --> statement-breakpoint
 ALTER TABLE "connections" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
@@ -434,6 +432,7 @@ CREATE TABLE "lead_questions" (
 	"missing" text NOT NULL,
 	"answer" text,
 	"answered_at" timestamp with time zone,
+	"handed_off_at" timestamp with time zone,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "lead_questions_missing_check" CHECK (char_length("lead_questions"."missing") between 1 and 500),
 	CONSTRAINT "lead_questions_answer_check" CHECK (("lead_questions"."answer" is null) = ("lead_questions"."answered_at" is null))

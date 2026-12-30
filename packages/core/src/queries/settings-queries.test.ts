@@ -53,7 +53,6 @@ describe('settings queries', () => {
         source: 'api',
         name: 'Public API',
         externalRef: 'page-123',
-        status: 'active',
         createdAt,
       },
       {
@@ -61,7 +60,6 @@ describe('settings queries', () => {
         accountId: accountA,
         source: 'csv',
         name: 'CSV import',
-        status: 'disabled',
         createdAt: new Date('2026-12-04T12:02:00.000Z'),
       },
       {
@@ -70,7 +68,6 @@ describe('settings queries', () => {
         source: 'api',
         name: 'Other broker',
         externalRef: mailboxEmail,
-        status: 'active',
         createdAt: new Date('2026-12-04T12:03:00.000Z'),
       },
     ]);
@@ -87,7 +84,6 @@ describe('settings queries', () => {
     expect(result.items[0]).toEqual({
       id: apiId,
       kind: 'api',
-      status: 'active',
       label: 'Public API',
       external_ref_display: 'page-123',
       created_at: createdAt.toISOString(),
@@ -95,7 +91,6 @@ describe('settings queries', () => {
     expect(result.items[1]).toMatchObject({
       id: csvId,
       kind: 'csv',
-      status: 'disabled',
       external_ref_display: null,
     });
   });
@@ -110,14 +105,12 @@ describe('settings queries', () => {
         source: 'api',
         name: 'Public API',
         externalRef: 'api-ref-abc',
-        status: 'active',
       },
       {
         id: csvId,
         accountId: accountA,
         source: 'csv',
         name: 'CSV import',
-        status: 'disabled',
       },
       {
         id: newId(),
@@ -125,7 +118,6 @@ describe('settings queries', () => {
         source: 'api',
         name: 'Other broker',
         externalRef: 'other-api-ref',
-        status: 'active',
       },
     ]);
 
@@ -149,7 +141,7 @@ describe('settings queries', () => {
     ]);
     for (const item of result.items) {
       expect(Object.keys(item).sort()).toEqual([
-        'created_at', 'external_ref_display', 'id', 'kind', 'label', 'status',
+        'created_at', 'external_ref_display', 'id', 'kind', 'label',
       ].sort());
     }
   });

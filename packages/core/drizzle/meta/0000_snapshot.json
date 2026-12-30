@@ -1,5 +1,5 @@
 {
-  "id": "ab17ef90-0757-4541-92d3-d588a9c1b081",
+  "id": "af3ebd68-3d05-4fa6-a127-eb44576cadae",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1424,13 +1424,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'active'"
-        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
@@ -1498,10 +1491,6 @@
         "connections_source_check": {
           "name": "connections_source_check",
           "value": "\"connections\".\"source\" in ('csv', 'api')"
-        },
-        "connections_status_check": {
-          "name": "connections_status_check",
-          "value": "\"connections\".\"status\" in ('active', 'disabled')"
         }
       },
       "isRLSEnabled": false
@@ -3435,6 +3424,12 @@
         },
         "answered_at": {
           "name": "answered_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "handed_off_at": {
+          "name": "handed_off_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": false

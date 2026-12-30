@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { VisitReading } from './visit-reading.ts';
-import { hourBoundsWithoutDay, resolveVisitTime, type VisitTimeResult } from './visit-time.ts';
+import { chosenOfferIsAmbiguous, hourBoundsWithoutDay, resolveVisitTime, type VisitTimeResult } from './visit-time.ts';
 
 const ZONES = ['America/Mexico_City', 'Europe/Madrid'] as const;
 type Zone = (typeof ZONES)[number];
@@ -15,6 +15,7 @@ function reading(overrides: Partial<VisitReading> = {}): VisitReading {
     day_number: null,
     day_number_to: null,
     month: null,
+    month_to: null,
     day_limit: 'exact',
     hour: null,
     hour_to: null,
@@ -179,6 +180,12 @@ describe('day number ranges', () => {
     ['20 to 22 in the morning intersects the day part', { day_kind: 'date', day_number: 20, day_number_to: 22, hour: 10, day_part: 'morning', time_is_limit: 'from' }, { kind: 'window', from_day: '2026-12-20', days: 3, from_hour: 10, until_hour: 12 }],
     ['a day range beyond 60 days asks which_day', { day_kind: 'date', month: 3, day_number: 1, day_number_to: 3 }, { kind: 'unclear', ask: 'which_day' }],
     ['a range whose end is impossible asks which_day', { day_kind: 'date', month: 2, day_number: 27, day_number_to: 30 }, { kind: 'unclear', ask: 'which_day' }],
+    ['30 Dec to 2 Jan with both months is four days', { day_kind: 'date', month: 12, day_number: 30, month_to: 1, day_number_to: 2 }, { kind: 'window', from_day: '2026-12-30', days: 4 }],
+    ['30 to 2 with only the first month rolls into January', { day_kind: 'date', month: 12, day_number: 30, day_number_to: 2 }, { kind: 'window', from_day: '2026-12-30', days: 4 }],
+    ['30 to 2 with only the last month starts in the month before', { day_kind: 'date', day_number: 30, month_to: 1, day_number_to: 2 }, { kind: 'window', from_day: '2026-12-30', days: 4 }],
+    ['20 to 22 with only the last month is three days in that month', { day_kind: 'date', day_number: 20, month_to: 12, day_number_to: 22 }, { kind: 'window', from_day: '2026-12-20', days: 3 }],
+    ['a range whose only written month already started counts from today', { day_kind: 'date', day_number: 10, month_to: 12, day_number_to: 20 }, { kind: 'window', from_day: '2026-12-15', days: 6 }],
+    ['28 Jan to 2 Feb with both months crosses a month end', { day_kind: 'date', month: 1, day_number: 28, month_to: 2, day_number_to: 2 }, { kind: 'window', from_day: '2027-01-28', days: 6 }],
   ]);
 });
 
@@ -565,6 +572,37 @@ describe('accepts_offer', () => {
     expect(resolveVisitTime(reading({ intent: 'accepts_offer', offer_index: 0 }), {
       ...options, offered: offers(zone, ['dec16_10']),
     })).toEqual({ kind: 'unclear', ask: 'which_offer' });
+    expect(resolveVisitTime(reading({
+      intent: 'accepts_offer', offer_index: 3, day_kind: 'weekday', weekday: 'wednesday', hour: 10,
+    }), {
+      ...options, offered: offers(zone, ['dec16_10', 'dec18_10']),
+    })).toEqual({ kind: 'unclear', ask: 'which_offer' });
+  });
+});
+
+describe('a decision pick that the written words fit twice', () => {
+  it.each(ZONES)('is ambiguous when the lead hour fits two offers, and trusted otherwise (%s)', (zone) => {
+    const options = { now: nowAt(zone), timeZone: zone };
+    const three = offers(zone, ['dec16_10', 'dec16_15', 'dec18_10']);
+
+    expect(chosenOfferIsAmbiguous(reading({ intent: 'accepts_offer', hour: 10 }), {
+      ...options, offered: three,
+    })).toBe(true);
+    expect(chosenOfferIsAmbiguous(reading({
+      intent: 'accepts_offer', day_kind: 'weekday', weekday: 'wednesday',
+    }), { ...options, offered: three })).toBe(true);
+    expect(chosenOfferIsAmbiguous(reading({
+      intent: 'accepts_offer', day_kind: 'weekday', weekday: 'wednesday', hour: 15,
+    }), { ...options, offered: three })).toBe(false);
+    expect(chosenOfferIsAmbiguous(reading({
+      intent: 'accepts_offer', day_kind: 'weekday', weekday: 'friday',
+    }), { ...options, offered: three })).toBe(false);
+    expect(chosenOfferIsAmbiguous(reading({ intent: 'accepts_offer', hour: 10, offer_index: 1 }), {
+      ...options, offered: three,
+    })).toBe(false);
+    expect(chosenOfferIsAmbiguous(reading({ intent: 'accepts_offer' }), {
+      ...options, offered: three,
+    })).toBe(false);
   });
 });
 

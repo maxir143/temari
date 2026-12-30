@@ -88,8 +88,24 @@ describe('human sends stop the assistant', () => {
       note: null,
       repeat: false,
       tags: ['complaint'],
+      open_questions: [],
     });
     expect(await outboundFrom(db)).toHaveLength(1);
+  });
+
+  it('a human send that stops the assistant delivers the open questions with the handoff', async () => {
+    const db = await freshDb();
+    const { leadId, message_id: messageId } = await seedInbound(db);
+    const question = await executeCommand(db, 'lead.question_save', {
+      lead_id: leadId, message_id: messageId, missing: 'Precio final del contrato',
+    }, human()) as { question_id: string };
+
+    await executeCommand(db, 'message.reply', { lead_id: leadId, body: 'Te atiendo yo' }, human());
+
+    const [event] = await handoffEvents(db);
+    expect(event?.envelope.data).toMatchObject({
+      open_questions: [{ question_id: question.question_id, message_id: messageId, missing: 'Precio final del contrato' }],
+    });
   });
 
   it('message.send_email by operator hands off an active lead and sends no handoff_message', async () => {

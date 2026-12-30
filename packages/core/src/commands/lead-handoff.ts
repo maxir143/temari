@@ -3,6 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import { loadOrCreateSession } from '../conversations/conversation.ts';
 import { accounts, assistantConfigs, conversations, leads } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
+import { takeOpenQuestions } from '../leads/open-questions.ts';
 import type { EmittedEvent, Handler } from '../pipeline.ts';
 import { checkReplyAnchor, messageReplyHandler } from './message-reply.ts';
 import { transitionLeadToHandoff } from './lead-handoff-transition.ts';
@@ -83,6 +84,7 @@ export const leadHandoffHandler: Handler = async (tx, input, ctx) => {
           note,
           repeat: true,
           tags: repeated.tags,
+          open_questions: await takeOpenQuestions(tx, ctx.accountId, lead.id),
         },
       }],
     };

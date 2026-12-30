@@ -16,8 +16,6 @@ import { assistantConfigCreateHandler } from './assistant-config-create.ts';
 import { assistantScheduleHandler } from './assistant-schedule.ts';
 import { assistantConfigOverwriteHandler } from './assistant-config-overwrite.ts';
 import { assistantConfigSetActiveHandler } from './assistant-config-set-active.ts';
-import { connectionCreateHandler } from './connection-create.ts';
-import { connectionDisableHandler } from './connection-disable.ts';
 import { csvMappingDeleteHandler, csvMappingSaveHandler } from './csv-mapping.ts';
 import {
   csvFileRetagHandler,
@@ -189,8 +187,6 @@ export function createDefaultHandlers(config: DefaultHandlersConfig): Record<Com
     'lead.handoff_check': leadHandoffCheckHandler,
     'lead.assistant_resume': leadAssistantResumeHandler,
     'token_usage.record': tokenUsageRecordHandler,
-    'connection.create': connectionCreateHandler,
-    'connection.disable': connectionDisableHandler,
     'inbound.transform': inboundTransformHandler,
     'inbound.load': inboundLoadHandler,
     'inbound.replay': inboundReplayHandler,

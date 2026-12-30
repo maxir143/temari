@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { accountA, freshDb } from '../conversations/test-support.ts';
-import { inboundRecords, properties } from '../db/schema.ts';
+import { connections, inboundRecords, properties } from '../db/schema.ts';
 import { newId } from '../ids.ts';
 import { createDefaultHandlers, executeCommand } from '../index.ts';
 import { decodeSecretsKey } from '../testing.ts';
@@ -17,14 +17,13 @@ describe('inbound property load', () => {
   it('loads a neutral property through the same record pipeline as a lead', async () => {
     const db = await freshDb();
     const handlers = createDefaultHandlers({ secretsKey });
-    const created = await executeCommand(db, 'connection.create', {
-      source: 'csv', name: 'EB',
-    }, ctx, handlers) as { connection_id: string };
+    const connectionId = newId();
+    await db.insert(connections).values({ id: connectionId, accountId: accountA, source: 'csv', name: 'EB' });
     const inboundRecordId = newId();
     await db.insert(inboundRecords).values({
       id: inboundRecordId,
       accountId: accountA,
-      connectionId: created.connection_id,
+      connectionId,
       source: 'csv',
       dedupKey: 'EB-1',
       payload: { kind: 'property', external_id: 'EB-1' },

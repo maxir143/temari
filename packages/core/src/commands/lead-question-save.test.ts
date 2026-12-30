@@ -104,6 +104,7 @@ describe('lead.question_save', () => {
       created_at: expect.any(String),
       answer: null,
       answered_at: null,
+      handed_off_at: null,
     }]);
   });
 
@@ -136,6 +137,26 @@ describe('lead.question_save', () => {
     expect(nullAgain.status).toBe('repeated');
     expect(await db.select().from(leadQuestions)).toHaveLength(2);
     expect(await questionEvents(db)).toHaveLength(2);
+  });
+
+  it('saves a delivered unanswered question again, and keeps delivered answered ones repeated', async () => {
+    const db = await freshDb();
+    const { leadId, messageId } = await setup(db);
+    const asked = await ask(db, { lead_id: leadId, message_id: messageId, missing: 'Fecha de entrega del departamento' });
+    const answered = await ask(db, { lead_id: leadId, message_id: messageId, missing: 'Mascotas permitidas en el edificio' });
+    await executeCommand(db, 'lead.question_answer', {
+      question_id: answered.question_id, answer: 'Sí, perros pequeños.',
+    }, context(accountA, operatorActor));
+    await executeCommand(db, 'lead.handoff', {
+      lead_id: leadId, reason: 'cliente pide agente',
+    }, context(accountA, assistantActor));
+
+    const again = await ask(db, { lead_id: leadId, message_id: messageId, missing: 'Fecha de entrega del departamento' });
+    expect(again.status).toBe('saved');
+    expect(again.question_id).not.toBe(asked.question_id);
+    expect(await ask(db, { lead_id: leadId, message_id: messageId, missing: 'Mascotas permitidas en el edificio' }))
+      .toEqual({ question_id: answered.question_id, status: 'repeated' });
+    expect(await db.select().from(leadQuestions)).toHaveLength(3);
   });
 
   it('saves a question with different words as new', async () => {

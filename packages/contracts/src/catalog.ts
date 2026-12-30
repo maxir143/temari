@@ -42,7 +42,6 @@ import {
   conversationEnsure, conversationListenSet, conversationRemember, conversationTag, conversationUntag,
 } from './commands/conversation.ts';
 import { apikeyIssue, apikeyRevoke } from './commands/apikey.ts';
-import { connectionCreate, connectionDisable } from './commands/connection.ts';
 import { inboundLoad, inboundReplay, inboundTransform } from './commands/inbound.ts';
 import { leadOptIn, leadOptOut, leadOptOutResolve } from './commands/lead-opt-out.ts';
 import {
@@ -197,8 +196,6 @@ export const commands = {
   [leadHandoff.name]: leadHandoff,
   [leadAssistantResume.name]: leadAssistantResume,
   [tokenUsageRecord.name]: tokenUsageRecord,
-  [connectionCreate.name]: connectionCreate,
-  [connectionDisable.name]: connectionDisable,
   [inboundTransform.name]: inboundTransform,
   [inboundLoad.name]: inboundLoad,
   [inboundReplay.name]: inboundReplay,

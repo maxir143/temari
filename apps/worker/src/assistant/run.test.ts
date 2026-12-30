@@ -4545,7 +4545,7 @@ describe('runAssistant', () => {
       expect(options).not.toContain('La franja horaria que pidió el lead está llena');
       const full = REPLY_PROMPT.system({
         ...input,
-        move: { kind: 'options', hourRangeFull: true },
+        move: { kind: 'options', hourRangeFull: 'any' },
       });
       expect(full).toContain('La franja horaria que pidió el lead está llena');
 
@@ -10147,6 +10147,7 @@ describe('decision hints', () => {
         day_number: null,
         day_number_to: null,
         month: null,
+        month_to: null,
         day_limit: 'exact',
         hour: null,
         hour_to: null,
@@ -10567,6 +10568,11 @@ describe('decision hints', () => {
         offered.slice(0, 2).map((slot) => slot.starts_at),
       );
     });
+
+    function mexicoWeekday(iso: string): string {
+      return new Intl.DateTimeFormat('en-US', { timeZone: 'America/Mexico_City', weekday: 'short' })
+        .format(new Date(iso));
+    }
 
     function mexicoHour(iso: string): number {
       return Number(new Intl.DateTimeFormat('en-GB', {
@@ -11232,6 +11238,423 @@ describe('decision hints', () => {
       }
     });
 
+    /** A decision model that answers the offer choice with the given probabilities, or throws when `fails`. */
+    function offerDecision(choice: string | 'fails') {
+      const probabilities = Object.fromEntries(['offer_1', 'offer_2', 'other', 'unclear'].map((key) => [
+        key,
+        key === choice ? 1 : 0,
+      ]));
+      function offerAnswer() {
+        return {
+          answers: { offer: { type: 'choice' as const, choice, probabilities } },
+          usage: { inputTokens: 7, outputTokens: 3 },
+          warnings: [],
+        };
+      }
+      return new Experimental_DecisionMockModelV4({
+        doDecide: async (callOptions) => {
+          const questions = callOptions.questions as object;
+          if (Object.hasOwn(questions, 'does')) {
+            return consentAnswer({ does: 'accepts', hour: 'yes' });
+          }
+          if (Object.hasOwn(questions, 'offer')) {
+            if (choice === 'fails') throw new Error('decision unavailable');
+            return offerAnswer();
+          }
+          return {
+            answers: {
+              topic: {
+                type: 'choice' as const,
+                choice: 'confirm',
+                probabilities: topicDistribution({ confirm: 0.85, other: 0.15 }),
+              },
+            },
+            usage: { inputTokens: 7, outputTokens: 3 },
+            warnings: [],
+          };
+        },
+      });
+    }
+
+    /** Two offers on 2030-01-07: 10:00 (position 1) and 12:00 (position 2) in Mexico City. */
+    async function addTwoOffers(seeded: Seed, lead: string) {
+      await addHistory(seeded, [
+        {
+          direction: 'outbound', channel: 'email',
+          body: 'Te ofrezco el 7 de enero a las 10:00 o a las 12:00.',
+          status: 'sent', sentBy: { type: 'assistant', id: 'assistant' },
+          createdAt: new Date(Date.now() - 120_000),
+          meta: { offered_times: ['2030-01-07T16:00:00.000Z', '2030-01-07T18:00:00.000Z'] },
+        },
+        {
+          direction: 'inbound', channel: 'email', body: lead,
+          status: 'received', sentBy: { type: 'system', id: 'lead' },
+          createdAt: new Date(Date.now() - 60_000),
+        },
+      ]);
+    }
+
+    it('the offer the decision names is booked over a wrong reader position', async () => {
+      const seeded = await seed({ agent: true });
+      const homeId = await seedHome(seeded);
+      await seeded.db.update(schema.leads)
+        .set({ anchorPropertyId: homeId })
+        .where(eq(schema.leads.id, seeded.leadId));
+      await addTwoOffers(seeded, 'Esa de las 12, por favor.');
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'accepts_offer', offer_index: 1 }),
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: offerDecision('offer_2'),
+      }, jobFor(seeded));
+
+      expect(result).toEqual({ status: 'handed_off' });
+      const activities = await seeded.db.select().from(schema.activities);
+      expect(activities).toHaveLength(1);
+      expect(activities[0]).toMatchObject({ startsAt: new Date('2030-01-07T18:00:00.000Z') });
+    });
+
+    it('an unclear offer choice asks which offer and books nothing', async () => {
+      const seeded = await seed({ agent: true });
+      const homeId = await seedHome(seeded);
+      await seeded.db.update(schema.leads)
+        .set({ anchorPropertyId: homeId })
+        .where(eq(schema.leads.id, seeded.leadId));
+      await addTwoOffers(seeded, 'Sí, cualquiera de las dos.');
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'accepts_offer', offer_index: 1 }),
+        reply: () => textStep('¿Cuál de los dos horarios prefieres?'),
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: offerDecision('unclear'),
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect(await seeded.db.select().from(schema.activities)).toEqual([]);
+      const call = assistant.lastCall();
+      expect(call.toolNames).not.toContain('book_appointment');
+      expect(systemOf(call.prompt)).toContain('Pregúntale solo cuál de los horarios ofrecidos prefiere.');
+    });
+
+    it('a failed offer choice keeps the reader reading and books its position', async () => {
+      const seeded = await seed({ agent: true });
+      const homeId = await seedHome(seeded);
+      await seeded.db.update(schema.leads)
+        .set({ anchorPropertyId: homeId })
+        .where(eq(schema.leads.id, seeded.leadId));
+      await addTwoOffers(seeded, 'Sí, la primera.');
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'accepts_offer', offer_index: 1 }),
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: offerDecision('fails'),
+      }, jobFor(seeded));
+
+      expect(result).toEqual({ status: 'handed_off' });
+      const activities = await seeded.db.select().from(schema.activities);
+      expect(activities[0]).toMatchObject({ startsAt: new Date('2030-01-07T16:00:00.000Z') });
+    });
+
+    it('an other-time choice follows the normal rules for the lead\'s own hour', async () => {
+      const seeded = await seed({ agent: true });
+      const homeId = await seedHome(seeded);
+      await seeded.db.update(schema.leads)
+        .set({ anchorPropertyId: homeId })
+        .where(eq(schema.leads.id, seeded.leadId));
+      await addTwoOffers(seeded, 'Mejor a las 11 de la mañana.');
+      const assistant = moveAssistant({
+        reading: visitReading({
+          intent: 'accepts_offer', offer_index: 1, day_kind: 'none', hour: 11, meridiem: 'am',
+        }),
+      });
+
+      await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: offerDecision('other'),
+      }, jobFor(seeded));
+
+      const call = assistant.lastCall();
+      expect(JSON.stringify(call.prompt)).toContain('"requested_at":"2030-01-07T11:00"');
+      expect(systemOf(call.prompt)).not.toContain('Pregúntale solo cuál de los horarios ofrecidos prefiere.');
+    });
+
+    it('a named day with its hours full offers that day and says so', async () => {
+      const seeded = await seed({ agent: true });
+      // 19:00-22:00 UTC = 13:00-16:00 local: nothing is free at 8 to 10 on any day.
+      await seeded.db.update(schema.agentAvailability).set({ startMinute: 1140, endMinute: 1320 });
+      await inboundEmail(seeded, 'Quiero visitar el lunes entre las 8 y las 10');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      let offered: Array<{ label: string; starts_at: string }> = [];
+      const assistant = moveAssistant({
+        reading: visitReading({
+          intent: 'proposes_time', day_kind: 'weekday', weekday: 'monday', hour: 8, hour_to: 10,
+        }),
+        reply: (prompt) => {
+          offered = findSlotsOffersFromPrompt(prompt);
+          return textStep(`Te puedo ofrecer ${offered[0]?.label ?? 'otro horario'}.`);
+        },
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect(systemOf(assistant.lastCall().prompt)).toContain(
+        'La franja horaria que pidió el lead está llena en la fecha que pidió: ofrece exactamente',
+      );
+      expect(offered.length).toBeGreaterThan(0);
+      for (const slot of offered) {
+        expect(mexicoHour(slot.starts_at)).toBeGreaterThanOrEqual(13);
+        expect(mexicoHour(slot.starts_at)).toBeLessThan(16);
+        expect(mexicoWeekday(slot.starts_at)).toBe('Mon');
+      }
+    });
+
+    it('a named day with no free time at all offers the default window and says that day is full', async () => {
+      const seeded = await seed({ agent: true });
+      // Local Monday spans the UTC Monday and early Tuesday rows: both are removed.
+      await seeded.db.delete(schema.agentAvailability)
+        .where(eq(schema.agentAvailability.weekday, 1));
+      await seeded.db.delete(schema.agentAvailability)
+        .where(eq(schema.agentAvailability.weekday, 2));
+      await inboundEmail(seeded, 'Quiero visitar el lunes entre las 8 y las 10');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      const assistant = moveAssistant({
+        reading: visitReading({
+          intent: 'proposes_time', day_kind: 'weekday', weekday: 'monday', hour: 8, hour_to: 10,
+        }),
+        reply: () => textStep('Te comparto los horarios disponibles.'),
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect(systemOf(assistant.lastCall().prompt)).toContain('No quedan horarios libres en la fecha que pidió el lead:');
+      expect(JSON.stringify(assistant.lastCall().prompt)).toContain('"input":{}');
+    });
+
+    it('a which_day ask with hours full never reuses the last offered day', async () => {
+      const seeded = await seed({ agent: true });
+      // 19:00-22:00 UTC = 13:00-16:00 local: nothing is free at 8 to 10 on any day.
+      await seeded.db.update(schema.agentAvailability).set({ startMinute: 1140, endMinute: 1320 });
+      const offeredDay = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
+      // The newest outbound offers nothing, so the older offer's day is the last offered day.
+      await addHistory(seeded, [
+        {
+          direction: 'outbound', channel: 'email',
+          body: 'Te ofrezco un horario.',
+          status: 'sent', sentBy: { type: 'assistant', id: 'assistant' },
+          createdAt: new Date(Date.now() - 300_000),
+          meta: { offered_times: [`${offeredDay}T16:00:00.000Z`] },
+        },
+        {
+          direction: 'inbound', channel: 'email', body: 'Hola.',
+          status: 'received', sentBy: { type: 'system', id: 'lead' },
+          createdAt: new Date(Date.now() - 240_000),
+        },
+        {
+          direction: 'outbound', channel: 'email', body: '¿Qué horario prefieres?',
+          status: 'sent', sentBy: { type: 'assistant', id: 'assistant' },
+          createdAt: new Date(Date.now() - 180_000),
+        },
+        {
+          direction: 'inbound', channel: 'email', body: 'Quiero visitar entre las 8 y las 10.',
+          status: 'received', sentBy: { type: 'system', id: 'lead' },
+          createdAt: new Date(Date.now() - 60_000),
+        },
+      ]);
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'proposes_time', day_kind: 'none', hour: 8, hour_to: 10 }),
+        reply: () => textStep('¿Qué día prefieres?'),
+      });
+
+      await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      const prompt = JSON.stringify(assistant.lastCall().prompt);
+      expect(prompt).toContain('code-find_slots');
+      expect(prompt).not.toContain(`"input":{"day":"${offeredDay}"}`);
+      expect(prompt).toContain('"input":{}');
+    });
+
+    it('a multi-day window with its hours full says the date asked for has none in those hours', async () => {
+      const seeded = await seed({ agent: true });
+      // 19:00-22:00 UTC = 13:00-16:00 local: nothing is free at 8 to 10 on any day.
+      await seeded.db.update(schema.agentAvailability).set({ startMinute: 1140, endMinute: 1320 });
+      await inboundEmail(seeded, 'Quiero visitar la próxima semana entre las 8 y las 10');
+      const decision = decisionModel(topicDistribution({ visit: 0.85, other: 0.15 }));
+      let offered: Array<{ label: string; starts_at: string }> = [];
+      const assistant = moveAssistant({
+        reading: visitReading({
+          intent: 'proposes_time', day_kind: 'next_week', hour: 8, hour_to: 10,
+        }),
+        reply: (prompt) => {
+          offered = findSlotsOffersFromPrompt(prompt);
+          return textStep(`Te puedo ofrecer ${offered[0]?.label ?? 'otro horario'}.`);
+        },
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: decision.model,
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect(systemOf(assistant.lastCall().prompt)).toContain(
+        'La franja horaria que pidió el lead está llena en la fecha que pidió: ofrece exactamente',
+      );
+      expect(offered.length).toBeGreaterThan(0);
+      for (const slot of offered) {
+        expect(mexicoHour(slot.starts_at)).toBeGreaterThanOrEqual(13);
+        expect(mexicoHour(slot.starts_at)).toBeLessThan(16);
+      }
+    });
+
+    it('an offer whose hour the lead wrote differently asks which offer, even when another offer has that hour', async () => {
+      const seeded = await seed({ agent: true });
+      const homeId = await seedHome(seeded);
+      await seeded.db.update(schema.leads)
+        .set({ anchorPropertyId: homeId })
+        .where(eq(schema.leads.id, seeded.leadId));
+      // The lead picks the 10:00 offer but names 12:00, which is the other offer's hour.
+      await addTwoOffers(seeded, 'La de las 10, pero a las 12.');
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'accepts_offer', offer_index: 1, hour: 12 }),
+        reply: () => textStep('¿Cuál de los dos horarios prefieres?'),
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: offerDecision('offer_1'),
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect(await seeded.db.select().from(schema.activities)).toEqual([]);
+      expect(systemOf(assistant.lastCall().prompt)).toContain('Pregúntale solo cuál de los horarios ofrecidos prefiere.');
+    });
+
+    it('a pick that the lead hour fits on two offered days asks which offer and books nothing', async () => {
+      const seeded = await seed({ agent: true });
+      const homeId = await seedHome(seeded);
+      await seeded.db.update(schema.leads)
+        .set({ anchorPropertyId: homeId })
+        .where(eq(schema.leads.id, seeded.leadId));
+      // 10:00 on 2030-01-07 and 10:00 on 2030-01-08 both fit "a las 10".
+      await addHistory(seeded, [
+        {
+          direction: 'outbound', channel: 'email',
+          body: 'Te ofrezco el 7 a las 10:00, el 7 a las 17:00 o el 8 a las 10:00.',
+          status: 'sent', sentBy: { type: 'assistant', id: 'assistant' },
+          createdAt: new Date(Date.now() - 120_000),
+          meta: { offered_times: ['2030-01-07T16:00:00.000Z', '2030-01-07T23:00:00.000Z', '2030-01-08T16:00:00.000Z'] },
+        },
+        {
+          direction: 'inbound', channel: 'email', body: 'Sí, a las 10.',
+          status: 'received', sentBy: { type: 'system', id: 'lead' },
+          createdAt: new Date(Date.now() - 60_000),
+        },
+      ]);
+      const assistant = moveAssistant({
+        reading: visitReading({ intent: 'accepts_offer', hour: 10, meridiem: 'am' }),
+        reply: () => textStep('¿Cuál de los dos horarios de las 10 prefieres?'),
+      });
+
+      const result = await runAssistant({
+        db: seeded.db,
+        model: assistant.model,
+        modelId: MODEL_ID,
+        decisionModel: offerDecision('offer_1'),
+      }, jobFor(seeded));
+
+      expect(result).toMatchObject({ status: 'replied' });
+      expect(await seeded.db.select().from(schema.activities)).toEqual([]);
+      expect(systemOf(assistant.lastCall().prompt)).toContain('Pregúntale solo cuál de los horarios ofrecidos prefiere.');
+    });
+
+    it('a which_offer question keeps its offered times for the next answer', async () => {
+      const seeded = await seed({ agent: true });
+      const homeId = await seedHome(seeded);
+      await seeded.db.update(schema.leads)
+        .set({ anchorPropertyId: homeId })
+        .where(eq(schema.leads.id, seeded.leadId));
+      const offeredAt = '2030-01-07T16:00:00.000Z';
+      const otherAt = '2030-01-07T18:00:00.000Z';
+      await addTwoOffers(seeded, 'Sí.');
+      const asking = moveAssistant({
+        reading: visitReading({ intent: 'accepts_offer' }),
+        reply: () => textStep('¿Cuál de los dos horarios prefieres?'),
+      });
+      const first = await runAssistant({
+        db: seeded.db,
+        model: asking.model,
+        modelId: MODEL_ID,
+        decisionModel: offerDecision('unclear'),
+      }, jobFor(seeded));
+      expect(first).toMatchObject({ status: 'replied' });
+      const outbound = (await seeded.db.select().from(schema.messages))
+        .filter((message) => message.direction === 'outbound')
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime());
+      expect(outbound.at(-1)?.meta.offered_times).toEqual([offeredAt, otherAt]);
+
+      const [conversation] = await seeded.db.select().from(schema.conversations);
+      await seeded.db.insert(schema.messages).values({
+        id: newId(),
+        accountId: ACCOUNT,
+        conversationId: conversation!.id,
+        direction: 'inbound',
+        channel: 'email',
+        body: 'La segunda, por favor.',
+        status: 'received',
+        sentBy: { type: 'system', id: 'lead' },
+        createdAt: new Date(Date.now() + 1_000),
+      });
+      const answering = moveAssistant({
+        reading: visitReading({ intent: 'accepts_offer', offer_index: 2 }),
+      });
+      await runAssistant({
+        db: seeded.db,
+        model: answering.model,
+        modelId: MODEL_ID,
+        decisionModel: offerDecision('offer_2'),
+      }, jobFor(seeded));
+
+      const activities = await seeded.db.select().from(schema.activities);
+      expect(activities).toHaveLength(1);
+      expect(activities[0]).toMatchObject({ startsAt: new Date(otherAt) });
+    });
+
     it('passes the run abort signal to the visit reader', async () => {
       const seeded = await seed({ agent: true });
       await inboundEmail(seeded, 'Quiero ver la casa');
@@ -11661,7 +12084,7 @@ describe('decision hints', () => {
       expect(outbound[0]?.body).toContain('1,200');
     });
 
-    it('saves no open question on a plain reply, an offer, a booking or a handoff', async () => {
+    it('saves no open question on a plain reply, an offer or a booking', async () => {
       const plain = await seed();
       await inboundEmail(plain, 'Hola, ¿qué tal?');
       const plainResult = await runAssistant({
@@ -11694,19 +12117,99 @@ describe('decision hints', () => {
         modelId: MODEL_ID,
       }, jobFor(booked));
       expect(await booked.db.select().from(schema.leadQuestions)).toEqual([]);
+    });
 
-      const handed = await seed({ agent: true });
-      await inboundEmail(handed, 'Quiero saber la dirección exacta');
-      const handedResult = await runAssistant({
-        db: handed.db,
-        model: modelWith(
-          toolStep([toolCall('handoff', { reason: 'lead asked for a fact', note: 'address' })]),
-          textStep('No tengo la dirección exacta; un agente podrá confirmarla.'),
+    it('saves the open question of a follow-up, linked to the lead\'s newest message', async () => {
+      const seeded = await seed();
+      const anchorId = newId();
+      await addHistory(seeded, [{
+        id: anchorId,
+        direction: 'outbound',
+        body: 'Mensaje ancla',
+        status: 'sent',
+        sentBy: { type: 'assistant', id: 'assistant' },
+        createdAt: new Date(Date.now() - 3 * 60_000),
+      }, {
+        direction: 'inbound',
+        channel: 'email',
+        body: 'Quiero saber la dirección exacta del desarrollo',
+        status: 'received',
+        sentBy: { type: 'system', id: 'lead' },
+        createdAt: new Date(Date.now() - 5 * 60_000),
+      }]);
+      const [inbound] = await seeded.db.select().from(schema.messages)
+        .where(eq(schema.messages.direction, 'inbound'));
+      const result = await runAssistant({
+        db: seeded.db,
+        model: modelWith(textStep('No tengo la dirección exacta; un agente podrá confirmarla.')),
+        modelId: MODEL_ID,
+      }, { ...jobFor(seeded), purpose: 'follow_up', afterMessageId: anchorId });
+
+      expect(result).toMatchObject({ status: 'replied' });
+      const questions = await seeded.db.select().from(schema.leadQuestions);
+      expect(questions).toHaveLength(1);
+      expect(questions[0]?.messageId).toBe(inbound!.id);
+      expect(questions[0]?.missing).toContain('dirección exacta');
+    });
+
+    it('answers missing_fact saved false and stores nothing when the lead never wrote', async () => {
+      const seeded = await seed();
+      const prompts: unknown[] = [];
+      const steps = [
+        toolStep([toolCall('handoff', { reason: 'falta la dirección exacta', trigger: 'missing_fact' })]),
+        textStep('Con gusto te ayudo con lo demás del departamento.'),
+      ];
+      const model = new MockLanguageModelV4({
+        modelId: MODEL_ID,
+        doGenerate: async (options) => {
+          prompts.push(options.prompt);
+          return steps.shift()!;
+        },
+      });
+
+      await runAssistant({
+        db: seeded.db, model, modelId: MODEL_ID,
+      }, { ...jobFor(seeded), purpose: 'first_contact' });
+
+      expect(JSON.stringify(prompts[1])).toContain('"saved":false');
+      expect(await seeded.db.select().from(schema.leadQuestions)).toEqual([]);
+    });
+
+    it('saves the open question before a handoff, so the handed_off event carries it', async () => {
+      const seeded = await seed();
+      await inboundEmail(seeded, 'Quiero saber la dirección exacta');
+      const result = await runAssistant({
+        db: seeded.db,
+        model: modelWithTextAndTools(
+          'No tengo la dirección exacta; un agente podrá confirmarla.',
+          [toolCall('handoff', { reason: 'lead asked for a fact', note: 'address' })],
         ),
         modelId: MODEL_ID,
-      }, jobFor(handed));
-      expect(handedResult).toEqual({ status: 'handed_off' });
-      expect(await handed.db.select().from(schema.leadQuestions)).toEqual([]);
+      }, jobFor(seeded));
+
+      expect(result).toEqual({ status: 'handed_off' });
+      expect(await seeded.db.select().from(schema.leadQuestions)).toHaveLength(1);
+      const [handoff] = (await seeded.db.select().from(schema.outbox))
+        .filter((row) => row.type === 'temari.lead.handed_off.v1');
+      expect(handoff?.envelope.data).toMatchObject({
+        open_questions: [expect.objectContaining({ missing: expect.stringContaining('dirección exacta') })],
+      });
+    });
+
+    it('saves no open question for an opted-out run', async () => {
+      const seeded = await seed();
+      await inboundEmail(seeded, 'Quiero saber la dirección exacta del desarrollo');
+      const result = await runAssistant({
+        db: seeded.db,
+        model: modelWithTextAndTools(
+          'No tengo la dirección exacta; un agente podrá confirmarla.',
+          [toolCall('opt_out', {})],
+        ),
+        modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toEqual({ status: 'opted_out' });
+      expect(await seeded.db.select().from(schema.leadQuestions)).toEqual([]);
     });
 
     it('keeps the reply when saving an open question fails, logging no message text', async () => {
@@ -11815,6 +12318,65 @@ describe('decision hints', () => {
       expect(questions[0]?.missing).toBe('comisión de la inmobiliaria');
     });
 
+    it('saves the open question of a booking whose reply also names a missing fact, in the handed_off event', async () => {
+      const booked = await seed({ agent: true });
+      const home = await seedHome(booked, { name: 'Casa Lirio' });
+      await inboundEmail(booked, 'Quiero ver Casa Lirio el lunes');
+      const result = await runAssistant({
+        db: booked.db,
+        model: modelWith(
+          toolStep([toolCall('book_appointment', { requested_at: '2030-01-07T10:00', property_id: home })]),
+          textStep('Listo, te espero el lunes. No tengo la dirección exacta; un agente podrá confirmarla.'),
+        ),
+        modelId: MODEL_ID,
+      }, jobFor(booked));
+
+      expect(result).toEqual({ status: 'handed_off' });
+      const [handoff] = (await booked.db.select().from(schema.outbox))
+        .filter((row) => row.type === 'temari.lead.handed_off.v1');
+      expect(handoff?.envelope.data).toMatchObject({
+        open_questions: [expect.objectContaining({ missing: expect.stringContaining('dirección exacta') })],
+      });
+    });
+
+    it('saves the kept missing-fact reason when a specific handoff follows with no text', async () => {
+      const seeded = await seed();
+      await inboundEmail(seeded, 'Quiero saber la dirección exacta del desarrollo');
+      const result = await runAssistant({
+        db: seeded.db,
+        model: modelWith(
+          toolStep([toolCall('handoff', { reason: 'falta la dirección exacta', trigger: 'missing_fact' })]),
+          toolStep([toolCall('handoff', { reason: 'pide una persona', trigger: 'asks_for_person' })]),
+        ),
+        modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toEqual({ status: 'handed_off' });
+      const [handoff] = (await seeded.db.select().from(schema.outbox))
+        .filter((row) => row.type === 'temari.lead.handed_off.v1');
+      expect(handoff?.envelope.data).toMatchObject({
+        open_questions: [expect.objectContaining({ missing: 'falta la dirección exacta' })],
+      });
+    });
+
+    it('saves the kept missing-fact reason on an unbacked claim and never the dropped reply text', async () => {
+      const seeded = await seed();
+      await inboundEmail(seeded, 'Quiero saber la dirección exacta del desarrollo');
+      const result = await runAssistant({
+        db: seeded.db,
+        model: modelWith(
+          toolStep([toolCall('handoff', { reason: 'falta la dirección exacta', trigger: 'missing_fact' })]),
+          textStep('El precio es $2,750,000 MXN. No tengo la dirección exacta; un agente podrá confirmarla.'),
+        ),
+        modelId: MODEL_ID,
+      }, jobFor(seeded));
+
+      expect(result).toEqual({ status: 'handed_off' });
+      const questions = await seeded.db.select().from(schema.leadQuestions);
+      expect(questions).toHaveLength(1);
+      expect(questions[0]?.missing).toBe('falta la dirección exacta');
+    });
+
     it.each([
       ['a trigger', { trigger: 'asks_for_person' }],
       ['no trigger', {}],
@@ -11869,7 +12431,11 @@ describe('decision hints', () => {
 
       expect(result).toEqual({ status: 'handed_off' });
       expect((await leadState(seeded)).assistantState).toBe('handoff');
-      expect(await seeded.db.select().from(schema.leadQuestions)).toEqual([]);
+      const [handoff] = (await seeded.db.select().from(schema.outbox))
+        .filter((row) => row.type === 'temari.lead.handed_off.v1');
+      expect(handoff?.envelope.data).toMatchObject({
+        open_questions: [expect.objectContaining({ missing: 'falta la dirección exacta' })],
+      });
     });
 
     it.each([
@@ -13816,7 +14382,7 @@ describe('handoff line and team hours', () => {
 describe('online meetings and named calendars', () => {
   const DEFAULT_READING: VisitReading = {
     intent: 'proposes_time', mode: 'visit', day_kind: 'none', weekday: null, next_weekday_said: false,
-    day_number: null, day_number_to: null, month: null, day_limit: 'exact', hour: null, hour_to: null,
+    day_number: null, day_number_to: null, month: null, month_to: null, day_limit: 'exact', hour: null, hour_to: null,
     minute: null, meridiem: 'none', day_part: 'none', time_is_limit: 'exact', offer_index: null,
     several_times: false, other_timezone: false,
   };

@@ -173,6 +173,7 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
       createdAt: leadQuestions.createdAt,
       answer: leadQuestions.answer,
       answeredAt: leadQuestions.answeredAt,
+      handedOffAt: leadQuestions.handedOffAt,
     })
       .from(leadQuestions)
       .where(and(
@@ -268,6 +269,7 @@ export const leadGetHandler: QueryHandler = async (tx, input, ctx) => {
       created_at: question.createdAt.toISOString(),
       answer: question.answer,
       answered_at: question.answeredAt?.toISOString() ?? null,
+      handed_off_at: question.handedOffAt?.toISOString() ?? null,
     })),
     calls: calls.map((call) => ({
       activity_id: call.id,

@@ -308,18 +308,41 @@ function applyDayLimit(result: DayResult, reading: VisitReading, today: string):
   return { kind: 'range', from_day: fromDay, days: 7 };
 }
 
+/** Only the end's month written: the start is in that month when its number is not higher than the end's, else in the month before. */
+function startBeforeEnd(reading: VisitReading, end: string): DayResult {
+  const monthTo = reading.month_to!;
+  const endMonth = Number(end.slice(5, 7));
+  const startMonth = reading.day_number! <= reading.day_number_to!
+    ? monthTo
+    : monthTo === 1 ? 12 : monthTo - 1;
+  const year = Number(end.slice(0, 4)) - (startMonth > endMonth ? 1 : 0);
+  if (!isValidDate(year, startMonth, reading.day_number!)) return unclearDay();
+  return { kind: 'day', day: dateString(year, startMonth, reading.day_number!) };
+}
+
 function resolveDate(reading: VisitReading, today: string): DayResult {
   if (reading.day_number === null) return unclearDay();
-  const start = resolveDayNumber(reading.day_number, reading.month, today);
+  let start: DayResult;
+  let end: DayResult | null = null;
+  if (reading.day_number_to !== null && reading.month === null && reading.month_to !== null) {
+    end = resolveDayNumber(reading.day_number_to, reading.month_to, today);
+    start = end.kind === 'day' ? startBeforeEnd(reading, end.day) : end;
+  } else {
+    start = resolveDayNumber(reading.day_number, reading.month, today);
+  }
   if (start.kind !== 'day') return start;
   if (!matchesWeekday(start.day, reading)) return unclearDay();
   if (reading.day_number_to === null) return notTooFar(start.day, today);
 
-  const end = resolveDayNumber(reading.day_number_to, reading.month, start.day);
+  if (end === null) {
+    end = resolveDayNumber(reading.day_number_to, reading.month_to, start.day);
+  }
   if (end.kind !== 'day') return end;
-  const days = daysBetween(start.day, end.day) + 1;
-  if (days < 1 || daysBetween(today, start.day) > MAX_DAYS_AHEAD) return unclearDay();
-  return { kind: 'range', from_day: start.day, days };
+  // A range whose only written month already started counts from today.
+  const from = start.day < today && end.day >= today ? today : start.day;
+  const days = daysBetween(from, end.day) + 1;
+  if (days < 1 || daysBetween(today, from) > MAX_DAYS_AHEAD) return unclearDay();
+  return { kind: 'range', from_day: from, days };
 }
 
 function resolveThisWeek(today: string): DayResult {
@@ -471,6 +494,23 @@ function exactFromOffer(ms: number, nowMs: number, timeZone: string): VisitTimeR
   return { kind: 'exact', requested_at: localDateTime(ms, timeZone) };
 }
 
+/** The offers the lead's hour and day fit; a null hour or day fits every offer on that count. */
+function fittingOffers(
+  offers: readonly number[],
+  hour: number | null,
+  dayResult: Extract<DayResult, { kind: 'day' | 'range' }> | null,
+  timeZone: string,
+): number[] {
+  return offers.filter((ms) => {
+    if (hour !== null && localClock(ms, timeZone).hour !== hour) return false;
+    if (dayResult === null) return true;
+    const day = localDay(ms, timeZone);
+    if (dayResult.kind === 'day') return day === dayResult.day;
+    const offset = daysBetween(dayResult.from_day, day);
+    return offset >= 0 && offset < dayResult.days;
+  });
+}
+
 function resolveAccept(
   reading: VisitReading,
   options: VisitTimeOptions,
@@ -484,6 +524,10 @@ function resolveAccept(
   if (offers.length === 0) return null;
   // More than one possible time named: nothing is certain enough to book.
   if (reading.several_times) return { kind: 'unclear', ask: 'which_time' };
+  // A position past the offered list is never another offer, even when its day or hour matches one.
+  if (reading.offer_index !== null && reading.offer_index > offers.length) {
+    return { kind: 'unclear', ask: 'which_offer' };
+  }
 
   const hourResult = resolveHour(reading);
   const hour = hourResult.kind === 'hour' ? hourResult.hour : null;
@@ -510,19 +554,32 @@ function resolveAccept(
     return { kind: 'unclear', ask: 'which_day' };
   }
 
-  const filtered = offers.filter((ms) => {
-    if (hour !== null && localClock(ms, timeZone).hour !== hour) return false;
-    if (dayResult === null) return true;
-    const day = localDay(ms, timeZone);
-    if (dayResult.kind === 'day') return day === dayResult.day;
-    const offset = daysBetween(dayResult.from_day, day);
-    return offset >= 0 && offset < dayResult.days;
-  });
+  const filtered = fittingOffers(offers, hour, dayResult, timeZone);
 
   if ((hour !== null || dayResult !== null) && filtered.length === 1) {
     return exactFromOffer(filtered[0]!, nowMs, timeZone);
   }
   return { kind: 'unclear', ask: 'which_offer' };
+}
+
+/**
+ * A decision picked one offer, but the lead's own hour or day fits more than one offered time:
+ * the pick is not certain enough to book. Pure; false without an index-free hour or day.
+ */
+export function chosenOfferIsAmbiguous(reading: VisitReading, options: VisitTimeOptions): boolean {
+  const { now, timeZone, offered } = options;
+  if (reading.offer_index !== null) return false;
+  const nowMs = now.getTime();
+  const offers = offered
+    .map((offer) => Date.parse(offer.starts_at))
+    .filter((ms) => Number.isFinite(ms));
+  const hourResult = resolveHour(reading);
+  const hour = hourResult.kind === 'hour' ? hourResult.hour : null;
+  const minute = hourResult.kind === 'hour' ? hourResult.minute : 0;
+  const dayResult = resolveStatedDay(reading, localDay(nowMs, timeZone), hour, minute, nowMs, timeZone);
+  if (dayResult?.kind === 'unclear') return false;
+  if (hour === null && dayResult === null) return false;
+  return fittingOffers(offers, hour, dayResult, timeZone).length > 1;
 }
 
 /**

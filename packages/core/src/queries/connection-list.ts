@@ -11,7 +11,6 @@ export const connectionListHandler: QueryHandler = async (tx, input, ctx) => {
     .select({
       id: connections.id,
       kind: connections.source,
-      status: connections.status,
       label: connections.name,
       externalRef: connections.externalRef,
       createdAt: connections.createdAt,
@@ -24,7 +23,6 @@ export const connectionListHandler: QueryHandler = async (tx, input, ctx) => {
     items: rows.map((row) => ({
       id: row.id,
       kind: row.kind,
-      status: row.status,
       label: row.label,
       external_ref_display: row.externalRef,
       created_at: row.createdAt.toISOString(),

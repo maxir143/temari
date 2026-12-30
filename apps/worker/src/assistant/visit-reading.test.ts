@@ -14,6 +14,7 @@ function reading(overrides: Partial<VisitReading> = {}): VisitReading {
     day_number: null,
     day_number_to: null,
     month: null,
+    month_to: null,
     day_limit: 'exact',
     hour: 5,
     hour_to: null,

@@ -105,20 +105,7 @@ stateDiagram-v2
 
 ## Connections
 
-A connection belongs to one account and carries `csv` or `api`. One `csv` connection per account holds CSV rows.
-
-```mermaid
-stateDiagram-v2
-    [*] --> active
-    active --> disabled
-```
-
-| From | To | Command | Actor | Guard |
-| --- | --- | --- | --- | --- |
-| start | active | `connection.create` | api_key, operator | insert only |
-| active | disabled | `connection.disable` | api_key, operator | was active |
-
-`connection.create` returns only `connection_id`; the connection holds no secret. It cannot re-enable a disabled row, and no command does. `connection.disable` sets a status that no import reads today: CSV import still works after it.
+A connection belongs to one account and carries `csv` or `api`. One `csv` connection per account holds CSV rows; CSV imports create it on first use. A connection has no status: no command disables it, and no import reads one.
 
 ## Decisions
 
@@ -132,7 +119,7 @@ stateDiagram-v2
 
 - **Problem:** CSV and API records of two Accounts must not share a tenant boundary.
 - **Choice:** create one connection per Account and Source (`csv` or `api`); no connection carries a message channel.
-- **Keep aligned:** [connection commands](../../packages/contracts/src/commands/connection.ts), [connection handler](../../packages/core/src/commands/connection-create.ts).
+- **Keep aligned:** [CSV connection](../../packages/core/src/commands/csv-import.ts) (`csvConnectionId`).
 
 ### Transformed event across a failed deploy
 

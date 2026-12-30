@@ -53,23 +53,19 @@ async function seedCsvInbound(
 ): Promise<{ connectionId: string; inboundRecordId: string }> {
   accountId = (await createTestAccount(db, { name: 'Test broker' })).accountId;
   otherAccountId = (await createTestAccount(db, { name: 'Other broker' })).accountId;
-  const connection = await executeCommand(
-    db,
-    'connection.create',
-    { source: 'csv', name: 'Test CSV' },
-    context(accountId),
-  ) as { connection_id: string; secret: string };
+  const connectionId = newId();
+  await db.insert(schema.connections).values({ id: connectionId, accountId, source: 'csv', name: 'Test CSV' });
   const inboundRecordId = newId();
   await db.insert(schema.inboundRecords).values({
     id: inboundRecordId,
     accountId,
-    connectionId: connection.connection_id,
+    connectionId,
     source: 'csv',
     dedupKey: inboundRecordId,
     payload,
     status: 'received',
   });
-  return { connectionId: connection.connection_id, inboundRecordId };
+  return { connectionId, inboundRecordId };
 }
 
 function receivedEnvelope(

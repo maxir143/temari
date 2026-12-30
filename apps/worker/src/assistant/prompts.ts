@@ -20,18 +20,22 @@ export type PromptHints = {
   };
 };
 
+/**
+ * What find_slots could not give. `hourRangeFull`: the lead's hours had no free time on the
+ * date asked for (`day`, one day or a range) or with no date at all (`any`); `dayFull`: the date asked for had no time at all.
+ */
+type FullNote = { hourRangeFull?: 'any' | 'day'; dayFull?: boolean };
+
 /** The code move the model must narrate instead of deciding times itself. */
 export type ReplyMove =
   /** `online`: the booking is an online meeting, so the instruction names it that way. */
   | { kind: 'booked'; online?: boolean }
-  | { kind: 'options'; hourRangeFull?: boolean }
-  | {
+  | FullNote & { kind: 'options' }
+  | FullNote & {
     kind: 'ask';
     ask: 'which_day' | 'which_hour' | 'which_offer' | 'which_time' | 'which_timezone';
     /** Code ran find_slots and returned free times the model may cite; other days are unchecked. */
     freeTimes?: boolean;
-    /** The hours the lead named had no free time; the free times come from outside them. */
-    hourRangeFull?: boolean;
   }
   | { kind: 'failed' };
 
@@ -207,7 +211,9 @@ function moveInstruction(move: ReplyMove): string {
         ? 'La reunión en línea ya quedó agendada: confirma la reunión con la hora que devolvió la herramienta.'
         : 'La visita ya quedó agendada: confirma la visita con la hora que devolvió la herramienta.';
     case 'options':
-      return move.hourRangeFull === true
+      if (move.dayFull === true) return 'No quedan horarios libres en la fecha que pidió el lead: ofrece exactamente los horarios devueltos y pregunta cuál prefiere.';
+      if (move.hourRangeFull === 'day') return 'La franja horaria que pidió el lead está llena en la fecha que pidió: ofrece exactamente los horarios devueltos y pregunta cuál prefiere.';
+      return move.hourRangeFull === 'any'
         ? 'La franja horaria que pidió el lead está llena: ofrece exactamente los horarios devueltos y pregunta cuál prefiere.'
         : 'Ofrece exactamente los horarios devueltos y pregunta cuál prefiere.';
     case 'ask': {
@@ -222,7 +228,11 @@ function moveInstruction(move: ReplyMove): string {
       const asked = move.freeTimes === true
         ? `${question} Da los horarios devueltos: son horas libres; cualquier otro día u hora se consulta cuando el lead lo diga.`
         : question;
-      const full = move.hourRangeFull === true ? 'La franja horaria que pidió el lead está llena. ' : '';
+      const full = move.dayFull === true
+        ? 'No quedan horarios libres en la fecha que pidió el lead. '
+        : move.hourRangeFull === 'day'
+          ? 'La franja horaria que pidió el lead está llena en la fecha que pidió. '
+          : move.hourRangeFull === 'any' ? 'La franja horaria que pidió el lead está llena. ' : '';
       return `${full}${asked} La visita se agenda en esta conversación en cuanto responda; no hace falta pasarla a un agente.`;
     }
     case 'failed':

@@ -48,7 +48,6 @@ export async function seedLead(
     ref_source?: string;
     ref_id?: string;
     connectionSource?: 'csv' | 'api';
-    connectionStatus?: 'active' | 'disabled';
   } = {},
 ): Promise<{ leadId: string; connectionId: string }> {
   const accountId = input.accountId ?? accountA;
@@ -83,7 +82,6 @@ export async function seedLead(
     id: connectionId,
     accountId,
     source: input.connectionSource ?? 'api',
-    status: input.connectionStatus ?? 'active',
     name: 'Test channel',
   });
   return { leadId, connectionId };
