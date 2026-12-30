@@ -16,7 +16,7 @@ Temari is a headless real-estate CRM for brokers and agents in Mexico and Spain.
 | Compass (US) | Agent-centric brokerage with an in-house tech stack (CRM, marketing, AI) | Agents adopt tools that do the work for them, not tools that add data entry. |
 | Idealista / Fotocasa (ES), Inmuebles24 / Lamudi / Vivanuncios (MX) | Portal traffic; leads reach the agent mostly by email notification | Email is the universal lead channel; the host parses it and brings leads in through the public API. |
 
-Positioning: **"Your leads answered in 60 seconds, qualified and booked on WhatsApp, on top of whatever you already use."** Temari makes no inventory claim at launch. The data network grows as users onboard.
+Positioning: **"Your leads answered in 60 seconds, qualified and booked on WhatsApp, on top of whatever you already use."** The assistant offers the customer's own inventory. Temari claims no listings network and no portal of its own. The data network grows as users onboard.
 
 ## Phases
 
@@ -24,7 +24,7 @@ The order is fixed. Each phase must prove its metric before the next one starts.
 
 Temari is the brain and the orchestrator. Any host (a CRM, a portal, an omnichannel tool, the user's own apps) plugs in through the API, MCP and signed webhooks; the host owns the channel and delivers on it. Vendor connectors (Twilio, WhatsApp Cloud API, lead ads, portal email, EasyBroker, portal feeds, webchat widget), the lead inbox and conversation UI with takeover, and deals and their owners belong to a later SaaS layer or the host CRM built on top of Temari. The landing page is an open-source, plug-and-play product page: no restricted-access list.
 
-1. **Phase 0 — Lead assistant wedge.** A host brings its leads in through the API, MCP or signed webhooks. The assistant contacts each lead on the owned conversation, qualifies it, books an appointment and hands it to a human; the host delivers on its own channel and reports receipts. Minimal properties come from manual entry, CSV or URL import, so the assistant can answer questions. Panel is a config and setup console: connect inventory; the host connects its own messaging channel.
+1. **Phase 0 — Lead assistant wedge.** A host brings its leads in through the API, MCP or signed webhooks. The assistant contacts each lead on the owned conversation, qualifies it, books an appointment and hands it to a human; the host delivers on its own channel and reports receipts. Minimal properties come from manual entry or CSV import, so the assistant can answer questions. The panel is a private dev helper, not a product surface; the host connects its own messaging channel.
    - Metric: time to first contact, contact rate, appointments booked per 100 leads.
 2. **Phase 1 — CRM core.** Lead funnel, activities (calls, appointments, notifications), properties, locations. Public API, MCP server and webhooks with the standard event envelope. Per-account ingestion mapping. The agent-operability fundamental: a host's own AI agent sets up and operates Temari end-to-end through MCP with an operator-issued `tmr_` key configured in the MCP client; the key secret never enters the LLM session (see D9).
    - Metric: weekly active accounts that use the API or MCP.
@@ -33,8 +33,8 @@ Temari is the brain and the orchestrator. Any host (a CRM, a portal, an omnichan
 
 ## Non-goals (until a phase needs them)
 
-- A public property marketplace or SEO portal. nolab-marketplace already shows the cost: publish gates, sweeps, listing projections.
-- Visual flow builders, voice agents, a knowledge-base RAG (embeddings), billing credits. axia-v2 built all of these, and they diluted the core. Plain-text account knowledge notes with Spanish full-text search are in; RAG and embeddings are not.
+- A public property marketplace or SEO portal. It needs publish gates, sweeps and listing projections, and none of that serves the lead wedge.
+- Visual flow builders, voice agents, a knowledge-base RAG (embeddings), billing credits. Each one pulls effort away from the core before the core converts leads. Plain-text account knowledge notes with Spanish full-text search are in; RAG and embeddings are not.
 - iMessage in MX/ES. WhatsApp dominates both markets. iMessage has no open business API: Apple Messages for Business is user-initiated only, and the bridges are unofficial. Revisit only if a paying customer asks for it.
 - Scraping third-party portals to cold-contact owners (FSBO). See the legal section.
 
@@ -43,7 +43,7 @@ Temari is the brain and the orchestrator. Any host (a CRM, a portal, an omnichan
 - **The host holds the legal basis (consent) before it calls Temari, because only the host sees where the lead came from.**
   - Spain: GDPR + LSSI. Unsolicited commercial messages need consent.
   - Mexico: LFPDPPP. A privacy notice (aviso de privacidad) is required.
-  - The opt-out stays a product feature: every assistant conversation honors STOP / BAJA immediately.
+  - The opt-out stays a product feature. A STOP or BAJA message opens an opt-out request at once. From then on the assistant can only opt the lead out or hand it to a person, and its sends are refused. The assistant runs `lead.opt_out` only on a clear confirmation; a person can run it too.
 - **AI disclosure.** EU AI Act Art. 50 transparency applies to ES users. The assistant says that it is an assistant. Make this the default in both markets.
 - **WhatsApp Business policy.** Opt-in is required. Outside the 24h customer-service window, only approved templates can be sent. Lead Ads opt-in wording must cover WhatsApp contact.
 - **Scraping.** Portal terms forbid it, and harvesting personal data of private sellers is a GDPR problem in ES. The "scraping assistant" may only import listings the user owns or is authorized to publish.

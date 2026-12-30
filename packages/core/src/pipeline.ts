@@ -89,7 +89,6 @@ const BODY_CHECKED_ACTORS = new Set<Actor['type']>(['api_key', 'operator']);
 const SECRET_OUTPUT_COMMANDS = new Set<CommandName>([
   'account.create',
   'apikey.issue',
-  'connection.create',
   'webhook.create',
 ]);
 

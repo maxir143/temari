@@ -34,6 +34,16 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint
 
+  # Doc length: a plain line count, no dependencies to install.
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+      - run: node scripts/check-doc-lines.mjs
+
   # One runner per package (core split in shards): the slowest job sets the wall time.
   test:
     runs-on: ubuntu-latest

@@ -4,7 +4,7 @@ import { connections } from '../db/schema.ts';
 import { CommandError } from '../errors.ts';
 import type { Handler } from '../pipeline.ts';
 
-/** Disable one of the account's connections. A disabled source ingests nothing. */
+/** Disable one of the account's connections. Only the status changes; no import reads it yet. */
 export const connectionDisableHandler: Handler = async (tx, input, ctx) => {
   const parsed = connectionDisable.input.parse(input);
   if (!ctx.accountId) throw new CommandError('forbidden');
@@ -14,9 +14,6 @@ export const connectionDisableHandler: Handler = async (tx, input, ctx) => {
     eq(connections.accountId, ctx.accountId),
     eq(connections.status, 'active'),
   ];
-  if (parsed.expected_credentials !== undefined) {
-    conditions.push(eq(connections.credentials, parsed.expected_credentials));
-  }
 
   const updated = await tx
     .update(connections)

@@ -33,7 +33,7 @@ function rows<T>(result: unknown): T[] {
   return (result as { rows?: T[] }).rows ?? [];
 }
 
-type Connection = { connection_id: string; secret: string };
+type Connection = { connection_id: string };
 
 async function createConnection(db: Db, accountId: string): Promise<Connection> {
   return executeCommand(db, 'connection.create', { source: 'csv', name: 'Test CSV' }, apiContext(accountId)) as Promise<Connection>;

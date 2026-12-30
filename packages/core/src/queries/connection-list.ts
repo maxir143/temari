@@ -6,8 +6,7 @@ import type { QueryHandler } from './pipeline.ts';
 export const connectionListHandler: QueryHandler = async (tx, input, ctx) => {
   connectionList.input.parse(input);
 
-  // Explicit columns only: credentials and secret_hash must never reach the
-  // settings query.
+  // Explicit columns only: credentials must never reach the settings query.
   const rows = await tx
     .select({
       id: connections.id,

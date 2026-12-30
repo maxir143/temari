@@ -41,8 +41,8 @@ export function localeForCountry(country: string): Locale {
 export const SecretProvider = z.enum(['openai', 'anthropic', 'openai_compatible']);
 export type SecretProvider = z.infer<typeof SecretProvider>;
 
-/** A named use of a model in the app. Only `chat` has a consumer today. */
-export const ModelSlot = z.enum(['chat', 'images', 'audio', 'transcripts']);
+/** A named use of a model in the app: chat replies, image reading, voice-note transcripts. */
+export const ModelSlot = z.enum(['chat', 'images', 'transcripts']);
 export type ModelSlot = z.infer<typeof ModelSlot>;
 
 /** Non-secret settings that travel with a stored credential (host, from, base URL…). */
@@ -81,9 +81,6 @@ export type PropertyLabels = z.infer<typeof PropertyLabels>;
 
 export const ConnectionSource = z.enum(['csv', 'api']);
 export type ConnectionSource = z.infer<typeof ConnectionSource>;
-/** Read-side sources: the same two local sources as creation. */
-export const ConnectionSourceRead = z.enum(['csv', 'api']);
-export type ConnectionSourceRead = z.infer<typeof ConnectionSourceRead>;
 
 /** UTF-8 byte length of the serialized metadata object; cap is 16 KB per entity. */
 const metadataFits = (value: Record<string, unknown>) => {

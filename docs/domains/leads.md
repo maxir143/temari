@@ -48,7 +48,7 @@ One [Lead](../glossary.md) per [Account](../glossary.md), found by any of its ph
 - **Lead stage and assistant state stay separate fields** — a person can be contacted while the assistant is paused or handed off.
 - **A vendor's contact status stays in `metadata`, not in lead stage** — statuses are account-specific labels; only guarded stage transitions move the funnel.
 - **An invalid contact set is rejected, not stored as a contactless Lead** — a Lead without a reachable contact cannot move the first-contact metric.
-- **`lead.ingest` accepts at most 10 contacts** — why: TODO(owner).
+- **`lead.ingest` accepts at most 10 contacts** — the cap bounds one write, so one broken feed cannot fill a lead's contact rows.
 - **A Lead ref is not unique: contact dedupe decides the Lead, and every source stays in `lead_external_refs`** — one person stays one Lead across sources.
 - **An existing ref lookup wins over a contact match** — the host already named the Lead its ref refers to, even when contacts match another Lead.
 - **An inquiry's ref is recorded on the inquiry and in `lead_external_refs`; the Lead's own ref follows the account's `lead_ref_policy`** — the host can find by its ref every Lead it ingested.
@@ -73,7 +73,7 @@ One [Lead](../glossary.md) per [Account](../glossary.md), found by any of its ph
 - **`lead.merge` deletes the merged rows and maps the old id to the survivor in `lead_merges`; a chain is flattened and repeating the same merge succeeds with no event** — late messages, updates and triggers keep working on the old id.
 - **`lead.merge` locks both leads in id order, then their sessions, never the account row; a command that loses a merge race replays once and lands on the survivor** — the lead locks serialize merge against other lead writers, and the replay keeps a late write from being lost to the deleted row.
 - **`lead.purge { lead_id }` hard-deletes the lead for a data-deletion request, accepts `api_key` and `operator` only with scope `leads:write`, cannot be undone, and an unknown or other-account lead is `not_found`** — erasure must be real and must never reach another account.
-- **Purge deletes the lead's conversation, messages, memories, questions, activities, contacts, inquiries, external refs, interests, lead log, merge mappings and every outbox event that names one of those ids, in any state; inbound records keep their row with the lead id, payload, transformed data, load errors, reason and dedup key cleared** — the personal data goes while import counts stay right.
+- **Purge deletes the lead's conversation, messages, memories, questions, activities, contacts, inquiries, external refs, interests, lead log, merge mappings and every outbox event that names one of those ids, in any state; inbound records keep their row with the lead id cleared, and their payload, transformed data, load errors, reason and dedup key are cleared too** — the personal data goes while import counts stay right.
 - **A purged lead's later assistant writes fail on the missing row and never recreate it** — a turn in flight must not undo the erasure.
 - **One resolver maps an old lead id through `lead_merges` for every command, query and worker trigger carrying a top-level `lead_id`** — one rule keeps all entry points on the survivor, including queued events and visit reminders.
 - **A follow-up chain of the merged lead goes stale under the existing newest-message check when the survivor's thread moved on, so only one chain sends** — the merged thread must not send on top of the survivor's own chain.
@@ -86,9 +86,9 @@ One [Lead](../glossary.md) per [Account](../glossary.md), found by any of its ph
 
 ## Lead stage
 
-- **Lead stage is a guarded machine with one transition table and one transition function** — axia copied transition logic four times and the states drifted.
+- **Lead stage is a guarded machine with one transition table and one transition function** — copies of the same transition logic drift apart, and then the stages disagree.
 - **The only moves are new→contacted, new|contacted→appointment, new|contacted|appointment→trash, new|contacted|appointment→discarded, trash→new and discarded→new** — anything else is refused; a same-stage write emits nothing.
-- **new→contacted comes from the first reply that reached the lead** — every reply queues; only `message.delivery` recording `sent` or `delivered` moves it, because a queued or failed reply proves nothing. No separate command owns that move.
+- **new→contacted comes from the first reply that reached the lead** — every reply queues; only `message.delivery` recording `sent`, `delivered` or `read` moves it, because a queued or failed reply proves nothing. No separate command owns that move.
 - **lead.trash requires a non-empty reason of at most 500 characters and accepts `api_key` and `operator` actors only** — a trash is a human decision, not an assistant one.
 - **`lead.trash` is the way to take a lead out; it deletes nothing, all its data stays and `lead.reopen` brings it back** — data retention belongs to whoever deploys Temari.
 - **lead.discard requires a non-empty reason of at most 500 characters and accepts `assistant`, `api_key` and `operator` actors** — an AI discard is a signal that the offered property is not a match; a person may discard too, and the reason records why.
@@ -100,6 +100,23 @@ One [Lead](../glossary.md) per [Account](../glossary.md), found by any of its ph
 - **Sending on a later stage does not move it back** — a message is not a funnel step.
 - **A trashed or discarded lead gets no automated sends; human sends still work** — trashing or discarding a lead stops the assistant without merging stage into assistant state (D4).
 - **Trashing or discarding does not change assistant state** — D4 keeps stage and assistant state separate.
+
+## Stage transitions
+
+Guarded moves only. The table is the whole list; a move not in it is refused. The diagram is in [model](../model.md#21-lead-stage).
+
+| From | To | Command | Actor | Guard |
+| --- | --- | --- | --- | --- |
+| start | new | `lead.ingest` | api_key, operator; the CSV load (system) runs the same ingest | valid contact |
+| new | contacted | `message.delivery` | api_key, operator | first receipt sent, delivered or read; not opted out |
+| new, contacted | appointment | `appointment.book` | api_key, operator, assistant | assistant active if automated; host `force` bypasses availability and capacity |
+| new, contacted, appointment | trash | `lead.trash` | api_key, operator | reason required |
+| new, contacted, appointment | discarded | `lead.discard` | assistant, api_key, operator | reason required |
+| trash | new | `lead.reopen` | api_key, operator | stage was trash |
+| discarded | new | `lead.reopen` | api_key, operator | stage was discarded |
+| discarded | new | `message.receive` | api_key, operator | last discard was the assistant's, lead active, no opt-out pending or requested |
+
+`read` emits no event of its own. A same-stage write emits nothing.
 
 ## Decisions
 

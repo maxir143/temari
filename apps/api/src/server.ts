@@ -18,7 +18,7 @@ if (!databaseUrl) {
 
 // webhook.create encrypts its one-time secret with this key, so it is always required.
 if (!process.env.SECRETS_KEY) {
-  console.error('SECRETS_KEY is required for webhook.create and encrypted connections');
+  console.error('SECRETS_KEY is required for webhook.create and stored secrets');
   process.exit(1);
 }
 let secretsKey: ReturnType<typeof decodeSecretsKeys>;

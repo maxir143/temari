@@ -206,16 +206,15 @@ CREATE TABLE "connections" (
 	"account_id" uuid NOT NULL,
 	"source" text NOT NULL,
 	"name" text NOT NULL,
-	"secret_hash" text,
-	"credentials" text,
 	"external_ref" text,
 	"status" text DEFAULT 'active' NOT NULL,
 	"created_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "connections_source_external_ref_key" UNIQUE("source","external_ref"),
-	CONSTRAINT "connections_source_check" CHECK ("connections"."source" in ('csv', 'api', 'whatsapp', 'sms', 'email')),
+	CONSTRAINT "connections_source_check" CHECK ("connections"."source" in ('csv', 'api')),
 	CONSTRAINT "connections_status_check" CHECK ("connections"."status" in ('active', 'disabled'))
 );
 --> statement-breakpoint
+ALTER TABLE "connections" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
 CREATE TABLE "conversation_memories" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"account_id" uuid NOT NULL,
@@ -306,20 +305,6 @@ CREATE TABLE "idempotency_keys" (
 );
 --> statement-breakpoint
 ALTER TABLE "idempotency_keys" ENABLE ROW LEVEL SECURITY;--> statement-breakpoint
-CREATE TABLE "inbound_quarantine" (
-	"id" uuid PRIMARY KEY NOT NULL,
-	"source" text NOT NULL,
-	"connection_hint" text,
-	"body_hash" text NOT NULL,
-	"body_ciphertext" text NOT NULL,
-	"attempts" integer DEFAULT 1 NOT NULL,
-	"first_seen_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"last_seen_at" timestamp with time zone DEFAULT now() NOT NULL,
-	"reason" text NOT NULL,
-	CONSTRAINT "inbound_quarantine_source_body_hash_key" UNIQUE("source","body_hash"),
-	CONSTRAINT "inbound_quarantine_reason_check" CHECK (length("inbound_quarantine"."reason") <= 200)
-);
---> statement-breakpoint
 CREATE TABLE "inbound_records" (
 	"id" uuid PRIMARY KEY NOT NULL,
 	"account_id" uuid NOT NULL,
@@ -340,7 +325,7 @@ CREATE TABLE "inbound_records" (
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "inbound_records_connection_dedup_key_key" UNIQUE("connection_id","dedup_key"),
 	CONSTRAINT "inbound_records_source_check" CHECK ("inbound_records"."source" in ('csv', 'api', 'whatsapp', 'sms', 'email')),
-	CONSTRAINT "inbound_records_status_check" CHECK ("inbound_records"."status" in ('received', 'mapped', 'transformed', 'loaded', 'blocked')),
+	CONSTRAINT "inbound_records_status_check" CHECK ("inbound_records"."status" in ('received', 'transformed', 'loaded', 'blocked')),
 	CONSTRAINT "inbound_records_blocked_phase_check" CHECK ("inbound_records"."blocked_phase" in ('transform', 'load')),
 	CONSTRAINT "inbound_records_load_state_check" CHECK ("inbound_records"."load_state" in ('pending', 'loaded', 'failed'))
 );
@@ -543,7 +528,7 @@ CREATE TABLE "model_slots" (
 	"model_id" text NOT NULL,
 	"updated_at" timestamp with time zone DEFAULT now() NOT NULL,
 	CONSTRAINT "model_slots_account_id_slot_pk" PRIMARY KEY("account_id","slot"),
-	CONSTRAINT "model_slots_slot_check" CHECK ("model_slots"."slot" in ('chat', 'images', 'audio', 'transcripts')),
+	CONSTRAINT "model_slots_slot_check" CHECK ("model_slots"."slot" in ('chat', 'images', 'transcripts')),
 	CONSTRAINT "model_slots_model_id_check" CHECK (length("model_slots"."model_id") between 1 and 200)
 );
 --> statement-breakpoint
@@ -836,6 +821,7 @@ ALTER TABLE "webhook_subscriptions" ADD CONSTRAINT "webhook_subscriptions_accoun
 ALTER TABLE "zones" ADD CONSTRAINT "zones_account_id_accounts_id_fk" FOREIGN KEY ("account_id") REFERENCES "public"."accounts"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "activities_account_starts_at_idx" ON "activities" USING btree ("account_id","starts_at","id");--> statement-breakpoint
 CREATE INDEX "assistant_configs_account_playbook_active_idx" ON "assistant_configs" USING btree ("account_id","playbook","is_active");--> statement-breakpoint
+CREATE INDEX "connections_account_id_idx" ON "connections" USING btree ("account_id");--> statement-breakpoint
 CREATE INDEX "conversation_memories_account_conversation_idx" ON "conversation_memories" USING btree ("account_id","conversation_id");--> statement-breakpoint
 CREATE INDEX "conversations_account_lead_idx" ON "conversations" USING btree ("account_id","lead_id");--> statement-breakpoint
 CREATE INDEX "csv_files_account_updated_id_idx" ON "csv_files" USING btree ("account_id","updated_at","id");--> statement-breakpoint
@@ -867,6 +853,7 @@ CREATE POLICY "tenant_isolation" ON "activities" AS PERMISSIVE FOR ALL TO "temar
 CREATE POLICY "tenant_isolation" ON "agent_availability" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "assistant_configs" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "calendars" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
+CREATE POLICY "tenant_isolation" ON "connections" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "conversation_memories" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "conversations" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint
 CREATE POLICY "tenant_isolation" ON "csv_files" AS PERMISSIVE FOR ALL TO "temari_app" USING (account_id = nullif(current_setting('app.account_id', true), '')::uuid) WITH CHECK (account_id = nullif(current_setting('app.account_id', true), '')::uuid);--> statement-breakpoint

@@ -62,10 +62,12 @@ column is missing from the CSV, while a column can use the `default` transform
 for empty cells.
 
 Empty contact cells are skipped. With no phone or email the mapper throws
-`sin teléfono ni correo`, so that row ends `blocked` and can be replayed after the
-mapping is fixed. Headers named in the mapping must exist in the file; an unknown
+`sin teléfono ni correo`, so that row ends with status `blocked` and load state
+`failed`, and can be replayed after the mapping is fixed. Headers named in the mapping must exist in the file; an unknown
 one is `invalid_input` on the command itself.
 
 One account has one `csv` connection with no secret. The CSV upload path stores
-each row verbatim as an inbound record, deduplicated by the sha256 of the row
-JSON. Re-importing the same file therefore creates no new inbound records.
+each row verbatim as an inbound record. Its dedup key is a canonical hash of the
+category and the row, unique per connection, so re-importing the same file creates
+no new inbound records. A remap keeps the key: the same category and row never load
+twice.

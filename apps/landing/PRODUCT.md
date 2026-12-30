@@ -18,11 +18,11 @@ Temari is a headless real-estate CRM whose core is an autonomous AI lead assista
 
 ## Positioning
 
-"Your leads answered in 60 seconds, qualified and booked on WhatsApp, on top of whatever you already use." Temari is the orchestration layer — entities, funnels and standard events — not another closed CRM or a public property marketplace. No inventory claim at launch (`docs/vision.md`).
+"Your leads answered in 60 seconds, qualified and booked on WhatsApp, on top of whatever you already use." Temari is the orchestration layer — entities, funnels and standard events — not another closed CRM or a public property marketplace. The assistant offers the customer's own inventory; Temari claims no listings network and no portal of its own (`docs/vision.md`).
 
 ## Operating Context
 
-Spanish-language static site (`lang="es"`) with hero, how-it-works, system/connections and privacy link. The explained workflow connects Meta Lead Ads, Google Ads lead forms and portal email; the assistant replies by WhatsApp or email, qualifies the lead, books a visit and hands it back to a human. The landing is a public static page: no forms, no signup or login, no link to the panel, no API calls and no public commands. Running it means deploying the API, worker and storage as described in `docs/deploy.md`.
+Spanish-language static site (`lang="es"`) with hero, how-it-works, system/connections and privacy link. Leads arrive through the customer's own system (for example Meta Lead Ads, Google Ads lead forms or portal email); the assistant replies by WhatsApp or email, qualifies the lead, books a visit and hands it back to a human. The landing is a public static page: no forms, no signup or login, no link to the panel, no API calls and no public commands. Running it means deploying the API, worker and storage as described in `docs/deploy.md`.
 
 ## Capabilities and Constraints
 
@@ -41,7 +41,7 @@ Product truth from `docs/vision.md`, `docs/architecture.md` and the landing copy
 ## Product Principles
 
 1. Answer first: first-contact speed is the wedge, not a dashboard feature.
-2. Sit on top of the customer's existing tools; earn the inventory claim later, in Phase 2.
+2. Sit on top of the customer's existing tools, including their own inventory; claim no listings network or portal of our own.
 3. Keep the human in control: disclose the assistant, allow takeover, honor opt-out.
 4. Stay headless: a system of record reachable through commands, events and an API.
 5. Gate expansion on the phase metric; do not add features that do not move it.

@@ -9,10 +9,7 @@ Move every CSV import through the three [ETL phases](../glossary.md) — extract
 ## Rules
 
 - **Extract stores the raw Inbound record verbatim before parsing for meaning** — a mapper or parser bug is fixable only if the original payload survives.
-- **Only an authenticated body is quarantined** — storing unauthenticated bodies lets anyone who knows a connection id fill storage.
-- **A body that fails to parse after its secret verifies is kept in the platform [quarantine](../glossary.md) and the caller gets a non-2xx answer** — the caller can retry, and a parser bug stays visible instead of losing the lead.
-- **The quarantine holds no `account_id`: the account is unknown until the body parses; it is encrypted and readable only by the platform operator** — the one documented exception to tenant rows.
-- **Deduplicate by provider ID or payload hash, unique per connection** — a retried inbound must not create another record or Event.
+- **Deduplicate CSV rows by a canonical hash of the category and the row, unique per connection** — a re-imported file must not create another record or Event.
 - **A payload hash uses canonical JSON, not raw `JSON.stringify`** — reordered object keys must not turn one retry into a second Inbound record.
 - **Connections belong to one Account and carry only the `csv` or `api` source** — a Connection is the tenant boundary for an inbound record and never carries a message channel.
 - **Transform runs in the worker from an Outbox Event, not in the request** — the mapping may be slow and must not hold the request open.
@@ -26,7 +23,7 @@ Move every CSV import through the three [ETL phases](../glossary.md) — extract
 - **Replay emits only when no received event is queued or processing** — re-emitting over a live event would map the same record twice.
 - **Replay of a `transformed` record resumes at load from the stored neutral lead** — a lost or terminally failed load event must not repeat the transform.
 - **Never log payloads, keys or code** — raw personal data belongs in the Inbound record only.
-- **CSV import accepts at most 5,000 data rows** — why: TODO(owner).
+- **CSV import accepts at most 5,000 data rows** — a bigger file is refused at upload with `invalid_input`, so no file loads in part.
 - **Any CSV header row is accepted: a repeated name is renamed (`name_2`)** — refusing the file loses the whole import over one column name.
 - **A CSV row that fails a transform is skipped and counted, never fatal** — one bad cell must not stop the other rows, and `csv_file.test` shows the same errors before the load.
 - **One CSV mapping targets one kind, lead or property; only known target paths are accepted** — a typo must not silently drop a column, and the panel builds its target list from the same whitelist.
@@ -45,7 +42,7 @@ Move every CSV import through the three [ETL phases](../glossary.md) — extract
 - **CSV targets use entity refs: lead `source_ref` → `ref_id`; property `external.external_id` → `ref_id` with `ref_source` `csv`** — a feed's own id lands in the same field as an API ref.
 - **A CSV file is stored raw at upload: every row becomes an inbound record with `csv_file_id` and `load_state = pending`, before any mapping exists** — an upload must survive a mapper fix, and the extract phase never waits on the user.
 - **The template key is `sha256` over the trimmed, sorted header names; one template per (account, category, columns hash)** — the same columns in another order reuse the approved mapping, a renamed column does not.
-- **An upload whose column hash already has a template starts loading at once; otherwise it waits in `pending_mapping` until `csv_file.start` approves a mapping** — the first file needs a preview, later files of the same shape must not.
+- **An upload starts loading at once only when its column hash has a proven template and the test of its first rows is clean; otherwise it waits in `pending_mapping` until `csv_file.start` approves a mapping** — the first file needs a preview, later files of the same shape must not, and an unproven template is not trusted.
 - **`csv.transform_preview` is a seeded deterministic window over the file, never a write; the load itself only runs in the worker** — the user approves exactly what the load will do, and no row is mapped twice by a preview.
 - **A CSV row that fails mapping, the mapper or the target is marked `failed` with its errors and skipped** — one bad row must not abort the file or repeat the other rows.
 - **The file settles only when no row is pending: `loaded`, `partial` or `failed`; a template becomes `proven` once a run loaded a row** — progress must be readable without counting rows, and only a template that actually worked auto-loads.
@@ -57,12 +54,78 @@ Move every CSV import through the three [ETL phases](../glossary.md) — extract
 - **The test reports contact collisions in-file and against existing leads, capped at 50 rows each, and still passes** — a duplicate is a decision for the strategy, not a reason to block the file.
 - **`csv_file.retag` and `csv_file.retry` requeue rows without touching loaded ones** — the category was wrong, not the data already loaded.
 
+## Record and file states
+
+A CSV upload stores one inbound record per row, with `csv_file_id` and `load_state` `pending`. The worker moves each record through the phases. The file settles when no row is pending.
+
+```mermaid
+stateDiagram-v2
+    [*] --> received
+    received --> transformed
+    transformed --> loaded
+    received --> blocked
+    transformed --> blocked
+    blocked --> received
+    blocked --> transformed
+```
+
+| From | To | Command | Actor | Guard |
+| --- | --- | --- | --- | --- |
+| start | received | `csv_file.upload` | api_key, operator | raw row stored before mapping |
+| received | transformed | `inbound.transform` | system | neutral lead or property stored |
+| transformed | loaded | `inbound.load` | system | `lead.ingest` or `property.upsert` from the stored neutral shape |
+| received, transformed | blocked | `inbound.transform`, `inbound.load` | system | error and phase recorded |
+| blocked | received | `inbound.replay` | api_key, operator | transform failed; no live received event |
+| blocked | transformed | `inbound.replay` | api_key, operator | load failed; no live received event |
+
+```mermaid
+stateDiagram-v2
+    [*] --> pending_mapping
+    [*] --> loading
+    pending_mapping --> loading
+    loading --> loaded
+    loading --> partial
+    loading --> failed
+    loaded --> loading
+    partial --> loading
+    failed --> loading
+```
+
+| From | To | Command | Actor | Guard |
+| --- | --- | --- | --- | --- |
+| start | pending_mapping | `csv_file.upload` | api_key, operator | no proven template for the column hash, or its test failed |
+| start | loading | `csv_file.upload` | api_key, operator | proven template, targets known, first 100 rows pass the test |
+| start | loaded | `csv_file.upload` | api_key, operator | no rows left to load (all duplicates) |
+| pending_mapping | loading | `csv_file.start` | api_key, operator | test passed |
+| loading | loaded, partial, failed | `csv_file.settle` | system | no row pending; none failed, some failed, or every row failed |
+| loaded, partial, failed | loading | `csv_file.retry` | api_key, operator | the file has an approved mapping |
+| any | pending_mapping or loading | `csv_file.retag` | api_key, operator | selects the destination category's template for the hash |
+
+`csv_file.test` is refused while the file is `loading`. `csv_file.set_strategy` is refused once the file left `pending_mapping`.
+
+## Connections
+
+A connection belongs to one account and carries `csv` or `api`. One `csv` connection per account holds CSV rows.
+
+```mermaid
+stateDiagram-v2
+    [*] --> active
+    active --> disabled
+```
+
+| From | To | Command | Actor | Guard |
+| --- | --- | --- | --- | --- |
+| start | active | `connection.create` | api_key, operator | insert only |
+| active | disabled | `connection.disable` | api_key, operator | was active |
+
+`connection.create` returns only `connection_id`; the connection holds no secret. It cannot re-enable a disabled row, and no command does. `connection.disable` sets a status that no import reads today: CSV import still works after it.
+
 ## Decisions
 
 ### Three phases, one record
 
 - **Problem:** mapping and the command it emits are separate worker steps; one event doing both would repeat the mapping whenever the command failed.
-- **Choice:** extract stores the raw record (or quarantine row) before parsing; transform maps it to a neutral lead stored on the record; load runs `lead.ingest` from that stored lead. States are `received → transformed → loaded` or `blocked` at the failed phase; replay resumes there.
+- **Choice:** extract stores the raw record before parsing; transform maps it to a neutral lead stored on the record; load runs `lead.ingest` from that stored lead. States are `received → transformed → loaded` or `blocked` at the failed phase; replay resumes there.
 - **Keep aligned:** [inbound commands](../../packages/contracts/src/commands/inbound.ts), [inbound events](../../packages/contracts/src/events/inbound.ts), [transform handler](../../packages/core/src/commands/inbound-transform.ts), [load handler](../../packages/core/src/commands/inbound-load.ts), [replay handler](../../packages/core/src/commands/inbound-replay.ts), [subscriber](../../apps/worker/src/subscribers.ts).
 
 ### Connections identify the tenant

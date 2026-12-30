@@ -128,7 +128,7 @@ export const messageMediaDescribe = {
 /** A host receipt for any outbound message. */
 export const messageDelivery = {
   name: 'message.delivery',
-  description: 'Call with a host receipt for an outbound message. Status only moves forward and failed is terminal; the first sent or delivered receipt moves a new lead to contacted.',
+  description: 'Call with a host receipt for an outbound message. Status only moves forward and failed is terminal; the first sent, delivered or read receipt moves a new lead to contacted.',
   input: withRefPair(z.object({
     message_id: z.uuid(),
     status: z.enum(['sent', 'delivered', 'read', 'failed']),

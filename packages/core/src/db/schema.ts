@@ -474,7 +474,7 @@ export const modelSlots = pgTable('model_slots', {
 }, (t) => [
   tenantIsolation(),
   primaryKey({ columns: [t.accountId, t.slot] }),
-  check('model_slots_slot_check', sql`${t.slot} in ('chat', 'images', 'audio', 'transcripts')`),
+  check('model_slots_slot_check', sql`${t.slot} in ('chat', 'images', 'transcripts')`),
   check('model_slots_model_id_check', sql`length(${t.modelId}) between 1 and 200`),
 ]);
 
@@ -638,19 +638,19 @@ export const connections = pgTable(
       .references(() => accounts.id),
     source: text('source').notNull(),
     name: text('name').notNull(),
-    secretHash: text('secret_hash'),
-    credentials: text('credentials'),
     externalRef: text('external_ref'),
     status: text('status').notNull().default('active'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
+    tenantIsolation(),
     check(
       'connections_source_check',
-      sql`${t.source} in ('csv', 'api', 'whatsapp', 'sms', 'email')`,
+      sql`${t.source} in ('csv', 'api')`,
     ),
     check('connections_status_check', sql`${t.status} in ('active', 'disabled')`),
     unique('connections_source_external_ref_key').on(t.source, t.externalRef),
+    index('connections_account_id_idx').on(t.accountId),
   ],
 );
 
@@ -866,8 +866,7 @@ export const inboundRecords = pgTable(
       'inbound_records_source_check',
       sql`${t.source} in ('csv', 'api', 'whatsapp', 'sms', 'email')`,
     ),
-    // shortcut: mapped stays in the CHECK for one deploy; drop it in the next migration once no running build writes it.
-    check('inbound_records_status_check', sql`${t.status} in ('received', 'mapped', 'transformed', 'loaded', 'blocked')`),
+    check('inbound_records_status_check', sql`${t.status} in ('received', 'transformed', 'loaded', 'blocked')`),
     check('inbound_records_blocked_phase_check', sql`${t.blockedPhase} in ('transform', 'load')`),
     check('inbound_records_load_state_check', sql`${t.loadState} in ('pending', 'loaded', 'failed')`),
     unique('inbound_records_connection_dedup_key_key').on(t.connectionId, t.dedupKey),
@@ -898,27 +897,6 @@ export const csvMappings = pgTable('csv_mappings', {
   unique('csv_mappings_account_target_columns_hash_key')
     .on(t.accountId, t.target, t.columnsHash),
 ]);
-
-// shortcut: no retention purge and no operator UI, add both before onboarding external accounts.
-// Platform-level: no account_id and no tenant RLS — the account is unknown until the body parses.
-export const inboundQuarantine = pgTable(
-  'inbound_quarantine',
-  {
-    id: uuid('id').primaryKey(),
-    source: text('source').notNull(),
-    connectionHint: text('connection_hint'),
-    bodyHash: text('body_hash').notNull(),
-    bodyCiphertext: text('body_ciphertext').notNull(),
-    attempts: integer('attempts').notNull().default(1),
-    firstSeenAt: timestamp('first_seen_at', { withTimezone: true }).notNull().defaultNow(),
-    lastSeenAt: timestamp('last_seen_at', { withTimezone: true }).notNull().defaultNow(),
-    reason: text('reason').notNull(),
-  },
-  (t) => [
-    unique('inbound_quarantine_source_body_hash_key').on(t.source, t.bodyHash),
-    check('inbound_quarantine_reason_check', sql`length(${t.reason}) <= 200`),
-  ],
-);
 
 export const properties = pgTable(
   'properties',

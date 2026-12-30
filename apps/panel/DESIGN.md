@@ -118,7 +118,7 @@ Roles never swap to add personality. Empty-state notes keep their existing itali
 | success | `avatar-success.svg` | outbound assistant messages with `sent`/`delivered`/`read` status |
 | resting | `avatar-resting.svg` | paused / handoff / opted_out assistant states and controls |
 
-Assistant states map as `active → ready`, `paused → resting`, `handoff → resting`, `opted_out → resting`. The domain has no "thinking" state; thinking comes only from the existing message status. `AssistantBadge` carries the avatar into `LeadRow`, `LeadHeader` and `SimulatorPage`; `AssistantControls` and `MessageBubble` render it directly. No new state, no new dependency, no change to `StageBadge`.
+Assistant states map as `active → ready`, `paused → resting`, `handoff → resting`, `opted_out → resting`. The domain has no "thinking" state; thinking comes only from the existing message status. `AssistantBadge` carries the avatar into `LeadRow`, `LeadHeader` and `ChatPage`; `AssistantControls` and `MessageBubble` render it directly. No new state, no new dependency, no change to `StageBadge`.
 
 ## Layout
 

@@ -16,7 +16,7 @@ export type SecretItem = {
 };
 
 export type SlotItem = {
-  slot: 'chat' | 'images' | 'audio' | 'transcripts';
+  slot: 'chat' | 'images' | 'transcripts';
   secret_id: string | null;
   provider: string | null;
   model_id: string | null;

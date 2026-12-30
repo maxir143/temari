@@ -1,12 +1,12 @@
 # Activities
 
-Terms are defined in [glossary](../glossary.md). An [Activity](../glossary.md) is `call | appointment | notification`; a booked appointment is the conversion point.
+Terms are defined in [glossary](../glossary.md). An [Activity](../glossary.md) is `call | appointment` today (`notification` is planned); a booked appointment is the conversion point.
 
 ## Rules
 
 - **An activity is a scheduled or logged item on a lead or account, never an "event"** — "event" keeps its meaning as the outbox contract.
-- **An appointment lasts 15–240 minutes and defaults to 60** — why: TODO(owner).
-- **An Account has at most 50 availability slots and they may not overlap** — why: TODO(owner).
+- **An appointment lasts 15–240 minutes and defaults to 60** — the bounds refuse a one-minute or all-day visit that would block a calendar slot by mistake.
+- **An Account has at most 50 availability slots and they may not overlap** — overlapping windows would count the same open time twice, and the cap keeps one save small enough to check in full.
 - **An appointment must start and end inside one availability slot in that slot's timezone** — brokers think in local working hours, not UTC.
 - **Scheduled appointments may overlap only up to their calendar's visit capacity (1–50, default 1; the default calendar uses the account's)** — a double-booked calendar breaks the promise made to the lead.
 - **Calendars are independent: a visit counts only against its own calendar, so one person on two calendars can be double-booked** — each calendar has its own hours and capacity by design; one-visit-per-lead still spans all calendars.
@@ -39,7 +39,7 @@ Terms are defined in [glossary](../glossary.md). An [Activity](../glossary.md) i
 - **`appointment.book` refusals carry a stable `reason` the client can show** — a human must know why a visit was refused (too soon, outside availability, slot taken…).
 - **A visit [outcome](../glossary.md) is `held` or `no_show`, recorded on a started appointment by `appointment.outcome`** — only a scheduled appointment whose start time has passed can be recorded; a future, cancelled or already-recorded visit is rejected.
 - **Only `api_key` and `operator` record a visit outcome** — the outcome is a human or host report, never an assistant guess.
-- **`done` always carries an outcome and a non-`done` activity never does** — a report can tell how a visit ended without a second table, and a cancelled or scheduled visit has no result yet.
+- **A visit `done` always carries an outcome; a `done` call has none, and a non-`done` activity never does** — a report can tell how a visit ended without a second table, a call that happened needs no result, and a scheduled or cancelled visit has no result yet.
 - **On `no_show` a `handoff` lead returns to `active`; `paused` and `opted_out` keep their state and the lead stage never changes** — a missed visit reopens the assistant conversation only when a human had not paused or opted the lead out, and recording an outcome is not a funnel step.
 - **A `no_show` outcome triggers the assistant's `rebook` offer** — a missed visit is recoverable only if someone reaches out to book another time (see [assistant](assistant.md)).
 - **`call.log` records a past call as an activity with kind `call`, status `done`, `starts_at` and `direction` (`inbound | outbound`), plus optional `duration_seconds` (1–86400), `performed_by` (1–120) and `note` (1–2000); it emits no event and changes neither lead stage nor assistant state** — a call that already happened is context for the assistant, not a scheduled visit or a funnel step.
@@ -47,6 +47,18 @@ Terms are defined in [glossary](../glossary.md). An [Activity](../glossary.md) i
 - **Only `api_key` and `operator` log calls; a repeated Ref pair returns the stored activity with `created: false` and stores nothing new** — the model cannot invent past calls, and a host retry stays idempotent.
 - **`lead.get` returns the last 20 logged calls** — why: a host must read back what it logged.
 - **No calendar sync** — Temari is the source of truth for the wedge; external calendars come after pilot feedback.
+
+## Status transitions
+
+Guards for each move. A move not in this table is refused.
+
+| From | To | Command | Actor | Guard |
+| --- | --- | --- | --- | --- |
+| scheduled | done | `appointment.outcome` | api_key, operator | kind appointment, lead present, start time passed, outcome held or no_show |
+| scheduled | scheduled | `appointment.update` | api_key, operator, assistant | kind appointment, by id or ref, at least one change; a new time or length reruns the booking checks excluding itself; `force` for api_key or operator only; assistant only while active or handoff |
+| scheduled | cancelled | `appointment.cancel` | api_key, operator, assistant | kind appointment, by id or ref; assistant only while active or handoff |
+
+`done` on a `handoff` lead with `no_show` resumes it to `active` ([assistant](assistant.md)). `call.log` writes `done` directly; it is the only other path to `done`.
 
 ## Decisions
 

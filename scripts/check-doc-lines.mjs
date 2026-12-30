@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +8,14 @@ const docsDir = join(root, 'docs');
 const skippedDirs = new Set(['recon']);
 const skippedFiles = new Set(['docs/glossary.md']);
 
-const files = [join(root, 'CLAUDE.md')];
+const files = [join(root, 'CLAUDE.md'), join(root, 'README.md')];
+
+// Every tracked package or app README counts, same limit as docs.
+const trackedReadmes = execFileSync('git', ['ls-files', '--', 'apps', 'packages', 'examples'], {
+  cwd: root,
+  encoding: 'utf8',
+}).split('\n').filter((file) => file.endsWith('/README.md') || file === 'README.md');
+for (const file of trackedReadmes) files.push(join(root, file));
 
 function walk(dir) {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {

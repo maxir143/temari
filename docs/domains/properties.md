@@ -68,7 +68,7 @@ Give every other module one narrow way to store and find inventory. Domain rules
 - **Sale and rental are operations under financials; rental period, rental includes and sale financing belong to their operation** — they describe the offer, not the asset.
 - **One operation per type and rental period** — a property can be rented monthly and nightly at once, never twice monthly.
 - **Fractional ownership is not a core feature and has no keys: it is a unit with a sale operation, the share in its terms and the usage in its description** — a niche business must fit the building blocks, not widen them.
-- **A property has at most 4 operations, 10 charges and 100 specs, and a price or amount of at most 1e9** — why: TODO(owner).
+- **A property has at most 4 operations, 10 charges and 100 specs, and a price or amount of at most 1e9** — the counts bound one upsert's size, and the amount cap is the largest value the price and charge fields accept.
 - **A property is deduplicated by account + `ref_source` + `ref_id`; a property may be created without a ref** — a host id names one record, and panel-created inventory needs no invented ref.
 - **A property id and a ref that point at different properties are refused** — a feed row must never silently rewrite another property.
 - **The last write to a property wins** — an import must not need a reconciliation queue to be correct.
