@@ -10,6 +10,10 @@ Terms are defined in [glossary](../glossary.md).
 
 Let an account expose tools from its own MCP server (live price, availability, the host's calendar) to the assistant, while keeping the account in control of which servers and tools are reachable.
 
+## Commands
+
+- `mcp_server.create`, `mcp_server.update`, `mcp_server.delete` (commands) and `mcp_server.list` (query). Contracts: [commands](../../packages/contracts/src/commands/mcp-server.ts), [query](../../packages/contracts/src/queries/mcp-server.ts).
+
 ## Rules
 
 - **An account registers many host MCP servers, each active or inactive** — several host systems can serve different tools, and an inactive server switches one off without deleting its configuration.

@@ -14,9 +14,9 @@ describe('connection.create sources', () => {
       actor: apiKeyActor,
       correlationId: 'connection_test',
       scopes: ['connections:write'],
-    }) as { connection_id: string; secret: string };
+    }) as { connection_id: string };
 
-    expect(created.secret.startsWith('tmrs_')).toBe(true);
+    expect(created).toEqual({ connection_id: expect.any(String) });
     expect(await db.select().from(connections)).toHaveLength(1);
   });
 

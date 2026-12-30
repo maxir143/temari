@@ -112,11 +112,11 @@ describe('account secrets and model slots', () => {
     const slots = await executeQuery(db, 'model_slot.list', {}, context(accountA), queries) as {
       items: Array<Record<string, unknown>>;
     };
-    expect(slots.items).toHaveLength(4);
+    expect(slots.items).toHaveLength(3);
     expect(slots.items.find((item) => item.slot === 'chat')).toMatchObject({
       secret_id: stored.secret_id, provider: 'openai', model_id: modelId, last4: 'ijkl',
     });
-    expect(slots.items.find((item) => item.slot === 'audio')).toMatchObject({
+    expect(slots.items.find((item) => item.slot === 'transcripts')).toMatchObject({
       secret_id: null, model_id: null,
     });
     expect(await loadModelSlot(db, accountA, 'chat', secretsKey)).toEqual({
@@ -126,7 +126,7 @@ describe('account secrets and model slots', () => {
       modelId,
       apiKey: firstKey,
     });
-    expect(await loadModelSlot(db, accountA, 'audio', secretsKey)).toBeNull();
+    expect(await loadModelSlot(db, accountA, 'transcripts', secretsKey)).toBeNull();
 
     const meta = await executeQuery(db, 'secret.get', { secret_id: stored.secret_id },
       context(accountA), queries) as { in_use: boolean };

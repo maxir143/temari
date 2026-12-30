@@ -5,7 +5,7 @@ export const importRecords = {
   description: 'Call to trace inbound records from a connection through the ETL phases. Raw payloads are never returned; page backwards with before_updated_at and before_id.',
   input: z.object({
     connection_id: z.uuid().optional(),
-    status: z.enum(['received', 'mapped', 'transformed', 'loaded', 'blocked']).optional(),
+    status: z.enum(['received', 'transformed', 'loaded', 'blocked']).optional(),
     limit: z.number().int().min(1).max(200).default(100),
     // Keyset cursor: fetch rows strictly older than (before_updated_at, before_id).
     before_updated_at: z.iso.datetime().optional(),

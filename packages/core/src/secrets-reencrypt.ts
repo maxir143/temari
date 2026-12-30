@@ -4,8 +4,6 @@ import type { Db } from './db/client.ts';
 import {
   accountSecrets,
   accounts,
-  connections,
-  inboundQuarantine,
   mcpServers,
   webhookSubscriptions,
 } from './db/schema.ts';
@@ -67,14 +65,12 @@ export async function reencryptSecrets(
     const rows = await tx.select({ id: accounts.id }).from(accounts);
 
     const counts: Record<
-      'account_secrets' | 'mcp_servers' | 'webhook_subscriptions' | 'connections' | 'inbound_quarantine',
+      'account_secrets' | 'mcp_servers' | 'webhook_subscriptions',
       number
     > = {
       account_secrets: 0,
       mcp_servers: 0,
       webhook_subscriptions: 0,
-      connections: 0,
-      inbound_quarantine: 0,
     };
 
     const cipherColumnOps = (
@@ -115,12 +111,6 @@ export async function reencryptSecrets(
       webhookSubscriptions.id,
       webhookSubscriptions.secretCiphertext,
     );
-    const connectionOps = cipherColumnOps(connections, connections.id, connections.credentials);
-    const quarantineOps = cipherColumnOps(
-      inboundQuarantine,
-      inboundQuarantine.id,
-      inboundQuarantine.bodyCiphertext,
-    );
 
     for (const account of rows) {
       await tx.execute(sql`SELECT set_config('app.account_id', ${account.id}, true)`);
@@ -160,30 +150,7 @@ export async function reencryptSecrets(
         webhookOps.write,
         webhookOps.reread,
       );
-
-      const connectionCredentials = await tx
-        .select({ id: connections.id, value: connections.credentials })
-        .from(connections)
-        .where(eq(connections.accountId, account.id));
-      counts.connections += await rewriteRows(
-        'connections',
-        connectionCredentials,
-        keys,
-        connectionOps.write,
-        connectionOps.reread,
-      );
     }
-
-    const quarantine = await tx
-      .select({ id: inboundQuarantine.id, value: inboundQuarantine.bodyCiphertext })
-      .from(inboundQuarantine);
-    counts.inbound_quarantine = await rewriteRows(
-      'inbound_quarantine',
-      quarantine,
-      keys,
-      quarantineOps.write,
-      quarantineOps.reread,
-    );
 
     return counts;
   });

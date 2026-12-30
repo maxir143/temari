@@ -103,7 +103,9 @@ function verifyFileRequest(url, headers, secrets, nowSeconds = Date.now() / 1000
 
 - Message events carry `attachments`: up to 10 media links, each
   `{ type: image|video|audio|web_page|file, url (https), text?, metadata? }`; Temari
-  stores and forwards the URL only and never fetches it, and `metadata` is host-owned.
+  stores and forwards outgoing links only and never fetches them, and `metadata` is host-owned.
+  The exception is an inbound lead voice note or photo: the worker opens it when its model
+  slot is bound ([host API](../../../docs/host-api.md#voice-notes-and-photos)).
   `withheld` carries the same `body` and `attachments` (empty when none) the host may
   deliver itself.
 - Lead handed-off events (`temari.lead.handed_off.v1`) carry nullable `note`
@@ -139,3 +141,14 @@ function verifyFileRequest(url, headers, secrets, nowSeconds = Date.now() / 1000
   catalog (`packages/contracts/src/catalog.ts`, also served as command/event
   schemas by `/openapi.json`). Read them from the catalog; do not hand-copy a
   list that can drift.
+
+## Other event fields
+
+- `reason` (1–500 characters) is the reason given for the change. It is on
+  `temari.lead.handed_off.v1`, `temari.lead.handoff_unanswered.v1` and
+  `temari.lead.opted_in.v1`, and optional on `temari.lead.stage_changed.v1`.
+- `tags` (on `temari.lead.handed_off.v1`) lists the conversation's tags at
+  handoff: any of `complaint`, `legal`, `broker`, `seller`.
+- `reply_until` (on `temari.message.withheld.v1`) is the end of the lead's reply
+  window. The window had closed when the reply was due, so the reply was held
+  back. `reason` is always `window_closed`.

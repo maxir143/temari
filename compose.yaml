@@ -41,7 +41,6 @@ services:
       # generate: openssl rand -hex 32; root credential: creates accounts and acts on any account
       OPERATOR_KEY: ${OPERATOR_KEY:-}
       WEBHOOK_ALLOW_PRIVATE: ${WEBHOOK_ALLOW_PRIVATE:-}
-      TRUST_PROXY: ${TRUST_PROXY:-}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
     depends_on:
       migrate:
@@ -91,6 +90,8 @@ services:
     build:
       context: .
       target: landing
+      args:
+        VITE_LANDING_URL: ${VITE_LANDING_URL:-http://localhost:8081}
     ports:
       - "127.0.0.1:8081:80"
 

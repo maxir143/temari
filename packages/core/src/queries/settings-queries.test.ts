@@ -9,7 +9,6 @@ import { executeQuery } from './pipeline.ts';
 
 const brokerEmail = 'Irene_CarriondeAlaniz@gmail.com';
 const mailboxEmail = 'AnaSofia.ZarateTorrez@yahoo.com';
-const ciphertext = 'encrypted-page-token-33';
 
 function queryCtx(accountId: string): CommandContext {
   return { ...context(accountId), scopes: ['leads:read'] };
@@ -43,7 +42,7 @@ describe('settings queries', () => {
     accountB = (await createTestAccount(db)).accountId;
   });
 
-  it('lists connections without credentials or secret hashes', async () => {
+  it('lists connections without credentials', async () => {
     const apiId = newId();
     const csvId = newId();
     const createdAt = new Date('2026-12-04T12:00:00.000Z');
@@ -54,8 +53,6 @@ describe('settings queries', () => {
         source: 'api',
         name: 'Public API',
         externalRef: 'page-123',
-        credentials: ciphertext,
-        secretHash: 'hash-of-webhook-key',
         status: 'active',
         createdAt,
       },
@@ -73,7 +70,6 @@ describe('settings queries', () => {
         source: 'api',
         name: 'Other broker',
         externalRef: mailboxEmail,
-        credentials: 'other-account-ciphertext',
         status: 'active',
         createdAt: new Date('2026-12-04T12:03:00.000Z'),
       },
@@ -83,14 +79,7 @@ describe('settings queries', () => {
       items: Array<Record<string, unknown>>;
     };
     const json = JSON.stringify(result);
-    for (const secret of [
-      ciphertext,
-      'credentials',
-      'secret_hash',
-      'hash-of-webhook-key',
-      'other-account-ciphertext',
-      mailboxEmail,
-    ]) {
+    for (const secret of ['credentials', mailboxEmail]) {
       expect(json).not.toContain(secret);
     }
 
@@ -114,12 +103,6 @@ describe('settings queries', () => {
   it('never exposes secrets and stays inside the account', async () => {
     const apiId = newId();
     const csvId = newId();
-    const secrets = [
-      'encrypted-api-token',
-      'api-webhook-key-hash',
-      'tmrs_apiKeyThatMustNeverAppear',
-      'outbox-other-account-secret',
-    ];
     await db.insert(connections).values([
       {
         id: apiId,
@@ -127,8 +110,6 @@ describe('settings queries', () => {
         source: 'api',
         name: 'Public API',
         externalRef: 'api-ref-abc',
-        credentials: 'encrypted-api-token',
-        secretHash: 'api-webhook-key-hash',
         status: 'active',
       },
       {
@@ -136,7 +117,6 @@ describe('settings queries', () => {
         accountId: accountA,
         source: 'csv',
         name: 'CSV import',
-        credentials: 'tmrs_apiKeyThatMustNeverAppear',
         status: 'disabled',
       },
       {
@@ -145,7 +125,6 @@ describe('settings queries', () => {
         source: 'api',
         name: 'Other broker',
         externalRef: 'other-api-ref',
-        credentials: 'outbox-other-account-secret',
         status: 'active',
       },
     ]);
@@ -154,10 +133,8 @@ describe('settings queries', () => {
       items: Array<Record<string, unknown>>;
     };
     const json = JSON.stringify(result);
-    for (const secret of secrets) expect(json).not.toContain(secret);
     for (const key of [
       'credentials',
-      'secret_hash',
       'secretHash',
       'refresh_token',
       'access_token',

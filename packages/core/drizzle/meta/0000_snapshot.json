@@ -1,5 +1,5 @@
 {
-  "id": "d5435169-69e1-4601-9d3e-db91c037edc2",
+  "id": "ab17ef90-0757-4541-92d3-d588a9c1b081",
   "prevId": "00000000-0000-0000-0000-000000000000",
   "version": "7",
   "dialect": "postgresql",
@@ -1418,18 +1418,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "secret_hash": {
-          "name": "secret_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "credentials": {
-          "name": "credentials",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "external_ref": {
           "name": "external_ref",
           "type": "text",
@@ -1451,7 +1439,23 @@
           "default": "now()"
         }
       },
-      "indexes": {},
+      "indexes": {
+        "connections_account_id_idx": {
+          "name": "connections_account_id_idx",
+          "columns": [
+            {
+              "expression": "account_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "connections_account_id_accounts_id_fk": {
           "name": "connections_account_id_accounts_id_fk",
@@ -1478,11 +1482,22 @@
           ]
         }
       },
-      "policies": {},
+      "policies": {
+        "tenant_isolation": {
+          "name": "tenant_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "temari_app"
+          ],
+          "using": "account_id = nullif(current_setting('app.account_id', true), '')::uuid",
+          "withCheck": "account_id = nullif(current_setting('app.account_id', true), '')::uuid"
+        }
+      },
       "checkConstraints": {
         "connections_source_check": {
           "name": "connections_source_check",
-          "value": "\"connections\".\"source\" in ('csv', 'api', 'whatsapp', 'sms', 'email')"
+          "value": "\"connections\".\"source\" in ('csv', 'api')"
         },
         "connections_status_check": {
           "name": "connections_status_check",
@@ -2226,90 +2241,6 @@
       "checkConstraints": {},
       "isRLSEnabled": false
     },
-    "public.inbound_quarantine": {
-      "name": "inbound_quarantine",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "source": {
-          "name": "source",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "connection_hint": {
-          "name": "connection_hint",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "body_hash": {
-          "name": "body_hash",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "body_ciphertext": {
-          "name": "body_ciphertext",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "attempts": {
-          "name": "attempts",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1
-        },
-        "first_seen_at": {
-          "name": "first_seen_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "last_seen_at": {
-          "name": "last_seen_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "now()"
-        },
-        "reason": {
-          "name": "reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "inbound_quarantine_source_body_hash_key": {
-          "name": "inbound_quarantine_source_body_hash_key",
-          "nullsNotDistinct": false,
-          "columns": [
-            "source",
-            "body_hash"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "inbound_quarantine_reason_check": {
-          "name": "inbound_quarantine_reason_check",
-          "value": "length(\"inbound_quarantine\".\"reason\") <= 200"
-        }
-      },
-      "isRLSEnabled": false
-    },
     "public.inbound_records": {
       "name": "inbound_records",
       "schema": "",
@@ -2528,7 +2459,7 @@
         },
         "inbound_records_status_check": {
           "name": "inbound_records_status_check",
-          "value": "\"inbound_records\".\"status\" in ('received', 'mapped', 'transformed', 'loaded', 'blocked')"
+          "value": "\"inbound_records\".\"status\" in ('received', 'transformed', 'loaded', 'blocked')"
         },
         "inbound_records_blocked_phase_check": {
           "name": "inbound_records_blocked_phase_check",
@@ -4381,7 +4312,7 @@
       "checkConstraints": {
         "model_slots_slot_check": {
           "name": "model_slots_slot_check",
-          "value": "\"model_slots\".\"slot\" in ('chat', 'images', 'audio', 'transcripts')"
+          "value": "\"model_slots\".\"slot\" in ('chat', 'images', 'transcripts')"
         },
         "model_slots_model_id_check": {
           "name": "model_slots_model_id_check",

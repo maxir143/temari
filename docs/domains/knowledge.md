@@ -14,7 +14,7 @@ Give an account one place for plain-text answers (zones, buying process, FAQ) th
 
 - **A knowledge note is account-written plain text: a title and a body** — the account controls its own answers without a file pipeline.
 - **Search is plain text, not embeddings or RAG** — Spanish full-text with case and accents folded, any word may match and results rank by relevance then recency, top 5; revisit only if misses or latency show up.
-- **The assistant calls `knowledge_search` first before answering, asking back, saying it does not know or handing off on any question that is not a listing fact, and writes `text` with Spanish keywords, 2 to 4 synonyms and the lead's own words even when the lead writes in another language** — the index language is Spanish, and any word may match, so extra words bridge the language gap without hurting.
+- **The assistant calls `knowledge_search` first before answering, asking back, saying it does not know or handing off on any question that is not a listing fact, and writes `text` with Spanish keywords, 2 to 4 synonyms and the lead's own words even when the lead writes in another language** — the index language is Spanish, and any word may match, so extra words bridge the language gap without hurting; the contract caps `text` at 200 characters.
 - **Every note belongs to one account and is invisible to others** — tenant isolation covers list, search, update and delete.
 - **A title is 1–120 characters and a body 1–4000, trimmed** — empty or overlong text is a validation error.
 - **An account holds at most 500 notes** — a shortcut limit, raise when an account hits it.

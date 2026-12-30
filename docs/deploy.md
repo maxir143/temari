@@ -2,6 +2,45 @@
 
 Temari ships no TLS. A self-hoster puts their own reverse proxy (Caddy, Traefik, nginx) in front and follows this checklist.
 
+## Containers
+
+The diagram shows which containers talk to which in a self-hosted install. Each app ships as one image; compose builds them from the same Dockerfile.
+
+```mermaid
+flowchart TD
+  host["Host system"]
+  proxy["Reverse proxy (TLS)"]
+  migrate["migrate (runs once)"]
+  postgres[("Postgres")]
+  api["API"]
+  worker["Worker"]
+  panel["Panel (private)"]
+  landing["Landing (static)"]
+  migrate -->|"schema"| postgres
+  api -->|"reads and writes"| postgres
+  worker -->|"drains the outbox"| postgres
+  host -->|"HTTPS commands"| proxy
+  proxy --> api
+  panel -->|"operator key added by proxy"| api
+  worker -->|"signed webhooks"| host
+```
+
+The landing has no link to the API or the worker. It is a static page.
+
+## Environment variables
+
+Compose and the apps read these. Set the ones you need. Secrets are listed in the section below.
+
+| Variable | Read by | Default | Use |
+| --- | --- | --- | --- |
+| `PORT` | API | `3100` | API listen port |
+| `WORKER_HEALTH_PORT` | worker | unset (no health server); compose sets `3101` | health endpoint port |
+| `POLL_MS` | worker | `1000` | fallback poll for scheduled retries and lost notifications |
+| `POSTGRES_PORT` | compose | `5433` | Postgres port, published on loopback only |
+| `PANEL_API_UPSTREAM` | panel container | set by compose to the API | where the panel's nginx sends `/v1` |
+| `VITE_LANDING_URL` | landing build | `http://localhost:8081` | the landing's own public URL, baked in at build time |
+| `VITE_API_URL` | panel dev proxy | `http://localhost:3100` | API target of the dev proxy |
+
 ## Proxy and ports
 
 - Proxy terminates TLS and routes the API domain to `127.0.0.1:3100` — Temari terminates no TLS itself and compose publishes only loopback.
@@ -75,7 +114,7 @@ MCP never exposes key lifecycle commands, so key secrets never enter the model s
 
 ## Secrets and production safety
 
-- `OPERATOR_KEY`, `SECRETS_KEY`, `POSTGRES_PASSWORD` and `APP_DB_PASSWORD` are fresh per instance — the operator key is the root credential, and the API and worker encrypt account secrets (model keys, provider tokens, webhook secrets, MCP bearer keys, connection credentials) and quarantined inbound bodies with `SECRETS_KEY`.
+- `OPERATOR_KEY`, `SECRETS_KEY`, `POSTGRES_PASSWORD` and `APP_DB_PASSWORD` are fresh per instance — the operator key is the root credential, and the API and worker encrypt account secrets (model keys, provider tokens, webhook secrets, MCP bearer keys) with `SECRETS_KEY`.
 - `NODE_ENV=production` is the image default — keep it, so production guards stay on.
 - `WEBHOOK_ALLOW_PRIVATE` must stay empty — the API and worker refuse to start in production when it is `1`, and setting it would allow private and http webhook targets.
 - Never drop `SECRETS_KEY_PREVIOUS` before the re-encrypt succeeds — secrets still under the old key become unreadable.

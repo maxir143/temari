@@ -17,7 +17,6 @@ export async function csvConnectionId(tx: Tx, accountId: string): Promise<string
     source: 'csv',
     name: 'CSV',
     externalRef: accountId,
-    secretHash: null,
   }).onConflictDoNothing({
     target: [connections.source, connections.externalRef],
   });

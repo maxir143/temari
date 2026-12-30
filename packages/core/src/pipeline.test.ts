@@ -52,12 +52,6 @@ const oneTimeProbes: Record<string, SecretProbe> = {
     scopes: [],
     secret: 'tmr_probe_account',
   },
-  'connection.create': {
-    input: { source: 'api', name: 'probe' },
-    output: { connection_id: newId(), secret: 'tmrs_probe_connection' },
-    scopes: ['connections:write'],
-    secret: 'tmrs_probe_connection',
-  },
 };
 
 /** Every output field that can carry a one-time secret, straight from the contracts catalog. */
@@ -544,7 +538,6 @@ describe('executeCommand', () => {
       expect(commandsWithSecretOutput()).toEqual([
         'account.create',
         'apikey.issue',
-        'connection.create',
         'webhook.create',
       ]);
     });

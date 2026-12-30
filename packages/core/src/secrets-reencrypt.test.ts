@@ -25,13 +25,9 @@ type Seeded = {
   secretPlain: string;
   mcpKeyPlain: string;
   webhookSecret: string;
-  quarantinePlain: string;
-  connectionPlain: string;
   ids: {
     mcpWithKey: string;
     mcpWithoutKey: string;
-    connectionWithCredentials: string;
-    connectionWithoutCredentials: string;
   };
 };
 
@@ -69,43 +65,13 @@ async function seedStores(db: Db, keyA: Buffer): Promise<Seeded> {
     event_types: ['temari.lead.ingested.v1'],
   }, context(accountB), handlers) as { webhook_id: string; secret: string };
 
-  const quarantinePlain = 'raw-body-from-provider';
-  await db.insert(schema.inboundQuarantine).values({
-    id: newId(),
-    source: 'webhook',
-    bodyHash: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
-    bodyCiphertext: encryptSecret(quarantinePlain, keyA),
-    reason: 'invalid_json',
-  });
-
-  const connectionPlain = '{"token":"conexion-secreta"}';
-  const connectionWithCredentials = newId();
-  await db.insert(schema.connections).values({
-    id: connectionWithCredentials,
-    accountId: accountA,
-    source: 'api',
-    name: 'Formulario',
-    credentials: encryptSecret(connectionPlain, keyA),
-  });
-  const connectionWithoutCredentials = newId();
-  await db.insert(schema.connections).values({
-    id: connectionWithoutCredentials,
-    accountId: accountB,
-    source: 'api',
-    name: 'Respaldo',
-  });
-
   return {
     secretPlain,
     mcpKeyPlain,
     webhookSecret: createdWebhook.secret,
-    quarantinePlain,
-    connectionPlain,
     ids: {
       mcpWithKey: mcpWithKey.mcp_server_id,
       mcpWithoutKey: mcpWithoutKey.mcp_server_id,
-      connectionWithCredentials,
-      connectionWithoutCredentials,
     },
   };
 }
@@ -113,9 +79,6 @@ async function seedStores(db: Db, keyA: Buffer): Promise<Seeded> {
 async function expectAllUnder(db: Db, seeded: Seeded, key: Buffer): Promise<void> {
   const [accountSecret] = await db.select().from(schema.accountSecrets);
   expect(decryptSecret(accountSecret!.keyCiphertext, key)).toBe(seeded.secretPlain);
-
-  const [quarantine] = await db.select().from(schema.inboundQuarantine);
-  expect(decryptSecret(quarantine!.bodyCiphertext, key)).toBe(seeded.quarantinePlain);
 
   const mcpRows = await db.select().from(schema.mcpServers);
   const mcpWithKey = mcpRows.find((row) => row.id === seeded.ids.mcpWithKey)!;
@@ -125,12 +88,6 @@ async function expectAllUnder(db: Db, seeded: Seeded, key: Buffer): Promise<void
 
   const [webhook] = await db.select().from(schema.webhookSubscriptions);
   expect(decryptSecret(webhook!.secretCiphertext, key)).toBe(seeded.webhookSecret);
-
-  const connectionRows = await db.select().from(schema.connections);
-  const withCredentials = connectionRows.find((row) => row.id === seeded.ids.connectionWithCredentials)!;
-  expect(decryptSecret(withCredentials.credentials!, key)).toBe(seeded.connectionPlain);
-  const withoutCredentials = connectionRows.find((row) => row.id === seeded.ids.connectionWithoutCredentials)!;
-  expect(withoutCredentials.credentials).toBeNull();
 }
 
 describe('reencryptSecrets', () => {
@@ -150,10 +107,8 @@ describe('reencryptSecrets', () => {
 
     expect(counts).toEqual({
       account_secrets: 1,
-      inbound_quarantine: 1,
       mcp_servers: 1,
       webhook_subscriptions: 1,
-      connections: 1,
     });
     await expectAllUnder(db, seeded, keyB);
   });
@@ -173,10 +128,8 @@ describe('reencryptSecrets', () => {
 
     expect(counts).toEqual({
       account_secrets: 2,
-      inbound_quarantine: 1,
       mcp_servers: 1,
       webhook_subscriptions: 1,
-      connections: 1,
     });
     await expectAllUnder(db, seeded, keyB);
     const allSecrets = await db.select().from(schema.accountSecrets);
@@ -212,10 +165,8 @@ describe('reencryptSecrets', () => {
 
     expect(counts).toEqual({
       account_secrets: 2,
-      inbound_quarantine: 1,
       mcp_servers: 1,
       webhook_subscriptions: 1,
-      connections: 1,
     });
     await expectAllUnder(db, seeded, keyB);
     const allSecrets = await db.select().from(schema.accountSecrets);
@@ -234,10 +185,8 @@ describe('reencryptSecrets', () => {
 
     expect(counts).toEqual({
       account_secrets: 1,
-      inbound_quarantine: 1,
       mcp_servers: 1,
       webhook_subscriptions: 1,
-      connections: 1,
     });
     await expectAllUnder(db, seeded, keyB);
   });
@@ -245,16 +194,17 @@ describe('reencryptSecrets', () => {
   it('fails with table and id and rolls back when a row does not decrypt', async () => {
     const seeded = await seedStores(db, keyA);
     const unknownId = newId();
-    await db.insert(schema.connections).values({
+    await db.insert(schema.mcpServers).values({
       id: unknownId,
       accountId: accountA,
-      source: 'api',
-      name: 'Llave ajena',
-      credentials: encryptSecret('unknown-key-secret', keyC),
+      name: 'llave-ajena',
+      url: 'https://mcp.example.test/otra',
+      keyCiphertext: encryptSecret('unknown-key-secret', keyC),
+      createdBy: 'test',
     });
 
     await expect(reencryptSecrets(db, [keyB, keyA])).rejects.toThrow(
-      `connections ${unknownId} does not decrypt under SECRETS_KEY or SECRETS_KEY_PREVIOUS`,
+      `mcp_servers ${unknownId} does not decrypt under SECRETS_KEY or SECRETS_KEY_PREVIOUS`,
     );
 
     await expectAllUnder(db, seeded, keyA);

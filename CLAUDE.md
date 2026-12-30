@@ -31,15 +31,17 @@ Setup, reset and seed always run through these commands, in this order. Do not s
 5. Schema change: edit `packages/core/src/db/schema.ts`, then `pnpm --filter @temari/core db:squash` (one baseline migration until prod; never hand-edit generated SQL), then `pnpm db:reset <scenario>`. Tenant RLS lives in `schema.ts` (`pgPolicy`); what drizzle cannot express lives in `packages/core/src/db/security-pre.sql` and `security.sql`.
 6. A new creatable entity ships with its seed factory in the same change.
 7. E2E owns ports `3100/8080/8081` and Postgres `5433`; dev slots never use them.
-8. New worktree: `pnpm worktree <name>` — creates `../worktrees/temari/<name>` on branch `<name>` from `main`, copies the untracked files (`.env`, skills, `.impeccable`), links `plan/` to this checkout's and installs. Its first `pnpm dev` claims its own dev slot.
+8. New worktree: `pnpm worktree <name>` — creates `../worktrees/temari/<name>` on branch `<name>` from `main`, copies the local files (`.env`, `.claude`, `.agents`, `skills-lock.json`, `apps/landing/.impeccable`), links `plan/` to this checkout's and installs. Its first `pnpm dev` claims its own dev slot.
 
 ## Git
 
 - Agents and humans work on a branch, push it, and a human opens the PR to `main`. Direct push to `main` is rejected (GH013).
-- Before a push: `pnpm test` and `pnpm typecheck` green. CI runs on every push and pull request.
+- Before a push: `pnpm test` and `pnpm typecheck` green. CI runs on pull requests and on pushes to `main`.
 - History is disposable until launch: it gets folded into one commit when Temari moves to prod.
 
 ## Layout
+
+Each app has a README next to its code.
 
 - `packages/contracts` — zod schemas for commands and events. This is the public API.
 - `packages/core` — Drizzle schema, migrations, `executeCommand`, outbox claim/done/fail. `@temari/core/testing` gives a PGlite db.
@@ -53,15 +55,16 @@ Setup, reset and seed always run through these commands, in this order. Do not s
 ## Read before working
 
 - local, gitignored `plan/PLAN.md` — current milestone, assumptions, open decisions. This is task memory: update it as work moves; absent in a fresh clone.
-- `docs/testing.md` — mandatory unit-test and e2e rules.
+- `docs/testing.md` — mandatory unit-test rules. The e2e rules are in `apps/panel/e2e/README.md`.
 - `docs/seeding.md` — seeding factories, scenarios, determinism; add a factory with every new creatable entity.
 - `docs/vision.md` — product, market, phases, legal ground rules.
 - `docs/deploy.md` — self-host checklist behind your own reverse proxy.
-- `docs/architecture.md` — system shape, module interfaces, command pipeline, event envelope, decisions D1–D6.
+- `docs/architecture.md` — system shape, module interfaces, command pipeline, event envelope, decisions D1–D9.
 - `docs/model.md` — concept map, state machines and cross-domain invariants; update it in the same change as a new entity, relation or transition.
 - `docs/heuristics.md` — rules for recurring problems, each with its why.
+- `docs/domains/webhooks.md` — webhook and lane rules; event fields are in `apps/worker/src/WEBHOOKS.md`.
+- `docs/domains/assistant.md`, `assistant-tools.md`, `assistant-guards.md`, `assistant-schedule.md`, `assistant-handoff.md`, `assistant-settings.md` — the assistant, split by topic.
 - `docs/glossary.md` — the only place terms are defined. Use these words in code, UI and docs.
-- `docs/recon/` — frozen recon (2026-12-03) of nolab-marketplace, nolab-lambdas and axia-v2. It is evidence for reusing patterns, not rules. Clones live in `~/repos/_recon/`.
 
 ## Non-negotiables
 
@@ -81,7 +84,7 @@ Setup, reset and seed always run through these commands, in this order. Do not s
 
 ## Docs system
 
-- `docs/` holds rules, decisions and vocabulary. It holds no versions, counts or status. Max 200 lines per file.
+- `docs/` holds rules, decisions and vocabulary. It holds no versions, counts or status. Max 200 lines per file; `pnpm check:docs` checks it in CI.
 - Rule format: `rule — why`. Decision format: problem, choice, what to keep aligned.
 - Add `docs/domains/<entity>.md` when an entity is built, not before.
 - Contract docs (a handler's envelope, an adapter's quirks) go in a README next to that code.

@@ -28,14 +28,12 @@ export {
 } from './conversations/delivery.ts';
 
 export {
-  createConnectionCredential,
   readConnectionCredential,
   decodeSecretsKey,
   type SecretKey,
 } from './connections/index.ts';
 
 export {
-  quarantineInbound,
   loadInboundRecord,
 } from './inbound/index.ts';
 
