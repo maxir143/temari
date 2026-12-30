@@ -1,6 +1,7 @@
 import { and, eq } from 'drizzle-orm';
 import type { Conversation } from '../conversations/conversation.ts';
 import { assistantConfigs, conversations, leads } from '../db/schema.ts';
+import { takeOpenQuestions } from '../leads/open-questions.ts';
 import type { Tx, EmittedEvent } from '../pipeline.ts';
 
 /**
@@ -36,6 +37,8 @@ export async function transitionLeadToHandoff(
     .where(and(eq(leads.id, input.leadId), eq(leads.accountId, input.accountId)))
     .limit(1);
 
+  const openQuestions = await takeOpenQuestions(tx, input.accountId, input.leadId);
+
   await tx.update(leads)
     .set({ assistantState: 'handoff', updatedAt: now })
     .where(eq(leads.id, input.leadId));
@@ -60,6 +63,7 @@ export async function transitionLeadToHandoff(
       note: input.note,
       repeat: false,
       tags: input.session.tags,
+      open_questions: openQuestions,
     },
   };
 }

@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { commands, events, queries } from './catalog.ts';
 import { accountCreate, accountLeadRefPolicySet } from './commands/account.ts';
-import { connectionCreate } from './commands/connection.ts';
 import { CSV_REQUIRED_GROUPS, CSV_SEPARATOR_OPTIONS, csvFieldMapping } from './commands/csv.ts';
 import { csvFileStart, csvFileTest, csvFileUpload } from './commands/csv-file.ts';
 import { suggestCsvMapping } from './csv-suggest.ts';
@@ -134,6 +133,7 @@ describe('contracts', () => {
       note: null,
       repeat: false,
       tags: ['legal'],
+      open_questions: [],
     }).success).toBe(true);
   });
 
@@ -165,14 +165,6 @@ describe('contracts', () => {
       expect(ConnectionSource.safeParse(source).success).toBe(false);
     }
     expect(ConnectionSource.parse('api')).toBe('api');
-  });
-
-  it('accepts only the two local connection sources on connection.create', () => {
-    for (const source of ['api', 'csv']) {
-      expect(connectionCreate.input.safeParse({ source, name: 'Test' }).success).toBe(true);
-    }
-    expect(connectionCreate.input.safeParse({ source: 'twilio', name: 'Test' }).success)
-      .toBe(false);
   });
 
   it('requires a name or email on lead.contact_save and exposes its event', () => {

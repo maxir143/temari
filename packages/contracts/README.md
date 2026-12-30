@@ -44,7 +44,7 @@ Commands marked `(worker)` are internal: a worker runs them and no tenant key ma
 | availability | `availability.set` | `availability.list` | - |
 | calendar | `calendar.delete`, `calendar.set` | `calendar.list` | - |
 | call | `call.log` | - | - |
-| connection | `connection.create`, `connection.disable` | `connection.list` | - |
+| connection | - | `connection.list` | - |
 | conversation | `conversation.assistant_repin`, `conversation.ensure` (worker), `conversation.listen_set`, `conversation.remember`, `conversation.tag`, `conversation.untag` | - | - |
 | csv | `csv.transform_preview` | - | `csv.file_load` |
 | csv_file | `csv_file.retag`, `csv_file.retry`, `csv_file.set_strategy`, `csv_file.settle` (worker), `csv_file.start`, `csv_file.test`, `csv_file.upload` | `csv_file.get`, `csv_file.list` | - |

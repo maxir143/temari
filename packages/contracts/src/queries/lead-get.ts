@@ -82,6 +82,7 @@ export const leadGet = {
       created_at: z.iso.datetime(),
       answer: z.string().nullable(),
       answered_at: z.iso.datetime().nullable(),
+      handed_off_at: z.iso.datetime().nullable(),
     })),
     calls: z.array(z.object({
       activity_id: z.uuid(),

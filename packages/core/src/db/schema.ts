@@ -617,6 +617,7 @@ export const leadQuestions = pgTable('lead_questions', {
   missing: text('missing').notNull(),
   answer: text('answer'),
   answeredAt: timestamp('answered_at', { withTimezone: true }),
+  handedOffAt: timestamp('handed_off_at', { withTimezone: true }),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   tenantIsolation(),
@@ -639,7 +640,6 @@ export const connections = pgTable(
     source: text('source').notNull(),
     name: text('name').notNull(),
     externalRef: text('external_ref'),
-    status: text('status').notNull().default('active'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
@@ -648,7 +648,6 @@ export const connections = pgTable(
       'connections_source_check',
       sql`${t.source} in ('csv', 'api')`,
     ),
-    check('connections_status_check', sql`${t.status} in ('active', 'disabled')`),
     unique('connections_source_external_ref_key').on(t.source, t.externalRef),
     index('connections_account_id_idx').on(t.accountId),
   ],

@@ -82,15 +82,3 @@ export function connectionSummary(items: ConnectionItem[]): string {
     .join(' · ');
 }
 
-export function connectionStatus(items: ConnectionItem[]): {
-  label: string;
-  variant: 'default' | 'secondary' | 'destructive';
-} {
-  if (items.some((item) => item.status === 'active')) {
-    return { label: 'Conectado', variant: 'default' };
-  }
-  if (items.length > 0) {
-    return { label: 'Requiere atención', variant: 'destructive' };
-  }
-  return { label: 'Sin conectar', variant: 'secondary' };
-}

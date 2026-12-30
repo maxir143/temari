@@ -149,6 +149,9 @@ function verifyFileRequest(url, headers, secrets, nowSeconds = Date.now() / 1000
   `temari.lead.opted_in.v1`, and optional on `temari.lead.stage_changed.v1`.
 - `tags` (on `temari.lead.handed_off.v1`) lists the conversation's tags at
   handoff: any of `complaint`, `legal`, `broker`, `seller`.
+- `open_questions` (on `temari.lead.handed_off.v1`) lists the questions that handoff
+  delivered, oldest first: `question_id`, `message_id`, `property_id` (nullable),
+  `missing` and `asked_at`. Empty when none.
 - `reply_until` (on `temari.message.withheld.v1`) is the end of the lead's reply
   window. The window had closed when the reply was due, so the reply was held
   back. `reason` is always `window_closed`.

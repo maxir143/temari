@@ -254,7 +254,7 @@ function plannedAt(action: VisitConsentAction): Date | null {
   return null;
 }
 
-function todayLine(now: Date, timeZone: string): string {
+export function todayLine(now: Date, timeZone: string): string {
   return `hoy: ${new Intl.DateTimeFormat('es', {
     timeZone,
     weekday: 'long',

@@ -97,8 +97,9 @@ import { leadWords, readLeadMedia, type LeadMediaDeps } from './lead-media.ts';
 import { onlyCourtesy } from './courtesy.ts';
 import { readVisitMessage } from './visit-reading.ts';
 import { leadAgreedToVisit, type VisitConsentAction } from './visit-consent.ts';
+import { chooseOffer, readingWithChoice } from './visit-offer.ts';
 import { CLOSEST_NOTE, currencyOfCountry, needsMainUse, nearestHomes, openSearch, relaxedSearches, type SearchInput } from './closest-homes.ts';
-import { hourBoundsWithoutDay, namedClock, resolveVisitTime } from './visit-time.ts';
+import { chosenOfferIsAmbiguous, hourBoundsWithoutDay, namedClock, resolveVisitTime } from './visit-time.ts';
 import {
   knownDayOf,
   lastOfferedDay,
@@ -232,6 +233,14 @@ function extractOfferPayload(value: unknown): ReplyOffers | null {
   return {
     ...(slots === undefined ? {} : { slots: slots as NonNullable<ReplyOffers['slots']> }),
     ...(ranges === undefined ? {} : { ranges: ranges as NonNullable<ReplyOffers['ranges']> }),
+  };
+}
+
+/** What find_slots had to leave out: the lead's hours on the day searched first, or the named day itself. */
+function fullFlags({ hourRangeFull, dayFull }: { hourRangeFull?: 'any' | 'day'; dayFull: boolean }) {
+  return {
+    ...(hourRangeFull === undefined ? {} : { hourRangeFull }),
+    ...(dayFull ? { dayFull: true } : {}),
   };
 }
 
@@ -441,6 +450,8 @@ type Generation = {
   optOutPending: boolean;
   refusedReason: 'lead not active' | 'lease lost' | null;
   lastOffers: ReplyOffers | null;
+  movePrompt: ReplyMove | undefined;
+  newestOffered: string[];
   seenHomes: Array<{ id: string; name: string }>;
   namedHomeId: string | null;
   bookedPropertyId: string | null;
@@ -1687,6 +1698,10 @@ async function runAssistantTurn(
           const notEnabled = (trigger === 'price_negotiation' || trigger === 'financing') && !config.knobs.handoff_on.includes(trigger);
           if (trigger === 'missing_fact' || notEnabled || (generic && missingFactReason !== null)) {
             missingFactReason ??= reason;
+            // The question links to the lead's newest message; with none, nothing is saved.
+            if (newestInbound === null) {
+              return { ok: false, error: 'missing_fact', saved: false, hint: 'El lead no escribió: no hay mensaje al que vincular la pregunta, así que no se guardó nada.' };
+            }
             return { ok: false, error: 'missing_fact', saved: true };
           }
           // A visit_booked handoff needs a visit: one booked or moved in this run, or an upcoming one; otherwise the reply goes on.
@@ -1976,6 +1991,28 @@ async function runAssistantTurn(
       });
       if (readingResult !== null) {
         await recordTokens(readingResult.usage);
+        const offered = (newestOutbound?.meta.offered_times ?? [])
+          .map((starts_at) => ({ starts_at }));
+        // The decision call reads which offer the lead accepts; a null answer keeps the reader's own reading.
+        const offerChoice = decisionModel !== undefined
+          && readingResult.reading.intent === 'accepts_offer'
+          && offered.length > 0
+          && !readingResult.reading.several_times
+          && readingResult.reading.mode !== 'call'
+          && !(readingResult.reading.other_timezone && readingResult.reading.hour !== null)
+          ? await chooseOffer({
+            model: decisionModel,
+            messages: guardMessages,
+            offered: offered.map((entry) => entry.starts_at),
+            timeZone,
+            now: now(),
+            ...(signal === undefined ? {} : { abortSignal: signal }),
+          })
+          : null;
+        if (offerChoice !== null) await recordTokens(offerChoice.usage);
+        const reading = offerChoice === null
+          ? readingResult.reading
+          : readingWithChoice(readingResult.reading, offerChoice.choice);
         const home: VisitMoveHome | null = context.lead.anchorPropertyId !== null
           ? { id: context.lead.anchorPropertyId, anchored: true }
           : homesResult !== null
@@ -1983,31 +2020,37 @@ async function runAssistantTurn(
               && homesResult.homes.length === 1
             ? { id: homesResult.homes[0]!.id, anchored: false }
             : null;
-        const offered = (newestOutbound?.meta.offered_times ?? [])
-          .map((starts_at) => ({ starts_at }));
-        const resolved = resolveVisitTime(readingResult.reading, {
-          now: now(),
-          timeZone,
-          offered,
-        });
+        const offeredToResolve = offerChoice?.choice.kind === 'offer'
+          ? offered.slice(offerChoice.choice.index - 1, offerChoice.choice.index)
+          : offered;
+        const offerInDoubt = offerChoice?.choice.kind === 'unclear'
+          || (offerChoice?.choice.kind === 'offer'
+            && chosenOfferIsAmbiguous(readingResult.reading, { now: now(), timeZone, offered }));
+        const resolved = offerInDoubt
+          ? { kind: 'unclear' as const, ask: 'which_offer' as const }
+          : resolveVisitTime(reading, {
+            now: now(),
+            timeZone,
+            offered: offeredToResolve,
+          });
         // Both modes and no mode said: code never books a time in person by itself; the model asks once.
         const bothModes = config.knobs.meeting_modes.includes('online') && config.knobs.meeting_modes.includes('in_person');
-        const modeUnknown = bothModes && readingResult.reading.mode === 'unknown' && resolved.kind === 'exact';
-        const move = modeUnknown ? null : nextVisitMove({ reading: readingResult.reading, resolved, home });
+        const modeUnknown = bothModes && reading.mode === 'unknown' && resolved.kind === 'exact';
+        const move = modeUnknown ? null : nextVisitMove({ reading, resolved, home });
         if (resolved.kind === 'unclear' && resolved.ask === 'which_timezone') otherTimezone = true;
         // A call returns before the zone check; its hour still needs converting before any tool.
-        if (resolved.kind === 'call' && readingResult.reading.other_timezone && readingResult.reading.hour !== null) callOtherTimezone = true;
-        if (readingResult.reading.other_timezone && readingResult.reading.hour !== null) {
+        if (resolved.kind === 'call' && reading.other_timezone && reading.hour !== null) callOtherTimezone = true;
+        if (reading.other_timezone && reading.hour !== null) {
           namedOtherPlace = true;
-          otherPlaceClock = namedClock(readingResult.reading);
+          otherPlaceClock = namedClock(reading);
         }
         if (
           resolved.kind === 'exact'
           && home === null
           && !modeUnknown
-          && readingResult.reading.mode !== 'online'
-          && readingResult.reading.intent !== 'change_visit'
-          && readingResult.reading.intent !== 'cancel_visit'
+          && reading.mode !== 'online'
+          && reading.intent !== 'change_visit'
+          && reading.intent !== 'cancel_visit'
         ) {
           const snapped = await visits.snapVisit(resolved.requested_at, 60);
           if (!snapped.ok && !(await refuseIfTakenOver())) {
@@ -2031,47 +2074,45 @@ async function runAssistantTurn(
             resolved: resolved.kind,
           }));
           moveRan = true;
+          const findSlots = executeOf(offerTrackedTools.find_slots);
+          // find_slots with each input in turn until one returns times; the last one tried answers.
+          const searchSlots = async (toolCallId: string, inputs: Record<string, unknown>[]) => {
+            const seen = new Set<string>();
+            let answer: { input: Record<string, unknown>; result: unknown; first: boolean } | null = null;
+            for (const input of inputs) {
+              const key = JSON.stringify(input);
+              if (seen.has(key)) continue;
+              seen.add(key);
+              const result = await findSlots(input, { toolCallId, messages: [] });
+              answer = { input, result, first: answer === null };
+              if (!isEmptyOfferResult(result)) break;
+            }
+            return answer!;
+          };
           if (move.move === 'ask') {
             const ask = move.ask;
             if (ask === 'which_day' || ask === 'which_time' || ask === 'which_hour') {
+              // A which_day ask takes the last offered day only when the lead named no usable hours; with hours, the hours come first, then the default window.
               const known = ask === 'which_day'
                 ? undefined
-                : knownDayOf({
-                  reading: readingResult.reading,
-                  offered,
-                  now: now(),
-                  timeZone,
-                });
-              const lastDay = known === undefined
-                ? lastOfferedDay({ messages: visibleMessages, now: now(), timeZone })
-                : undefined;
-              const day = known ?? lastDay;
-              const hours = ask === 'which_day'
-                ? hourBoundsWithoutDay(readingResult.reading)
-                : null;
+                : knownDayOf({ reading, offered, now: now(), timeZone });
+              const hours = ask === 'which_day' ? hourBoundsWithoutDay(reading) : null;
+              const day = hours !== null
+                ? undefined
+                : known ?? lastOfferedDay({ messages: visibleMessages, now: now(), timeZone });
+              const dayInput = day === undefined ? {} : { day };
+              const inputs = hours === null ? [dayInput, {}] : [{ ...hours }, {}];
               const toolCallId = 'code-find_slots';
-              const findSlots = executeOf(offerTrackedTools.find_slots);
-              // The hours the lead named come first; the last offered day never applies here.
-              let input: Record<string, unknown> = {};
-              let result: unknown;
-              if (hours !== null) {
-                input = { ...hours };
-                result = await findSlots(input, { toolCallId, messages: [] });
-              }
-              const hoursFull = hours !== null && isEmptyOfferResult(result);
-              if (hours === null || hoursFull) {
-                input = day === undefined ? {} : { day };
-                result = await findSlots(input, { toolCallId, messages: [] });
-                if (lastDay !== undefined && isEmptyOfferResult(result)) {
-                  input = {};
-                  result = await findSlots(input, { toolCallId, messages: [] });
-                }
-              }
+              const { input, result, first } = await searchSlots(toolCallId, inputs);
               codeMessages = codeMoveMessages(toolCallId, 'find_slots', input, result);
               const hasTimes = recordOf(result)?.ok === true && !isEmptyOfferResult(result);
+              const flags = fullFlags({
+                hourRangeFull: hours !== null && !first ? 'any' : undefined,
+                dayFull: known !== undefined && !('day' in input),
+              });
               movePrompt = hasTimes
-                ? { kind: 'ask', ask, freeTimes: true, ...(hoursFull ? { hourRangeFull: true } : {}) }
-                : { kind: 'ask', ask };
+                ? { kind: 'ask', ask, freeTimes: true, ...flags }
+                : { kind: 'ask', ask, ...flags };
             } else {
               movePrompt = { kind: 'ask', ask };
             }
@@ -2106,34 +2147,33 @@ async function runAssistantTurn(
               ? lastOfferedDay({ messages: visibleMessages, now: now(), timeZone })
               : undefined;
             const day = move.day ?? lastDay;
-            const baseInput: Record<string, unknown> = {
+            const daysOnly = move.days === undefined ? {} : { days: move.days };
+            const dayInput: Record<string, unknown> = {
               ...(day === undefined ? {} : { day }),
-              ...(move.days === undefined ? {} : { days: move.days }),
+              ...daysOnly,
             };
-            const hourInput: Record<string, unknown> = {
-              ...baseInput,
+            const hours: Record<string, unknown> = {
               ...(move.from_hour === undefined ? {} : { from_hour: move.from_hour }),
               ...(move.until_hour === undefined ? {} : { until_hour: move.until_hour }),
             };
             const hasHours = move.from_hour !== undefined || move.until_hour !== undefined;
-            const findSlots = executeOf(offerTrackedTools.find_slots);
-            let callInput = hourInput;
-            let result = await findSlots(hourInput, { toolCallId, messages: [] });
-            let hourRangeFull = false;
-            if (hasHours && isEmptyOfferResult(result)) {
-              callInput = baseInput;
-              result = await findSlots(baseInput, { toolCallId, messages: [] });
-              hourRangeFull = true;
-            }
-            if (lastDay !== undefined && isEmptyOfferResult(result)) {
-              callInput = {};
-              result = await findSlots(callInput, { toolCallId, messages: [] });
-            }
-            codeMessages = codeMoveMessages(toolCallId, 'find_slots', callInput, result);
+            // Hours named: the day with them, then the day alone, then the default window.
+            const inputs = hasHours
+              ? [{ ...dayInput, ...hours }, dayInput, {}]
+              : [dayInput, {}];
+            const { input, result, first } = await searchSlots(toolCallId, inputs);
+            const dayFull = move.day !== undefined && !('day' in input);
+            codeMessages = codeMoveMessages(toolCallId, 'find_slots', input, result);
             const resultRecord = recordOf(result);
             movePrompt = resultRecord?.ok === false
               ? { kind: 'failed' }
-              : { kind: 'options', ...(hourRangeFull ? { hourRangeFull: true } : {}) };
+              : {
+                kind: 'options',
+                ...fullFlags({
+                  hourRangeFull: hasHours && !first && !dayFull ? 'day' : undefined,
+                  dayFull,
+                }),
+              };
           }
         }
       }
@@ -2338,6 +2378,8 @@ async function runAssistantTurn(
         optOutPending,
         refusedReason,
         lastOffers,
+        movePrompt,
+        newestOffered: newestOutbound?.meta.offered_times ?? [],
         seenHomes: [...seenHomes.entries()].map(([id, name]) => ({ id, name })),
         namedHomeId,
         bookedPropertyId,
@@ -2389,27 +2431,32 @@ async function runAssistantTurn(
     }
 
     /**
-     * Stores the open question a plain reply leaves for a person to confirm, in code, after the reply is
-     * stored. Only the plain-reply path calls it: a handoff, unbacked claim or booking already signals a person.
+     * Stores the open question a run leaves for a person to confirm, in code, linked to the lead's newest
+     * message. The statement comes from the reply text, else the kept reason of a refused missing_fact.
+     * Called after a plain reply is stored, and before every handoff commits so the handed_off event carries
+     * it. A dropped reply (unbacked claim) passes null: only the kept reason can be saved.
      */
     async function saveOpenQuestion(
-      gen: Pick<Generation, 'context' | 'newestInbound' | 'seenHomes' | 'namedHomeId' | 'optedOut' | 'discardReason' | 'missingFactReason'>,
+      gen: Pick<Generation, 'context' | 'newestInbound' | 'seenHomes' | 'namedHomeId' | 'optedOut' | 'discardReason' | 'missingFactReason' | 'booked' | 'rescheduled' | 'cancelled'>,
       replyBody: string | null,
     ): Promise<void> {
-      if (!replyLike || replyBody === null || gen.newestInbound === null) return;
+      if (gen.newestInbound === null) return;
       if (gen.optedOut || gen.discardReason !== null) return;
       const newest = gen.newestInbound;
       const leadMessage = gen.context.messages.find((message) => message.id === newest.id);
-      const leadText = leadMessage === undefined ? '' : leadWords(leadMessage);
+      // A visit change makes a bare promise about the visit, so the lead's own words are no fallback statement.
+      const visitChanged = gen.booked || gen.rescheduled || gen.cancelled;
+      const leadText = leadMessage === undefined || visitChanged ? '' : leadWords(leadMessage);
+      const text = replyBody ?? '';
       // A reply that names no missing fact keeps the reason the model gave with its refused handoff.
-      const missing = missingFact(replyBody, leadText)
+      const missing = (replyBody === null ? null : missingFact(replyBody, leadText))
         ?? (gen.missingFactReason === null ? null : cutReason(gen.missingFactReason));
       if (missing === null) return;
-      const namedIn = (text: string) =>
-        gen.seenHomes.filter((home) => homeNameIn(home.name, text));
+      const namedIn = (candidate: string) =>
+        gen.seenHomes.filter((home) => homeNameIn(home.name, candidate));
       const named = namedIn(missing);
       // A statement that names no home is judged by the whole reply.
-      const namedInReply = named.length === 0 ? namedIn(replyBody) : [];
+      const namedInReply = named.length === 0 ? namedIn(text) : [];
       const propertyId = named.length === 1
         ? named[0]!.id
         : named.length > 1
@@ -2570,6 +2617,8 @@ async function runAssistantTurn(
         cancelledSlot,
         optOutPending,
         lastOffers,
+        movePrompt,
+        newestOffered,
       } = gen;
       const burstDeadline = newestInbound === null
         ? 0
@@ -2687,6 +2736,8 @@ async function runAssistantTurn(
           }
         }
         const reason = handoffReason ?? `unbacked claim: ${unbacked.join(', ')}`;
+        // The dropped reply's text is never a question; only a kept missing_fact reason is saved.
+        await saveOpenQuestion(gen, null);
         const note = handoffReason !== null ? handoffNote : null;
         const confirmationsBody = confirmations.join('\n\n');
         const hasSharedLinks = sharedLinks.length > 0;
@@ -2756,9 +2807,15 @@ async function runAssistantTurn(
         && sharedLinks.length === 0
         ? fixedDiscardLine(language)
         : actionReply;
-      const offeredTimes = booked || lastOffers === null
+      // A which_offer question is about the times already offered, so the reply keeps them in order.
+      const askingWhichOffer = movePrompt?.kind === 'ask' && movePrompt.ask === 'which_offer';
+      const offeredTimes = booked
         ? []
-        : offeredTimesFromReply({ reply, offers: lastOffers, timeZone });
+        : askingWhichOffer
+          ? newestOffered
+          : lastOffers === null
+            ? []
+            : offeredTimesFromReply({ reply, offers: lastOffers, timeZone });
       const hasSharedLinks = !silentEdit && sharedLinks.length > 0;
       const replied = (reply !== '' || hasSharedLinks) && !optOutPending;
       const repliedWithoutFixedLine = (actionReply !== '' || hasSharedLinks) && !optOutPending;
@@ -2781,6 +2838,8 @@ async function runAssistantTurn(
       }
 
       if (runHandoff !== null) {
+        // Saved before the handoff commits, so temari.lead.handed_off.v1 carries it, booking handoffs included.
+        await saveOpenQuestion(gen, replied && reply !== '' ? reply : null);
         // A proactive send that lands in the quiet hours during generation is retried, and the due
         // event defers it to the next window end; inbound replies are exempt. A booked visit or
         // a handoff sends its confirmation like a reply.

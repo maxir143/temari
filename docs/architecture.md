@@ -61,7 +61,7 @@ Inbound, a host calls `message.receive` with its channel, optional `service`, re
 | vocabulary | `vocabulary.set`, `vocabulary.reset`, `vocabulary.get` | base dictionaries, account overrides, lookup |
 | conversations | `message.receive`, `message.reply`, `message.delivery`, `conversation.remember` | one session per lead, channel and service per message, opt-out gate, delivery state machine, session memory |
 | assistant | `assistant.schedule`, `lead.assistant_claim`, `lead.assistant_release`, `lead.assistant_resume` | prompts, model routing, tools, guardrails, evals |
-| ingestion | `connection.create`, `connection.disable`, `csv_file.upload`, `csv_mapping.save` and public API commands | raw storage, hash dedup, mapping, replay |
+| ingestion | `csv_file.upload`, `csv_mapping.save` and public API commands | raw storage, hash dedup, mapping, replay |
 | delivery | `webhook.fanout` (worker), `event.retry`, `lane.resume` (callers) | retries, backoff, lane breaker, webhook HMAC signing |
 
 Rule: a caller sends one command and gets back a result plus the IDs it touched. A caller never writes an event or calls an external service directly.
@@ -108,13 +108,11 @@ The envelope follows CloudEvents 1.0 field names, so consumers can use standard 
 
 ## Ingestion (raw first, map second)
 
-1. Receive: CSV upload or API. Verify the caller, then store the payload verbatim as an inbound record (hash dedup). `connection.create` returns only `connection_id`; it stores no secret.
+1. Receive: CSV upload or API. Verify the caller, then store the payload verbatim as an inbound record (hash dedup).
 2. Map: apply the account's mapping for that source (default mapping if none) to produce a command, usually `lead.ingest`.
 3. Failure: an unmapped or invalid record stays `blocked` with the reason. It can be replayed after the mapping is fixed. Nothing is lost.
 4. Custom transforms: mappings are declarative (field paths plus a small expression language such as JSONata). Arbitrary user code is out of scope. A user who needs code runs their own ETL and calls `lead.ingest` with the API.
 5. Temari never fetches a URL to import records. Nothing is polled.
-
-`connection.disable` sets a status. No import reads that status today, so CSV import still works after it.
 
 ## Assistant
 

@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { authorize } from '../identity.ts';
 import { newId } from '../ids.ts';
 import { executeCommand, type CommandContext } from '../pipeline.ts';
-import { accounts, inboundRecords, leadInquiries, leads, outbox } from '../db/schema.ts';
+import { accounts, connections, inboundRecords, leadInquiries, leads, outbox } from '../db/schema.ts';
 import { withAccount, withSystem } from '../db/scope.ts';
 import { createTestDb } from '../testing.ts';
 import type { Db } from '../db/client.ts';
@@ -36,7 +36,9 @@ function rows<T>(result: unknown): T[] {
 type Connection = { connection_id: string };
 
 async function createConnection(db: Db, accountId: string): Promise<Connection> {
-  return executeCommand(db, 'connection.create', { source: 'csv', name: 'Test CSV' }, apiContext(accountId)) as Promise<Connection>;
+  const connectionId = newId();
+  await db.insert(connections).values({ id: connectionId, accountId, source: 'csv', name: 'Test CSV' });
+  return { connection_id: connectionId };
 }
 
 async function seedRecord(

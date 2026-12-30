@@ -27,7 +27,6 @@ async function seedConnection(db: Awaited<ReturnType<typeof freshDb>>) {
     id: connectionId,
     accountId: accountA,
     source: 'api',
-    status: 'active',
     name: 'Test channel',
   });
   return { connectionId };

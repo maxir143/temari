@@ -63,7 +63,12 @@ export const leadQuestionSaveHandler: Handler = async (tx, input, ctx) => {
     : null;
 
   const earlier = await tx
-    .select({ id: leadQuestions.id, missing: leadQuestions.missing })
+    .select({
+      id: leadQuestions.id,
+      missing: leadQuestions.missing,
+      answer: leadQuestions.answer,
+      handedOffAt: leadQuestions.handedOffAt,
+    })
     .from(leadQuestions)
     .where(and(
       eq(leadQuestions.accountId, accountId),
@@ -73,7 +78,9 @@ export const leadQuestionSaveHandler: Handler = async (tx, input, ctx) => {
         : eq(leadQuestions.propertyId, propertyId),
     ))
     .orderBy(desc(leadQuestions.createdAt));
-  const repeated = earlier.find((row) => sameQuestion(row.missing, parsed.missing));
+  // A delivered question nobody answered is open again only as a new question: the lead asked again.
+  const repeated = earlier.find((row) => sameQuestion(row.missing, parsed.missing)
+    && !(row.handedOffAt !== null && row.answer === null));
   if (repeated) {
     return {
       output: { question_id: repeated.id, status: 'repeated' },

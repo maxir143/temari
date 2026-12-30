@@ -94,8 +94,6 @@ export const COMMAND_ACCESS: Record<CommandName, CommandAccess> = {
   'lead.handoff': 'leads:write',
   'lead.assistant_resume': 'leads:write',
   'token_usage.record': 'internal',
-  'connection.create': 'connections:write',
-  'connection.disable': 'connections:write',
   'inbound.transform': 'internal',
   'inbound.load': 'internal',
   'inbound.replay': 'connections:write',

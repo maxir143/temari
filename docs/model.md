@@ -133,7 +133,7 @@ Guards and actors: [assistant](domains/assistant.md) and [conversations](domains
 
 The opt-out intent is a separate flag, not a state. An inbound stop keyword (`message.receive`, or an edit of an inbound message) sets it. It is a request, not an opt-out: from then on the assistant can only opt the lead out or hand it to a person, and its sends are refused. `lead.opt_out` (api_key, operator or assistant) moves the state to `opted_out`, clears the intent and fails queued sends ([lead-opt-out.ts](../packages/core/src/commands/lead-opt-out.ts)). `lead.opt_out_resolve` (api_key or operator) only clears the intent ([lead-opt-out-resolve.ts](../packages/core/src/commands/lead-opt-out-resolve.ts)). A pending intent and a trashed or discarded lead block assistant sends. Conversation tags, listening, handoff note and typing fields are in [conversations](domains/conversations.md).
 
-A handoff schedules one `lead.handoff_check` an hour later. It emits `temari.lead.handoff_unanswered.v1` only while the lead is still in `handoff` with no person's send, logged call or booked visit since `handed_off_at`. It changes no state ([assistant](domains/assistant.md)).
+A handoff schedules one `lead.handoff_check` an hour later. It emits `temari.lead.handoff_unanswered.v1` only while the lead is still in `handoff` with no person's send, logged call or booked visit since `handed_off_at`. It changes no state ([assistant](domains/assistant.md)). Every handoff also delivers the lead's unanswered open questions once: `lead_questions.handed_off_at` marks them ([leads](domains/leads.md)).
 
 ### 2.3 Message status
 
@@ -160,7 +160,7 @@ Closed opens after 5 retryable failures. An open lane waits out its cooldown, th
 
 ### 2.6 Other machines
 
-Activity status: [activities](domains/activities.md#status-transitions). Inbound record, CSV file and connection: [ingestion](domains/ingestion.md#record-and-file-states). Deal stage: planned, section 4.
+Activity status: [activities](domains/activities.md#status-transitions). Inbound record and CSV file: [ingestion](domains/ingestion.md#record-and-file-states). Deal stage: planned, section 4.
 
 ## 3. Cross-domain invariants
 

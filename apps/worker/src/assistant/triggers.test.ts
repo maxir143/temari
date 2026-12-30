@@ -2395,7 +2395,7 @@ describe('handoff check', () => {
       subject: `lead/${leadId}`,
       time,
       data: {
-        lead_id: leadId, ref_source: null, ref_id: null, reason, note: null, repeat: false, tags: [],
+        lead_id: leadId, ref_source: null, ref_id: null, reason, note: null, repeat: false, tags: [], open_questions: [],
       },
       temariactor: { type: 'system', id: 'test_runner' },
       temaricorrelation: 'cmd_test',

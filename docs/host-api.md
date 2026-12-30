@@ -169,7 +169,7 @@ Each name below is a public event. Field lists are in [WEBHOOKS.md](../apps/work
 - `temari.message.delivery_requested.v1` — send this reply on the host's channel.
 - `temari.message.withheld.v1` — the send window closed; nothing was stored.
 - `temari.message.edited.v1` — a stored message changed text. Read the versions with `lead.messages`.
-- `temari.lead.handed_off.v1` — a person owns the lead now. `repeat: true` marks a second alert on a lead already in handoff.
+- `temari.lead.handed_off.v1` — a person owns the lead now. `repeat: true` marks a second alert on a lead already in handoff. `open_questions` lists the questions this handoff delivered, oldest first; empty when none.
 - `temari.lead.handoff_unanswered.v1` — nobody answered a handoff within an hour.
 - `temari.appointment.booked.v1`, `updated.v1`, `cancelled.v1`, `completed.v1` — mirror visits and busy time in the host calendar. Busy time has no lead.
 

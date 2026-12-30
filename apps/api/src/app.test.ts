@@ -239,10 +239,10 @@ describe('api app', () => {
     expect(issued.status).toBe(200);
     const limited = (await issued.json()) as Issue;
 
-    const forbidden = await app.request('/v1/commands/connection.create', {
+    const forbidden = await app.request('/v1/commands/secret.remove', {
       method: 'POST',
       headers: { ...json, Authorization: `Bearer ${limited.api_key}` },
-      body: JSON.stringify({ source: 'api', name: 'Inbound' }),
+      body: JSON.stringify({ secret_id: '018f0000-0000-7000-8000-00000000000a' }),
     });
     expect(forbidden.status).toBe(403);
     expect(await forbidden.json()).toEqual({ error: 'forbidden' });

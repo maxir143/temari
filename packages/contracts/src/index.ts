@@ -7,7 +7,6 @@ export * from './commands/account.ts';
 export * from './commands/assistant.ts';
 export * from './commands/assistant-config.ts';
 export * from './commands/apikey.ts';
-export * from './commands/connection.ts';
 export * from './commands/conversation.ts';
 export * from './commands/csv.ts';
 export * from './csv-suggest.ts';
